@@ -53,7 +53,7 @@ interface OrdersTabProps {
   onRescheduleOrder?: (updatedOrder: DashboardOrder) => void;
   onOpenSettle?: (order: DashboardOrder) => void;
   onDeleteOrder?: (orderId: string) => void;
-  onEditOrder?: (updatedOrder: DashboardOrder) => void;
+  onEditOrder?: (updatedOrder: DashboardOrder, clearedDueOrderIds?: string[]) => void;
 }
 
 const FILTER_OPTIONS: { id: "all" | OrderStatus | "replacement"; label: string }[] = [
@@ -1573,14 +1573,25 @@ export function OrdersTab({
           editingOrder={orderToEdit}
           services={services}
           initialProducts={products}
-          orders={displayedOrders}
+          orders={orders}
           customers={[]}
           onClose={() => setOrderToEdit(null)}
-          onEditOrder={(updated) => {
+          onEditOrder={(updated, clearedDueOrderIds) => {
             setDisplayedOrders((prev) =>
-              prev.map((o) => (o.id === updated.id ? updated : o))
+              prev.map((o) => {
+                if (o.id === updated.id) return updated;
+                if (clearedDueOrderIds && clearedDueOrderIds.includes(o.id)) {
+                  return {
+                    ...o,
+                    paid: o.amount,
+                    status: "completed" as const,
+                    latestActivityAt: new Date().toISOString(),
+                  };
+                }
+                return o;
+              })
             );
-            onEditOrder?.(updated);
+            onEditOrder?.(updated, clearedDueOrderIds);
             setSelectedOrderDetails((prev) => (prev?.id === updated.id ? updated : prev));
             setOrderToEdit(null);
           }}

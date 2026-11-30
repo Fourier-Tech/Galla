@@ -516,6 +516,7 @@ interface NewOrderModalProps {
   ) => void;
   onEditOrder?: (
     order: DashboardOrder,
+    clearedDueOrderIds?: string[],
   ) => void;
   editingOrder?: DashboardOrder | null;
   customers?: DashboardCustomer[];
@@ -1625,6 +1626,8 @@ export function NewOrderModal({
           bookingDate: resolvedBookingDate,
           bookingTime: resolvedBookingTime,
           notes: combinedNotes,
+          clearedDueOrderIds,
+          clearedDueAmount,
           lineItems: lineItems.map((li) => ({
             itemId: String(li.itemId),
             itemType: li.itemType,
@@ -1640,9 +1643,9 @@ export function NewOrderModal({
 
         if (res.success && res.order) {
           if (onEditOrder) {
-            onEditOrder(res.order);
+            onEditOrder(res.order, res.clearedDueOrderIds);
           } else if (onAddOrder) {
-            onAddOrder(res.order, formattedPhone);
+            onAddOrder(res.order, formattedPhone, res.clearedDueOrderIds);
           }
           setCreatedOrderResult(res.order);
         } else {

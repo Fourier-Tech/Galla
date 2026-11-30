@@ -2686,6 +2686,7 @@ export async function deleteOrderAction(rawInput: unknown): Promise<{
 export async function editOrderAction(rawInput: unknown): Promise<{
   success: boolean;
   order?: DashboardOrder;
+  clearedDueOrderIds?: string[];
   error?: string;
 }> {
   try {
@@ -2892,7 +2893,8 @@ export async function editOrderAction(rawInput: unknown): Promise<{
           }
           cust.stats = cust.stats || { totalVisits: 1, totalSpend: 0, outstandingBalance: 0 };
           cust.stats.totalSpend = (cust.stats.totalSpend || 0) + newPaidAmount;
-          cust.stats.outstandingBalance = (cust.stats.outstandingBalance || 0) + newAmountPending;
+          const netBalanceAdjustment = newAmountPending - (input.clearedDueAmount || 0);
+          cust.stats.outstandingBalance = (cust.stats.outstandingBalance || 0) + netBalanceAdjustment;
           cust.stats.lastVisitAt = new Date();
           await cust.save({ session: dbSession });
         }
@@ -2991,6 +2993,69 @@ export async function editOrderAction(rawInput: unknown): Promise<{
       order.markModified("editHistory");
       await order.save({ session: dbSession });
 
+      // If customer is settling previous due orders with this edited bill
+      if (input.clearedDueOrderIds && input.clearedDueOrderIds.length > 0) {
+        const orderIds = input.clearedDueOrderIds.flatMap((id) => [
+          id,
+          id.startsWith("#") ? id.slice(1) : `#${id}`,
+        ]);
+        const idRegexes = input.clearedDueOrderIds.map(
+          (id) =>
+            new RegExp(
+              `(^|\\b|-)${id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`,
+              "i",
+            ),
+        );
+        const objectIds = input.clearedDueOrderIds
+          .filter((id) => Types.ObjectId.isValid(id))
+          .map((id) => new Types.ObjectId(id));
+
+        const previousOrders = await Order.find({
+          tenantId,
+          $or: [
+            { orderNumber: { $in: orderIds } },
+            { orderNumber: { $in: idRegexes } },
+            ...(objectIds.length > 0 ? [{ _id: { $in: objectIds } }] : []),
+          ],
+        }).session(dbSession);
+
+        for (const prevOrder of previousOrders) {
+          if (prevOrder._id.equals(order._id)) continue;
+          const priorDueDeductions = prevOrder.returns
+            ? prevOrder.returns.reduce(
+                (sum: number, r: any) =>
+                  sum +
+                  (r.dueDeduction ||
+                    (r.refundMode === "reduce_due"
+                      ? r.refundAmount || 0
+                      : 0)),
+                0,
+              )
+            : 0;
+          const remainingToSettle = Math.max(
+            0,
+            prevOrder.totalAmount - prevOrder.amountPaid - priorDueDeductions,
+          );
+          if (remainingToSettle > 0) {
+            prevOrder.amountPaid += remainingToSettle;
+            prevOrder.amountPending = 0;
+            prevOrder.status = "completed";
+            prevOrder.completedAt = new Date();
+            prevOrder.payments.push({
+              amount: remainingToSettle,
+              mode: input.paymentMode || "cash",
+              recordedAt: new Date(),
+              recordedBy: userRole === "staff" ? "staff" : "owner",
+              type: "settlement",
+            });
+            prevOrder.notes = prevOrder.notes
+              ? `${prevOrder.notes} | Cleared via Order ${formatDisplayNumber(order.orderNumber)}`
+              : `Cleared via Order ${formatDisplayNumber(order.orderNumber)}`;
+            await prevOrder.save({ session: dbSession });
+          }
+        }
+      }
+
       return order;
     });
 
@@ -3032,7 +3097,11 @@ export async function editOrderAction(rawInput: unknown): Promise<{
       isDeleted: false,
     };
 
-    return { success: true, order: updatedDashboardOrder };
+    return {
+      success: true,
+      order: updatedDashboardOrder,
+      clearedDueOrderIds: input.clearedDueOrderIds,
+    };
   } catch (err: any) {
     console.error("editOrderAction error:", err);
     return {

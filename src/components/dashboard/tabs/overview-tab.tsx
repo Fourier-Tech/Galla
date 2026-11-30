@@ -39,7 +39,7 @@ interface OverviewTabProps {
   onUpdateReplacement?: (updated: DashboardCustomerReplacement) => void;
   onRemoveReplacement?: (id: string) => void;
   onDeleteOrder?: (orderId: string) => void;
-  onEditOrder?: (updatedOrder: DashboardOrder) => void;
+  onEditOrder?: (updatedOrder: DashboardOrder, clearedDueOrderIds?: string[]) => void;
 }
 
 export function OverviewTab({
@@ -1881,8 +1881,8 @@ export function OverviewTab({
           customers={[]}
           orders={orders}
           onClose={() => setOrderToEdit(null)}
-          onEditOrder={(updated) => {
-            onEditOrder?.(updated);
+          onEditOrder={(updated, clearedDueOrderIds) => {
+            onEditOrder?.(updated, clearedDueOrderIds);
             setSelectedOrderDetails((prev) => (prev?.id === updated.id ? updated : prev));
             setOrderToEdit(null);
           }}

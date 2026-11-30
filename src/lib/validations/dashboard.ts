@@ -111,6 +111,8 @@ export const editOrderSchema = z.object({
   bookingTime: z.string().optional(),
   notes: z.string().optional(),
   editReason: z.string().optional(),
+  clearedDueOrderIds: z.array(z.string()).optional(),
+  clearedDueAmount: z.number().optional(),
   lineItems: z
     .array(
       z.object({
