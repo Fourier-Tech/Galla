@@ -12,7 +12,6 @@ interface RescheduleOrderModalProps {
   onClose: () => void;
   onRescheduleSuccess: (updatedOrder: DashboardOrder) => void;
   salonName?: string;
-  zIndex?: string;
 }
 
 export function RescheduleOrderModal({
@@ -21,7 +20,6 @@ export function RescheduleOrderModal({
   onClose,
   onRescheduleSuccess,
   salonName,
-  zIndex,
 }: RescheduleOrderModalProps) {
   if (!isOpen || !order) return null;
 
@@ -29,6 +27,7 @@ export function RescheduleOrderModal({
     order.status === "created" ||
     (order.paid < order.amount &&
       order.status !== "advance_paid" &&
+      order.status !== "paid_full" &&
       order.status !== "cancelled_refunded" &&
       order.status !== "cancelled_converted");
 
@@ -86,7 +85,6 @@ export function RescheduleOrderModal({
       salonName={salonName}
       orderType={order.type}
       isReplacement={isReplacementOrder}
-      isPaymentDue={isDueOrder}
       productName={order.itemsSummary}
       orderNumber={formatDisplayNumber(order.id)}
       dueAmount={order.amount > order.paid ? order.amount - order.paid : undefined}
@@ -97,9 +95,8 @@ export function RescheduleOrderModal({
       dateLabel={dateLabel}
       initialDate={order.scheduledFor}
       initialTime={order.scheduledTime}
-      showTimePicker={!isDueOrder}
+      showTimePicker={true}
       submitButtonLabel={submitButtonLabel}
-      zIndex={zIndex}
       onSave={async ({ newDate, newTime }) => {
         const res = await rescheduleOrderAction({
           orderId: order.id,

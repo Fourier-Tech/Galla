@@ -11,7 +11,6 @@ export interface ConfirmModalProps {
   cancelLabel?: string;
   isDestructive?: boolean;
   isLoading?: boolean;
-  zIndex?: string;
   onConfirm: () => void;
   onClose: () => void;
 }
@@ -24,7 +23,6 @@ export function ConfirmModal({
   cancelLabel = "Cancel",
   isDestructive = false,
   isLoading = false,
-  zIndex = "z-[80]",
   onConfirm,
   onClose,
 }: ConfirmModalProps) {
@@ -35,7 +33,7 @@ export function ConfirmModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="confirm-modal-title"
-      className={`fixed inset-0 ${zIndex} flex items-center justify-center p-4 bg-black/50 backdrop-blur-[2px] overscroll-contain animate-in fade-in duration-100`}
+      className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-black/50 backdrop-blur-[2px] overscroll-contain animate-in fade-in duration-100"
     >
       <div className="w-full max-w-[400px] bg-galla-surface border border-galla-line rounded-[6px] p-5 shadow-2xl animate-in zoom-in-95 duration-150">
         <div className="flex items-start justify-between gap-3 mb-3">

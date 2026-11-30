@@ -23,7 +23,6 @@ interface SettleReplacementModalProps {
   isOpen: boolean;
   onClose: () => void;
   product: DashboardProduct | null;
-  zIndex?: string;
   onSuccess: (
     updatedProduct: DashboardProduct,
     updatedSupplier?: DashboardSupplier,
@@ -36,11 +35,11 @@ export function SettleReplacementModal({
   isOpen,
   onClose,
   product,
-  zIndex = "z-[70]",
   onSuccess,
 }: SettleReplacementModalProps) {
   const [quantity, setQuantity] = useState<string>("1");
   const [resolutionType, setResolutionType] = useState<"credit_refund" | "replace_stock">("credit_refund");
+  const [targetStock, setTargetStock] = useState<"sellStock" | "useStock">("sellStock");
   const [deductFromDue, setDeductFromDue] = useState(true);
   const [supplierPaymentMode, setSupplierPaymentMode] = useState<
     "cash" | "upi" | "card" | "bank_transfer" | "credit"
@@ -60,6 +59,7 @@ export function SettleReplacementModal({
       const defQty = product.defectiveStock || 1;
       setQuantity(String(defQty));
       setResolutionType("credit_refund");
+      setTargetStock("sellStock");
       setDeductFromDue(true);
       setSupplierPaymentMode("cash");
       setNotes("");
@@ -130,6 +130,7 @@ export function SettleReplacementModal({
         numQty,
         resolutionType,
         {
+          targetStock: resolutionType === "replace_stock" ? targetStock : undefined,
           deductFromDue: resolutionType === "credit_refund" ? effectiveDeductFromDue : undefined,
           paymentMode: resolutionType === "credit_refund" ? supplierPaymentMode : undefined,
           poId: selectedPOId,
@@ -155,7 +156,7 @@ export function SettleReplacementModal({
     <div
       role="dialog"
       aria-modal="true"
-      className={`fixed inset-0 ${zIndex} flex items-center justify-center p-3 sm:p-5 md:p-6 bg-black/50 backdrop-blur-[3px] overscroll-contain animate-in fade-in duration-200`}
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 md:p-6 bg-black/50 backdrop-blur-[3px] overscroll-contain animate-in fade-in duration-200"
       onClick={onClose}
     >
       <div
@@ -364,22 +365,49 @@ export function SettleReplacementModal({
             {/* Conditional Destination / Refund */}
             {resolutionType === "replace_stock" ? (
               <div className="space-y-2 pt-2 border-t border-galla-line/60">
-                <div className="p-3.5 bg-emerald-50/60 border border-emerald-200/80 rounded-[6px]">
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2 font-bold text-[13px] text-emerald-950">
-                      <Store className="h-4 w-4 text-emerald-700" />
-                      <span>Added to Sealed Inventory</span>
+                <label className="block text-[12px] font-semibold text-galla-ink">
+                  Add Replacement Items Into
+                </label>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setTargetStock("sellStock")}
+                    className={`p-3 rounded-[6px] border text-left transition-all cursor-pointer ${targetStock === "sellStock"
+                      ? "bg-white border-galla-teal ring-2 ring-galla-teal/20 text-galla-ink shadow-xs"
+                      : "bg-white border-galla-line text-galla-ink-soft hover:bg-galla-paper/30"
+                      }`}
+                  >
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2 font-bold text-[13px] text-galla-ink">
+                        <Store className="h-4 w-4 text-galla-teal" />
+                        <span>Retail Sell Stock</span>
+                      </div>
+                      {targetStock === "sellStock" && <Check className="h-4 w-4 text-galla-teal" />}
                     </div>
-                    <span className="font-sans text-[11px] font-semibold text-emerald-800 bg-emerald-100/80 px-2 py-0.5 rounded border border-emerald-300">
-                      +{isValidQty ? numQty : 0} pcs
-                    </span>
-                  </div>
-                  <div className="font-sans text-[11.5px] text-emerald-900/80 mt-1.5">
-                    Current sealed stock: <span className="tabular-nums font-medium text-emerald-950">{product.stock ?? product.sell}</span> pcs &rarr;{" "}
-                    <strong className="tabular-nums text-emerald-800 font-bold">
-                      {(product.stock ?? product.sell) + (isValidQty ? numQty : 0)} pcs
-                    </strong>
-                  </div>
+                    <div className="font-sans text-[11px] text-galla-ink-soft mt-1.5">
+                      Currently: <span className="tabular-nums font-medium text-galla-ink">{product.sell}</span> pcs &rarr; <strong className="tabular-nums text-emerald-700 font-bold">{product.sell + (isValidQty ? numQty : 0)} pcs</strong>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setTargetStock("useStock")}
+                    className={`p-3 rounded-[6px] border text-left transition-all cursor-pointer ${targetStock === "useStock"
+                      ? "bg-white border-galla-teal ring-2 ring-galla-teal/20 text-galla-ink shadow-xs"
+                      : "bg-white border-galla-line text-galla-ink-soft hover:bg-galla-paper/30"
+                      }`}
+                  >
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2 font-bold text-[13px] text-galla-ink">
+                        <Sparkles className="h-4 w-4 text-galla-teal" />
+                        <span>Salon Treatment Use</span>
+                      </div>
+                      {targetStock === "useStock" && <Check className="h-4 w-4 text-galla-teal" />}
+                    </div>
+                    <div className="font-sans text-[11px] text-galla-ink-soft mt-1.5">
+                      Currently: <span className="tabular-nums font-medium text-galla-ink">{product.use}</span> pcs &rarr; <strong className="tabular-nums text-emerald-700 font-bold">{product.use + (isValidQty ? numQty : 0)} pcs</strong>
+                    </div>
+                  </button>
                 </div>
               </div>
             ) : isNoBill ? (
@@ -631,7 +659,7 @@ export function SettleReplacementModal({
             <div className="font-semibold text-galla-ink shrink-0">
               {resolutionType === "replace_stock" ? (
                 <span className="text-emerald-800 font-bold">
-                  +{isValidQty ? numQty : 0} pcs &rarr; Sealed Inventory
+                  +{isValidQty ? numQty : 0} pcs &rarr; {targetStock === "sellStock" ? "Retail Stock" : "Salon Use"}
                 </span>
               ) : isNoBill ? (
                 <span className="text-amber-900 font-bold">

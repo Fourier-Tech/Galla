@@ -245,13 +245,13 @@ export async function syncRollupForPeriod(
                   },
                   completedOrders: {
                     $sum: {
-                      $cond: [{ $eq: ["$status", "completed"] }, 1, 0],
+                      $cond: [{ $in: ["$status", ["completed", "paid_full"]] }, 1, 0],
                     },
                   },
                   advancePayment: {
                     $sum: {
                       $cond: [
-                        { $eq: ["$status", "advance_paid"] },
+                        { $in: ["$status", ["advance_paid", "paid_full"]] },
                         { $ifNull: ["$advanceAmount", "$netPaid"] },
                         0,
                       ],

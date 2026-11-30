@@ -839,6 +839,7 @@ export function PurchaseOrdersView({
                   const isAdvancePurchase =
                     hasPendingDelivery &&
                     (po.settlementMode === "advance" ||
+                      po.settlementMode === "paid_full" ||
                       Boolean(po.expectedDeliveryDate) ||
                       Boolean(po.notes && /advance/i.test(po.notes)));
 
@@ -1179,7 +1180,7 @@ export function PurchaseOrdersView({
                               </div>
                             ) : (
                               <div className="font-sans text-[12px] text-galla-ink-soft/80 mt-0.5 flex items-center justify-end gap-1">
-                                <span>Settled</span>
+                                <span>{billStatus.pillStatus === "paid_full" ? "Paid in full" : "Settled"}</span>
                                 {po.paymentMode && (
                                   <span className="capitalize text-[11px] font-normal px-1.5 py-0.5 rounded bg-galla-paper text-galla-ink-soft border border-galla-line/60">
                                     {po.paymentMode}

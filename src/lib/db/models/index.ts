@@ -9,4 +9,3 @@ export * from "./package-template.model";
 export * from "./order.model";
 export * from "./expense.model";
 export * from "./counter.model";
-export * from "./product-unit.model";

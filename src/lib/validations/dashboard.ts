@@ -3,13 +3,12 @@ import { z } from "zod";
 export const createOrderSchema = z.object({
   customerName: z.string().min(1, "Customer name is required").trim(),
   customerPhone: z.string().optional(),
-  customerAddress: z.string().optional(),
-  orderDate: z.string().optional(),
   orderType: z.enum(["Product sale", "Service booking", "Package sale"]),
   totalAmount: z.number().min(0, "Total amount cannot be negative"),
   paidAmount: z.number().min(0, "Paid amount cannot be negative"),
   status: z.enum([
     "completed",
+    "paid_full",
     "advance_paid",
     "cancelled_refunded",
     "cancelled_converted",
@@ -28,20 +27,10 @@ export const createOrderSchema = z.object({
         itemId: z.string(),
         itemType: z.enum(["service", "package", "product"]),
         name: z.string(),
-        originalUnitPrice: z.number().optional(),
         unitPrice: z.number(),
         quantity: z.number().default(1),
         discount: z.number().optional(),
         finalPrice: z.number(),
-        selectedUnits: z
-          .array(
-            z.object({
-              productId: z.string(),
-              unitNumber: z.number(),
-              unitId: z.string().optional(),
-            })
-          )
-          .optional(),
       })
     )
     .optional(),
@@ -61,9 +50,6 @@ export const completeOrderSchema = z.object({
   allowSellStockUsage: z.boolean().optional(),
   allowUseStockUsage: z.boolean().optional(),
   notes: z.string().optional(),
-  settlementType: z.enum(["complete", "pending_due"]).optional(),
-  dueDate: z.string().optional(),
-  completionDateTime: z.string().optional(),
 });
 
 export type CompleteOrderInput = z.infer<typeof completeOrderSchema>;
@@ -117,7 +103,6 @@ export const purchaseOrderItemInputSchema = z.object({
   isNewProduct: z.boolean().optional(),
   productName: z.string().min(1, "Product name is required").trim(),
   category: z.string().optional(),
-  quantity: z.number().int().min(0, "Quantity cannot be negative").default(0).optional(),
   quantityForSell: z.number().int().min(0, "Quantity for sell cannot be negative").default(0),
   quantityForUse: z.number().int().min(0, "Quantity for use cannot be negative").default(0),
   purchaseCost: z.number().min(0, "Purchase cost cannot be negative"),
@@ -138,7 +123,7 @@ export const createPurchaseOrderSchema = z.object({
   ledgerAdjustment: z.number().optional(),
   creditUsed: z.number().min(0).optional(),
   oldDuesPaid: z.number().min(0).optional(),
-  settlementMode: z.enum(["completed", "pending", "advance"]).optional().default("completed"),
+  settlementMode: z.enum(["completed", "pending", "advance", "paid_full"]).optional().default("completed"),
   dueDate: z.string().optional(),
   expectedDeliveryDate: z.string().optional(),
   deliveryTime: z.string().optional(),
@@ -174,9 +159,8 @@ export const createProductSchema = z.object({
   category: z.string().min(1, "Category is required").trim().default("General"),
   price: z.number().min(0, "Retail sell price cannot be negative"),
   purchaseCost: z.number().min(0, "Purchase cost cannot be negative").default(0),
-  stock: z.number().int("Stock must be an integer").min(0, "Stock cannot be negative").default(0).optional(),
-  sellStock: z.number().int("Sell stock must be an integer").min(0, "Sell stock cannot be negative").default(0).optional(),
-  useStock: z.number().int("Use stock must be an integer").min(0, "Use stock cannot be negative").default(0).optional(),
+  sellStock: z.number().int("Sell stock must be an integer").min(0, "Sell stock cannot be negative").default(0),
+  useStock: z.number().int("Use stock must be an integer").min(0, "Use stock cannot be negative").default(0),
   lowStockThreshold: z.number().int().min(0).default(0),
   barcode: z.string().optional(),
   description: z.string().optional(),
@@ -222,7 +206,6 @@ export const serviceProductItemSchema = z.object({
   name: z.string().min(1, "Product name is required"),
   quantity: z.number().int().min(1, "Quantity must be at least 1").default(1),
   unitCost: z.number().min(0).optional(),
-  usageType: z.enum(["one_time", "partial"]).default("one_time"),
 });
 
 export type ServiceProductItemInput = z.infer<typeof serviceProductItemSchema>;
@@ -320,20 +303,7 @@ export const updateCustomerSchema = z.object({
   phone: z.string().trim().min(1, "Phone number is required"),
   email: z.string().email("Invalid email address").optional().or(z.literal("")),
   gender: z.enum(["female", "male", "other"]).optional(),
-  address: z.string().optional(),
   notes: z.string().optional(),
 });
 
 export type UpdateCustomerInput = z.infer<typeof updateCustomerSchema>;
-
-export const openProductUnitSchema = z.object({
-  productId: z.string().min(1, "Product ID is required"),
-});
-
-export type OpenProductUnitInput = z.infer<typeof openProductUnitSchema>;
-
-export const markProductUnitEmptySchema = z.object({
-  unitId: z.string().min(1, "Unit ID is required"),
-});
-
-export type MarkProductUnitEmptyInput = z.infer<typeof markProductUnitEmptySchema>;

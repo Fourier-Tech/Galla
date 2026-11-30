@@ -14,7 +14,6 @@ export interface ICustomer extends Document {
   phone: string;
   email?: string;
   gender?: "female" | "male" | "other";
-  address?: string;
   notes?: string;
   stats: ICustomerStats;
   isActive: boolean;
@@ -50,10 +49,6 @@ const CustomerSchema = new Schema<ICustomer>(
     gender: {
       type: String,
       enum: ["female", "male", "other"],
-    },
-    address: {
-      type: String,
-      trim: true,
     },
     notes: {
       type: String,
