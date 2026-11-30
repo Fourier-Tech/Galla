@@ -1549,7 +1549,7 @@ export async function completeOrderAction(rawInput: unknown): Promise<{
       return { success: false, error: parseResult.error.issues[0].message };
     }
 
-    const { orderId, remainingAmount, paymentMode, notes, allowSellStockUsage, allowUseStockUsage, settlementType, dueDate } = parseResult.data;
+    const { orderId, remainingAmount, paymentMode, notes, allowSellStockUsage, allowUseStockUsage, settlementType, dueDate, completionDateTime } = parseResult.data;
     await connectToDatabase();
 
     const tenantId = await resolveTenantId(session);
@@ -1660,6 +1660,9 @@ export async function completeOrderAction(rawInput: unknown): Promise<{
       const amountToCollect =
         remainingAmount !== undefined ? remainingAmount : defaultRemaining;
 
+      const effectiveCompletionDate = completionDateTime ? new Date(completionDateTime) : new Date();
+      const validCompletionDate = !isNaN(effectiveCompletionDate.getTime()) ? effectiveCompletionDate : new Date();
+
       const isPendingDue = settlementType === "pending_due";
 
       if (isPendingDue) {
@@ -1670,7 +1673,7 @@ export async function completeOrderAction(rawInput: unknown): Promise<{
           order.payments.push({
             amount: amountToCollect,
             mode: paymentMode,
-            recordedAt: new Date(),
+            recordedAt: validCompletionDate,
             recordedBy: userRole === "staff" ? "staff" : "owner",
             type: "settlement",
           });
@@ -1692,7 +1695,7 @@ export async function completeOrderAction(rawInput: unknown): Promise<{
           // If collected amount covered the full balance
           order.amountPending = 0;
           order.status = isReplacementOrder ? "replacement_completed" : "completed";
-          order.completedAt = new Date();
+          order.completedAt = validCompletionDate;
         }
       } else {
         // Standard "Complete" settlement
@@ -1710,7 +1713,7 @@ export async function completeOrderAction(rawInput: unknown): Promise<{
           order.payments.push({
             amount: amountToCollect,
             mode: paymentMode,
-            recordedAt: new Date(),
+            recordedAt: validCompletionDate,
             recordedBy: userRole === "staff" ? "staff" : "owner",
             type: "settlement",
           });
@@ -1719,7 +1722,7 @@ export async function completeOrderAction(rawInput: unknown): Promise<{
 
         order.amountPending = 0;
         order.status = isReplacementOrder ? "replacement_completed" : "completed";
-        order.completedAt = new Date();
+        order.completedAt = validCompletionDate;
       }
 
       if (notes?.trim()) {
@@ -1847,7 +1850,7 @@ export async function completeOrderAction(rawInput: unknown): Promise<{
             $set: {
               status: "completed",
               pendingQuantity: 0,
-              completedAt: new Date(),
+              completedAt: validCompletionDate,
             },
           },
           { session: dbSession }

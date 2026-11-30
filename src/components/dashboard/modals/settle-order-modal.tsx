@@ -52,6 +52,8 @@ function SettleOrderModalContent({
 
   const [settlementType, setSettlementType] = useState<"complete" | "pending_due">("complete");
   const [dueDate, setDueDate] = useState("");
+  const [isCustomCompletionDate, setIsCustomCompletionDate] = useState(false);
+  const [customCompletionDateTime, setCustomCompletionDateTime] = useState("");
   const [remainingAmount, setRemainingAmount] = useState(String(defaultDue));
   const [paymentMode, setPaymentMode] = useState<"cash" | "upi" | "card">("cash");
   const [notes, setNotes] = useState("");
@@ -93,6 +95,10 @@ function SettleOrderModalContent({
         notes: notes.trim() || undefined,
         settlementType,
         dueDate: isPendingDue && dueDate ? dueDate : undefined,
+        completionDateTime:
+          !isPendingDue && isCustomCompletionDate && customCompletionDateTime
+            ? new Date(customCompletionDateTime).toISOString()
+            : undefined,
       });
 
       if (res.success && res.order) {
@@ -204,16 +210,6 @@ function SettleOrderModalContent({
                   <option value="pending_due">Pending Due (Service Done, Payment Pending)</option>
                 </select>
                 <ChevronDown className="absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 text-galla-ink-soft pointer-events-none" />
-              </div>
-            </div>
-          )}
-
-          {isPendingDue && (
-            <div className="p-2.5 bg-amber-50/80 border border-amber-200/90 rounded-[5px] text-[12px] text-amber-950 font-sans flex items-start gap-2">
-              <Clock className="h-4 w-4 text-amber-700 shrink-0 mt-0.5" />
-              <div className="leading-snug">
-                <strong>Payment Not Done:</strong> Service/product will be delivered, and remaining{" "}
-                <strong className="text-amber-900 tabular-nums">{formatRupee(remainingPendingDue)}</strong> will be recorded as Payment Due under &ldquo;Dues to Clear&rdquo;.
               </div>
             </div>
           )}
@@ -366,6 +362,65 @@ function SettleOrderModalContent({
                   ? `Reminder will appear in "Dues to Clear" for ${formatBookingDate(dueDate)}`
                   : "Date customer promised to clear the balance"}
               </p>
+            </div>
+          )}
+
+          {/* Completion Date & Time (Editable via Edit button, auto current time by default when complete) */}
+          {!isPendingDue && (
+            <div>
+              <div className="flex items-center justify-between mb-1.5">
+                <label className="block text-[12px] font-medium text-galla-ink">
+                  Completion Date &amp; Time
+                </label>
+                <div className="flex items-center gap-2">
+                  {isCustomCompletionDate && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsCustomCompletionDate(false);
+                        setCustomCompletionDateTime("");
+                      }}
+                      className="text-[11px] text-galla-teal hover:underline font-medium cursor-pointer"
+                      title="Reset to current time at completion"
+                    >
+                      Reset to Auto
+                    </button>
+                  )}
+                  <span className="text-[10.5px] text-galla-teal font-medium">
+                    IST
+                  </span>
+                </div>
+              </div>
+
+              {isCustomCompletionDate ? (
+                <input
+                  type="datetime-local"
+                  value={customCompletionDateTime}
+                  onChange={(e) => setCustomCompletionDateTime(e.target.value)}
+                  className="w-full bg-galla-surface border border-galla-teal rounded-[5px] px-3 py-2 font-sans text-[13px] font-medium text-galla-ink focus:outline-none focus:ring-1 focus:ring-galla-teal transition-all shadow-2xs"
+                />
+              ) : (
+                <div
+                  onClick={() => {
+                    const now = new Date();
+                    const tzOffset = now.getTimezoneOffset() * 60000;
+                    const currentIso = new Date(now.getTime() - tzOffset)
+                      .toISOString()
+                      .slice(0, 16);
+                    setCustomCompletionDateTime(currentIso);
+                    setIsCustomCompletionDate(true);
+                  }}
+                  className="w-full bg-galla-paper/60 border border-galla-line rounded-[5px] px-3 py-2 font-sans text-[13px] font-medium text-galla-ink flex items-center justify-between cursor-pointer hover:border-galla-teal/50 hover:bg-galla-paper transition-all shadow-2xs select-none"
+                  title="Click to edit date and time"
+                >
+                  <span className="text-galla-ink">
+                    Current Date &amp; Time (at completion)
+                  </span>
+                  <span className="text-[11.5px] text-galla-teal font-medium hover:underline">
+                    Edit
+                  </span>
+                </div>
+              )}
             </div>
           )}
 
