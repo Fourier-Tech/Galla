@@ -29,7 +29,6 @@ export function RescheduleOrderModal({
     order.status === "created" ||
     (order.paid < order.amount &&
       order.status !== "advance_paid" &&
-      order.status !== "paid_full" &&
       order.status !== "cancelled_refunded" &&
       order.status !== "cancelled_converted");
 

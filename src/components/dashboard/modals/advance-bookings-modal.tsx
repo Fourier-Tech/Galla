@@ -74,8 +74,7 @@ export function isAdvanceBookingOrder(order: DashboardOrder): boolean {
   }
   const isDueDebt =
     getOrderPendingDue(order) > 0 &&
-    effStatus !== "advance_paid" &&
-    effStatus !== "paid_full";
+    effStatus !== "advance_paid";
   if (isDueDebt) {
     return false;
   }
@@ -795,7 +794,13 @@ export function AdvanceBookingsModal({
                         </button>
                         <button
                           type="button"
-                          onClick={() => setReschedulingOrder(order)}
+                          onClick={() => {
+                            if (onOpenReschedule) {
+                              onOpenReschedule(order);
+                            } else {
+                              setReschedulingOrder(order);
+                            }
+                          }}
                           className="inline-flex items-center justify-center gap-1 py-1 px-2.5 rounded-[4px] bg-galla-paper hover:bg-galla-line/60 border border-galla-line text-galla-ink text-[11.5px] font-medium transition-colors cursor-pointer"
                         >
                           <Clock className="h-3.5 w-3.5 text-galla-ink-soft" />
@@ -1402,7 +1407,11 @@ export function AdvanceBookingsModal({
           salonName={salonName}
           onOpenSettle={onOpenSettle}
           onOpenReschedule={(order) => {
-            setReschedulingOrder(order);
+            if (onOpenReschedule) {
+              onOpenReschedule(order);
+            } else {
+              setReschedulingOrder(order);
+            }
           }}
           onOpenRefund={onOpenRefund}
           zIndex="z-[60]"

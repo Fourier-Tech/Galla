@@ -18,6 +18,7 @@ import {
   Wallet,
   Undo2,
   ArrowLeft,
+  MapPin,
   X,
 } from "lucide-react";
 import { DashboardOrder, OrderStatus } from "@/types/dashboard";
@@ -145,7 +146,6 @@ export function OrderDetailsModal({
   const isDue = dueAmount > 0 && order.status !== "cancelled_refunded" && order.status !== "cancelled_converted";
   const effectiveStatus: OrderStatus = getOrderEffectiveStatus(order) as OrderStatus;
   const isAdvance = effectiveStatus === "advance_paid";
-  const isPaidFull = effectiveStatus === "paid_full";
   const isCompleted = effectiveStatus === "completed" || effectiveStatus === "replacement_completed";
   const isReplacement = effectiveStatus === "replacement_pending" || effectiveStatus === "replacement";
   const isRefunded = effectiveStatus === "cancelled_refunded";
@@ -159,8 +159,8 @@ export function OrderDetailsModal({
   const isOverdue = urgency?.tone === "overdue";
   const isScheduledDateArrived = !order.scheduledFor || (urgency !== null && urgency.daysAway <= 0);
 
-  // Prefill reminder text for advance booking, paid in full pre-order, payment due, or replacement orders
-  const shouldPrefillMsg = isAdvance || isPaidFull || isDue || isReplacement;
+  // Prefill reminder text for advance booking, payment due, or replacement orders
+  const shouldPrefillMsg = isAdvance || isDue || isReplacement;
 
   const waUrl = order.customerPhone
     ? shouldPrefillMsg
@@ -340,6 +340,12 @@ export function OrderDetailsModal({
                       No phone number recorded
                     </div>
                   )}
+                  {order.customerAddress && (
+                    <div className="text-[12.5px] text-galla-ink-soft mt-1 flex items-start gap-1.5">
+                      <MapPin className="h-3.5 w-3.5 text-galla-teal shrink-0 mt-0.5" />
+                      <span className="line-clamp-2">{order.customerAddress}</span>
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -388,7 +394,7 @@ export function OrderDetailsModal({
                     Order Placed
                   </span>
                   <span className="text-[13px] font-semibold text-galla-ink mt-0.5 block">
-                    {formatDateTime(order.createdAt) || order.time}
+                    {formatDateTime(order.orderDate || order.createdAt) || order.time}
                   </span>
                   {order.recordedBy && (
                     <span className="text-[11.5px] text-galla-ink-soft/75 mt-0.5 block capitalize">
@@ -614,7 +620,6 @@ export function OrderDetailsModal({
                               )}
                               {item.itemType === "product" &&
                                 !isAdvance &&
-                                !isPaidFull &&
                                 item.fulfilled !== false &&
                                 order.status !== "cancelled_refunded" &&
                                 order.status !== "cancelled_converted" &&
@@ -804,9 +809,7 @@ export function OrderDetailsModal({
                       {ret.restockLocation && (
                         <span>
                           &bull; Restock:{" "}
-                          <span className="text-galla-ink font-medium">
-                            {ret.restockLocation === "sellStock" ? "Retail Shelf" : "Salon Use"}
-                          </span>
+                          <span className="text-galla-ink font-medium">Inventory</span>
                         </span>
                       )}
                     </div>
@@ -1168,7 +1171,7 @@ export function OrderDetailsModal({
 
             {/* Action Buttons Row */}
             <div className="flex items-center gap-2">
-              {(isAdvance || isPaidFull || isDue || isReplacement) && onOpenReschedule && (
+              {(isAdvance || isDue || isReplacement) && onOpenReschedule && (
                 <button
                   type="button"
                   onClick={() => {
@@ -1203,7 +1206,7 @@ export function OrderDetailsModal({
               <button
                 type="button"
                 onClick={onClose}
-                className={`${((isAdvance || isPaidFull || isDue || isReplacement) && onOpenReschedule) ||
+                className={`${((isAdvance || isDue || isReplacement) && onOpenReschedule) ||
                   (canOrderBeRefunded(order) && onOpenRefund)
                   ? "flex-1"
                   : "w-full"
@@ -1216,7 +1219,7 @@ export function OrderDetailsModal({
         </aside>
       </div>
 
-      {returningItemIndex !== null && order.lineItems && !isAdvance && !isPaidFull && (
+      {returningItemIndex !== null && order.lineItems && !isAdvance && (
         <ReturnCustomerOrderItemModal
           isOpen={returningItemIndex !== null}
           onClose={() => setReturningItemIndex(null)}
