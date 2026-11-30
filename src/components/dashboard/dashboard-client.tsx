@@ -33,10 +33,11 @@ import { AdvanceBookingsModal } from "@/components/dashboard/modals/advance-book
 import { NewExpenseModal } from "@/components/dashboard/modals/new-expense-modal";
 import { RefundOrderModal } from "@/components/dashboard/modals/refund-order-modal";
 import { SettleOrderModal } from "@/components/dashboard/modals/settle-order-modal";
+import { RescheduleOrderModal } from "@/components/dashboard/modals/reschedule-order-modal";
 import { RoleKeypadModal } from "@/components/auth/role-keypad-modal";
 import { ChangePinModal } from "@/components/dashboard/modals/change-pin-modal";
 import { lockRoleSessionAction } from "@/app/actions/auth-actions";
-import { transferStockAction, completeOrderAction } from "@/app/dashboard/actions";
+import { completeOrderAction } from "@/app/dashboard/actions";
 import { formatPhoneNumber, getPhoneDigits, BillStatusKey, formatDisplayNumber, getOrderPendingDue } from "@/lib/utils";
 import { useTenantSubscription } from "@/lib/realtime/pusher-client";
 import { signOut } from "next-auth/react";
@@ -432,7 +433,7 @@ export function DashboardClient({
   const urgentOrdersCount = React.useMemo(() => {
     return orders.filter((o) => {
       const isDue = (getOrderPendingDue(o) || 0) > 0;
-      const isAdvance = o.status === "advance_paid" || o.status === "paid_full";
+      const isAdvance = o.status === "advance_paid";
       return isDue || isAdvance;
     }).length;
   }, [orders]);
@@ -710,6 +711,7 @@ export function DashboardClient({
   const [isNewExpenseOpen, setIsNewExpenseOpen] = useState(false);
   const [refundOrder, setRefundOrder] = useState<DashboardOrder | null>(null);
   const [settleOrder, setSettleOrder] = useState<DashboardOrder | null>(null);
+  const [rescheduleOrder, setRescheduleOrder] = useState<DashboardOrder | null>(null);
   const [lastSettledOrder, setLastSettledOrder] = useState<DashboardOrder | null>(null);
 
   // Directly use pre-saved O(1) persisted metrics (no client-side recomputation)
@@ -756,7 +758,7 @@ export function DashboardClient({
     if (order.paid > 0) {
       setTodayIncome((prev) => prev + order.paid);
     }
-    if (order.status === "advance_paid" || order.status === "paid_full") {
+    if (order.status === "advance_paid") {
       setTodayAdvance((prev) => prev + (order.advanceAmount ?? order.paid));
     }
     const orderDue = Math.max(0, order.amount - order.paid);
@@ -898,6 +900,7 @@ export function DashboardClient({
     setOrders((prev) =>
       prev.map((o) => (o.id === updatedOrder.id ? updatedOrder : o))
     );
+    setRescheduleOrder(null);
   };
 
   const handleSettleSuccess = (updatedOrder: DashboardOrder) => {
@@ -913,50 +916,6 @@ export function DashboardClient({
         completed: (prev.completed || 0) + 1,
       };
     });
-  };
-
-  const handleMoveStock = async (id: number | string) => {
-    try {
-      const res = await transferStockAction({ productId: String(id), quantity: 1 });
-      if (res.success && res.updatedProduct) {
-        setProducts((prev) =>
-          prev.map((p) => (p.id === id ? res.updatedProduct! : p))
-        );
-      }
-    } catch (err) {
-      console.error("Failed to move stock:", err);
-    }
-  };
-
-  const handleTransferSuccess = (
-    updatedProduct: DashboardProduct,
-    newExpense?: DashboardExpense,
-    updatedSupplier?: DashboardSupplier,
-    refundAmount?: number,
-    updatedPO?: DashboardPurchaseOrder
-  ) => {
-    setProducts((prev) =>
-      prev.map((p) => (p.id === updatedProduct.id ? updatedProduct : p))
-    );
-    if (newExpense) {
-      setExpenses((prev) => [newExpense, ...prev]);
-      setTotalExpensesCount((prev) => prev + 1);
-      setExpensesTotalAmount((prev) => prev + (newExpense.amount || 0));
-      setTodayExpense((prev) => prev + (newExpense.amount || 0));
-    }
-    if (refundAmount && refundAmount > 0) {
-      setTodayIncome((prev) => prev + refundAmount);
-    }
-    if (updatedSupplier) {
-      setSuppliers((prev) =>
-        prev.map((s) => (s.id === updatedSupplier.id ? updatedSupplier : s))
-      );
-    }
-    if (updatedPO) {
-      setPurchaseOrders((prev) =>
-        prev.map((po) => (po.id === updatedPO.id ? updatedPO : po))
-      );
-    }
   };
 
   const handleStockInSuccess = (
@@ -1082,7 +1041,7 @@ export function DashboardClient({
     updatedPO?: DashboardPurchaseOrder
   ) => {
     setProducts((prev) =>
-      prev.map((p) => (String(p.id) === String(updatedProduct.id) ? updatedProduct : p))
+      prev.map((p) => (String(p.id) === String(updatedProduct.id) ? { ...p, ...updatedProduct } : p))
     );
     if (updatedSupplier) {
       setSuppliers((prev) =>
@@ -1403,8 +1362,6 @@ export function DashboardClient({
               suppliers={suppliers}
               purchaseOrders={purchaseOrders}
               onNavigateToDeliveries={() => handleNavigateToStockDeliveries("advance")}
-              onMoveStock={handleMoveStock}
-              onTransferSuccess={handleTransferSuccess}
               onStockInSuccess={handleStockInSuccess}
               onAddProduct={handleAddProduct}
               onUpdateProduct={handleUpdateProduct}
@@ -1477,7 +1434,7 @@ export function DashboardClient({
         onClose={() => setIsAdvanceBookingsOpen(false)}
         salonName={salonProfile.name || salonName}
         onOpenSettle={(order) => setSettleOrder(order)}
-        onOpenReschedule={handleRescheduleOrder}
+        onOpenReschedule={(order) => setRescheduleOrder(order)}
         onOpenRefund={(order) => setRefundOrder(order)}
         lastSettledOrder={lastSettledOrder}
       />
@@ -1513,6 +1470,16 @@ export function DashboardClient({
         isOpen={Boolean(settleOrder)}
         onClose={() => setSettleOrder(null)}
         onSettleSuccess={handleSettleSuccess}
+      />
+
+      <RescheduleOrderModal
+        key={rescheduleOrder?.id || "reschedule-modal"}
+        order={rescheduleOrder}
+        isOpen={Boolean(rescheduleOrder)}
+        onClose={() => setRescheduleOrder(null)}
+        salonName={salonProfile.name || salonName}
+        onRescheduleSuccess={handleRescheduleOrder}
+        zIndex="z-[80]"
       />
 
       {/* Role PIN Gate Keypad (Session / Window Lock) */}

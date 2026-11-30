@@ -3,6 +3,7 @@ import mongoose, { Document, Model, Schema, Types } from "mongoose";
 export interface IPurchaseOrderItem {
   productId: Types.ObjectId;
   productName: string;
+  quantity?: number;
   quantityForSell: number;
   quantityForUse: number;
   purchaseCost: number;
@@ -49,7 +50,7 @@ export interface IPurchaseOrder extends Document {
   amountPending: number;
   paymentMode: "cash" | "upi" | "card" | "bank_transfer" | "credit";
   paymentStatus: "paid" | "partial" | "unpaid";
-  settlementMode?: "completed" | "pending" | "advance" | "paid_full";
+  settlementMode?: "completed" | "pending" | "advance";
   stockAllocated?: boolean;
   dueDate?: Date;
   expectedDeliveryDate?: Date;
@@ -100,25 +101,27 @@ const PurchaseOrderItemSchema = new Schema<IPurchaseOrderItem>(
       type: String,
       required: true,
     },
-    quantityForSell: {
+    quantity: {
       type: Number,
-      required: true,
+      required: false,
       min: 0,
       default: 0,
       validate: {
         validator: Number.isInteger,
-        message: "Quantity for sell must be an integer piece count",
+        message: "Quantity must be an integer piece count",
       },
+    },
+    quantityForSell: {
+      type: Number,
+      required: false,
+      min: 0,
+      default: 0,
     },
     quantityForUse: {
       type: Number,
-      required: true,
+      required: false,
       min: 0,
       default: 0,
-      validate: {
-        validator: Number.isInteger,
-        message: "Quantity for use must be an integer piece count",
-      },
     },
     purchaseCost: {
       type: Number,
@@ -284,7 +287,7 @@ const PurchaseOrderSchema = new Schema<IPurchaseOrder>(
     },
     settlementMode: {
       type: String,
-      enum: ["completed", "pending", "advance", "paid_full"],
+      enum: ["completed", "pending", "advance"],
       default: "completed",
     },
     stockAllocated: {

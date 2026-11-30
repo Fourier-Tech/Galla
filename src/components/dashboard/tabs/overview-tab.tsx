@@ -192,7 +192,7 @@ export function OverviewTab({
     typeof propsAdvancePayment === "number"
       ? propsAdvancePayment
       : orders
-          .filter((o) => (o.status === "advance_paid" || o.status === "paid_full") && o.isToday)
+          .filter((o) => o.status === "advance_paid" && o.isToday)
           .reduce((sum, o) => sum + (o.advanceAmount ?? o.paid), 0);
 
   // Recent 24h Orders
@@ -236,7 +236,7 @@ export function OverviewTab({
       ) {
         return false;
       }
-      if ((o.status !== "advance_paid" && o.status !== "paid_full") || !o.scheduledFor) return false;
+      if (o.status !== "advance_paid" || !o.scheduledFor) return false;
       const urgency = getBookingUrgency(o.scheduledFor);
       if (!urgency) return false;
       return urgency.daysAway >= 0 && urgency.daysAway <= 2;
@@ -260,7 +260,6 @@ export function OverviewTab({
       // Must be an advance booking order (NOT a pending payment due / debt collection order)
       const isAdvance =
         effStatus === "advance_paid" ||
-        effStatus === "paid_full" ||
         effStatus === "replacement" ||
         effStatus === "replacement_pending";
       if (!isAdvance) return false;
@@ -286,7 +285,6 @@ export function OverviewTab({
       }
       const isAdvance =
         effStatus === "advance_paid" ||
-        effStatus === "paid_full" ||
         effStatus === "replacement" ||
         effStatus === "replacement_pending";
       if (!isAdvance) return false;
@@ -301,8 +299,7 @@ export function OverviewTab({
     return orders.filter((o) => {
       const isDue =
         getOrderPendingDue(o) > 0 &&
-        o.status !== "advance_paid" &&
-        o.status !== "paid_full";
+        o.status !== "advance_paid";
       if (!isDue || !o.scheduledFor) return false;
       const urgency = getBookingUrgency(o.scheduledFor);
       if (!urgency) return false;
@@ -925,7 +922,7 @@ export function OverviewTab({
                   const isReplacementOrder =
                     effectiveStatus === "replacement" ||
                     effectiveStatus === "replacement_pending";
-                  const isAdvanceOrder = effectiveStatus === "advance_paid" || effectiveStatus === "paid_full";
+                  const isAdvanceOrder = effectiveStatus === "advance_paid";
                   const isDueOrder = getOrderPendingDue(order) > 0 && !isAdvanceOrder;
                   const isPendingOrder =
                     isAdvanceOrder ||
@@ -1334,7 +1331,7 @@ export function OverviewTab({
                               <div className="font-sans text-[12px] text-galla-teal font-medium flex items-center justify-end gap-1 tabular-nums">
                                 <span>
                                   {formatRupee(effectivePaid)}{" "}
-                                  {order.status === "advance_paid" || order.status === "paid_full" || order.scheduledFor
+                                  {order.status === "advance_paid" || order.scheduledFor
                                     ? "adv."
                                     : "paid"}
                                 </span>
@@ -1408,7 +1405,7 @@ export function OverviewTab({
                           ) : (
                             <span className="text-[12px] font-sans text-galla-ink-soft/40">—</span>
                           )
-                        ) : effectiveStatus === "paid_full" || effectiveStatus === "replacement_pending" || effectiveStatus === "replacement" ? (
+                        ) : effectiveStatus === "replacement_pending" || effectiveStatus === "replacement" ? (
                           <>
                             {isAppointmentDue && (
                               <button
@@ -1542,7 +1539,7 @@ export function OverviewTab({
                 const isReplacementOrder =
                   effectiveStatus === "replacement" ||
                   effectiveStatus === "replacement_pending";
-                const isAdvanceOrder = effectiveStatus === "advance_paid" || effectiveStatus === "paid_full";
+                const isAdvanceOrder = effectiveStatus === "advance_paid";
                 const isDueOrder = getOrderPendingDue(order) > 0 && !isAdvanceOrder;
                 const isPendingOrder =
                   isAdvanceOrder ||
@@ -1670,7 +1667,7 @@ export function OverviewTab({
 
                       {/* Settlement / Complete Actions */}
                       <div className="flex items-center gap-1.5">
-                        {isAppointmentDue && (effectiveStatus === "paid_full" || effectiveStatus === "advance_paid" || isReplacementOrder) && (
+                        {isAppointmentDue && (effectiveStatus === "advance_paid" || isReplacementOrder) && (
                           <button
                             type="button"
                             onClick={(e) => {

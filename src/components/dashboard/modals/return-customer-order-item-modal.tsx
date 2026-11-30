@@ -777,51 +777,14 @@ export function ReturnCustomerOrderItemModal({
                 {/* Condition Branch A: Good Condition */}
                 {isGoodCondition ? (
                   <div className="space-y-4">
-                    <div>
-                      <label className="block text-[12px] font-semibold text-galla-ink mb-2">
-                        Restock Destination
-                      </label>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        <button
-                          type="button"
-                          onClick={() => setRestockLocation("sellStock")}
-                          className={`p-3 rounded-[6px] border text-left transition-all cursor-pointer ${restockLocation === "sellStock"
-                              ? "bg-white border-galla-teal ring-2 ring-galla-teal/20 text-galla-ink shadow-xs"
-                              : "bg-white border-galla-line text-galla-ink-soft hover:bg-galla-paper/30"
-                            }`}
-                        >
-                          <div className="flex items-center justify-between">
-                            <div className="flex items-center gap-2 font-bold text-[13px] text-galla-ink">
-                              <Store className="h-4 w-4 text-galla-teal" />
-                              <span>Retail Shelf Stock</span>
-                            </div>
-                            {restockLocation === "sellStock" && <Check className="h-4 w-4 text-galla-teal" />}
-                          </div>
-                          <p className="font-sans text-[11px] text-galla-ink-soft mt-1">
-                            Put item back on shelf available for new sales.
-                          </p>
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => setRestockLocation("useStock")}
-                          className={`p-3 rounded-[6px] border text-left transition-all cursor-pointer ${restockLocation === "useStock"
-                              ? "bg-white border-galla-teal ring-2 ring-galla-teal/20 text-galla-ink shadow-xs"
-                              : "bg-white border-galla-line text-galla-ink-soft hover:bg-galla-paper/30"
-                            }`}
-                        >
-                          <div className="flex items-center justify-between">
-                            <div className="flex items-center gap-2 font-bold text-[13px] text-galla-ink">
-                              <Sparkles className="h-4 w-4 text-galla-teal" />
-                              <span>Salon Treatment Use</span>
-                            </div>
-                            {restockLocation === "useStock" && <Check className="h-4 w-4 text-galla-teal" />}
-                          </div>
-                          <p className="font-sans text-[11px] text-galla-ink-soft mt-1">
-                            Allocate for internal salon client treatments.
-                          </p>
-                        </button>
+                    <div className="p-3 bg-emerald-50/60 border border-emerald-200/80 rounded-[6px]">
+                      <div className="flex items-center gap-2 font-bold text-[13px] text-emerald-950">
+                        <Store className="h-4 w-4 text-emerald-700" />
+                        <span>Restock into Inventory</span>
                       </div>
+                      <p className="font-sans text-[11.5px] text-emerald-900/80 mt-1">
+                        Returned item is in good condition and will be restocked into inventory stock.
+                      </p>
                     </div>
 
                     {renderSettlementSection("Refund Customer Mode")}
@@ -1284,11 +1247,7 @@ export function ReturnCustomerOrderItemModal({
                   <div className="flex justify-between items-center py-1 border-b border-galla-line/40">
                     <span className="text-galla-ink-soft">Stock Destination:</span>
                     <span className="font-semibold text-galla-ink">
-                      {isGoodCondition
-                        ? restockLocation === "sellStock"
-                          ? "Retail Shelf"
-                          : "Salon Treatment"
-                        : "Defective Claim"}
+                      {isGoodCondition ? "Restocked Inventory" : "Defective Claim"}
                     </span>
                   </div>
 
