@@ -19,13 +19,17 @@ export interface IOrderPackageComponent {
   serviceId: Types.ObjectId;
   name: string;
   componentPrice: number;
+  staffName?: string;
 }
 
 export interface IOrderSelectedUnit {
   productId: Types.ObjectId;
+  productName?: string;
   unitNumber: number;
   unitId?: Types.ObjectId;
   staffName?: string;
+  serviceId?: Types.ObjectId;
+  serviceName?: string;
 }
 
 export interface IOrderLineItem {
@@ -181,6 +185,10 @@ const OrderPackageComponentSchema = new Schema<IOrderPackageComponent>(
       required: true,
       min: 0,
     },
+    staffName: {
+      type: String,
+      trim: true,
+    },
   },
   { _id: false }
 );
@@ -257,6 +265,10 @@ const OrderLineItemSchema = new Schema<IOrderLineItem>(
           ref: "Product",
           required: true,
         },
+        productName: {
+          type: String,
+          trim: true,
+        },
         unitNumber: {
           type: Number,
           required: true,
@@ -266,6 +278,14 @@ const OrderLineItemSchema = new Schema<IOrderLineItem>(
           ref: "ProductUnit",
         },
         staffName: {
+          type: String,
+          trim: true,
+        },
+        serviceId: {
+          type: Schema.Types.ObjectId,
+          ref: "Service",
+        },
+        serviceName: {
           type: String,
           trim: true,
         },

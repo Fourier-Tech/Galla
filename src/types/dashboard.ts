@@ -25,10 +25,23 @@ export interface DashboardOrderLineItem {
   finalPrice: number;
   fulfilled?: boolean;
   staffName?: string;
-  selectedUnits?: { productId: string; unitNumber: number; unitId?: string; staffName?: string }[];
+  selectedUnits?: {
+    productId: string;
+    productName?: string;
+    unitNumber: number;
+    unitId?: string;
+    staffName?: string;
+    serviceId?: string;
+    serviceName?: string;
+  }[];
   packageDetails?: {
     isCustomized?: boolean;
-    components?: { name: string; componentPrice: number }[];
+    components?: {
+      name: string;
+      componentPrice: number;
+      staffName?: string;
+      serviceId?: string;
+    }[];
   };
   returnedQuantity?: number;
   replacedQuantity?: number;
