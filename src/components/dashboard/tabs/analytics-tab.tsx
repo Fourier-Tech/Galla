@@ -12,6 +12,7 @@ import { InternalConsumptionCard } from "@/components/dashboard/analytics/intern
 import { PerformanceAnalyticsSection } from "@/components/dashboard/analytics/performance-analytics-section";
 import { ParlourHeatmapCard } from "@/components/dashboard/analytics/parlour-heatmap-card";
 import { ClientRetentionCard } from "@/components/dashboard/analytics/client-retention-card";
+import { PartialProductsAnalyticsCard } from "@/components/dashboard/analytics/partial-products-analytics-card";
 import { AlertCircle, RefreshCw } from "lucide-react";
 
 interface AnalyticsTabProps {
@@ -219,6 +220,11 @@ export function AnalyticsTab({}: AnalyticsTabProps) {
               customStart={customStart}
               customEnd={customEnd}
             />
+          </section>
+
+          {/* Section 4.5: Partially Used Products Analytics */}
+          <section>
+            <PartialProductsAnalyticsCard />
           </section>
 
           {/* Section 5: Monthly-Only Performance Group (Top Services, Department Contribution, Top Retail, Slow-Moving Stock) */}

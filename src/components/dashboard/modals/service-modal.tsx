@@ -69,20 +69,53 @@ export function ServiceModal({
   const [description, setDescription] = useState(serviceToEdit?.description || "");
   const [isActive, setIsActive] = useState(serviceToEdit?.isActive ?? true);
   const [selectedProducts, setSelectedProducts] = useState<
-    { productId: string; name: string; quantity: number; unitCost?: number }[]
+    { productId: string; name: string; quantity: number; unitCost?: number; usageType: "one_time" | "partial" }[]
   >(
     serviceToEdit?.products?.map((p) => ({
       productId: p.productId,
       name: p.name,
       quantity: p.quantity,
       unitCost: p.unitCost,
+      usageType: p.usageType || "one_time",
     })) || []
   );
   const [productToAdd, setProductToAdd] = useState<string>("");
+  const [productUsageTypeToAdd, setProductUsageTypeToAdd] = useState<"one_time" | "partial">("one_time");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const isSubmittingRef = React.useRef(false);
   const [showConfirm, setShowConfirm] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  React.useEffect(() => {
+    if (!isOpen) return;
+    setName(serviceToEdit?.name || "");
+    setCategory(
+      serviceToEdit
+        ? allCategories.includes(serviceToEdit.category)
+          ? serviceToEdit.category
+          : "custom"
+        : allCategories[0] || "General"
+    );
+    setCustomCategory(
+      serviceToEdit && !allCategories.includes(serviceToEdit.category)
+        ? serviceToEdit.category
+        : ""
+    );
+    setPrice(serviceToEdit ? String(serviceToEdit.price) : "");
+    setDescription(serviceToEdit?.description || "");
+    setIsActive(serviceToEdit?.isActive ?? true);
+    setSelectedProducts(
+      serviceToEdit?.products?.map((p) => ({
+        productId: p.productId,
+        name: p.name,
+        quantity: p.quantity,
+        unitCost: p.unitCost,
+        usageType: p.usageType || "one_time",
+      })) || []
+    );
+    setErrorMsg(null);
+    setShowConfirm(false);
+  }, [serviceToEdit, isOpen]);
 
   if (!isOpen) return null;
 
@@ -103,6 +136,7 @@ export function ServiceModal({
         name: prod.name,
         quantity: 1,
         unitCost: prod.purchaseCost || 0,
+        usageType: productUsageTypeToAdd,
       },
     ]);
     setProductToAdd("");
@@ -113,6 +147,14 @@ export function ServiceModal({
     setSelectedProducts((prev) =>
       prev.map((item) =>
         item.productId === productId ? { ...item, quantity: validQty } : item
+      )
+    );
+  };
+
+  const handleUpdateProductUsageType = (productId: string, usageType: "one_time" | "partial") => {
+    setSelectedProducts((prev) =>
+      prev.map((item) =>
+        item.productId === productId ? { ...item, usageType } : item
       )
     );
   };
@@ -341,7 +383,7 @@ export function ServiceModal({
             </div>
 
             {/* Product Selector Row */}
-            <div className="flex gap-2">
+            <div className="flex flex-col sm:flex-row gap-2">
               <select
                 value={productToAdd}
                 onChange={(e) => setProductToAdd(e.target.value)}
@@ -350,9 +392,18 @@ export function ServiceModal({
                 <option value="">-- Choose an inventory product consumed in this service --</option>
                 {sortedAvailableProducts.map((p) => (
                   <option key={String(p.id)} value={String(p.id)}>
-                    {p.name} (In-Use: {p.use || 0} pcs, Retail: {p.sell || 0} pcs, Cost: {formatRupee(p.purchaseCost || 0)})
+                    {p.name} (Stock: {p.stock ?? p.sell ?? 0}, In-Use: {p.inUse ?? p.use ?? 0}, Cost: {formatRupee(p.purchaseCost || 0)})
                   </option>
                 ))}
+              </select>
+              <select
+                value={productUsageTypeToAdd}
+                onChange={(e) => setProductUsageTypeToAdd(e.target.value as "one_time" | "partial")}
+                className="shrink-0 bg-galla-paper/50 border border-galla-line rounded-[5px] px-2.5 py-2 text-[12.5px] font-medium text-galla-ink focus:outline-none focus:border-galla-teal cursor-pointer"
+                title="Usage type: One-Time (fully consumed) or Partially Used (shared open units)"
+              >
+                <option value="one_time">One-time (fully used)</option>
+                <option value="partial">Partially used</option>
               </select>
               <button
                 type="button"
@@ -371,37 +422,70 @@ export function ServiceModal({
                 {selectedProducts.map((item) => (
                   <div
                     key={item.productId}
-                    className="flex items-center justify-between px-3 py-2.5 text-[13px] gap-2"
+                    className="flex flex-col sm:flex-row sm:items-center justify-between p-3 text-[13px] gap-2.5"
                   >
-                    <div className="min-w-0 flex-1 pr-3">
-                      <div
-                        title={item.name}
-                        className="font-sans text-galla-ink font-medium line-clamp-2 break-words"
-                      >
-                        {item.name}
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span
+                          title={item.name}
+                          className="font-sans text-galla-ink font-medium break-words"
+                        >
+                          {item.name}
+                        </span>
+                        <span
+                          className={`text-[10.5px] font-semibold px-2 py-0.5 rounded-full ${
+                            item.usageType === "partial"
+                              ? "bg-purple-100 text-purple-800 border border-purple-200"
+                              : "bg-blue-100 text-blue-800 border border-blue-200"
+                          }`}
+                        >
+                          {item.usageType === "partial" ? "Partially Used" : "One-Time"}
+                        </span>
                       </div>
                       <div className="text-[11px] text-galla-ink-soft flex items-center gap-1.5 mt-0.5 shrink-0 flex-wrap">
                         <span className="shrink-0 text-emerald-700 font-medium">
                           Purchase Cost: {formatRupee(item.unitCost || 0)}/pc
                         </span>
-                        <span>&bull;</span>
-                        <span className="shrink-0 text-galla-ink-soft">
-                          Total Expense: {formatRupee((item.unitCost || 0) * item.quantity)}
-                        </span>
+                        {item.usageType === "one_time" && (
+                          <>
+                            <span>&bull;</span>
+                            <span className="shrink-0 text-galla-ink-soft">
+                              Cost per service: {formatRupee((item.unitCost || 0) * item.quantity)}
+                            </span>
+                          </>
+                        )}
                       </div>
                     </div>
-                    <div className="flex items-center gap-2 shrink-0">
-                      <span className="text-[11.5px] text-galla-ink-soft shrink-0">Qty:</span>
-                      <input
-                        type="number"
-                        min="1"
-                        value={item.quantity}
+                    <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
+                      <select
+                        value={item.usageType}
                         onChange={(e) =>
-                          handleUpdateProductQuantity(item.productId, Number(e.target.value))
+                          handleUpdateProductUsageType(item.productId, e.target.value as "one_time" | "partial")
                         }
-                        className="shrink-0 w-14 bg-galla-surface border border-galla-line rounded-[4px] px-2 py-1 text-center font-medium text-[12.5px] text-galla-ink focus:outline-none focus:border-galla-teal tabular-nums"
-                      />
-                      <span className="text-[11.5px] text-galla-ink-soft shrink-0">pcs</span>
+                        className="bg-galla-surface border border-galla-line rounded-[4px] px-2 py-1 text-[11.5px] font-medium text-galla-ink focus:outline-none focus:border-galla-teal cursor-pointer"
+                      >
+                        <option value="one_time">One-time</option>
+                        <option value="partial">Partial</option>
+                      </select>
+                      {item.usageType === "one_time" ? (
+                        <>
+                          <span className="text-[11.5px] text-galla-ink-soft shrink-0">Qty:</span>
+                          <input
+                            type="number"
+                            min="1"
+                            value={item.quantity}
+                            onChange={(e) =>
+                              handleUpdateProductQuantity(item.productId, Number(e.target.value))
+                            }
+                            className="shrink-0 w-14 bg-galla-surface border border-galla-line rounded-[4px] px-2 py-1 text-center font-medium text-[12.5px] text-galla-ink focus:outline-none focus:border-galla-teal tabular-nums"
+                          />
+                          <span className="text-[11.5px] text-galla-ink-soft shrink-0">pcs</span>
+                        </>
+                      ) : (
+                        <span className="text-[11px] text-galla-ink-soft italic px-1">
+                          Selects open unit on order
+                        </span>
+                      )}
                       <button
                         type="button"
                         onClick={() => handleRemoveProductItem(item.productId)}

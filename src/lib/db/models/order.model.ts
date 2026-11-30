@@ -4,7 +4,6 @@ import { formatCustomerName } from "@/lib/utils";
 export type OrderStatus =
   | "created"
   | "advance_paid"
-  | "paid_full"
   | "fulfilled"
   | "completed"
   | "cancelled_refunded"
@@ -20,6 +19,12 @@ export interface IOrderPackageComponent {
   serviceId: Types.ObjectId;
   name: string;
   componentPrice: number;
+}
+
+export interface IOrderSelectedUnit {
+  productId: Types.ObjectId;
+  unitNumber: number;
+  unitId?: Types.ObjectId;
 }
 
 export interface IOrderLineItem {
@@ -38,6 +43,7 @@ export interface IOrderLineItem {
     isCustomized: boolean;
     components: IOrderPackageComponent[];
   };
+  selectedUnits?: IOrderSelectedUnit[];
   returnedQuantity?: number;
   replacedQuantity?: number;
   returnCondition?: "restocked" | "defective_dealer_claim";
@@ -110,6 +116,7 @@ export interface IOrder extends Document {
   customerSnapshot?: {
     name: string;
     phone: string;
+    address?: string;
   };
   orderType: OrderType;
   status: OrderStatus;
@@ -127,6 +134,7 @@ export interface IOrder extends Document {
   refundDetails?: IOrderRefund;
   conversionDetails?: IOrderConversion;
   notes?: string;
+  orderDate?: Date;
   scheduledFor?: Date;
   scheduledTime?: string;
   recordedBy: "owner" | "staff";
@@ -216,6 +224,24 @@ const OrderLineItemSchema = new Schema<IOrderLineItem>(
       },
       components: [OrderPackageComponentSchema],
     },
+    selectedUnits: [
+      {
+        productId: {
+          type: Schema.Types.ObjectId,
+          ref: "Product",
+          required: true,
+        },
+        unitNumber: {
+          type: Number,
+          required: true,
+        },
+        unitId: {
+          type: Schema.Types.ObjectId,
+          ref: "ProductUnit",
+        },
+        _id: false,
+      },
+    ],
     returnedQuantity: {
       type: Number,
       min: 0,
@@ -348,6 +374,7 @@ const OrderSchema = new Schema<IOrder>(
         set: (val: string) => formatCustomerName(val),
       },
       phone: { type: String, trim: true },
+      address: { type: String, trim: true },
     },
     orderType: {
       type: String,
@@ -359,7 +386,6 @@ const OrderSchema = new Schema<IOrder>(
       enum: [
         "created",
         "advance_paid",
-        "paid_full",
         "fulfilled",
         "completed",
         "cancelled_refunded",
@@ -448,6 +474,11 @@ const OrderSchema = new Schema<IOrder>(
     notes: {
       type: String,
       trim: true,
+    },
+    orderDate: {
+      type: Date,
+      default: Date.now,
+      index: true,
     },
     scheduledFor: {
       type: Date,

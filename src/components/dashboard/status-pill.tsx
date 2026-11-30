@@ -20,10 +20,6 @@ const STATUS_CONFIG: Record<
     label: "Fulfilled",
     className: "bg-green-50 text-green-800 border border-green-300",
   },
-  paid_full: {
-    label: "Paid in full",
-    className: "bg-galla-teal-soft text-galla-teal border border-galla-teal/20",
-  },
   advance_paid: {
     label: "Advance paid",
     className: "bg-galla-brass-soft text-galla-brass border border-galla-brass/20",
