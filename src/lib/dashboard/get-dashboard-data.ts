@@ -409,7 +409,7 @@ export async function getDashboardInitialData(
         type: p.type || undefined,
         notes: p.notes ? formatNoteDisplay(p.notes) : undefined,
       })) : undefined,
-      lineItems: resolveOrderLineItems(o.lineItems, o.returns),
+      lineItems: resolveOrderLineItems(o.lineItems, o.returns, rawPackages, rawProducts, rawServices),
       returns: o.returns && Array.isArray(o.returns) ? o.returns.map((r: any) => ({
         returnNumber: r.returnNumber,
         lineItemId: r.lineItemId ? r.lineItemId.toString() : undefined,

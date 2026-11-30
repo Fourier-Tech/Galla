@@ -746,7 +746,14 @@ export function getBillLastUpdatedTime(po: {
   return undefined;
 }
 
-export function resolveOrderLineItems(lineItems: any[], returns?: any[]) {
+export function resolveOrderLineItems(
+  lineItems: any[],
+  returns?: any[],
+  packageTemplates?: any[],
+  productsList?: any[],
+  servicesList?: any[]
+) {
+  // ponytail: In-memory O(N) catalog lookup for templates and products per line item. Upgrade path: pass pre-indexed Maps if single orders bundle dozens of packages.
   if (!Array.isArray(lineItems)) return [];
   return lineItems.map((li: any, idx: number) => {
     const itemReturns = Array.isArray(returns)
@@ -788,24 +795,122 @@ export function resolveOrderLineItems(lineItems: any[], returns?: any[]) {
       returnCondition: li.returnCondition,
       staffName: li.staffName,
       selectedUnits: Array.isArray(li.selectedUnits)
-        ? li.selectedUnits.map((u: any) => ({
-            productId: u.productId?.toString?.() || u.productId,
-            unitNumber: u.unitNumber,
-            unitId: u.unitId?.toString?.() || u.unitId,
-            staffName: u.staffName,
-          }))
+        ? li.selectedUnits.map((u: any) => {
+            const pIdStr = u.productId?.toString?.() || u.productId;
+            let pName = u.productName;
+            if (!pName || /^unit\s*#\d+/i.test(pName)) {
+              if (Array.isArray(productsList) && pIdStr) {
+                const prod = productsList.find(
+                  (p: any) =>
+                    (p._id && p._id.toString() === pIdStr) ||
+                    (p.id && p.id.toString() === pIdStr)
+                );
+                if (prod?.name) pName = prod.name;
+              }
+            }
+
+            let sId = u.serviceId?.toString?.() || u.serviceId;
+            let sName = u.serviceName;
+            if ((!sId || !sName) && Array.isArray(servicesList) && pIdStr) {
+              const matchedService = servicesList.find((s: any) =>
+                Array.isArray(s.products) &&
+                s.products.some(
+                  (sp: any) =>
+                    sp.productId &&
+                    sp.productId.toString() === pIdStr &&
+                    sp.usageType === "partial"
+                )
+              );
+              if (matchedService) {
+                if (!sId) sId = (matchedService._id || matchedService.id)?.toString?.();
+                if (!sName) sName = matchedService.name;
+              }
+            }
+
+            return {
+              productId: pIdStr,
+              productName: pName,
+              unitNumber: u.unitNumber,
+              unitId: u.unitId?.toString?.() || u.unitId,
+              staffName: u.staffName,
+              serviceId: sId,
+              serviceName: sName,
+            };
+          })
         : undefined,
-      packageDetails: li.packageDetails
-        ? {
-            isCustomized: li.packageDetails.isCustomized,
-            components: Array.isArray(li.packageDetails.components)
-              ? li.packageDetails.components.map((c: any) => ({
-                  name: c.name,
-                  componentPrice: c.componentPrice,
-                }))
-              : [],
+      packageDetails: (() => {
+        let pkgDetails = li.packageDetails;
+        if (li.itemType === "package") {
+          let comps = Array.isArray(pkgDetails?.components) ? pkgDetails.components : [];
+          if (comps.length === 0 && Array.isArray(packageTemplates)) {
+            const matchedTmpl = packageTemplates.find(
+              (t: any) =>
+                (t._id && li.itemId && t._id.toString() === li.itemId.toString()) ||
+                (t.id && li.itemId && t.id.toString() === li.itemId.toString()) ||
+                (t.name && li.name && t.name.trim().toLowerCase() === li.name.trim().toLowerCase())
+            );
+            if (matchedTmpl && Array.isArray(matchedTmpl.services)) {
+              const staffParts = typeof li.staffName === "string" && li.staffName.includes(",")
+                ? li.staffName.split(",").map((s: string) => s.trim()).filter(Boolean)
+                : [];
+              comps = matchedTmpl.services.map((s: any, sIdx: number) => {
+                const sIdStr = (s.serviceId?._id || s.serviceId)?.toString();
+                const unitMatch = Array.isArray(li.selectedUnits)
+                  ? li.selectedUnits.find(
+                      (u: any) =>
+                        (u.serviceId && sIdStr && u.serviceId.toString() === sIdStr) ||
+                        (u.serviceName && s.name && u.serviceName.trim().toLowerCase() === s.name.trim().toLowerCase())
+                    )
+                  : undefined;
+                return {
+                  serviceId: sIdStr,
+                  name: s.name,
+                  componentPrice: typeof s.componentPrice === "number" ? s.componentPrice : 0,
+                  staffName:
+                    unitMatch?.staffName ||
+                    (staffParts.length > 0 ? staffParts[sIdx] : li.staffName),
+                };
+              });
+            }
           }
-        : undefined,
+
+          const liStaffParts = typeof li.staffName === "string" && li.staffName.includes(",")
+            ? li.staffName.split(",").map((s: string) => s.trim()).filter(Boolean)
+            : [];
+
+          return {
+            isCustomized: Boolean(pkgDetails?.isCustomized),
+            components: comps.map((c: any, cIdx: number) => {
+              let compStaff = c.staffName;
+              if (compStaff && compStaff.includes(",")) {
+                const parts = compStaff.split(",").map((s: string) => s.trim()).filter(Boolean);
+                compStaff = parts[cIdx] || parts[0];
+              } else if (!compStaff && liStaffParts.length > 0) {
+                compStaff = liStaffParts[cIdx];
+              }
+              return {
+                serviceId: (c.serviceId?._id || c.serviceId)?.toString(),
+                name: c.name,
+                componentPrice: typeof c.componentPrice === "number" ? c.componentPrice : 0,
+                staffName: compStaff,
+              };
+            }),
+          };
+        }
+        return pkgDetails
+          ? {
+              isCustomized: pkgDetails.isCustomized,
+              components: Array.isArray(pkgDetails.components)
+                ? pkgDetails.components.map((c: any) => ({
+                    serviceId: (c.serviceId?._id || c.serviceId)?.toString(),
+                    name: c.name,
+                    componentPrice: c.componentPrice,
+                    staffName: c.staffName,
+                  }))
+                : [],
+            }
+          : undefined;
+      })(),
     };
   });
 }

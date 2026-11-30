@@ -20,6 +20,8 @@ import {
   ArrowLeft,
   MapPin,
   X,
+  ChevronDown,
+  ChevronUp,
 } from "lucide-react";
 import { DashboardOrder, OrderStatus } from "@/types/dashboard";
 import { StatusPill } from "@/components/dashboard/status-pill";
@@ -49,6 +51,14 @@ interface OrderDetailsModalProps {
   zIndex?: string;
 }
 
+function cleanProductName(name?: string): string {
+  // ponytail: Regex strips trailing unit numbers (e.g. #1) and generic unit placeholders. Upgrade path: maintain strict pure productName field if brands include '#' in real titles.
+  if (!name) return "";
+  const trimmed = name.trim();
+  if (/^unit\s*#\d+(\s*\(.*\))?$/i.test(trimmed)) return "";
+  return trimmed.replace(/\s*#\d+\s*$/, "").trim();
+}
+
 export function OrderDetailsModal({
   order,
   isOpen,
@@ -60,6 +70,14 @@ export function OrderDetailsModal({
   zIndex = "z-50",
 }: OrderDetailsModalProps) {
   const [returningItemIndex, setReturningItemIndex] = useState<number | null>(null);
+  const [expandedPackages, setExpandedPackages] = useState<Record<number, boolean>>({});
+
+  const togglePackageExpanded = (idx: number) => {
+    setExpandedPackages((prev) => ({
+      ...prev,
+      [idx]: !prev[idx],
+    }));
+  };
 
   React.useEffect(() => {
     if (!isOpen) return;
@@ -635,23 +653,7 @@ export function OrderDetailsModal({
                                 )}
                             </div>
 
-                            {/* Package Components Breakdown */}
-                            {item.packageDetails?.components && item.packageDetails.components.length > 0 && (
-                              <div className="pl-6 pt-1 space-y-0.5">
-                                <span className="text-[11.5px] font-medium text-galla-ink-soft">
-                                  Includes services:
-                                </span>
-                                <ul className="list-disc list-inside text-[11.5px] text-galla-ink-soft/90 space-y-0.5">
-                                  {item.packageDetails.components.map((comp, cIdx) => (
-                                    <li key={cIdx}>
-                                      {comp.name} ({formatRupee(comp.componentPrice)})
-                                    </li>
-                                  ))}
-                                </ul>
-                              </div>
-                            )}
-
-                            {/* Fulfillment status */}
+                            {/* Fulfillment status for products */}
                             {item.itemType === "product" && (
                               <div className="pl-6 text-[11.5px]">
                                 {item.fulfilled ? (
@@ -674,22 +676,196 @@ export function OrderDetailsModal({
                               </div>
                             )}
 
-                            {item.itemType === "package" && (
-                              <div className="pl-6 text-[11.5px]">
-                                {item.fulfilled ? (
-                                  <span className="text-emerald-700 font-medium inline-flex items-center gap-1">
-                                    <CheckCircle2 className="h-3.5 w-3.5" /> Package Rendered &bull; Products Deducted
-                                  </span>
-                                ) : (
-                                  <span className="text-indigo-700 font-medium inline-flex items-center gap-1">
-                                    <Clock className="h-3.5 w-3.5" /> Advance Booking &bull; Products deducted on order completion
-                                  </span>
-                                )}
-                              </div>
-                            )}
+                            {/* Package Line Item Display */}
+                            {item.itemType === "package" &&
+                              (() => {
+                                const components =
+                                  item.packageDetails?.components || [];
+                                const selectedUnits = item.selectedUnits || [];
+                                const isExpanded = Boolean(
+                                  expandedPackages[idx],
+                                );
+
+                                // Build clean list of bundled services with staff and product name (no unit numbers)
+                                const servicesList: {
+                                  serviceName: string;
+                                  staffName?: string;
+                                  productName?: string;
+                                }[] = [];
+
+                                if (components.length > 0) {
+                                  components.forEach((comp, cIdx) => {
+                                    // 1. Resolve staff for this component
+                                    const directUnitStaff = selectedUnits.find(
+                                      (u) =>
+                                        (u.serviceId &&
+                                          (comp as any).serviceId &&
+                                          u.serviceId.toString() ===
+                                            (comp as any).serviceId.toString()) ||
+                                        (u.serviceName &&
+                                          comp.name &&
+                                          u.serviceName.trim().toLowerCase() ===
+                                            comp.name.trim().toLowerCase()),
+                                    )?.staffName;
+
+                                    let staff = comp.staffName || directUnitStaff;
+                                    if (staff && staff.includes(",")) {
+                                      const parts = staff.split(",").map((s) => s.trim()).filter(Boolean);
+                                      staff = parts[cIdx] || parts[0];
+                                    } else if (!staff) {
+                                      if (item.staffName && item.staffName.includes(",")) {
+                                        const parts = item.staffName.split(",").map((s) => s.trim()).filter(Boolean);
+                                        staff = parts[cIdx];
+                                      } else if (components.length === 1) {
+                                        staff = item.staffName;
+                                      }
+                                    }
+
+                                    // 2. Resolve matching partial-use product units for this service
+                                    let matchedUnits = selectedUnits.filter(
+                                      (u) =>
+                                        (u.serviceId &&
+                                          (comp as any).serviceId &&
+                                          u.serviceId.toString() ===
+                                            (comp as any).serviceId.toString()) ||
+                                        (u.serviceName &&
+                                          comp.name &&
+                                          u.serviceName.trim().toLowerCase() ===
+                                            comp.name.trim().toLowerCase()),
+                                    );
+
+                                    // If no direct serviceId/serviceName match, match by staffName
+                                    if (matchedUnits.length === 0 && staff) {
+                                      matchedUnits = selectedUnits.filter(
+                                        (u) =>
+                                          u.staffName &&
+                                          u.staffName.trim().toLowerCase() === staff!.trim().toLowerCase(),
+                                      );
+                                    }
+
+                                    // Fallback if exactly 1 unit exists and this is the service matching it (e.g. spa/mask/treatment)
+                                    if (
+                                      matchedUnits.length === 0 &&
+                                      selectedUnits.length === 1 &&
+                                      (/spa|conditioning|mask|facial|treatment|color|colour/i.test(comp.name) ||
+                                        cIdx === components.length - 1)
+                                    ) {
+                                      matchedUnits = [selectedUnits[0]];
+                                    }
+
+                                    const prodNames = Array.from(
+                                      new Set(
+                                        matchedUnits
+                                          .map((u) => cleanProductName(u.productName) || u.productName)
+                                          .filter(Boolean),
+                                      ),
+                                    ).join(", ");
+
+                                    servicesList.push({
+                                      serviceName: comp.name,
+                                      staffName: staff || undefined,
+                                      productName: prodNames || undefined,
+                                    });
+                                  });
+                                } else if (selectedUnits.length > 0) {
+                                  const byService = new Map<string, typeof selectedUnits>();
+                                  selectedUnits.forEach((u) => {
+                                    const sName = u.serviceName || item.name;
+                                    if (!byService.has(sName)) byService.set(sName, []);
+                                    byService.get(sName)!.push(u);
+                                  });
+
+                                  byService.forEach((units, sName) => {
+                                    const rawStaff = units.find((u) => u.staffName)?.staffName || item.staffName;
+                                    let staff = rawStaff;
+                                    if (staff && staff.includes(",")) {
+                                      const parts = staff.split(",").map((s) => s.trim()).filter(Boolean);
+                                      staff = parts[servicesList.length] || parts[0];
+                                    }
+                                    const prods = Array.from(
+                                      new Set(units.map((u) => cleanProductName(u.productName)).filter(Boolean))
+                                    ).join(", ");
+                                    servicesList.push({
+                                      serviceName: sName,
+                                      staffName: staff || undefined,
+                                      productName: prods || undefined,
+                                    });
+                                  });
+                                }
+
+                                return (
+                                  <div className="pl-6 text-[11.5px] space-y-1.5 pt-0.5">
+                                    {item.fulfilled ? (
+                                      <span className="text-emerald-700 font-medium inline-flex items-center gap-1">
+                                        <CheckCircle2 className="h-3.5 w-3.5" /> Package Rendered &bull; Products Deducted
+                                      </span>
+                                    ) : (
+                                      <span className="text-indigo-700 font-medium inline-flex items-center gap-1">
+                                        <Clock className="h-3.5 w-3.5" /> Advance Booking &bull; Products deducted on order completion
+                                      </span>
+                                    )}
+
+                                    {servicesList.length > 0 && (
+                                      <div className="pt-0.5">
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            togglePackageExpanded(idx)
+                                          }
+                                          className="inline-flex items-center gap-1 text-[11.5px] font-semibold text-galla-teal hover:underline cursor-pointer py-0.5"
+                                        >
+                                          {isExpanded ? (
+                                            <ChevronUp className="h-3.5 w-3.5" />
+                                          ) : (
+                                            <ChevronDown className="h-3.5 w-3.5" />
+                                          )}
+                                          <span>
+                                            {isExpanded
+                                              ? "Hide Included Services"
+                                              : `Included Services & Staff (${servicesList.length})`}
+                                          </span>
+                                        </button>
+
+                                        {isExpanded && (
+                                          <div className="mt-1.5 space-y-1.5 border border-galla-line/60 rounded-[6px] p-2.5 bg-galla-paper/30 animate-in fade-in-50">
+                                            {servicesList.map((svc, sIdx) => (
+                                              <div
+                                                key={sIdx}
+                                                className="text-[11.5px] py-1 border-b border-galla-line/40 last:border-0 space-y-0.5"
+                                              >
+                                                <div className="font-semibold text-galla-ink">
+                                                  {svc.serviceName}
+                                                </div>
+                                                <div className="flex items-center gap-3 text-galla-ink-soft flex-wrap text-[11px]">
+                                                  {svc.staffName && (
+                                                    <div className="flex items-center gap-1">
+                                                      <span>Staff:</span>
+                                                      <span className="font-semibold text-galla-ink px-1.5 py-0.2 rounded-[3px] bg-purple-50 text-purple-900 border border-purple-200">
+                                                        {svc.staffName}
+                                                      </span>
+                                                    </div>
+                                                  )}
+                                                  {svc.productName && (
+                                                    <div className="flex items-center gap-1">
+                                                      <span>Product:</span>
+                                                      <span className="font-semibold text-galla-ink px-1.5 py-0.2 rounded-[3px] bg-amber-50 text-amber-900 border border-amber-200">
+                                                        {svc.productName}
+                                                      </span>
+                                                    </div>
+                                                  )}
+                                                </div>
+                                              </div>
+                                            ))}
+                                          </div>
+                                        )}
+                                      </div>
+                                    )}
+                                  </div>
+                                );
+                              })()}
 
                             {item.itemType === "service" && (
-                              <div className="pl-6 text-[11.5px] space-y-1">
+                              <div className="pl-6 text-[11.5px] space-y-1.5 pt-0.5">
                                 {item.fulfilled ? (
                                   <span className="text-emerald-700 font-medium inline-flex items-center gap-1">
                                     <CheckCircle2 className="h-3.5 w-3.5" /> Service Rendered
@@ -700,13 +876,38 @@ export function OrderDetailsModal({
                                   </span>
                                 )}
                                 {item.staffName && (
-                                  <div className="flex items-center gap-1.5 text-galla-ink-soft pt-0.5">
+                                  <div className="flex items-center gap-1.5 text-galla-ink-soft">
                                     <span>Staff / Stylist:</span>
                                     <span className="font-semibold text-galla-ink px-1.5 py-0.5 rounded-[4px] bg-purple-50 text-purple-900 border border-purple-200">
                                       {item.staffName}
                                     </span>
                                   </div>
                                 )}
+                                {item.selectedUnits &&
+                                  item.selectedUnits.length > 0 &&
+                                  item.selectedUnits.some((u) =>
+                                    cleanProductName(u.productName),
+                                  ) && (
+                                    <div className="flex items-center gap-1.5 text-galla-ink-soft flex-wrap">
+                                      <span>Product:</span>
+                                      {Array.from(
+                                        new Set(
+                                          item.selectedUnits
+                                            .map((u) =>
+                                              cleanProductName(u.productName),
+                                            )
+                                            .filter(Boolean),
+                                        ),
+                                      ).map((pName, uIdx) => (
+                                        <span
+                                          key={uIdx}
+                                          className="font-semibold text-galla-ink px-1.5 py-0.5 rounded-[4px] bg-amber-50 text-amber-900 border border-amber-200"
+                                        >
+                                          {pName}
+                                        </span>
+                                      ))}
+                                    </div>
+                                  )}
                               </div>
                             )}
                           </div>
