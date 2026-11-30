@@ -903,6 +903,17 @@ export function DashboardClient({
     setRescheduleOrder(null);
   };
 
+  const handleDeleteOrder = useCallback((deletedId: string) => {
+    setOrders((prev) => prev.filter((o) => o.id !== deletedId));
+    setTotalOrdersCount((prev) => Math.max(0, prev - 1));
+  }, []);
+
+  const handleEditOrder = useCallback((updatedOrder: DashboardOrder) => {
+    setOrders((prev) =>
+      prev.map((o) => (o.id === updatedOrder.id ? updatedOrder : o))
+    );
+  }, []);
+
   const handleSettleSuccess = (updatedOrder: DashboardOrder) => {
     setLastSettledOrder(updatedOrder);
     setOrders((prev) =>
@@ -1295,6 +1306,7 @@ export function DashboardClient({
             <OverviewTab
               orders={orders}
               products={products}
+              services={services}
               suppliers={suppliers}
               purchaseOrders={purchaseOrders}
               expensesTotal={expensesTotal}
@@ -1322,6 +1334,8 @@ export function DashboardClient({
               onRemoveReplacement={(id) => {
                 setCustomerReplacements((prev) => prev.filter((c) => c.id !== id));
               }}
+              onDeleteOrder={handleDeleteOrder}
+              onEditOrder={handleEditOrder}
             />
           )}
 
@@ -1329,6 +1343,8 @@ export function DashboardClient({
             <OrdersTab
               key={`orders-${ordersNavKey}`}
               orders={orders}
+              services={services}
+              products={products}
               initialTotalCount={totalOrdersCount}
               initialStatusCounts={orderStatusCounts}
               initialFilter={ordersFilter}
@@ -1338,6 +1354,8 @@ export function DashboardClient({
               onOpenRefund={(order) => setRefundOrder(order)}
               onRescheduleOrder={handleRescheduleOrder}
               onOpenSettle={(order) => setSettleOrder(order)}
+              onDeleteOrder={handleDeleteOrder}
+              onEditOrder={handleEditOrder}
             />
           )}
 

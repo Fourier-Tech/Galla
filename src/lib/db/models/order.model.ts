@@ -115,6 +115,21 @@ export interface IOrderItemReturn {
   returnedAt: Date;
 }
 
+export interface IOrderEditHistory {
+  editedAt: Date;
+  editedBy: "owner" | "staff";
+  reason?: string;
+  previousSnapshot: {
+    totalAmount: number;
+    amountPaid: number;
+    amountPending: number;
+    subtotal: number;
+    discountAmount: number;
+    lineItemsCount: number;
+    customerName?: string;
+  };
+}
+
 export interface IOrder extends Document {
   tenantId: Types.ObjectId;
   orderNumber: string;
@@ -145,6 +160,11 @@ export interface IOrder extends Document {
   scheduledTime?: string;
   recordedBy: "owner" | "staff";
   completedAt?: Date;
+  isDeleted?: boolean;
+  deletedAt?: Date;
+  deletedBy?: "owner" | "staff";
+  deleteReason?: string;
+  editHistory?: IOrderEditHistory[];
   createdAt: Date;
   updatedAt: Date;
 }
@@ -526,6 +546,41 @@ const OrderSchema = new Schema<IOrder>(
     completedAt: {
       type: Date,
     },
+    isDeleted: {
+      type: Boolean,
+      default: false,
+      index: true,
+    },
+    deletedAt: {
+      type: Date,
+    },
+    deletedBy: {
+      type: String,
+      enum: ["owner", "staff"],
+    },
+    deleteReason: {
+      type: String,
+      trim: true,
+    },
+    editHistory: {
+      type: [
+        {
+          editedAt: { type: Date, default: Date.now },
+          editedBy: { type: String, enum: ["owner", "staff"] },
+          reason: { type: String, trim: true },
+          previousSnapshot: {
+            totalAmount: { type: Number },
+            amountPaid: { type: Number },
+            amountPending: { type: Number },
+            subtotal: { type: Number },
+            discountAmount: { type: Number },
+            lineItemsCount: { type: Number },
+            customerName: { type: String },
+          },
+        },
+      ],
+      default: [],
+    },
   },
   {
     timestamps: true,
@@ -534,6 +589,7 @@ const OrderSchema = new Schema<IOrder>(
 
 // Compound tenant indexes
 OrderSchema.index({ tenantId: 1, orderNumber: 1 }, { unique: true });
+OrderSchema.index({ tenantId: 1, isDeleted: 1, createdAt: -1 });
 OrderSchema.index({ tenantId: 1, createdAt: -1 });
 OrderSchema.index({ tenantId: 1, status: 1 });
 OrderSchema.index({ tenantId: 1, customerId: 1 });

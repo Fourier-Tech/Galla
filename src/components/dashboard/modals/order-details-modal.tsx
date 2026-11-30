@@ -20,6 +20,8 @@ import {
   ArrowLeft,
   MapPin,
   X,
+  Pencil,
+  Trash2,
   ChevronDown,
   ChevronUp,
 } from "lucide-react";
@@ -48,6 +50,8 @@ interface OrderDetailsModalProps {
   onOpenSettle?: (order: DashboardOrder) => void;
   onOpenReschedule?: (order: DashboardOrder) => void;
   onOpenRefund?: (order: DashboardOrder) => void;
+  onOpenEdit?: (order: DashboardOrder) => void;
+  onOpenDelete?: (order: DashboardOrder) => void;
   zIndex?: string;
 }
 
@@ -67,6 +71,8 @@ export function OrderDetailsModal({
   onOpenSettle,
   onOpenReschedule,
   onOpenRefund,
+  onOpenEdit,
+  onOpenDelete,
   zIndex = "z-50",
 }: OrderDetailsModalProps) {
   const [returningItemIndex, setReturningItemIndex] = useState<number | null>(null);
@@ -1424,6 +1430,46 @@ export function OrderDetailsModal({
                 Close
               </button>
             </div>
+
+            {/* 24-Hour Edit & Delete Controls */}
+            {(() => {
+              const createdTime = order.createdAt ? new Date(order.createdAt).getTime() : 0;
+              const isWithin24h = createdTime > 0 && Date.now() - createdTime <= 24 * 60 * 60 * 1000;
+              const isDeleted = Boolean(order.isDeleted);
+              if (!isWithin24h || isDeleted) return null;
+
+              return (
+                <div className="flex items-center gap-2 pt-2 border-t border-galla-line/60">
+                  {onOpenEdit && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onOpenEdit(order);
+                      }}
+                      className="flex-1 py-2 px-2.5 rounded-[5px] border border-galla-line bg-galla-paper/50 hover:bg-galla-paper text-galla-ink font-sans font-medium text-[12.5px] transition-colors flex items-center justify-center gap-1.5 cursor-pointer shadow-2xs"
+                    >
+                      <Pencil className="h-3.5 w-3.5 text-galla-teal" />
+                      <span>Edit Order (24h)</span>
+                    </button>
+                  )}
+                  {onOpenDelete && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onOpenDelete(order);
+                      }}
+                      className="py-2 px-3 rounded-[5px] border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 font-sans font-medium text-[12.5px] transition-colors flex items-center justify-center gap-1.5 cursor-pointer shadow-2xs"
+                      title="Void / Delete Order"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      <span>Delete</span>
+                    </button>
+                  )}
+                </div>
+              );
+            })()}
           </div>
         </aside>
       </div>

@@ -28,6 +28,8 @@ import {
   completeOrderSchema,
   rescheduleOrderSchema,
   refundOrderSchema,
+  deleteOrderSchema,
+  editOrderSchema,
   createExpenseSchema,
   transferStockSchema,
   consumeUseStockSchema,
@@ -2556,6 +2558,486 @@ export async function refundOrderAction(rawInput: unknown): Promise<{
     return {
       success: false,
       error: error instanceof Error ? error.message : "Failed to process refund in database",
+    };
+  }
+}
+
+export async function deleteOrderAction(rawInput: unknown): Promise<{
+  success: boolean;
+  orderId?: string;
+  error?: string;
+}> {
+  try {
+    const session = await auth();
+    const roleSession = await getRoleSession();
+    const userRole = roleSession.role;
+    if (!session?.user) {
+      return { success: false, error: "Unauthorized session" };
+    }
+
+    const parseResult = deleteOrderSchema.safeParse(rawInput);
+    if (!parseResult.success) {
+      return { success: false, error: parseResult.error.issues[0].message };
+    }
+
+    const { orderId, reason } = parseResult.data;
+    await connectToDatabase();
+
+    const tenantId = await resolveTenantId(session);
+    if (!tenantId) {
+      return { success: false, error: "Tenant not found for current session" };
+    }
+
+    const query = buildOrderLookupQuery(tenantId, orderId);
+    const existingOrder = await Order.findOne({ ...query, isDeleted: { $ne: true } });
+    if (!existingOrder) {
+      return { success: false, error: "Order not found or already deleted" };
+    }
+
+    // 24-Hour Edit/Delete Window Enforcement:
+    // Back-dated entries stay editable for 24h from when they were created into the database.
+    const createdTime = existingOrder.createdAt ? new Date(existingOrder.createdAt).getTime() : 0;
+    if (createdTime > 0 && Date.now() - createdTime > 24 * 60 * 60 * 1000) {
+      return {
+        success: false,
+        error: "This order cannot be deleted. The 24-hour modification window has expired.",
+      };
+    }
+
+    await withTransaction(async (dbSession) => {
+      const order = await Order.findOne({ ...query, isDeleted: { $ne: true } }).session(dbSession);
+      if (!order) {
+        throw new Error("Order not found or already deleted");
+      }
+
+      // 1. Revert Inventory for fulfilled product line items
+      if (order.lineItems && order.lineItems.length > 0) {
+        for (const item of order.lineItems) {
+          if (item.fulfilled) {
+            if (item.itemType === "product" && Types.ObjectId.isValid(item.itemId)) {
+              const prod = await Product.findOne({ _id: item.itemId, tenantId }).session(dbSession);
+              if (prod) {
+                const curStock = typeof prod.stock === "number" ? prod.stock : Math.max(0, (prod as any).sellStock || 0);
+                prod.stock = curStock + (item.quantity || 1);
+                await prod.save({ session: dbSession });
+              }
+            }
+          }
+        }
+
+        // 2. Revert ProductUnits ("Dabbas") customerCount, attributedRevenue, attributedOneTimeCost
+        await revertServiceProductUnits(
+          order.lineItems,
+          order.subtotal,
+          order.discountAmount,
+          tenantId,
+          dbSession
+        );
+      }
+
+      // 3. Revert Customer lifetime stats
+      if (order.customerSnapshot?.phone) {
+        const cleanPhone = formatPhoneNumber(order.customerSnapshot.phone);
+        const rawDigits = cleanPhone.replace(/\D/g, "").slice(-10);
+        await Customer.findOneAndUpdate(
+          {
+            tenantId,
+            $or: [
+              { phone: cleanPhone },
+              ...(rawDigits.length === 10 ? [{ phone: rawDigits }] : []),
+            ],
+          },
+          {
+            $inc: {
+              "stats.totalSpend": -(order.amountPaid || 0),
+              "stats.outstandingBalance": -(order.amountPending || 0),
+              "stats.totalVisits": -1,
+            },
+          },
+          { session: dbSession }
+        );
+      }
+
+      // 4. Permanently delete the order document from database
+      // Inventory, dabba attributions, and customer stats are already cleanly reverted.
+      // Permanently removing the document ensures no fake "cancelled_refunded" ghost records appear on older versions or reports.
+      await Order.deleteOne({ _id: order._id }, { session: dbSession });
+    });
+
+    try {
+      revalidatePath("/dashboard");
+      broadcastUpdate(tenantId, "order_deleted");
+      broadcastUpdate(tenantId, "inventory_updated");
+      triggerLiveRollupSync(tenantId);
+    } catch (e) {
+      console.warn("revalidate error:", e);
+    }
+
+    return { success: true, orderId };
+  } catch (err: any) {
+    console.error("deleteOrderAction error:", err);
+    return {
+      success: false,
+      error: err instanceof Error ? err.message : "Failed to delete order",
+    };
+  }
+}
+
+export async function editOrderAction(rawInput: unknown): Promise<{
+  success: boolean;
+  order?: DashboardOrder;
+  error?: string;
+}> {
+  try {
+    const session = await auth();
+    const roleSession = await getRoleSession();
+    const userRole = roleSession.role;
+    if (!session?.user) {
+      return { success: false, error: "Unauthorized session" };
+    }
+
+    const parseResult = editOrderSchema.safeParse(rawInput);
+    if (!parseResult.success) {
+      return { success: false, error: parseResult.error.issues[0].message };
+    }
+
+    const input = parseResult.data;
+    input.customerName = formatCustomerName(input.customerName);
+    await connectToDatabase();
+
+    const tenantId = await resolveTenantId(session);
+    if (!tenantId) {
+      return { success: false, error: "Tenant not found for current session" };
+    }
+
+    const query = buildOrderLookupQuery(tenantId, input.orderId);
+    const existingOrder = await Order.findOne({ ...query, isDeleted: { $ne: true } });
+    if (!existingOrder) {
+      return { success: false, error: "Order not found or already deleted" };
+    }
+
+    // 24-Hour Edit Window Enforcement:
+    const createdTime = existingOrder.createdAt ? new Date(existingOrder.createdAt).getTime() : 0;
+    if (createdTime > 0 && Date.now() - createdTime > 24 * 60 * 60 * 1000) {
+      return {
+        success: false,
+        error: "This order cannot be edited. The 24-hour modification window has expired.",
+      };
+    }
+
+    const updatedOrderDoc = await withTransaction(async (dbSession) => {
+      const order = await Order.findOne({ ...query, isDeleted: { $ne: true } }).session(dbSession);
+      if (!order) {
+        throw new Error("Order not found or already deleted");
+      }
+
+      // Snapshot old state for audit history
+      const oldSnapshot = {
+        totalAmount: order.totalAmount,
+        amountPaid: order.amountPaid,
+        amountPending: order.amountPending,
+        subtotal: order.subtotal,
+        discountAmount: order.discountAmount,
+        lineItemsCount: (order.lineItems || []).length,
+        customerName: order.customerSnapshot?.name,
+      };
+
+      // 1. REVERT OLD INVENTORY & ATTRIBUTION
+      if (order.lineItems && order.lineItems.length > 0) {
+        for (const item of order.lineItems) {
+          if (item.fulfilled && item.itemType === "product" && Types.ObjectId.isValid(item.itemId)) {
+            const prod = await Product.findOne({ _id: item.itemId, tenantId }).session(dbSession);
+            if (prod) {
+              const curStock = typeof prod.stock === "number" ? prod.stock : Math.max(0, (prod as any).sellStock || 0);
+              prod.stock = curStock + (item.quantity || 1);
+              await prod.save({ session: dbSession });
+            }
+          }
+        }
+
+        await revertServiceProductUnits(
+          order.lineItems,
+          order.subtotal,
+          order.discountAmount,
+          tenantId,
+          dbSession
+        );
+      }
+
+      // 2. REVERT OLD CUSTOMER SPEND/BALANCE
+      if (order.customerSnapshot?.phone) {
+        const cleanOldPhone = formatPhoneNumber(order.customerSnapshot.phone);
+        const rawOldDigits = cleanOldPhone.replace(/\D/g, "").slice(-10);
+        await Customer.findOneAndUpdate(
+          {
+            tenantId,
+            $or: [
+              { phone: cleanOldPhone },
+              ...(rawOldDigits.length === 10 ? [{ phone: rawOldDigits }] : []),
+            ],
+          },
+          {
+            $inc: {
+              "stats.totalSpend": -(order.amountPaid || 0),
+              "stats.outstandingBalance": -(order.amountPending || 0),
+            },
+          },
+          { session: dbSession }
+        );
+      }
+
+      // 3. MAP & APPLY NEW LINE ITEMS
+      const isImmediateSale = input.paidAmount >= input.totalAmount;
+      const mappedLineItems: IOrderLineItem[] = input.lineItems.map((item) => ({
+        itemType: item.itemType,
+        itemId: Types.ObjectId.isValid(item.itemId)
+          ? new Types.ObjectId(item.itemId)
+          : new Types.ObjectId(),
+        name: item.name,
+        unitPrice: item.unitPrice,
+        quantity: item.quantity || 1,
+        discount: typeof item.discount === "number" ? item.discount : 0,
+        finalPrice: item.finalPrice,
+        fulfilled: isImmediateSale,
+        staffName: item.staffName,
+        selectedUnits: item.selectedUnits?.map((u) => ({
+          productId: Types.ObjectId.isValid(u.productId)
+            ? new Types.ObjectId(u.productId)
+            : (u.productId as any),
+          unitNumber: u.unitNumber,
+          unitId: u.unitId && Types.ObjectId.isValid(u.unitId)
+            ? new Types.ObjectId(u.unitId)
+            : undefined,
+          staffName: u.staffName || item.staffName,
+        })),
+      }));
+
+      // Deduct stock for new products
+      for (const item of mappedLineItems) {
+        if (item.itemType === "product" && Types.ObjectId.isValid(item.itemId)) {
+          const prod = await Product.findOne({ _id: item.itemId, tenantId }).session(dbSession);
+          if (prod) {
+            item.purchaseCost = typeof prod.purchaseCost === "number" ? prod.purchaseCost : 0;
+            const availableStock = typeof prod.stock === "number" ? prod.stock : Math.max(0, (prod as any).sellStock || 0);
+            const requested = item.quantity || 1;
+            if (isImmediateSale) {
+              if (availableStock < requested) {
+                throw new Error(`Insufficient stock for product "${prod.name}" (${availableStock} available, ${requested} requested)`);
+              }
+              prod.stock = availableStock - requested;
+              item.fulfilled = true;
+              await prod.save({ session: dbSession });
+            } else {
+              item.fulfilled = false;
+            }
+          }
+        }
+      }
+
+      // Calculate financial totals
+      const newSubtotal = typeof input.subtotal === "number"
+        ? input.subtotal
+        : mappedLineItems.reduce((s, it) => s + it.finalPrice, 0);
+      const newDiscountAmount = typeof input.discountAmount === "number"
+        ? input.discountAmount
+        : Math.max(0, newSubtotal - input.totalAmount);
+      const newTotalAmount = input.totalAmount;
+      const newPaidAmount = input.paidAmount;
+      const newAmountPending = Math.max(0, newTotalAmount - newPaidAmount);
+
+      // Attribute new service product units
+      await attributeServiceProductUnits(
+        mappedLineItems,
+        newSubtotal,
+        newDiscountAmount,
+        tenantId,
+        dbSession
+      );
+
+      // 4. UPDATE CUSTOMER RECORD & STATS
+      const formattedNewPhone = input.customerPhone ? formatPhoneNumber(input.customerPhone) : "";
+      if (formattedNewPhone) {
+        const rawNewDigits = formattedNewPhone.replace(/\D/g, "").slice(-10);
+        let cust = await Customer.findOne({
+          tenantId,
+          $or: [
+            { phone: formattedNewPhone },
+            ...(rawNewDigits.length === 10 ? [{ phone: rawNewDigits }] : []),
+          ],
+        }).session(dbSession);
+
+        if (!cust) {
+          const created = await Customer.create(
+            [
+              {
+                tenantId,
+                name: input.customerName,
+                phone: formattedNewPhone,
+                address: input.customerAddress?.trim() || undefined,
+                stats: {
+                  totalVisits: 1,
+                  totalSpend: newPaidAmount,
+                  outstandingBalance: newAmountPending,
+                  lastVisitAt: new Date(),
+                },
+              },
+            ],
+            { session: dbSession }
+          );
+          cust = created[0];
+        } else {
+          cust.name = input.customerName;
+          if (input.customerAddress?.trim()) {
+            cust.address = input.customerAddress.trim();
+          }
+          cust.stats = cust.stats || { totalVisits: 1, totalSpend: 0, outstandingBalance: 0 };
+          cust.stats.totalSpend = (cust.stats.totalSpend || 0) + newPaidAmount;
+          cust.stats.outstandingBalance = (cust.stats.outstandingBalance || 0) + newAmountPending;
+          cust.stats.lastVisitAt = new Date();
+          await cust.save({ session: dbSession });
+        }
+        order.customerId = cust._id;
+      }
+
+      // 5. UPDATE ORDER DOCUMENT
+      order.customerSnapshot = {
+        name: input.customerName,
+        phone: formattedNewPhone || order.customerSnapshot?.phone || "",
+        address: input.customerAddress?.trim() || order.customerSnapshot?.address,
+      };
+      order.lineItems = mappedLineItems;
+      order.subtotal = newSubtotal;
+      order.discountType = input.discountType || "flat";
+      order.discountValue = input.discountValue || 0;
+      order.discountAmount = newDiscountAmount;
+      order.totalAmount = newTotalAmount;
+      order.amountPaid = newPaidAmount;
+      order.amountPending = newAmountPending;
+      order.paymentMode = input.paymentMode;
+      if (input.notes !== undefined) {
+        order.notes = input.notes.trim() || undefined;
+      }
+      if (input.orderDate) {
+        order.orderDate = new Date(input.orderDate);
+      }
+      if (input.bookingDate) {
+        order.scheduledFor = new Date(input.bookingDate);
+        order.scheduledTime = input.bookingTime || undefined;
+      }
+
+      // Determine effective status
+      if (newPaidAmount >= newTotalAmount) {
+        order.status = "completed";
+        order.completedAt = order.completedAt || new Date();
+      } else if (input.bookingDate || order.status === "advance_paid") {
+        order.status = "advance_paid";
+      } else {
+        order.status = "created";
+      }
+
+      // Update payment record to reflect the corrected settled amount
+      // CRITICAL: NEVER create negative payment or refund entries for 24h clerical edits!
+      // An edit is a bill correction, NOT a customer refund.
+      if (order.payments && order.payments.length > 0) {
+        if (order.payments.length === 1) {
+          order.payments[0].amount = newPaidAmount;
+          order.payments[0].mode = input.paymentMode || order.payments[0].mode;
+          order.payments[0].type = newPaidAmount >= newTotalAmount ? "full_payment" : "advance";
+          order.payments[0].notes = "Corrected on 24h order edit";
+        } else {
+          // If there were multiple settlement payments, consolidate to the true corrected settled amount
+          order.payments = [
+            {
+              amount: newPaidAmount,
+              mode: input.paymentMode || order.payments[0]?.mode || "cash",
+              recordedAt: order.payments[0]?.recordedAt || new Date(),
+              recordedBy: userRole === "staff" ? "staff" : "owner",
+              type: newPaidAmount >= newTotalAmount ? "full_payment" : "partial_payment",
+              notes: "Corrected on 24h order edit",
+            },
+          ];
+        }
+      } else if (newPaidAmount > 0) {
+        order.payments = [
+          {
+            amount: newPaidAmount,
+            mode: input.paymentMode || "cash",
+            recordedAt: new Date(),
+            recordedBy: userRole === "staff" ? "staff" : "owner",
+            type: newPaidAmount >= newTotalAmount ? "full_payment" : "partial_payment",
+            notes: "Settled on order edit",
+          },
+        ];
+      } else {
+        order.payments = [];
+      }
+
+      // Ensure no refund record is generated or marked on an edit correction
+      if (order.refundDetails && !order.refundDetails.refundedAt) {
+        order.refundDetails = undefined;
+      }
+
+      // Record edit audit history
+      order.editHistory = order.editHistory || [];
+      order.editHistory.push({
+        editedAt: new Date(),
+        editedBy: userRole === "staff" ? "staff" : "owner",
+        reason: input.editReason?.trim() || "Order details updated within 24h",
+        previousSnapshot: oldSnapshot,
+      });
+
+      order.markModified("lineItems");
+      order.markModified("payments");
+      order.markModified("editHistory");
+      await order.save({ session: dbSession });
+
+      return order;
+    });
+
+    try {
+      revalidatePath("/dashboard");
+      broadcastUpdate(tenantId, "order_updated");
+      broadcastUpdate(tenantId, "inventory_updated");
+      triggerLiveRollupSync(tenantId);
+    } catch (e) {
+      console.warn("revalidate error:", e);
+    }
+
+    const mappedType = mapOrderType(updatedOrderDoc.orderType);
+    const updatedDashboardOrder: DashboardOrder = {
+      id: updatedOrderDoc.orderNumber,
+      customer: updatedOrderDoc.customerSnapshot?.name || "Walk-in Guest",
+      type: mappedType,
+      amount: updatedOrderDoc.totalAmount,
+      paid: updatedOrderDoc.amountPaid,
+      status: updatedOrderDoc.status,
+      time: formatOrderTime(updatedOrderDoc.createdAt),
+      itemsSummary: (updatedOrderDoc.lineItems || []).map((li: any) => li.name).join(", "),
+      lineItems: resolveOrderLineItems(updatedOrderDoc.lineItems, updatedOrderDoc.returns),
+      payments: (updatedOrderDoc.payments || []).map((p: any) => ({
+        amount: p.amount,
+        mode: p.mode || "cash",
+        notes: p.notes,
+        recordedAt: p.recordedAt ? new Date(p.recordedAt).toISOString() : new Date().toISOString(),
+        recordedBy: p.recordedBy,
+        type: p.type,
+      })),
+      notes: updatedOrderDoc.notes,
+      customerPhone: updatedOrderDoc.customerSnapshot?.phone || undefined,
+      customerAddress: updatedOrderDoc.customerSnapshot?.address || undefined,
+      scheduledFor: updatedOrderDoc.scheduledFor ? new Date(updatedOrderDoc.scheduledFor).toISOString() : undefined,
+      scheduledTime: updatedOrderDoc.scheduledTime || undefined,
+      createdAt: updatedOrderDoc.createdAt ? new Date(updatedOrderDoc.createdAt).toISOString() : undefined,
+      canEditOrDelete: true,
+      isDeleted: false,
+    };
+
+    return { success: true, order: updatedDashboardOrder };
+  } catch (err: any) {
+    console.error("editOrderAction error:", err);
+    return {
+      success: false,
+      error: err instanceof Error ? err.message : "Failed to edit order",
     };
   }
 }

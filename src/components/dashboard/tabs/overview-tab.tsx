@@ -1,19 +1,22 @@
 "use client";
 
 import React, { useState, useMemo, useEffect } from "react";
-import { Plus, AlertTriangle, AlertCircle, Wallet, Check, Loader2, Search, X, ArrowRight, Calendar, Phone, MessageSquare, Truck, CheckCircle2, Package } from "lucide-react";
-import { DashboardOrder, DashboardProduct, DashboardSupplier, DashboardPurchaseOrder, DashboardCustomerReplacement, OrderStatus } from "@/types/dashboard";
+import { Plus, AlertTriangle, AlertCircle, Wallet, Check, Loader2, Search, X, ArrowRight, Calendar, Phone, MessageSquare, Truck, CheckCircle2, Package, Pencil, Trash2 } from "lucide-react";
+import { DashboardOrder, DashboardProduct, DashboardSupplier, DashboardPurchaseOrder, DashboardCustomerReplacement, DashboardService, OrderStatus } from "@/types/dashboard";
 import { StatBlock } from "@/components/dashboard/stat-block";
 import { StatusPill } from "@/components/dashboard/status-pill";
 import { formatRupee, calculatePendingAmount, getOrderPendingDue, getOrderEffectiveStatus, getOrderEffectiveBilling, formatBookingDate, formatAppointmentTime, getBookingUrgency, getWhatsAppReminderUrl, formatPhoneNumber, formatDisplayNumber, formatNoteDisplay, getBillStatus, canOrderBeRefunded, getOrderRefundBreakdown, checkIsToday } from "@/lib/utils";
 import { RescheduleOrderModal } from "@/components/dashboard/modals/reschedule-order-modal";
 import { OrderDetailsModal } from "@/components/dashboard/modals/order-details-modal";
 import { ChangeReplacementDateModal } from "@/components/dashboard/modals/change-replacement-date-modal";
+import { DeleteOrderModal } from "@/components/dashboard/modals/delete-order-modal";
+import { NewOrderModal } from "@/components/dashboard/modals/new-order-modal";
 import { markCustomerReplacementCollectedAction } from "@/app/dashboard/actions";
 
 interface OverviewTabProps {
   orders: DashboardOrder[];
   products: DashboardProduct[];
+  services?: DashboardService[];
   suppliers?: DashboardSupplier[];
   purchaseOrders?: DashboardPurchaseOrder[];
   expensesTotal: number;
@@ -35,11 +38,14 @@ interface OverviewTabProps {
   onRescheduleOrder?: (updatedOrder: DashboardOrder) => void;
   onUpdateReplacement?: (updated: DashboardCustomerReplacement) => void;
   onRemoveReplacement?: (id: string) => void;
+  onDeleteOrder?: (orderId: string) => void;
+  onEditOrder?: (updatedOrder: DashboardOrder) => void;
 }
 
 export function OverviewTab({
   orders,
   products,
+  services = [],
   suppliers = [],
   purchaseOrders = [],
   expensesTotal,
@@ -61,10 +67,14 @@ export function OverviewTab({
   customerReplacements = [],
   onUpdateReplacement,
   onRemoveReplacement,
+  onDeleteOrder,
+  onEditOrder,
 }: OverviewTabProps) {
   const [loadingId, setLoadingId] = useState<string | null>(null);
   const [reschedulingOrder, setReschedulingOrder] = useState<DashboardOrder | null>(null);
   const [selectedOrderDetails, setSelectedOrderDetails] = useState<DashboardOrder | null>(null);
+  const [orderToEdit, setOrderToEdit] = useState<DashboardOrder | null>(null);
+  const [orderToDelete, setOrderToDelete] = useState<DashboardOrder | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
 
   useEffect(() => {
@@ -1502,6 +1512,40 @@ export function OverviewTab({
                         ) : (
                           <span className="text-[12px] font-sans text-galla-ink-soft/40">—</span>
                         )}
+
+                        {/* 24-Hour Quick Edit & Delete Actions */}
+                        {(() => {
+                          const createdTime = order.createdAt ? new Date(order.createdAt).getTime() : 0;
+                          const isWithin24h = createdTime > 0 && Date.now() - createdTime <= 24 * 60 * 60 * 1000;
+                          if (!isWithin24h || order.isDeleted) return null;
+
+                          return (
+                            <div className="flex items-center gap-1 shrink-0 ml-1.5 pl-1.5 border-l border-galla-line/60">
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setOrderToEdit(order);
+                                }}
+                                className="p-1.5 rounded-[4px] text-galla-ink-soft hover:text-galla-teal hover:bg-galla-paper transition-colors cursor-pointer"
+                                title="Edit Order (within 24h)"
+                              >
+                                <Pencil className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setOrderToDelete(order);
+                                }}
+                                className="p-1.5 rounded-[4px] text-galla-ink-soft hover:text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
+                                title="Delete / Void Order (within 24h)"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          );
+                        })()}
                       </div>
                     </div>
                   );
@@ -1719,6 +1763,40 @@ export function OverviewTab({
                             Refund
                           </button>
                         )}
+
+                        {/* 24-Hour Quick Edit & Delete for Mobile */}
+                        {(() => {
+                          const createdTime = order.createdAt ? new Date(order.createdAt).getTime() : 0;
+                          const isWithin24h = createdTime > 0 && Date.now() - createdTime <= 24 * 60 * 60 * 1000;
+                          if (!isWithin24h || order.isDeleted) return null;
+
+                          return (
+                            <div className="flex items-center gap-1 shrink-0 ml-1">
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setOrderToEdit(order);
+                                }}
+                                className="p-1.5 rounded-[4px] border border-galla-line bg-galla-surface text-galla-ink hover:text-galla-teal transition-colors cursor-pointer"
+                                title="Edit Order (within 24h)"
+                              >
+                                <Pencil className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setOrderToDelete(order);
+                                }}
+                                className="p-1.5 rounded-[4px] border border-red-200 bg-red-50 text-red-700 hover:bg-red-100 transition-colors cursor-pointer"
+                                title="Delete / Void Order (within 24h)"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          );
+                        })()}
                       </div>
                     </div>
                   </div>
@@ -1774,7 +1852,42 @@ export function OverviewTab({
           setReschedulingOrder(ord);
         }}
         onOpenRefund={onOpenRefund}
+        onOpenEdit={(ord) => setOrderToEdit(ord)}
+        onOpenDelete={(ord) => setOrderToDelete(ord)}
       />
+
+      {/* Delete / Void Order Modal (24h) */}
+      {orderToDelete && (
+        <DeleteOrderModal
+          order={orderToDelete}
+          onClose={() => setOrderToDelete(null)}
+          onDeleteSuccess={(deletedId) => {
+            onDeleteOrder?.(deletedId);
+            setOrderToDelete(null);
+            if (selectedOrderDetails?.id === deletedId) {
+              setSelectedOrderDetails(null);
+            }
+          }}
+        />
+      )}
+
+      {/* Edit Order Modal (24h) */}
+      {orderToEdit && (
+        <NewOrderModal
+          isOpen={true}
+          editingOrder={orderToEdit}
+          services={services}
+          initialProducts={products}
+          customers={[]}
+          orders={orders}
+          onClose={() => setOrderToEdit(null)}
+          onEditOrder={(updated) => {
+            onEditOrder?.(updated);
+            setSelectedOrderDetails((prev) => (prev?.id === updated.id ? updated : prev));
+            setOrderToEdit(null);
+          }}
+        />
+      )}
 
       {/* Change Replacement Date Modal */}
       <ChangeReplacementDateModal

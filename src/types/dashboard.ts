@@ -128,6 +128,8 @@ export interface DashboardOrder {
   payments?: DashboardOrderPayment[];
   returns?: DashboardOrderReturn[];
   recordedBy?: "owner" | "staff";
+  isDeleted?: boolean;
+  canEditOrDelete?: boolean;
 }
 
 export interface DashboardProductUnitRecord {

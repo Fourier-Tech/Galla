@@ -14,10 +14,12 @@ import {
   Phone,
   MessageSquare,
 } from "lucide-react";
-import { DashboardOrder, OrderStatus } from "@/types/dashboard";
+import { DashboardOrder, DashboardProduct, DashboardService, OrderStatus } from "@/types/dashboard";
 import { StatusPill } from "@/components/dashboard/status-pill";
 import { RescheduleOrderModal } from "@/components/dashboard/modals/reschedule-order-modal";
 import { OrderDetailsModal } from "@/components/dashboard/modals/order-details-modal";
+import { DeleteOrderModal } from "@/components/dashboard/modals/delete-order-modal";
+import { NewOrderModal } from "@/components/dashboard/modals/new-order-modal";
 import {
   formatRupee,
   getLocalDateString,
@@ -39,6 +41,8 @@ import {
 
 interface OrdersTabProps {
   orders: DashboardOrder[];
+  services?: DashboardService[];
+  products?: DashboardProduct[];
   initialTotalCount?: number;
   initialStatusCounts?: Record<string, number>;
   initialFilter?: OrderStatus | "all" | "replacement";
@@ -48,6 +52,8 @@ interface OrdersTabProps {
   onOpenRefund?: (order: DashboardOrder) => void;
   onRescheduleOrder?: (updatedOrder: DashboardOrder) => void;
   onOpenSettle?: (order: DashboardOrder) => void;
+  onDeleteOrder?: (orderId: string) => void;
+  onEditOrder?: (updatedOrder: DashboardOrder) => void;
 }
 
 const FILTER_OPTIONS: { id: "all" | OrderStatus | "replacement"; label: string }[] = [
@@ -62,6 +68,8 @@ const FILTER_OPTIONS: { id: "all" | OrderStatus | "replacement"; label: string }
 
 export function OrdersTab({
   orders,
+  services = [],
+  products = [],
   initialTotalCount,
   initialStatusCounts,
   initialFilter,
@@ -71,11 +79,15 @@ export function OrdersTab({
   onOpenRefund,
   onRescheduleOrder,
   onOpenSettle,
+  onDeleteOrder,
+  onEditOrder,
 }: OrdersTabProps) {
   const [filter, setFilter] = useState<"all" | OrderStatus | "replacement">(initialFilter || "all");
   const [prevInitialFilter, setPrevInitialFilter] = useState(initialFilter);
   const [reschedulingOrder, setReschedulingOrder] = useState<DashboardOrder | null>(null);
   const [selectedOrderDetails, setSelectedOrderDetails] = useState<DashboardOrder | null>(null);
+  const [orderToEdit, setOrderToEdit] = useState<DashboardOrder | null>(null);
+  const [orderToDelete, setOrderToDelete] = useState<DashboardOrder | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
   const [startDate, setStartDate] = useState("");
@@ -1533,7 +1545,47 @@ export function OrdersTab({
           setReschedulingOrder(ord);
         }}
         onOpenRefund={onOpenRefund}
+        onOpenEdit={(ord) => setOrderToEdit(ord)}
+        onOpenDelete={(ord) => setOrderToDelete(ord)}
       />
+
+      {/* Delete / Void Order Modal (24h) */}
+      {orderToDelete && (
+        <DeleteOrderModal
+          order={orderToDelete}
+          onClose={() => setOrderToDelete(null)}
+          onDeleteSuccess={(deletedId) => {
+            setDisplayedOrders((prev) => prev.filter((o) => o.id !== deletedId));
+            setTotalCount((prev) => Math.max(0, prev - 1));
+            onDeleteOrder?.(deletedId);
+            setOrderToDelete(null);
+            if (selectedOrderDetails?.id === deletedId) {
+              setSelectedOrderDetails(null);
+            }
+          }}
+        />
+      )}
+
+      {/* Edit Order Modal (24h) */}
+      {orderToEdit && (
+        <NewOrderModal
+          isOpen={true}
+          editingOrder={orderToEdit}
+          services={services}
+          initialProducts={products}
+          orders={displayedOrders}
+          customers={[]}
+          onClose={() => setOrderToEdit(null)}
+          onEditOrder={(updated) => {
+            setDisplayedOrders((prev) =>
+              prev.map((o) => (o.id === updated.id ? updated : o))
+            );
+            onEditOrder?.(updated);
+            setSelectedOrderDetails((prev) => (prev?.id === updated.id ? updated : prev));
+            setOrderToEdit(null);
+          }}
+        />
+      )}
     </div>
   );
 }
