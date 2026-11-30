@@ -52,6 +52,7 @@ interface OrderDetailsModalProps {
   onOpenRefund?: (order: DashboardOrder) => void;
   onOpenEdit?: (order: DashboardOrder) => void;
   onOpenDelete?: (order: DashboardOrder) => void;
+  orders?: DashboardOrder[];
   zIndex?: string;
 }
 
@@ -73,6 +74,7 @@ export function OrderDetailsModal({
   onOpenRefund,
   onOpenEdit,
   onOpenDelete,
+  orders = [],
   zIndex = "z-50",
 }: OrderDetailsModalProps) {
   const [returningItemIndex, setReturningItemIndex] = useState<number | null>(null);
@@ -84,6 +86,44 @@ export function OrderDetailsModal({
       [idx]: !prev[idx],
     }));
   };
+
+  const clearedOrders = React.useMemo(() => {
+    if (!order) return [];
+    const noteMatch = (order.notes || "").match(/Includes previous dues:\s*([^|]+)/i);
+    const parsedFromNote = noteMatch ? noteMatch[1].trim() : null;
+
+    const fromOtherOrders = (orders || []).filter((o) => {
+      if (o.id === order.id) return false;
+      const cleanId = order.id.replace(/^#/, "");
+      return (
+        o.notes &&
+        new RegExp(`Cleared via Order #?${cleanId}\\b`, "i").test(o.notes)
+      );
+    });
+
+    if (fromOtherOrders.length > 0) {
+      return fromOtherOrders.map((o) => {
+        const dueMatch = (o.notes || "").match(/Cleared via Order [^|(]+\(₹([0-9.]+)\)/i);
+        const amount = dueMatch ? Number(dueMatch[1]) : (o.paid || o.amount || 0);
+        return {
+          id: o.id,
+          amount,
+        };
+      });
+    }
+
+    if (parsedFromNote) {
+      return parsedFromNote.split(",").map((part) => {
+        const m = part.trim().match(/^#?([^\s(]+)(?:\s*\(₹?([0-9.]+)\))?/);
+        return {
+          id: m ? m[1] : part.trim(),
+          amount: m && m[2] ? Number(m[2]) : undefined,
+        };
+      });
+    }
+
+    return [];
+  }, [order, orders]);
 
   React.useEffect(() => {
     if (!isOpen) return;
@@ -1075,17 +1115,32 @@ export function OrderDetailsModal({
           )}
 
           {/* Card 6: Order Notes & Settlement Memo */}
-          {order.notes && (
-            <section className="bg-amber-50/50 border border-amber-200/80 rounded-[8px] p-5 shadow-xs space-y-1.5 text-[12.5px] text-amber-950">
+          {(order.notes || clearedOrders.length > 0) && (
+            <section className="bg-amber-50/50 border border-amber-200/80 rounded-[8px] p-5 shadow-xs space-y-2 text-[12.5px] text-amber-950">
               <div className="flex items-center gap-2">
                 <FileText className="h-4 w-4 text-amber-700 shrink-0" />
                 <h2 className="text-[14px] font-bold text-amber-950 uppercase tracking-wider">
                   Notes &amp; Settlement Memo
                 </h2>
               </div>
-              <p className="pt-1 text-galla-ink leading-relaxed whitespace-pre-wrap break-words">
-                {formatNoteDisplay(order.notes)}
-              </p>
+              {order.notes && (
+                <p className="pt-1 text-galla-ink leading-relaxed whitespace-pre-wrap break-words">
+                  {formatNoteDisplay(order.notes)}
+                </p>
+              )}
+              {clearedOrders.length > 0 && !order.notes?.includes("Includes previous dues:") && (
+                <div className="pt-1 text-galla-ink">
+                  <span className="font-semibold text-amber-900">Settled Previous Dues: </span>
+                  <span className="font-medium text-galla-ink">
+                    {clearedOrders
+                      .map(
+                        (co) =>
+                          `#${formatDisplayNumber(co.id)}${co.amount ? ` (${formatRupee(co.amount)})` : ""}`,
+                      )
+                      .join(", ")}
+                  </span>
+                </div>
+              )}
             </section>
           )}
         </main>
@@ -1131,11 +1186,17 @@ export function OrderDetailsModal({
                 </div>
               )}
 
-              {/* Extra paid */}
+              {/* Extra paid / Previous Dues Added */}
               {extraOnBill > 0 && (
-                <div className="flex justify-between text-emerald-700 font-medium">
-                  <span>Extra Paid</span>
-                  <span className="tabular-nums font-semibold">+{formatRupee(extraOnBill)}</span>
+                <div className="flex justify-between text-amber-800 font-medium">
+                  <span>
+                    {clearedOrders.length > 0
+                      ? "Previous Dues Added"
+                      : "Extra Paid"}
+                  </span>
+                  <span className="tabular-nums font-semibold">
+                    +{formatRupee(extraOnBill)}
+                  </span>
                 </div>
               )}
 

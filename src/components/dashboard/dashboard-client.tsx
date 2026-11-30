@@ -908,11 +908,35 @@ export function DashboardClient({
     setTotalOrdersCount((prev) => Math.max(0, prev - 1));
   }, []);
 
-  const handleEditOrder = useCallback((updatedOrder: DashboardOrder) => {
-    setOrders((prev) =>
-      prev.map((o) => (o.id === updatedOrder.id ? updatedOrder : o))
-    );
-  }, []);
+  const handleEditOrder = useCallback(
+    (updatedOrder: DashboardOrder, clearedDueOrderIds?: string[]) => {
+      setOrders((prev) =>
+        prev.map((o) => {
+          if (o.id === updatedOrder.id) return updatedOrder;
+          if (clearedDueOrderIds && clearedDueOrderIds.includes(o.id)) {
+            return {
+              ...o,
+              paid: o.amount,
+              status: "completed" as const,
+              latestActivityAt: new Date().toISOString(),
+            };
+          }
+          return o;
+        })
+      );
+      if (clearedDueOrderIds && clearedDueOrderIds.length > 0) {
+        setOrderStatusCounts((prev) => {
+          if (!prev) return prev;
+          return {
+            ...prev,
+            created: Math.max(0, (prev.created || 0) - clearedDueOrderIds.length),
+            completed: (prev.completed || 0) + clearedDueOrderIds.length,
+          };
+        });
+      }
+    },
+    []
+  );
 
   const handleSettleSuccess = (updatedOrder: DashboardOrder) => {
     setLastSettledOrder(updatedOrder);

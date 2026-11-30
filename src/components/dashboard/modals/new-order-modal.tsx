@@ -516,6 +516,7 @@ interface NewOrderModalProps {
   ) => void;
   onEditOrder?: (
     order: DashboardOrder,
+    clearedDueOrderIds?: string[],
   ) => void;
   editingOrder?: DashboardOrder | null;
   customers?: DashboardCustomer[];
@@ -1594,8 +1595,17 @@ export function NewOrderModal({
 
       const extraChargeNote =
         extraCharge > 0 ? `Extra Charge: ₹${extraCharge}` : undefined;
+      const previousDueNote =
+        includePreviousDue && customerDueOrders.length > 0
+          ? `Includes previous dues: ${customerDueOrders
+              .map(
+                (o) =>
+                  `#${formatDisplayNumber(o.id)} (₹${getOrderPendingDue(o)})`,
+              )
+              .join(", ")}`
+          : undefined;
       const combinedNotes =
-        [notes.trim(), extraChargeNote].filter(Boolean).join(" | ") ||
+        [notes.trim(), extraChargeNote, previousDueNote].filter(Boolean).join(" | ") ||
         undefined;
 
       if (editingOrder) {
@@ -1625,6 +1635,8 @@ export function NewOrderModal({
           bookingDate: resolvedBookingDate,
           bookingTime: resolvedBookingTime,
           notes: combinedNotes,
+          clearedDueOrderIds,
+          clearedDueAmount,
           lineItems: lineItems.map((li) => ({
             itemId: String(li.itemId),
             itemType: li.itemType,
@@ -1640,9 +1652,9 @@ export function NewOrderModal({
 
         if (res.success && res.order) {
           if (onEditOrder) {
-            onEditOrder(res.order);
+            onEditOrder(res.order, res.clearedDueOrderIds);
           } else if (onAddOrder) {
-            onAddOrder(res.order, formattedPhone);
+            onAddOrder(res.order, formattedPhone, res.clearedDueOrderIds);
           }
           setCreatedOrderResult(res.order);
         } else {
