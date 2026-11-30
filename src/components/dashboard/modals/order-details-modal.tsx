@@ -1188,36 +1188,15 @@ export function OrderDetailsModal({
 
               {/* Extra paid / Previous Dues Added */}
               {extraOnBill > 0 && (
-                <div className="space-y-1 py-1">
-                  <div className="flex justify-between text-amber-800 font-medium">
-                    <span>
-                      {clearedOrders.length > 0
-                        ? "Previous Dues Added"
-                        : "Extra Charge / Paid"}
-                    </span>
-                    <span className="tabular-nums font-semibold">
-                      +{formatRupee(extraOnBill)}
-                    </span>
-                  </div>
-                  {clearedOrders.length > 0 && (
-                    <div className="space-y-0.5 pl-2 border-l-2 border-amber-300">
-                      {clearedOrders.map((co, idx) => (
-                        <div
-                          key={idx}
-                          className="flex justify-between text-[11.5px] text-amber-900/90 font-sans"
-                        >
-                          <span className="font-medium">
-                            Settled #{formatDisplayNumber(co.id)}
-                          </span>
-                          {co.amount !== undefined && (
-                            <span className="tabular-nums font-semibold">
-                              {formatRupee(co.amount)}
-                            </span>
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                  )}
+                <div className="flex justify-between text-amber-800 font-medium">
+                  <span>
+                    {clearedOrders.length > 0
+                      ? "Previous Dues Added"
+                      : "Extra Paid"}
+                  </span>
+                  <span className="tabular-nums font-semibold">
+                    +{formatRupee(extraOnBill)}
+                  </span>
                 </div>
               )}
 
