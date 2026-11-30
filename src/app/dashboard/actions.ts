@@ -402,13 +402,13 @@ async function attributeServiceProductUnits(
   session?: ClientSession
 ): Promise<void> {
   for (const item of lineItems) {
-    if (item.itemType === "service" && item.selectedUnits && item.selectedUnits.length > 0) {
+    if ((item.itemType === "service" || item.itemType === "package") && item.selectedUnits && item.selectedUnits.length > 0) {
       const lineTotal = (item.unitPrice || 0) * (item.quantity || 1);
       const discountShare = subtotal > 0 ? (lineTotal / subtotal) * discountAmount : 0;
       const netRevenue = Math.max(0, lineTotal - discountShare);
 
       let serviceOneTimeCost = 0;
-      if (Types.ObjectId.isValid(item.itemId)) {
+      if (item.itemType === "service" && Types.ObjectId.isValid(item.itemId)) {
         const srv = await Service.findOne({ _id: item.itemId, tenantId }).session(session || null);
         if (srv && srv.products) {
           for (const sp of srv.products) {
@@ -933,15 +933,38 @@ export async function createOrderAction(rawInput: unknown): Promise<{
           finalPrice: item.finalPrice,
           fulfilled: isImmediateSale || isFullPayment,
           staffName: item.staffName,
+          packageDetails: (item as any).packageDetails
+            ? {
+              templateId: Types.ObjectId.isValid((item as any).packageDetails.templateId)
+                ? new Types.ObjectId((item as any).packageDetails.templateId)
+                : undefined,
+              isCustomized: Boolean((item as any).packageDetails.isCustomized),
+              components: Array.isArray((item as any).packageDetails.components)
+                ? (item as any).packageDetails.components.map((c: any) => ({
+                  serviceId: Types.ObjectId.isValid(c.serviceId)
+                    ? new Types.ObjectId(c.serviceId)
+                    : new Types.ObjectId(),
+                  name: c.name,
+                  componentPrice: c.componentPrice || 0,
+                  staffName: c.staffName,
+                }))
+                : [],
+            }
+            : undefined,
           selectedUnits: item.selectedUnits?.map((u) => ({
             productId: Types.ObjectId.isValid(u.productId)
               ? new Types.ObjectId(u.productId)
               : (u.productId as any),
+            productName: (u as any).productName,
             unitNumber: u.unitNumber,
             unitId: u.unitId && Types.ObjectId.isValid(u.unitId)
               ? new Types.ObjectId(u.unitId)
               : undefined,
             staffName: u.staffName || item.staffName,
+            serviceId: (u as any).serviceId && Types.ObjectId.isValid((u as any).serviceId)
+              ? new Types.ObjectId((u as any).serviceId)
+              : undefined,
+            serviceName: (u as any).serviceName,
           })),
         }))
         : [
@@ -1491,32 +1514,7 @@ export async function createOrderAction(rawInput: unknown): Promise<{
           recordedBy: p.recordedBy,
           type: p.type || undefined,
         })),
-        lineItems: (newOrderDoc.lineItems || []).map((li: any) => ({
-          name: li.name,
-          itemType: li.itemType,
-          itemId: li.itemId ? li.itemId.toString() : undefined,
-          unitPrice: typeof li.unitPrice === "number" ? li.unitPrice : 0,
-          quantity: typeof li.quantity === "number" ? li.quantity : 1,
-          discount: li.discount,
-          finalPrice:
-            typeof li.finalPrice === "number"
-              ? li.finalPrice
-              : (li.unitPrice || 0) * (li.quantity || 1),
-          fulfilled: li.fulfilled,
-          returnedQuantity: li.returnedQuantity || 0,
-          returnCondition: li.returnCondition,
-          packageDetails: li.packageDetails
-            ? {
-              isCustomized: li.packageDetails.isCustomized,
-              components: Array.isArray(li.packageDetails.components)
-                ? li.packageDetails.components.map((c: any) => ({
-                  name: c.name,
-                  componentPrice: c.componentPrice,
-                }))
-                : [],
-            }
-            : undefined,
-        })),
+        lineItems: resolveOrderLineItems(newOrderDoc.lineItems, newOrderDoc.returns),
       },
     };
   } catch (error) {
@@ -1945,32 +1943,7 @@ export async function completeOrderAction(rawInput: unknown): Promise<{
           recordedBy: p.recordedBy,
           type: p.type || undefined,
         })),
-        lineItems: (order.lineItems || []).map((li: any) => ({
-          name: li.name,
-          itemType: li.itemType,
-          itemId: li.itemId ? li.itemId.toString() : undefined,
-          unitPrice: typeof li.unitPrice === "number" ? li.unitPrice : 0,
-          quantity: typeof li.quantity === "number" ? li.quantity : 1,
-          discount: li.discount,
-          finalPrice:
-            typeof li.finalPrice === "number"
-              ? li.finalPrice
-              : (li.unitPrice || 0) * (li.quantity || 1),
-          fulfilled: li.fulfilled,
-          returnedQuantity: li.returnedQuantity || 0,
-          returnCondition: li.returnCondition,
-          packageDetails: li.packageDetails
-            ? {
-              isCustomized: li.packageDetails.isCustomized,
-              components: Array.isArray(li.packageDetails.components)
-                ? li.packageDetails.components.map((c: any) => ({
-                  name: c.name,
-                  componentPrice: c.componentPrice,
-                }))
-                : [],
-            }
-            : undefined,
-        })),
+        lineItems: resolveOrderLineItems(order.lineItems, order.returns),
       },
     };
   } catch (error) {

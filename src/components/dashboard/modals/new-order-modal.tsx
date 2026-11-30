@@ -47,6 +47,7 @@ import {
   SelectPartialUnitsModal,
   type SelectedPartialUnit,
 } from "./select-partial-units-modal";
+import { SelectPackageUnitsModal } from "./select-package-units-modal";
 
 export interface RequiredProductItem {
   productId?: string;
@@ -299,6 +300,7 @@ export interface SelectedOrderItem {
   quantity: number;
   staffName?: string;
   selectedUnits?: SelectedPartialUnit[];
+  packageStaffAssignments?: Record<string, string>;
 }
 
 const SETTLEMENT_MODE_OPTIONS = [
@@ -595,6 +597,13 @@ export function NewOrderModal({
     quantity: number;
     initialSelection?: SelectedPartialUnit[];
     initialStaffName?: string;
+  } | null>(null);
+  const [packageUnitsModalTarget, setPackageUnitsModalTarget] = useState<{
+    pkg: DashboardPackage;
+    quantity: number;
+    initialSelection?: SelectedPartialUnit[];
+    initialStaffName?: string;
+    initialStaffAssignments?: Record<string, string>;
   } | null>(null);
   const [payLaterPaid, setPayLaterPaid] = useState("");
   const [advance, setAdvance] = useState("");
@@ -1059,6 +1068,35 @@ export function NewOrderModal({
       }
     }
 
+    if (item.type === "package") {
+      const pkg = packages.find((p) => p.id === item.id);
+      const exists = selectedItems.some(
+        (i) => i.id === item.id && i.type === "package",
+      );
+
+      if (exists) {
+        setSelectedItems((prev) =>
+          prev.filter((i) => !(i.id === item.id && i.type === "package")),
+        );
+        return;
+      }
+
+      if (pkg) {
+        const hasServicesWithPartial = (pkg.services || []).some((sItem) => {
+          const srv = services.find((s) => s.id === sItem.serviceId);
+          return (srv?.products || []).some((p) => p.usageType === "partial");
+        });
+
+        if (hasServicesWithPartial) {
+          setPackageUnitsModalTarget({
+            pkg,
+            quantity: 1,
+          });
+          return;
+        }
+      }
+    }
+
     setSelectedItems((prev) => {
       const exists = prev.some((i) => i.id === item.id && i.type === item.type);
       if (exists) {
@@ -1144,6 +1182,47 @@ export function NewOrderModal({
       }
     });
     setPartialUnitsModalTarget(null);
+  };
+
+  const handleConfirmPackageUnits = (
+    units: SelectedPartialUnit[],
+    primaryStaffName: string,
+    staffAssignments: Record<string, string>,
+  ) => {
+    if (!packageUnitsModalTarget) return;
+    const targetPkg = packageUnitsModalTarget.pkg;
+    const targetQty = packageUnitsModalTarget.quantity;
+
+    setSelectedItems((prev) => {
+      const existingIdx = prev.findIndex(
+        (i) => i.id === targetPkg.id && i.type === "package",
+      );
+      if (existingIdx >= 0) {
+        const copy = [...prev];
+        copy[existingIdx] = {
+          ...copy[existingIdx],
+          selectedUnits: units,
+          staffName: primaryStaffName || copy[existingIdx].staffName,
+          packageStaffAssignments: staffAssignments,
+        };
+        return copy;
+      } else {
+        return [
+          ...prev,
+          {
+            id: targetPkg.id,
+            type: "package",
+            name: targetPkg.name,
+            price: targetPkg.packagePrice || 0,
+            quantity: targetQty,
+            selectedUnits: units,
+            staffName: primaryStaffName || undefined,
+            packageStaffAssignments: staffAssignments,
+          },
+        ];
+      }
+    });
+    setPackageUnitsModalTarget(null);
   };
 
   const handleRemoveItem = (
@@ -1342,6 +1421,35 @@ export function NewOrderModal({
           }
         }
         const itemFinalPrice = Math.max(0, itemTotal - itemDiscount);
+        const packageComponents =
+          item.type === "package"
+            ? (() => {
+                const pkg = packages.find((p) => p.id === item.id);
+                if (!pkg) return undefined;
+                return {
+                  isCustomized: false,
+                  components: (pkg.services || []).map((s, sIdx) => {
+                    const assignedStaff = item.packageStaffAssignments?.[s.serviceId];
+                    const fallbackStaff = (() => {
+                      if (!item.staffName) return undefined;
+                      if (item.staffName.includes(",")) {
+                        const parts = item.staffName.split(",").map((p) => p.trim()).filter(Boolean);
+                        return parts[sIdx];
+                      }
+                      return item.staffName;
+                    })();
+
+                    return {
+                      serviceId: s.serviceId,
+                      name: s.name,
+                      componentPrice: s.componentPrice || 0,
+                      staffName: assignedStaff || fallbackStaff,
+                    };
+                  }),
+                };
+              })()
+            : undefined;
+
         return {
           itemId: item.id,
           itemType: item.type,
@@ -1352,11 +1460,15 @@ export function NewOrderModal({
           discount: itemDiscount,
           finalPrice: itemFinalPrice,
           staffName: item.staffName,
+          packageDetails: packageComponents,
           selectedUnits: item.selectedUnits?.map((u) => ({
             productId: u.productId,
+            productName: u.productName,
             unitNumber: u.unitNumber,
             unitId: u.unitId,
             staffName: u.staffName || item.staffName,
+            serviceId: u.serviceId,
+            serviceName: u.serviceName,
           })),
         };
       });
@@ -1647,11 +1759,6 @@ export function NewOrderModal({
                           <span className="text-[13px] font-medium text-galla-ink leading-snug">
                             {item.name}
                           </span>
-                          {item.type === "package" && (
-                            <span className="text-[10px] font-medium bg-amber-50 text-amber-900 border border-amber-200 px-1.5 py-0.2 rounded-[4px] shrink-0">
-                              Package
-                            </span>
-                          )}
                           {item.type === "product" &&
                             higherMarginProductsMap.get(String(item.id))
                               ?.isHigher && (
@@ -1665,70 +1772,57 @@ export function NewOrderModal({
                             )}
                         </div>
 
-                        {/* Selected Units display for services */}
-                        {item.selectedUnits &&
-                          item.selectedUnits.length > 0 && (
-                            <div className="flex items-center gap-1.5 flex-wrap mt-1">
-                              {Array.from(
-                                new Set(
-                                  item.selectedUnits.map(
-                                    (u) => `${u.productName} #${u.unitNumber}`,
-                                  ),
-                                ),
-                              ).map((label, idx) => (
-                                <span
-                                  key={idx}
-                                  className="text-[10.5px] font-medium bg-purple-50 text-purple-800 border border-purple-200 px-1.5 py-0.5 rounded-[4px]"
-                                >
-                                  {label}
-                                </span>
-                              ))}
-                              {item.staffName && (
-                                <span className="text-[10.5px] font-medium bg-teal-50 text-teal-800 border border-teal-200 px-1.5 py-0.5 rounded-[4px] flex items-center gap-1">
-                                  <span>Staff: {item.staffName}</span>
-                                </span>
-                              )}
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  const srv = services.find(
-                                    (s) => s.id === item.id,
-                                  );
-                                  if (srv) {
-                                    setPartialUnitsModalTarget({
-                                      service: srv,
-                                      quantity: item.quantity || 1,
-                                      initialSelection: item.selectedUnits,
-                                      initialStaffName: item.staffName,
-                                    });
-                                  }
-                                }}
-                                className="text-[10.5px] text-purple-700 hover:text-purple-900 font-semibold underline cursor-pointer"
-                              >
-                                Change Units / Staff
-                              </button>
-                            </div>
-                          )}
+                        {/* Service Subtext: Edit Link */}
+                        {item.type === "service" && (
+                          <div className="mt-0.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const srv = services.find(
+                                  (s) => s.id === item.id,
+                                );
+                                if (srv) {
+                                  setPartialUnitsModalTarget({
+                                    service: srv,
+                                    quantity: item.quantity || 1,
+                                    initialSelection: item.selectedUnits,
+                                    initialStaffName: item.staffName,
+                                  });
+                                }
+                              }}
+                              className="text-[11px] text-galla-teal hover:underline font-medium cursor-pointer"
+                            >
+                              Edit Units / Staff
+                            </button>
+                          </div>
+                        )}
 
-                        {/* Package View Details */}
-                        {item.type === "package" &&
-                          (() => {
-                            const pkg = packages.find((p) => p.id === item.id);
-                            if (!pkg) return null;
-                            return (
-                              <div className="mt-1">
-                                <button
-                                  type="button"
-                                  onClick={() => setViewingPackage(pkg)}
-                                  className="inline-flex items-center gap-0.5 text-[10.5px] font-medium text-galla-teal hover:underline cursor-pointer"
-                                  title={`View services included in ${pkg.name}`}
-                                >
-                                  <Eye className="h-2.5 w-2.5" />
-                                  <span>View services</span>
-                                </button>
-                              </div>
-                            );
-                          })()}
+                        {/* Package Subtext: Edit Link */}
+                        {item.type === "package" && (
+                          <div className="mt-0.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const pkg = packages.find(
+                                  (p) => p.id === item.id,
+                                );
+                                if (pkg) {
+                                  setPackageUnitsModalTarget({
+                                    pkg,
+                                    quantity: item.quantity || 1,
+                                    initialSelection: item.selectedUnits,
+                                    initialStaffName: item.staffName,
+                                    initialStaffAssignments:
+                                      item.packageStaffAssignments,
+                                  });
+                                }
+                              }}
+                              className="text-[11px] text-galla-teal hover:underline font-medium cursor-pointer"
+                            >
+                              Edit Units / Staff
+                            </button>
+                          </div>
+                        )}
                       </div>
 
                       {/* Box 2: Quantity Stepper */}
@@ -3189,6 +3283,26 @@ export function NewOrderModal({
           initialStaffName={partialUnitsModalTarget.initialStaffName}
           availableProducts={liveProducts}
           onConfirm={handleConfirmPartialUnits}
+          onRefreshProducts={fetchLiveProducts}
+        />
+      )}
+
+      {/* Select Package Bundled Units & Staff Modal */}
+      {packageUnitsModalTarget && (
+        <SelectPackageUnitsModal
+          key={`${packageUnitsModalTarget.pkg.id}-${packageUnitsModalTarget.quantity}`}
+          isOpen={true}
+          onClose={() => setPackageUnitsModalTarget(null)}
+          pkg={packageUnitsModalTarget.pkg}
+          services={services}
+          quantity={packageUnitsModalTarget.quantity}
+          initialSelection={packageUnitsModalTarget.initialSelection}
+          initialStaffName={packageUnitsModalTarget.initialStaffName}
+          initialStaffAssignments={
+            packageUnitsModalTarget.initialStaffAssignments
+          }
+          availableProducts={liveProducts}
+          onConfirm={handleConfirmPackageUnits}
           onRefreshProducts={fetchLiveProducts}
         />
       )}

@@ -12,6 +12,8 @@ export interface SelectedPartialUnit {
   unitId: string;
   unitNumber: number;
   staffName?: string;
+  serviceId?: string;
+  serviceName?: string;
 }
 
 interface SelectPartialUnitsModalProps {
