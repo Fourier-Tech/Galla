@@ -1878,8 +1878,7 @@ export function OverviewTab({
           editingOrder={orderToEdit}
           services={services}
           initialProducts={products}
-          customers={customers}
-          packages={packages}
+          customers={[]}
           orders={orders}
           onClose={() => setOrderToEdit(null)}
           onEditOrder={(updated) => {
