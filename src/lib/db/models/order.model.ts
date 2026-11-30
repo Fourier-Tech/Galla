@@ -25,6 +25,7 @@ export interface IOrderSelectedUnit {
   productId: Types.ObjectId;
   unitNumber: number;
   unitId?: Types.ObjectId;
+  staffName?: string;
 }
 
 export interface IOrderLineItem {
@@ -38,6 +39,7 @@ export interface IOrderLineItem {
   finalPrice: number;
   fulfilled: boolean;
   purchaseCost?: number;
+  staffName?: string;
   packageDetails?: {
     templateId?: Types.ObjectId;
     isCustomized: boolean;
@@ -213,6 +215,10 @@ const OrderLineItemSchema = new Schema<IOrderLineItem>(
       min: 0,
       default: 0,
     },
+    staffName: {
+      type: String,
+      trim: true,
+    },
     packageDetails: {
       templateId: {
         type: Schema.Types.ObjectId,
@@ -238,6 +244,10 @@ const OrderLineItemSchema = new Schema<IOrderLineItem>(
         unitId: {
           type: Schema.Types.ObjectId,
           ref: "ProductUnit",
+        },
+        staffName: {
+          type: String,
+          trim: true,
         },
         _id: false,
       },

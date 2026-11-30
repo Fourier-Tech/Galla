@@ -689,7 +689,7 @@ export function OrderDetailsModal({
                             )}
 
                             {item.itemType === "service" && (
-                              <div className="pl-6 text-[11.5px]">
+                              <div className="pl-6 text-[11.5px] space-y-1">
                                 {item.fulfilled ? (
                                   <span className="text-emerald-700 font-medium inline-flex items-center gap-1">
                                     <CheckCircle2 className="h-3.5 w-3.5" /> Service Rendered
@@ -698,6 +698,14 @@ export function OrderDetailsModal({
                                   <span className="text-purple-700 font-medium inline-flex items-center gap-1">
                                     <Clock className="h-3.5 w-3.5" /> Advance Booking &bull; Consumed products deducted on completion
                                   </span>
+                                )}
+                                {item.staffName && (
+                                  <div className="flex items-center gap-1.5 text-galla-ink-soft pt-0.5">
+                                    <span>Staff / Stylist:</span>
+                                    <span className="font-semibold text-galla-ink px-1.5 py-0.5 rounded-[4px] bg-purple-50 text-purple-900 border border-purple-200">
+                                      {item.staffName}
+                                    </span>
+                                  </div>
                                 )}
                               </div>
                             )}

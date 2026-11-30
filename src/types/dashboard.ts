@@ -24,7 +24,8 @@ export interface DashboardOrderLineItem {
   discount?: number;
   finalPrice: number;
   fulfilled?: boolean;
-  selectedUnits?: { productId: string; unitNumber: number; unitId?: string }[];
+  staffName?: string;
+  selectedUnits?: { productId: string; unitNumber: number; unitId?: string; staffName?: string }[];
   packageDetails?: {
     isCustomized?: boolean;
     components?: { name: string; componentPrice: number }[];

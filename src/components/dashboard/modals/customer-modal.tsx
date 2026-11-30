@@ -23,6 +23,7 @@ export function CustomerModal({
   const [phone, setPhone] = useState("");
   const [email, setEmail] = useState("");
   const [gender, setGender] = useState<"female" | "male" | "other" | "">("");
+  const [address, setAddress] = useState("");
   const [notes, setNotes] = useState("");
 
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -36,12 +37,14 @@ export function CustomerModal({
       setPhone(customerToEdit.phone || "");
       setEmail(customerToEdit.email || "");
       setGender(customerToEdit.gender || "");
+      setAddress(customerToEdit.address || "");
       setNotes(customerToEdit.notes || "");
     } else {
       setName("");
       setPhone("");
       setEmail("");
       setGender("");
+      setAddress("");
       setNotes("");
     }
     setErrorMsg(null);
@@ -96,6 +99,7 @@ export function CustomerModal({
         phone: formatPhoneNumber(phone),
         email: email.trim() || undefined,
         gender: gender ? gender : undefined,
+        address: address.trim() || undefined,
         notes: notes.trim() || undefined,
       });
 
@@ -217,6 +221,20 @@ export function CustomerModal({
                 <option value="other">Other</option>
               </select>
             </div>
+          </div>
+
+          {/* Address */}
+          <div>
+            <label className="block text-[12px] font-medium text-galla-ink mb-1.5">
+              Address <span className="text-galla-ink-soft text-[11px] font-normal">(Optional)</span>
+            </label>
+            <input
+              type="text"
+              value={address}
+              onChange={(e) => setAddress(e.target.value)}
+              placeholder="e.g. 102, Shivalik Heights, Surat"
+              className="w-full px-3 py-2 rounded-[5px] bg-galla-surface border border-galla-line text-[13px] font-sans text-galla-ink focus:border-galla-teal focus:ring-1 focus:ring-galla-teal outline-none"
+            />
           </div>
 
           {/* Internal Notes */}

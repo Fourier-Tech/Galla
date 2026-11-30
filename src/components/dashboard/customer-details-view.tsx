@@ -18,6 +18,7 @@ import {
   CreditCard,
   Pencil,
   RotateCcw,
+  MapPin,
 } from "lucide-react";
 import { DashboardCustomer, DashboardOrder } from "@/types/dashboard";
 import { getCustomerOrdersAction } from "@/app/dashboard/actions";
@@ -284,6 +285,12 @@ export function CustomerDetailsView({
     return `https://api.whatsapp.com/send/?phone=${standardNumber}`;
   }, [customer.phone]);
 
+  const effectiveAddress = useMemo(() => {
+    if (customer.address?.trim()) return customer.address.trim();
+    const orderWithAddr = orders.find((o) => o.customerAddress?.trim());
+    return orderWithAddr?.customerAddress?.trim() || undefined;
+  }, [customer.address, orders]);
+
   return (
     <div className="space-y-6 w-full animate-in fade-in duration-200">
       {/* Top Bar: Back & Profile Header */}
@@ -306,6 +313,12 @@ export function CustomerDetailsView({
                 {customer.phone}
               </span>
             </div>
+            {effectiveAddress && (
+              <div className="flex items-center gap-1.5 text-[12.5px] text-galla-ink-soft mt-1">
+                <MapPin className="h-3.5 w-3.5 text-galla-teal shrink-0" />
+                <span className="text-galla-ink font-medium">{effectiveAddress}</span>
+              </div>
+            )}
             <p className="font-sans text-[12.5px] text-galla-ink-soft mt-0.5">
               Client profile{salonName ? ` at ${salonName}` : ""} &bull; Last visit: <span className="text-galla-ink font-medium">{customer.lastVisit}</span>
               {customer.createdAt && (
@@ -342,7 +355,7 @@ export function CustomerDetailsView({
           {onOpenEditCustomer && (
             <button
               type="button"
-              onClick={() => onOpenEditCustomer(customer)}
+              onClick={() => onOpenEditCustomer({ ...customer, address: effectiveAddress })}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[5px] bg-galla-surface border border-galla-line hover:bg-galla-paper text-galla-ink font-sans text-[12.5px] font-medium shadow-2xs transition-all cursor-pointer"
               title={`Edit ${customer.name}'s details`}
             >

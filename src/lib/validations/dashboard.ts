@@ -33,12 +33,14 @@ export const createOrderSchema = z.object({
         quantity: z.number().default(1),
         discount: z.number().optional(),
         finalPrice: z.number(),
+        staffName: z.string().optional(),
         selectedUnits: z
           .array(
             z.object({
               productId: z.string(),
               unitNumber: z.number(),
               unitId: z.string().optional(),
+              staffName: z.string().optional(),
             })
           )
           .optional(),
