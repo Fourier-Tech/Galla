@@ -297,6 +297,7 @@ export interface SelectedOrderItem {
   price: number;
   customPrice?: number;
   quantity: number;
+  staffName?: string;
   selectedUnits?: SelectedPartialUnit[];
 }
 
@@ -593,6 +594,7 @@ export function NewOrderModal({
     service: DashboardService;
     quantity: number;
     initialSelection?: SelectedPartialUnit[];
+    initialStaffName?: string;
   } | null>(null);
   const [payLaterPaid, setPayLaterPaid] = useState("");
   const [advance, setAdvance] = useState("");
@@ -954,6 +956,37 @@ export function NewOrderModal({
     return resultMap;
   }, [liveProducts]);
 
+  const resolveCustomerAddress = (
+    custName?: string,
+    custPhone?: string,
+    directAddress?: string,
+  ) => {
+    if (directAddress?.trim()) return directAddress.trim();
+    const cleanDigits = custPhone ? getPhoneDigits(custPhone).slice(-10) : "";
+    if (cleanDigits && orders && orders.length > 0) {
+      const orderMatch = orders.find(
+        (o) =>
+          o.customerAddress?.trim() &&
+          o.customerPhone &&
+          getPhoneDigits(o.customerPhone).slice(-10) === cleanDigits,
+      );
+      if (orderMatch?.customerAddress?.trim()) {
+        return orderMatch.customerAddress.trim();
+      }
+    }
+    if (custName && orders && orders.length > 0) {
+      const orderMatch = orders.find(
+        (o) =>
+          o.customerAddress?.trim() &&
+          o.customer?.trim().toLowerCase() === custName.trim().toLowerCase(),
+      );
+      if (orderMatch?.customerAddress?.trim()) {
+        return orderMatch.customerAddress.trim();
+      }
+    }
+    return "";
+  };
+
   if (!isOpen) return null;
 
   const handleReset = () => {
@@ -1075,7 +1108,10 @@ export function NewOrderModal({
     );
   };
 
-  const handleConfirmPartialUnits = (units: SelectedPartialUnit[]) => {
+  const handleConfirmPartialUnits = (
+    units: SelectedPartialUnit[],
+    staffName?: string
+  ) => {
     if (!partialUnitsModalTarget) return;
     const targetService = partialUnitsModalTarget.service;
     const targetQty = partialUnitsModalTarget.quantity;
@@ -1089,6 +1125,7 @@ export function NewOrderModal({
         copy[existingIdx] = {
           ...copy[existingIdx],
           selectedUnits: units,
+          staffName: staffName || copy[existingIdx].staffName,
         };
         return copy;
       } else {
@@ -1101,6 +1138,7 @@ export function NewOrderModal({
             price: targetService.price,
             quantity: targetQty,
             selectedUnits: units,
+            staffName: staffName,
           },
         ];
       }
@@ -1313,10 +1351,12 @@ export function NewOrderModal({
           quantity: item.quantity,
           discount: itemDiscount,
           finalPrice: itemFinalPrice,
+          staffName: item.staffName,
           selectedUnits: item.selectedUnits?.map((u) => ({
             productId: u.productId,
             unitNumber: u.unitNumber,
             unitId: u.unitId,
+            staffName: u.staffName || item.staffName,
           })),
         };
       });
@@ -1643,6 +1683,11 @@ export function NewOrderModal({
                                   {label}
                                 </span>
                               ))}
+                              {item.staffName && (
+                                <span className="text-[10.5px] font-medium bg-teal-50 text-teal-800 border border-teal-200 px-1.5 py-0.5 rounded-[4px] flex items-center gap-1">
+                                  <span>Staff: {item.staffName}</span>
+                                </span>
+                              )}
                               <button
                                 type="button"
                                 onClick={() => {
@@ -1654,12 +1699,13 @@ export function NewOrderModal({
                                       service: srv,
                                       quantity: item.quantity || 1,
                                       initialSelection: item.selectedUnits,
+                                      initialStaffName: item.staffName,
                                     });
                                   }
                                 }}
                                 className="text-[10.5px] text-purple-700 hover:text-purple-900 font-semibold underline cursor-pointer"
                               >
-                                Change Units
+                                Change Units / Staff
                               </button>
                             </div>
                           )}
@@ -2096,7 +2142,24 @@ export function NewOrderModal({
                   onFocus={() => setShowSuggestions(true)}
                   onBlur={() => {
                     if (customer.trim()) {
-                      setCustomer(formatCustomerName(customer));
+                      const formatted = formatCustomerName(customer);
+                      setCustomer(formatted);
+                      const matched = customers.find(
+                        (c) => c.name.toLowerCase() === formatted.toLowerCase(),
+                      );
+                      if (matched) {
+                        if (matched.phone && !phone.trim()) {
+                          setPhone(formatPhoneNumber(matched.phone));
+                        }
+                      }
+                      const resolved = resolveCustomerAddress(
+                        formatted,
+                        matched?.phone || phone,
+                        matched?.address,
+                      );
+                      if (resolved && !address.trim()) {
+                        setAddress(resolved);
+                      }
                     }
                   }}
                   placeholder="e.g. John Doe"
@@ -2107,26 +2170,36 @@ export function NewOrderModal({
                 {showSuggestions && filteredCustomers.length > 0 && (
                   <div className="absolute top-full left-0 right-0 mt-1 bg-galla-surface border border-galla-line rounded-[6px] shadow-lg z-20 overflow-hidden py-1">
                     <div className="divide-y divide-galla-line/40">
-                      {filteredCustomers.map((c) => (
-                        <button
-                          key={c.id}
-                          type="button"
-                          onClick={() => {
-                            setCustomer(c.name);
-                            if (c.phone) setPhone(formatPhoneNumber(c.phone));
-                            if (c.address) setAddress(c.address);
-                            setShowSuggestions(false);
-                          }}
-                          className="w-full text-left px-3.5 py-2.5 hover:bg-galla-paper/70 flex items-center justify-between text-[12.5px] cursor-pointer transition-colors"
-                        >
-                          <span className="font-semibold text-galla-ink">
-                            {c.name}
-                          </span>
-                          <span className="text-galla-ink-soft font-mono text-[11px]">
-                            {c.phone ? formatPhoneNumber(c.phone) : "No phone"}
-                          </span>
-                        </button>
-                      ))}
+                      {filteredCustomers.map((c) => {
+                        const itemAddr = resolveCustomerAddress(c.name, c.phone, c.address);
+                        return (
+                          <button
+                            key={c.id}
+                            type="button"
+                            onClick={() => {
+                              setCustomer(c.name);
+                              if (c.phone) setPhone(formatPhoneNumber(c.phone));
+                              setAddress(itemAddr);
+                              setShowSuggestions(false);
+                            }}
+                            className="w-full text-left px-3.5 py-2 hover:bg-galla-paper/70 flex items-center justify-between text-[12.5px] cursor-pointer transition-colors"
+                          >
+                            <div className="min-w-0 pr-2">
+                              <span className="font-semibold text-galla-ink block truncate">
+                                {c.name}
+                              </span>
+                              {itemAddr && (
+                                <span className="text-galla-ink-soft text-[11px] block truncate">
+                                  {itemAddr}
+                                </span>
+                              )}
+                            </div>
+                            <span className="text-galla-ink-soft font-mono text-[11px] shrink-0">
+                              {c.phone ? formatPhoneNumber(c.phone) : "No phone"}
+                            </span>
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
                 )}
@@ -2169,9 +2242,14 @@ export function NewOrderModal({
                         if (!customer.trim()) {
                           setCustomer(matched.name);
                         }
-                        if (matched.address && !address.trim()) {
-                          setAddress(matched.address);
-                        }
+                      }
+                      const resolved = resolveCustomerAddress(
+                        matched?.name || customer,
+                        digits,
+                        matched?.address,
+                      );
+                      if (resolved) {
+                        setAddress(resolved);
                       }
                     }
                   }}
@@ -2271,7 +2349,17 @@ export function NewOrderModal({
                 </span>
                 <button
                   type="button"
-                  onClick={() => setCustomer(phoneConflictCustomer.name)}
+                  onClick={() => {
+                    setCustomer(phoneConflictCustomer.name);
+                    const resolved = resolveCustomerAddress(
+                      phoneConflictCustomer.name,
+                      phoneConflictCustomer.phone,
+                      phoneConflictCustomer.address,
+                    );
+                    if (resolved) {
+                      setAddress(resolved);
+                    }
+                  }}
                   className="text-galla-teal font-semibold hover:underline cursor-pointer ml-2"
                 >
                   Use {phoneConflictCustomer.name}
@@ -3098,6 +3186,7 @@ export function NewOrderModal({
           service={partialUnitsModalTarget.service}
           quantity={partialUnitsModalTarget.quantity}
           initialSelection={partialUnitsModalTarget.initialSelection}
+          initialStaffName={partialUnitsModalTarget.initialStaffName}
           availableProducts={liveProducts}
           onConfirm={handleConfirmPartialUnits}
           onRefreshProducts={fetchLiveProducts}

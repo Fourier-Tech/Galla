@@ -932,6 +932,7 @@ export async function createOrderAction(rawInput: unknown): Promise<{
               ),
           finalPrice: item.finalPrice,
           fulfilled: isImmediateSale || isFullPayment,
+          staffName: item.staffName,
           selectedUnits: item.selectedUnits?.map((u) => ({
             productId: Types.ObjectId.isValid(u.productId)
               ? new Types.ObjectId(u.productId)
@@ -940,6 +941,7 @@ export async function createOrderAction(rawInput: unknown): Promise<{
             unitId: u.unitId && Types.ObjectId.isValid(u.unitId)
               ? new Types.ObjectId(u.unitId)
               : undefined,
+            staffName: u.staffName || item.staffName,
           })),
         }))
         : [
@@ -1312,6 +1314,9 @@ export async function createOrderAction(rawInput: unknown): Promise<{
           if (trimmedName && trimmedName !== "Walk-in Guest") {
             existingCustomer.name = trimmedName;
           }
+          if (input.customerAddress && input.customerAddress.trim()) {
+            existingCustomer.address = input.customerAddress.trim();
+          }
           if (!existingCustomer.stats) {
             existingCustomer.stats = {
               totalVisits: 0,
@@ -1372,6 +1377,7 @@ export async function createOrderAction(rawInput: unknown): Promise<{
                   tenantId,
                   name: input.customerName,
                   phone: formattedPhone,
+                  address: input.customerAddress?.trim() || undefined,
                   isActive: true,
                   stats: {
                     totalVisits: 1,
@@ -1389,6 +1395,9 @@ export async function createOrderAction(rawInput: unknown): Promise<{
             if (createErr?.code === 11000 || createErr?.message?.includes("E11000")) {
               const concurrentCust = await Customer.findOne({ tenantId, phone: formattedPhone }).session(dbSession);
               if (concurrentCust) {
+                if (input.customerAddress?.trim()) {
+                  concurrentCust.address = input.customerAddress.trim();
+                }
                 concurrentCust.stats.totalVisits = (concurrentCust.stats.totalVisits || 0) + 1;
                 concurrentCust.stats.totalSpend = (concurrentCust.stats.totalSpend || 0) + input.paidAmount;
                 const netBalanceAdjustment = amountPending - (input.clearedDueAmount || 0);
@@ -7053,6 +7062,7 @@ export async function updateCustomerAction(rawInput: unknown): Promise<{
     customer.name = formatCustomerName(input.name);
     customer.email = input.email?.trim() || undefined;
     customer.gender = input.gender || undefined;
+    customer.address = input.address?.trim() || undefined;
     customer.notes = input.notes?.trim() || undefined;
 
     await customer.save();
@@ -7086,6 +7096,7 @@ export async function updateCustomerAction(rawInput: unknown): Promise<{
       name: customer.name,
       email: customer.email || undefined,
       gender: customer.gender || undefined,
+      address: customer.address || undefined,
       notes: customer.notes || undefined,
       visits: customer.stats?.totalVisits ?? 0,
       lastVisit: customer.stats?.lastVisitAt

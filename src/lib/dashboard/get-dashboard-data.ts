@@ -194,6 +194,7 @@ export async function getDashboardInitialData(
     todayRollup,
     customerDuesAgg,
     rawOpenUnits,
+    rawOrdersWithAddress,
   ] = await Promise.all([
     Order.find({ tenantId: tenantObjectId }).sort({ createdAt: -1 }).limit(20).lean(),
     Product.find({ tenantId: tenantObjectId }).sort({ createdAt: 1 }).lean(),
@@ -239,6 +240,13 @@ export async function getDashboardInitialData(
       { $group: { _id: null, total: { $sum: "$stats.outstandingBalance" } } },
     ]),
     ProductUnit.find({ tenantId: tenantObjectId, status: "open" }).sort({ unitNumber: 1 }).lean(),
+    Order.find({
+      tenantId: tenantObjectId,
+      "customerSnapshot.address": { $exists: true, $nin: [null, ""] },
+    })
+      .sort({ createdAt: -1 })
+      .select("customerId customerSnapshot.phone customerSnapshot.address")
+      .lean(),
   ]);
 
   const initialTodayIncome = todayRollup?.metrics?.revenue?.total ?? 0;
@@ -503,25 +511,56 @@ export async function getDashboardInitialData(
     })
     .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
 
-  const initialCustomers = rawCustomers.map((c) => ({
-    id: c._id.toString(),
-    phone: formatPhoneNumber(c.phone),
-    name: c.name,
-    email: c.email || undefined,
-    gender: c.gender || undefined,
-    address: c.address || undefined,
-    notes: c.notes || undefined,
-    visits: c.stats?.totalVisits ?? 0,
-    lastVisit: formatCustomerVisit(c.stats?.lastVisitAt || c.updatedAt),
-    lastVisitRaw: c.stats?.lastVisitAt
-      ? new Date(c.stats.lastVisitAt).toISOString()
-      : c.updatedAt
-      ? new Date(c.updatedAt).toISOString()
-      : undefined,
-    totalSpent: typeof c.stats?.totalSpend === "number" ? c.stats.totalSpend : 0,
-    outstandingDue: typeof c.stats?.outstandingBalance === "number" ? c.stats.outstandingBalance : 0,
-    createdAt: c.createdAt ? new Date(c.createdAt).toISOString() : undefined,
-  }));
+  const orderAddressByCustomerId = new Map<string, string>();
+  const orderAddressByPhone = new Map<string, string>();
+
+  for (const o of (rawOrdersWithAddress || [])) {
+    const addr = o.customerSnapshot?.address?.trim();
+    if (!addr) continue;
+    if (o.customerId && !orderAddressByCustomerId.has(o.customerId.toString())) {
+      orderAddressByCustomerId.set(o.customerId.toString(), addr);
+    }
+    const rawPhoneDigits = o.customerSnapshot?.phone?.replace(/\D/g, "").slice(-10);
+    if (rawPhoneDigits && !orderAddressByPhone.has(rawPhoneDigits)) {
+      orderAddressByPhone.set(rawPhoneDigits, addr);
+    }
+  }
+
+  const initialCustomers = rawCustomers.map((c) => {
+    const rawDigits = c.phone?.replace(/\D/g, "").slice(-10);
+    const resolvedAddress =
+      (c.address && c.address.trim()) ||
+      orderAddressByCustomerId.get(c._id.toString()) ||
+      (rawDigits ? orderAddressByPhone.get(rawDigits) : undefined);
+
+    // If customer document was missing address, backfill in database asynchronously
+    if (!c.address && resolvedAddress) {
+      Customer.updateOne(
+        { _id: c._id, $or: [{ address: { $exists: false } }, { address: "" }, { address: null }] },
+        { $set: { address: resolvedAddress } }
+      ).exec().catch(() => {});
+    }
+
+    return {
+      id: c._id.toString(),
+      phone: formatPhoneNumber(c.phone),
+      name: c.name,
+      email: c.email || undefined,
+      gender: c.gender || undefined,
+      address: resolvedAddress || undefined,
+      notes: c.notes || undefined,
+      visits: c.stats?.totalVisits ?? 0,
+      lastVisit: formatCustomerVisit(c.stats?.lastVisitAt || c.updatedAt),
+      lastVisitRaw: c.stats?.lastVisitAt
+        ? new Date(c.stats.lastVisitAt).toISOString()
+        : c.updatedAt
+        ? new Date(c.updatedAt).toISOString()
+        : undefined,
+      totalSpent: typeof c.stats?.totalSpend === "number" ? c.stats.totalSpend : 0,
+      outstandingDue: typeof c.stats?.outstandingBalance === "number" ? c.stats.outstandingBalance : 0,
+      createdAt: c.createdAt ? new Date(c.createdAt).toISOString() : undefined,
+    };
+  });
 
   const initialSuppliers = (rawSuppliers || []).map((s: any) => ({
     id: s._id.toString(),

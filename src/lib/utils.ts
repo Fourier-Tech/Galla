@@ -786,6 +786,15 @@ export function resolveOrderLineItems(lineItems: any[], returns?: any[]) {
       returnedQuantity,
       replacedQuantity,
       returnCondition: li.returnCondition,
+      staffName: li.staffName,
+      selectedUnits: Array.isArray(li.selectedUnits)
+        ? li.selectedUnits.map((u: any) => ({
+            productId: u.productId?.toString?.() || u.productId,
+            unitNumber: u.unitNumber,
+            unitId: u.unitId?.toString?.() || u.unitId,
+            staffName: u.staffName,
+          }))
+        : undefined,
       packageDetails: li.packageDetails
         ? {
             isCustomized: li.packageDetails.isCustomized,
