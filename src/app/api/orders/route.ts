@@ -52,7 +52,10 @@ export async function GET(request: Request) {
     const endDate = searchParams.get("endDate") || "";
     const sortOrder = searchParams.get("sortOrder") === "oldest" ? "oldest" : "newest";
 
-    const conditions: Record<string, unknown>[] = [{ tenantId }];
+    const conditions: Record<string, unknown>[] = [
+      { tenantId },
+      { isDeleted: { $ne: true } },
+    ];
 
     // Status filter
     if (status && status !== "all") {
@@ -122,12 +125,13 @@ export async function GET(request: Request) {
         .limit(pageSize)
         .lean(),
       Order.aggregate([
-        { $match: { tenantId } },
+        { $match: { tenantId, isDeleted: { $ne: true } } },
         { $group: { _id: "$status", count: { $sum: 1 } } },
       ]),
-      Order.countDocuments({ tenantId }),
+      Order.countDocuments({ tenantId, isDeleted: { $ne: true } }),
       Order.countDocuments({
         tenantId,
+        isDeleted: { $ne: true },
         status: { $in: ["replacement", "replacement_pending", "replacement_completed"] },
       }),
     ]);
@@ -232,6 +236,8 @@ export async function GET(request: Request) {
         lastUpdatedTime,
         isToday,
         isLast24Hours,
+        canEditOrDelete: createdTime > 0 && Date.now() - createdTime <= 24 * 60 * 60 * 1000,
+        isDeleted: Boolean(o.isDeleted),
         createdAt: o.createdAt ? new Date(o.createdAt).toISOString() : undefined,
         completedAt: o.completedAt ? new Date(o.completedAt).toISOString() : undefined,
         refundedAt: o.refundDetails?.refundedAt ? new Date(o.refundDetails.refundedAt).toISOString() : undefined,

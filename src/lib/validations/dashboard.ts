@@ -87,6 +87,58 @@ export const refundOrderSchema = z.object({
 
 export type RefundOrderInput = z.infer<typeof refundOrderSchema>;
 
+export const deleteOrderSchema = z.object({
+  orderId: z.string().min(1, "Order ID is required"),
+  reason: z.string().optional(),
+});
+
+export type DeleteOrderInput = z.infer<typeof deleteOrderSchema>;
+
+export const editOrderSchema = z.object({
+  orderId: z.string().min(1, "Order ID is required"),
+  customerName: z.string().min(1, "Customer name is required").trim(),
+  customerPhone: z.string().optional(),
+  customerAddress: z.string().optional(),
+  orderDate: z.string().optional(),
+  totalAmount: z.number().min(0, "Total amount cannot be negative"),
+  paidAmount: z.number().min(0, "Paid amount cannot be negative"),
+  paymentMode: z.enum(["cash", "upi", "card"]).default("cash"),
+  subtotal: z.number().optional(),
+  discountType: z.enum(["flat", "percentage"]).optional(),
+  discountValue: z.number().optional(),
+  discountAmount: z.number().optional(),
+  bookingDate: z.string().optional(),
+  bookingTime: z.string().optional(),
+  notes: z.string().optional(),
+  editReason: z.string().optional(),
+  lineItems: z
+    .array(
+      z.object({
+        itemId: z.string(),
+        itemType: z.enum(["service", "package", "product"]),
+        name: z.string(),
+        unitPrice: z.number(),
+        quantity: z.number().default(1),
+        discount: z.number().optional(),
+        finalPrice: z.number(),
+        staffName: z.string().optional(),
+        selectedUnits: z
+          .array(
+            z.object({
+              productId: z.string(),
+              unitNumber: z.number(),
+              unitId: z.string().optional(),
+              staffName: z.string().optional(),
+            })
+          )
+          .optional(),
+      })
+    )
+    .min(1, "Order must have at least one line item"),
+});
+
+export type EditOrderInput = z.infer<typeof editOrderSchema>;
+
 export const createExpenseSchema = z.object({
   desc: z.string().min(1, "Description is required").trim(),
   amount: z.number().positive("Amount must be greater than 0"),

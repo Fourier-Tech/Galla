@@ -29,6 +29,7 @@ import {
 } from "@/types/dashboard";
 import {
   createOrderAction,
+  editOrderAction,
   getLiveProductsAction,
 } from "@/app/dashboard/actions";
 import {
@@ -505,12 +506,16 @@ function SettlementModeSelect({
 interface NewOrderModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onAddOrder: (
+  onAddOrder?: (
     order: DashboardOrder,
     customerPhone?: string,
     clearedDueOrderIds?: string[],
     updatedProducts?: DashboardProduct[],
   ) => void;
+  onEditOrder?: (
+    order: DashboardOrder,
+  ) => void;
+  editingOrder?: DashboardOrder | null;
   customers?: DashboardCustomer[];
   services?: DashboardService[];
   packages?: DashboardPackage[];
@@ -522,6 +527,8 @@ export function NewOrderModal({
   isOpen,
   onClose,
   onAddOrder,
+  onEditOrder,
+  editingOrder = null,
   customers = [],
   services = [],
   packages = [],
@@ -687,6 +694,7 @@ export function NewOrderModal({
     if (!customer.trim() && !phone.trim()) return [];
     const cleanPhone = getPhoneDigits(phone);
     return orders.filter((o) => {
+      if (editingOrder && o.id === editingOrder.id) return false;
       if (o.status !== "created" && o.status !== "advance_paid") return false;
       const orderPending = getOrderPendingDue(o);
       if (orderPending <= 0) return false;
@@ -705,7 +713,7 @@ export function NewOrderModal({
       }
       return false;
     });
-  }, [customer, phone, orders]);
+  }, [customer, phone, orders, editingOrder]);
 
   const totalPreviousDue = useMemo(() => {
     return customerDueOrders.reduce((sum, o) => sum + getOrderPendingDue(o), 0);
@@ -756,6 +764,19 @@ export function NewOrderModal({
       setIsEditingTotal(false);
     }
   }, [selectedItems.length]);
+
+  // If order total decreases while editing, auto-adjust partial payment inputs to prevent overpayment
+  useEffect(() => {
+    if (editingOrder) {
+      const pPaid = Number(payLaterPaid) || 0;
+      const adv = Number(advance) || 0;
+      if (settlementMode === "pay_later" && pPaid > finalTotal) {
+        setPayLaterPaid(String(finalTotal));
+      } else if (settlementMode === "advance" && adv > finalTotal) {
+        setAdvance(String(finalTotal));
+      }
+    }
+  }, [editingOrder, settlementMode, payLaterPaid, advance, finalTotal]);
 
   const enteredPayLaterPaid = Number(payLaterPaid) || 0;
   const enteredAdvance = Number(advance) || 0;
@@ -987,9 +1008,7 @@ export function NewOrderModal({
     return "";
   };
 
-  if (!isOpen) return null;
-
-  const handleReset = () => {
+  const handleReset = React.useCallback(() => {
     setCustomer("");
     setPhone("");
     setAddress("");
@@ -1018,7 +1037,102 @@ export function NewOrderModal({
     setInspectingOrder(null);
     setCreatedOrderResult(null);
     setIsMobileBillOpen(false);
-  };
+  }, []);
+
+  // 24-hour window countdown when editing
+  const createdTime = editingOrder?.createdAt
+    ? new Date(editingOrder.createdAt).getTime()
+    : 0;
+  const elapsedMs = createdTime > 0 ? Date.now() - createdTime : 0;
+  const is24hExpired = editingOrder ? elapsedMs > 24 * 60 * 60 * 1000 : false;
+  const remainingHours = Math.max(
+    0,
+    Math.floor((24 * 60 * 60 * 1000 - elapsedMs) / (1000 * 60 * 60))
+  );
+  const remainingMinutes = Math.max(
+    0,
+    Math.floor(
+      ((24 * 60 * 60 * 1000 - elapsedMs) % (1000 * 60 * 60)) / (1000 * 60)
+    )
+  );
+
+  // Populate order fields when editingOrder is provided
+  useEffect(() => {
+    if (isOpen && editingOrder) {
+      setCustomer(editingOrder.customer || "");
+      setPhone(editingOrder.customerPhone || "");
+      setAddress(editingOrder.customerAddress || "");
+      const dateVal = editingOrder.orderDate || editingOrder.createdAt;
+      if (dateVal) {
+        setIsCustomOrderDate(true);
+        try {
+          const d = new Date(dateVal);
+          setCustomOrderDateTime(d.toISOString().slice(0, 16));
+        } catch {}
+      }
+      if (editingOrder.lineItems && editingOrder.lineItems.length > 0) {
+        setSelectedItems(
+          editingOrder.lineItems.map((li, idx) => ({
+            id: li.itemId || `item-${idx}-${Date.now()}`,
+            type: (li.itemType as any) || "service",
+            name: li.name,
+            price: li.unitPrice || 0,
+            customPrice: li.unitPrice,
+            quantity: li.quantity || 1,
+            staffName: li.staffName,
+            selectedUnits: li.selectedUnits?.map((u, uIdx) => ({
+              qtyIndex: uIdx,
+              productId: String(u.productId),
+              productName: "",
+              unitId: u.unitId ? String(u.unitId) : "",
+              unitNumber: u.unitNumber,
+              staffName: u.staffName,
+            })),
+          }))
+        );
+      }
+      setDiscount(
+        editingOrder.discountValue ? String(editingOrder.discountValue) : ""
+      );
+      setDiscountType(editingOrder.discountType || "flat");
+      setPaymentMode(
+        editingOrder.paymentMode === "split"
+          ? "cash"
+          : (editingOrder.paymentMode as any) || "cash"
+      );
+      setNotes(editingOrder.notes || "");
+
+      const total = editingOrder.amount || 0;
+      const paid = editingOrder.paid || 0;
+      if (paid >= total && total > 0) {
+        setSettlementMode("completed");
+      } else if (editingOrder.status === "advance_paid") {
+        setSettlementMode("advance");
+        setAdvance(String(paid));
+        if (editingOrder.scheduledFor) {
+          try {
+            setBookingDate(
+              getLocalDateString(new Date(editingOrder.scheduledFor))
+            );
+          } catch {}
+        }
+      } else {
+        setSettlementMode("pay_later");
+        setPayLaterPaid(String(paid));
+        if (editingOrder.scheduledFor) {
+          try {
+            setDueDate(
+              getLocalDateString(new Date(editingOrder.scheduledFor))
+            );
+          } catch {}
+        }
+      }
+    } else if (isOpen && !editingOrder) {
+      handleReset();
+    }
+  }, [isOpen, editingOrder, handleReset]);
+
+  if (!isOpen) return null;
 
   const handleClose = () => {
     if (!isSubmitting) {
@@ -1372,42 +1486,94 @@ export function NewOrderModal({
         [notes.trim(), extraChargeNote].filter(Boolean).join(" | ") ||
         undefined;
 
-      const res = await createOrderAction({
-        customerName: resolvedCustomerName,
-        customerPhone: formattedPhone,
-        customerAddress: address.trim() || undefined,
-        orderDate:
-          isCustomOrderDate && customOrderDateTime
-            ? new Date(customOrderDateTime).toISOString()
-            : new Date().toISOString(),
-        orderType: resolvedOrderType,
-        totalAmount: finalTotal,
-        paidAmount: paidAmount,
-        status: status,
-        subtotal: calculatedSubtotal,
-        discountType: discountType,
-        discountValue: discountValue,
-        discountAmount: calculatedDiscountAmount,
-        paymentMode: paymentMode,
-        bookingDate: resolvedBookingDate,
-        bookingTime: resolvedBookingTime,
-        notes: combinedNotes,
-        lineItems,
-        clearedDueOrderIds,
-        clearedDueAmount,
-        allowSellStockUsage,
-      });
+      if (editingOrder) {
+        if (is24hExpired) {
+          setErrorMsg("The 24-hour edit window has expired for this order.");
+          setIsSubmitting(false);
+          isSubmittingRef.current = false;
+          return;
+        }
 
-      if (res.success && res.order) {
-        onAddOrder(
-          res.order,
-          formattedPhone,
-          res.clearedDueOrderIds,
-          res.updatedProducts,
-        );
-        setCreatedOrderResult(res.order);
+        const res = await editOrderAction({
+          orderId: editingOrder.id,
+          customerName: resolvedCustomerName,
+          customerPhone: formattedPhone,
+          customerAddress: address.trim() || undefined,
+          orderDate:
+            isCustomOrderDate && customOrderDateTime
+              ? new Date(customOrderDateTime).toISOString()
+              : editingOrder.orderDate || new Date().toISOString(),
+          totalAmount: finalTotal,
+          paidAmount: paidAmount,
+          paymentMode: paymentMode,
+          subtotal: calculatedSubtotal,
+          discountType: discountType,
+          discountValue: discountValue,
+          discountAmount: calculatedDiscountAmount,
+          bookingDate: resolvedBookingDate,
+          bookingTime: resolvedBookingTime,
+          notes: combinedNotes,
+          lineItems: lineItems.map((li) => ({
+            itemId: String(li.itemId),
+            itemType: li.itemType,
+            name: li.name,
+            unitPrice: li.unitPrice,
+            quantity: li.quantity,
+            discount: li.discount,
+            finalPrice: li.finalPrice,
+            staffName: li.staffName,
+            selectedUnits: li.selectedUnits,
+          })),
+        });
+
+        if (res.success && res.order) {
+          if (onEditOrder) {
+            onEditOrder(res.order);
+          } else if (onAddOrder) {
+            onAddOrder(res.order, formattedPhone);
+          }
+          setCreatedOrderResult(res.order);
+        } else {
+          setErrorMsg(res.error || "Failed to update order");
+        }
       } else {
-        setErrorMsg(res.error || "Failed to save order");
+        const res = await createOrderAction({
+          customerName: resolvedCustomerName,
+          customerPhone: formattedPhone,
+          customerAddress: address.trim() || undefined,
+          orderDate:
+            isCustomOrderDate && customOrderDateTime
+              ? new Date(customOrderDateTime).toISOString()
+              : new Date().toISOString(),
+          orderType: resolvedOrderType,
+          totalAmount: finalTotal,
+          paidAmount: paidAmount,
+          status: status,
+          subtotal: calculatedSubtotal,
+          discountType: discountType,
+          discountValue: discountValue,
+          discountAmount: calculatedDiscountAmount,
+          paymentMode: paymentMode,
+          bookingDate: resolvedBookingDate,
+          bookingTime: resolvedBookingTime,
+          notes: combinedNotes,
+          lineItems,
+          clearedDueOrderIds,
+          clearedDueAmount,
+          allowSellStockUsage,
+        });
+
+        if (res.success && res.order) {
+          onAddOrder?.(
+            res.order,
+            formattedPhone,
+            res.clearedDueOrderIds,
+            res.updatedProducts,
+          );
+          setCreatedOrderResult(res.order);
+        } else {
+          setErrorMsg(res.error || "Failed to save order");
+        }
       }
     } catch {
       setErrorMsg("Network error occurred while creating order");
@@ -1430,10 +1596,14 @@ export function NewOrderModal({
           </div>
           <div>
             <h2 className="text-xl font-bold text-galla-ink">
-              Order Created Successfully
+              {editingOrder
+                ? "Order Updated Successfully"
+                : "Order Created Successfully"}
             </h2>
             <p className="text-[13px] text-galla-ink-soft mt-1">
-              Order has been confirmed and saved to your register.
+              {editingOrder
+                ? "Changes have been saved with inventory and balance recalculations."
+                : "Order has been confirmed and saved to your register."}
             </p>
           </div>
 
@@ -1516,7 +1686,29 @@ export function NewOrderModal({
           >
             <ArrowLeft className="h-4 w-4" />
           </button>
-          <h1 className="text-[16px] font-bold text-galla-ink">New Order</h1>
+          <div className="flex items-center gap-2.5 flex-wrap">
+            <h1 className="text-[16px] font-bold text-galla-ink">
+              {editingOrder
+                ? `Edit Order #${formatDisplayNumber(editingOrder.id)}`
+                : "New Order"}
+            </h1>
+            {editingOrder && (
+              <span
+                className={`text-[11.5px] font-semibold px-2 py-0.5 rounded-[4px] border flex items-center gap-1 shadow-2xs ${
+                  is24hExpired
+                    ? "bg-red-50 text-red-900 border-red-200"
+                    : "bg-amber-50 text-amber-900 border-amber-200"
+                }`}
+              >
+                <Clock className="h-3 w-3 text-amber-700" />
+                <span>
+                  {is24hExpired
+                    ? "24h Window Expired"
+                    : `${remainingHours}h ${remainingMinutes}m left`}
+                </span>
+              </span>
+            )}
+          </div>
         </div>
 
         <button
@@ -2031,6 +2223,21 @@ export function NewOrderModal({
               </div>
 
               {/* Settlement specifics */}
+              {settlementMode === "completed" && (
+                <div className="pt-1.5 text-[11.5px] space-y-0.5">
+                  <div className="flex justify-between text-teal-800 font-semibold">
+                    <span>Amount Paid (Full)</span>
+                    <span className="tabular-nums">
+                      {formatRupee(paidAmount)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between text-emerald-700 font-medium">
+                    <span>Balance Due</span>
+                    <span className="tabular-nums">₹0</span>
+                  </div>
+                </div>
+              )}
+
               {settlementMode === "advance" && (
                 <div className="pt-1.5 text-[11.5px] space-y-0.5">
                   <div className="flex justify-between text-teal-800 font-medium">
@@ -2064,6 +2271,12 @@ export function NewOrderModal({
                   </div>
                 </div>
               )}
+
+              {editingOrder && (
+                <div className="mt-2.5 p-2 bg-teal-50/70 border border-teal-200/80 rounded-[5px] text-[11.5px] text-teal-900 leading-snug">
+                  Editing mode: Amount paid automatically adjusts to <strong>{formatRupee(paidAmount)}</strong>. No refund entries are generated.
+                </div>
+              )}
             </div>
 
             {/* Create Order Button */}
@@ -2076,15 +2289,18 @@ export function NewOrderModal({
                   selectedItems.length === 0 ||
                   !customer.trim() ||
                   getPhoneDigits(phone).length < 10 ||
-                  isTotalBelowBase
+                  isTotalBelowBase ||
+                  (Boolean(editingOrder) && is24hExpired)
                 }
                 className="w-full py-3 rounded-[5px] bg-galla-teal hover:opacity-95 text-white font-semibold text-[14px] shadow-sm disabled:opacity-40 cursor-pointer flex items-center justify-center gap-2 transition-all"
               >
                 {isSubmitting ? (
-                  <span>Creating order...</span>
+                  <span>
+                    {editingOrder ? "Saving changes..." : "Creating order..."}
+                  </span>
                 ) : (
                   <span>
-                    Create order{" "}
+                    {editingOrder ? "Save Changes" : "Create order"}{" "}
                     {selectedItems.length > 0 && finalTotal > 0
                       ? `(${formatRupee(finalTotal)})`
                       : ""}
@@ -2888,11 +3104,11 @@ export function NewOrderModal({
       {/* Confirmation Modal */}
       <ConfirmModal
         isOpen={showConfirm}
-        title="Confirm New Order"
+        title={editingOrder ? "Confirm Order Edits" : "Confirm New Order"}
         description={
           <div className="space-y-2 text-left">
             <span>
-              Create order for{" "}
+              {editingOrder ? "Save changes for " : "Create order for "}
               <strong className="font-semibold text-galla-ink">
                 {formatCustomerName(customer)}
               </strong>
@@ -2938,9 +3154,14 @@ export function NewOrderModal({
               </div>
             )}
 
+            {editingOrder && (
+              <div className="text-[12px] text-amber-900 bg-amber-50 p-2.5 rounded-[5px] border border-amber-200 mt-2">
+                Order changes will automatically recalculate retail stock, dabba assignments, and customer balance.
+              </div>
+            )}
           </div>
         }
-        confirmLabel="Confirm Order"
+        confirmLabel={editingOrder ? "Save Changes" : "Confirm Order"}
         isLoading={isSubmitting}
         onConfirm={executeSubmitOrder}
         onClose={() => setShowConfirm(false)}

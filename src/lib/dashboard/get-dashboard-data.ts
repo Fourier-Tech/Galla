@@ -196,7 +196,7 @@ export async function getDashboardInitialData(
     rawOpenUnits,
     rawOrdersWithAddress,
   ] = await Promise.all([
-    Order.find({ tenantId: tenantObjectId }).sort({ createdAt: -1 }).limit(20).lean(),
+    Order.find({ tenantId: tenantObjectId, isDeleted: { $ne: true } }).sort({ createdAt: -1 }).limit(20).lean(),
     Product.find({ tenantId: tenantObjectId }).sort({ createdAt: 1 }).lean(),
     Customer.find({ tenantId: tenantObjectId, isActive: true })
       .sort({ "stats.lastVisitAt": -1, updatedAt: -1 })
@@ -205,11 +205,11 @@ export async function getDashboardInitialData(
       .sort({ expenseDate: -1, createdAt: -1 })
       .limit(20)
       .lean(),
-    Order.countDocuments({ tenantId: tenantObjectId }),
+    Order.countDocuments({ tenantId: tenantObjectId, isDeleted: { $ne: true } }),
     Service.find({ tenantId: tenantObjectId }).sort({ category: 1, name: 1 }).lean(),
     PackageTemplate.find({ tenantId: tenantObjectId }).sort({ createdAt: -1 }).lean(),
     Order.aggregate([
-      { $match: { tenantId: tenantObjectId } },
+      { $match: { tenantId: tenantObjectId, isDeleted: { $ne: true } } },
       { $group: { _id: "$status", count: { $sum: 1 } } },
     ]),
     Expense.countDocuments({ tenantId: tenantObjectId }),
@@ -232,6 +232,7 @@ export async function getDashboardInitialData(
     }).sort({ expectedDate: 1 }).lean(),
     Order.countDocuments({
       tenantId: tenantObjectId,
+      isDeleted: { $ne: true },
       status: { $in: ["replacement", "replacement_pending", "replacement_completed"] },
     }),
     getOrSyncTodayRollup(tenantObjectId),
@@ -242,6 +243,7 @@ export async function getDashboardInitialData(
     ProductUnit.find({ tenantId: tenantObjectId, status: "open" }).sort({ unitNumber: 1 }).lean(),
     Order.find({
       tenantId: tenantObjectId,
+      isDeleted: { $ne: true },
       "customerSnapshot.address": { $exists: true, $nin: [null, ""] },
     })
       .sort({ createdAt: -1 })
@@ -350,6 +352,8 @@ export async function getDashboardInitialData(
       lastUpdatedTime,
       isToday,
       isLast24Hours,
+      canEditOrDelete: createdTime > 0 && Date.now() - createdTime <= 24 * 60 * 60 * 1000,
+      isDeleted: Boolean(o.isDeleted),
       createdAt: o.createdAt ? new Date(o.createdAt).toISOString() : undefined,
       completedAt: o.completedAt ? new Date(o.completedAt).toISOString() : undefined,
       refundedAt: o.refundDetails?.refundedAt ? new Date(o.refundDetails.refundedAt).toISOString() : undefined,
