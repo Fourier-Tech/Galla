@@ -836,9 +836,7 @@ export function InventoryTab({
                       {/* In-Use (Open Units) */}
                       <td className="py-3.5 px-3 text-center align-top whitespace-nowrap">
                         <span className="font-sans text-[13.5px] tabular-nums text-galla-ink font-medium">
-                          {(product.openUnits?.length || 0) === 1
-                            ? "1 piece"
-                            : `${product.openUnits?.length || 0} pieces`}
+                          {product.openUnits?.length || 0} pcs
                         </span>
                       </td>
 
@@ -1083,9 +1081,7 @@ export function InventoryTab({
                           <span>In-Use</span>
                         </span>
                         <span className="font-bold text-galla-ink text-[12.5px] tabular-nums">
-                          {(product.openUnits?.length || 0) === 1
-                            ? "1 piece"
-                            : `${product.openUnits?.length || 0} pieces`}
+                          {product.openUnits?.length || 0} pcs
                         </span>
                       </div>
                     </div>
