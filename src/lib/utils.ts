@@ -610,14 +610,14 @@ export function getBillStatus(po: {
   amountPaid: number;
   totalAmount: number;
   paymentStatus?: "paid" | "partial" | "unpaid";
-  settlementMode?: "advance" | "pending" | "paid_full" | "completed";
+  settlementMode?: "advance" | "pending" | "completed";
   stockAllocated?: boolean;
   expectedDeliveryDate?: Date | string;
   notes?: string;
   paymentMode?: string;
 }): {
   statusKey: BillStatusKey;
-  pillStatus: "advance_paid" | "completed" | "created" | "paid_full";
+  pillStatus: "advance_paid" | "completed" | "created";
   label: string;
 } {
   const isCleared = po.paymentStatus === "paid" || po.amountPending <= 0;
@@ -629,11 +629,10 @@ export function getBillStatus(po: {
 
   // 2. If stock is not yet allocated, goods are awaiting delivery (advance / pre-order)
   if (po.stockAllocated === false) {
-    const isPaidFull = po.settlementMode === "paid_full" || isCleared;
     return {
       statusKey: "advance",
-      pillStatus: isPaidFull ? "paid_full" : "advance_paid",
-      label: isPaidFull ? "Paid in full" : "Advance",
+      pillStatus: "advance_paid",
+      label: "Advance",
     };
   }
 
@@ -646,7 +645,6 @@ export function getBillStatus(po: {
   if (po.stockAllocated === undefined) {
     const isLegacyAdvance =
       po.settlementMode === "advance" ||
-      po.settlementMode === "paid_full" ||
       Boolean(po.expectedDeliveryDate) ||
       Boolean(po.notes && /advance/i.test(po.notes));
     if (isLegacyAdvance && !isCleared) {
