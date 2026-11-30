@@ -13,7 +13,6 @@ interface ProductModalProps {
   onSaveProduct: (product: DashboardProduct) => void;
   productToEdit?: DashboardProduct | null;
   existingProducts?: DashboardProduct[];
-  zIndex?: string;
 }
 
 export function ProductModal({
@@ -22,7 +21,6 @@ export function ProductModal({
   onSaveProduct,
   productToEdit,
   existingProducts = [],
-  zIndex = "z-[70]",
 }: ProductModalProps) {
   const isEditMode = Boolean(productToEdit);
 
@@ -40,7 +38,8 @@ export function ProductModal({
   const [customCategory, setCustomCategory] = useState("");
   const [sellPrice, setSellPrice] = useState("");
   const [purchaseCost, setPurchaseCost] = useState("");
-  const [stock, setStock] = useState("0");
+  const [sellStock, setSellStock] = useState("0");
+  const [useStock, setUseStock] = useState("0");
   const [lowStockThreshold, setLowStockThreshold] = useState("0");
   const [description, setDescription] = useState("");
 
@@ -66,7 +65,8 @@ export function ProductModal({
           ? String(productToEdit.purchaseCost)
           : ""
       );
-      setStock(String(productToEdit.stock ?? productToEdit.sell ?? 0));
+      setSellStock(String(productToEdit.sell ?? 0));
+      setUseStock(String(productToEdit.use ?? 0));
       setLowStockThreshold(
         productToEdit.lowStockThreshold !== undefined && productToEdit.lowStockThreshold !== null
           ? String(productToEdit.lowStockThreshold)
@@ -84,7 +84,8 @@ export function ProductModal({
       }
       setSellPrice("");
       setPurchaseCost("");
-      setStock("0");
+      setSellStock("0");
+      setUseStock("0");
       setLowStockThreshold("0");
       setDescription("");
     }
@@ -143,9 +144,15 @@ export function ProductModal({
     }
 
     if (!isEditMode) {
-      const parsedStock = stock === "" ? 0 : Number(stock);
-      if (isNaN(parsedStock) || parsedStock < 0 || !Number.isInteger(parsedStock)) {
-        setErrorMsg("Initial stock must be a non-negative whole integer");
+      const parsedSellStock = sellStock === "" ? 0 : Number(sellStock);
+      if (isNaN(parsedSellStock) || parsedSellStock < 0 || !Number.isInteger(parsedSellStock)) {
+        setErrorMsg("Retail sell stock must be a non-negative whole integer");
+        return;
+      }
+
+      const parsedUseStock = useStock === "" ? 0 : Number(useStock);
+      if (isNaN(parsedUseStock) || parsedUseStock < 0 || !Number.isInteger(parsedUseStock)) {
+        setErrorMsg("Internal use stock must be a non-negative whole integer");
         return;
       }
     }
@@ -184,14 +191,16 @@ export function ProductModal({
           setErrorMsg(res.error || "Failed to update product");
         }
       } else {
-        const parsedStock = stock === "" ? 0 : Number(stock);
+        const parsedSellStock = sellStock === "" ? 0 : Number(sellStock);
+        const parsedUseStock = useStock === "" ? 0 : Number(useStock);
 
         const res = await createProductAction({
           name: trimmedName,
           category: finalCategory,
           price: parsedPrice,
           purchaseCost: parsedCost,
-          stock: parsedStock,
+          sellStock: parsedSellStock,
+          useStock: parsedUseStock,
           lowStockThreshold: parsedThreshold,
           description: description.trim() || undefined,
         });
@@ -214,7 +223,7 @@ export function ProductModal({
     <div
       role="dialog"
       aria-modal="true"
-      className={`fixed inset-0 ${zIndex} flex items-center justify-center p-4 bg-black/40 backdrop-blur-xs overflow-y-auto`}
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-xs overflow-y-auto"
     >
       <div className="w-full max-w-2xl bg-galla-surface border border-galla-line rounded-[8px] shadow-xl my-8 overflow-hidden animate-in fade-in zoom-in-95 duration-150">
         {/* Header */}
@@ -387,15 +396,15 @@ export function ProductModal({
               <div className="space-y-3">
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div className="p-3 rounded-[6px] bg-galla-paper/40 border border-galla-line">
-                    <div className="text-[11.5px] font-sans text-galla-ink-soft">Stock (Sealed)</div>
+                    <div className="text-[11.5px] font-sans text-galla-ink-soft">Retail Sell Stock</div>
                     <div className="text-[16px] font-bold text-galla-ink mt-0.5 tabular-nums">
-                      {productToEdit?.stock ?? productToEdit?.sell ?? 0} <span className="text-[12px] font-normal text-galla-ink-soft">pcs</span>
+                      {productToEdit?.sell ?? 0} <span className="text-[12px] font-normal text-galla-ink-soft">pcs</span>
                     </div>
                   </div>
                   <div className="p-3 rounded-[6px] bg-galla-paper/40 border border-galla-line">
-                    <div className="text-[11.5px] font-sans text-galla-ink-soft">In-Use (Open Units)</div>
+                    <div className="text-[11.5px] font-sans text-galla-ink-soft">Internal Use Stock</div>
                     <div className="text-[16px] font-bold text-galla-ink mt-0.5 tabular-nums">
-                      {productToEdit?.openUnits?.length ?? productToEdit?.inUse ?? 0} <span className="text-[12px] font-normal text-galla-ink-soft">open</span>
+                      {productToEdit?.use ?? 0} <span className="text-[12px] font-normal text-galla-ink-soft">pcs</span>
                     </div>
                   </div>
                   <div className="p-3 rounded-[6px] bg-galla-paper/40 border border-galla-line flex flex-col justify-between">
@@ -418,29 +427,49 @@ export function ProductModal({
                   </div>
                 </div>
                 <p className="text-[11px] font-sans text-galla-ink-soft italic leading-tight">
-                  Stock counts are protected and cannot be directly typed. Use <strong>Stock In (PO)</strong> to add sealed stock or <strong>Open Unit</strong> in inventory to consume for treatments.
+                  Stock counts are protected and cannot be directly typed. Use <strong>Stock In (PO)</strong>, <strong>Counter Sale</strong>, or <strong>Move to use</strong> to update quantities.
                 </p>
               </div>
             ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <label className="block text-[12px] font-medium text-galla-ink mb-1.5">
-                    Initial Stock
+                    Retail Sell Stock
                   </label>
                   <div className="relative flex items-center">
                     <input
                       type="number"
                       min="0"
                       step="1"
-                      value={stock}
-                      onChange={(e) => setStock(e.target.value)}
+                      value={sellStock}
+                      onChange={(e) => setSellStock(e.target.value)}
                       className="w-full bg-galla-paper/50 border border-galla-line rounded-[5px] pl-3 pr-8 py-[8px] font-sans text-[13px] text-galla-ink focus:outline-none focus:border-galla-teal focus:ring-1 focus:ring-galla-teal transition-all tabular-nums"
                     />
                     <span className="absolute right-2.5 text-[11.5px] font-sans text-galla-ink-soft pointer-events-none">
                       pcs
                     </span>
                   </div>
-                  <p className="font-sans text-[11px] text-galla-ink-soft mt-1">Sealed units available in stock</p>
+                  <p className="font-sans text-[11px] text-galla-ink-soft mt-1">Available for counter sale</p>
+                </div>
+
+                <div>
+                  <label className="block text-[12px] font-medium text-galla-ink mb-1.5">
+                    Internal Use Stock
+                  </label>
+                  <div className="relative flex items-center">
+                    <input
+                      type="number"
+                      min="0"
+                      step="1"
+                      value={useStock}
+                      onChange={(e) => setUseStock(e.target.value)}
+                      className="w-full bg-galla-paper/50 border border-galla-line rounded-[5px] pl-3 pr-8 py-[8px] font-sans text-[13px] text-galla-ink focus:outline-none focus:border-galla-teal focus:ring-1 focus:ring-galla-teal transition-all tabular-nums"
+                    />
+                    <span className="absolute right-2.5 text-[11.5px] font-sans text-galla-ink-soft pointer-events-none">
+                      pcs
+                    </span>
+                  </div>
+                  <p className="font-sans text-[11px] text-galla-ink-soft mt-1">For in-salon treatments</p>
                 </div>
 
                 <div>

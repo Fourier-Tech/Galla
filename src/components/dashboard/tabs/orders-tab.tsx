@@ -94,7 +94,7 @@ export function OrdersTab({
     initialStatusCounts || {
       all: initialTotalCount !== undefined ? initialTotalCount : orders.length,
       created: orders.filter((o) => o.status === "created").length,
-      advance_paid: orders.filter((o) => o.status === "advance_paid").length,
+      advance_paid: orders.filter((o) => o.status === "advance_paid" || o.status === "paid_full").length,
       completed: orders.filter((o) => o.status === "completed").length,
       cancelled_refunded: orders.filter((o) => o.status === "cancelled_refunded").length,
     }
@@ -116,7 +116,7 @@ export function OrdersTab({
       if (initialFilter === "all") {
         setDisplayedOrders(orders);
       } else if (initialFilter === "advance_paid") {
-        const inMemory = orders.filter((o) => o.status === "advance_paid");
+        const inMemory = orders.filter((o) => o.status === "advance_paid" || o.status === "paid_full");
         setDisplayedOrders(inMemory);
       } else if (initialFilter === "replacement") {
         const inMemory = orders.filter(
@@ -146,7 +146,7 @@ export function OrdersTab({
       // Find new orders that match current view filter
       const matchingNew = newOrders.filter((no) => {
         if (filter === "all") return true;
-        if (filter === "advance_paid") return no.status === "advance_paid";
+        if (filter === "advance_paid") return no.status === "advance_paid" || no.status === "paid_full";
         if (filter === "replacement") {
           return (
             no.status === "replacement" ||
@@ -167,7 +167,7 @@ export function OrdersTab({
         const next = { ...prevCounts };
         for (const no of newOrders) {
           next.all = (next.all || 0) + 1;
-          if (no.status === "advance_paid") {
+          if (no.status === "advance_paid" || no.status === "paid_full") {
             next.advance_paid = (next.advance_paid || 0) + 1;
           } else if (no.status in next) {
             next[no.status] = (next[no.status] || 0) + 1;
@@ -224,7 +224,7 @@ export function OrdersTab({
       setStatusCounts((prev) => {
         const order = displayedOrders.find((o) => o.id === id);
         const prevStatus = order?.status;
-        const isAdvance = prevStatus === "advance_paid";
+        const isAdvance = prevStatus === "advance_paid" || prevStatus === "paid_full";
         return {
           ...prev,
           ...(isAdvance
@@ -342,7 +342,7 @@ export function OrdersTab({
       if (newFilter === "all") {
         setDisplayedOrders(orders);
       } else if (newFilter === "advance_paid") {
-        const inMemory = orders.filter((o) => o.status === "advance_paid");
+        const inMemory = orders.filter((o) => o.status === "advance_paid" || o.status === "paid_full");
         setDisplayedOrders(inMemory);
       } else if (newFilter === "replacement") {
         const inMemory = orders.filter(
@@ -380,12 +380,12 @@ export function OrdersTab({
     }
 
     return [...uniqueOrders].sort((a, b) => {
-      const isDueA = a.status === "created" || (a.paid < a.amount && a.status !== "advance_paid" && a.status !== "cancelled_refunded" && a.status !== "cancelled_converted");
-      const isDueB = b.status === "created" || (b.paid < b.amount && b.status !== "advance_paid" && b.status !== "cancelled_refunded" && b.status !== "cancelled_converted");
+      const isDueA = a.status === "created" || (a.paid < a.amount && a.status !== "advance_paid" && a.status !== "paid_full" && a.status !== "cancelled_refunded" && a.status !== "cancelled_converted");
+      const isDueB = b.status === "created" || (b.paid < b.amount && b.status !== "advance_paid" && b.status !== "paid_full" && b.status !== "cancelled_refunded" && b.status !== "cancelled_converted");
       const isReplacementA = a.status === "replacement_pending" || a.status === "replacement";
       const isReplacementB = b.status === "replacement_pending" || b.status === "replacement";
-      const isPendingA = a.status === "advance_paid" || isDueA || isReplacementA;
-      const isPendingB = b.status === "advance_paid" || isDueB || isReplacementB;
+      const isPendingA = a.status === "advance_paid" || a.status === "paid_full" || isDueA || isReplacementA;
+      const isPendingB = b.status === "advance_paid" || b.status === "paid_full" || isDueB || isReplacementB;
       const urgencyA = isPendingA && a.scheduledFor ? getBookingUrgency(a.scheduledFor) : null;
       const urgencyB = isPendingB && b.scheduledFor ? getBookingUrgency(b.scheduledFor) : null;
 
@@ -646,10 +646,10 @@ export function OrdersTab({
                 const { effectiveOrderAmount, effectivePaid, effectiveDue } = getOrderEffectiveBilling(order);
                 const effectiveStatus = getOrderEffectiveStatus(order) as OrderStatus;
                 const isReplacementOrder = effectiveStatus === "replacement_pending" || effectiveStatus === "replacement";
-                const isAdvanceOrder = effectiveStatus === "advance_paid";
-                const isDueOrder = getOrderPendingDue(order) > 0 && !isAdvanceOrder;
+                const isDueOrder = getOrderPendingDue(order) > 0;
                 const isPendingOrder =
-                  isAdvanceOrder ||
+                  effectiveStatus === "advance_paid" ||
+                  effectiveStatus === "paid_full" ||
                   isReplacementOrder ||
                   (effectiveStatus === "created" && isDueOrder);
                 const urgency = (isPendingOrder || isDueOrder) && order.scheduledFor ? getBookingUrgency(order.scheduledFor) : null;
@@ -670,6 +670,18 @@ export function OrdersTab({
                       <div className="font-semibold text-[15px] text-galla-ink leading-snug truncate">
                         {order.customer}
                       </div>
+                      {order.customerPhone && (
+                        <div className="tabular-nums text-[13px] text-galla-ink-soft mt-0.5 truncate">
+                          <a
+                            href={`tel:${order.customerPhone.replace(/\s+/g, "")}`}
+                            onClick={(e) => e.stopPropagation()}
+                            className="hover:text-galla-teal hover:underline transition-colors"
+                            title={`Call ${order.customer}: ${order.customerPhone}`}
+                          >
+                            {formatPhoneNumber(order.customerPhone)}
+                          </a>
+                        </div>
+                      )}
                       <div className="font-sans text-[12px] text-galla-ink-soft mt-0.5 truncate">
                         {order.type} &bull; {order.time}
                       </div>
@@ -913,12 +925,12 @@ export function OrdersTab({
                         // Show Call & Msg on:
                         // - Replacement order: on delivery day (isToday) or overdue
                         // - Product sale: on scheduled pickup day (isToday) or overdue
-                        // - Service or Package advance booking: on appointment day (isToday) or 1 day before (isTomorrow)
+                        // - Service booking: 1 day before (isTomorrow)
                         const showContactOptions = isReplacementOrder
                           ? (isToday || isOverdue)
                           : isProductSale
                           ? (isToday || isOverdue)
-                          : (isToday || isTomorrow || isOverdue);
+                          : isTomorrow;
 
                         const waUrl = showContactOptions
                           ? getWhatsAppReminderUrl({
@@ -982,7 +994,7 @@ export function OrdersTab({
                                     title={isReplacementOrder ? "Notify customer that replacement product has arrived via WhatsApp" : isProductSale ? "Send pickup ready notification via WhatsApp" : "Send reminder via WhatsApp"}
                                   >
                                     <MessageSquare className="h-3 w-3 text-emerald-700 shrink-0" />
-                                    <span>{isReplacementOrder ? "WhatsApp Msg" : isProductSale ? "WhatsApp Msg" : "WhatsApp Reminder"}</span>
+                                    <span>{isReplacementOrder ? "WhatsApp Msg" : isProductSale ? "WhatsApp (Msg)" : "WhatsApp Reminder"}</span>
                                   </a>
                                 ) : null}
 
@@ -1056,7 +1068,7 @@ export function OrdersTab({
                                 <div className="font-sans text-[12px] text-galla-teal font-medium flex items-center justify-end gap-1 tabular-nums">
                                   <span>
                                     {formatRupee(effectivePaid)}{" "}
-                                    {order.status === "advance_paid" || order.scheduledFor
+                                    {order.status === "advance_paid" || order.status === "paid_full" || order.scheduledFor
                                       ? "adv."
                                       : "paid"}
                                   </span>
@@ -1130,7 +1142,7 @@ export function OrdersTab({
                         ) : (
                           <span className="text-[12px] font-sans text-galla-ink-soft/40">—</span>
                         )
-                      ) : effectiveStatus === "replacement_pending" || effectiveStatus === "replacement" ? (
+                      ) : effectiveStatus === "paid_full" || effectiveStatus === "replacement_pending" || effectiveStatus === "replacement" ? (
                         <>
                           {isAppointmentDue && (
                             <button
@@ -1243,10 +1255,10 @@ export function OrdersTab({
             const { effectiveOrderAmount, effectivePaid, effectiveDue } = getOrderEffectiveBilling(order);
             const effectiveStatus = getOrderEffectiveStatus(order) as OrderStatus;
             const isReplacementOrder = effectiveStatus === "replacement_pending" || effectiveStatus === "replacement";
-            const isAdvanceOrder = effectiveStatus === "advance_paid";
-            const isDueOrder = getOrderPendingDue(order) > 0 && !isAdvanceOrder;
+            const isDueOrder = getOrderPendingDue(order) > 0;
             const isPendingOrder =
-              isAdvanceOrder ||
+              effectiveStatus === "advance_paid" ||
+              effectiveStatus === "paid_full" ||
               isReplacementOrder ||
               (effectiveStatus === "created" && isDueOrder);
             const urgency = (isPendingOrder || isDueOrder) && order.scheduledFor ? getBookingUrgency(order.scheduledFor) : null;
@@ -1372,7 +1384,7 @@ export function OrdersTab({
 
                   {/* Settlement / Complete Actions */}
                   <div className="flex items-center gap-1.5">
-                    {isAppointmentDue && (effectiveStatus === "advance_paid" || isReplacementOrder) && (
+                    {isAppointmentDue && (effectiveStatus === "paid_full" || effectiveStatus === "advance_paid" || isReplacementOrder) && (
                       <button
                         type="button"
                         onClick={(e) => {

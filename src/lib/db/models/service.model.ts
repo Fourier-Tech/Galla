@@ -5,7 +5,6 @@ export interface IServiceProductItem {
   name: string;
   quantity: number;
   unitCost?: number;
-  usageType?: "one_time" | "partial";
 }
 
 export interface IService extends Document {
@@ -46,11 +45,6 @@ const ServiceProductItemSchema = new Schema<IServiceProductItem>(
       type: Number,
       min: 0,
       default: 0,
-    },
-    usageType: {
-      type: String,
-      enum: ["one_time", "partial"],
-      default: "one_time",
     },
   },
   { _id: false }

@@ -29,15 +29,13 @@ import { AnalyticsTab } from "@/components/dashboard/tabs/analytics-tab";
 import { ProfileTab } from "@/components/dashboard/tabs/profile-tab";
 import { ServicesTab } from "@/components/dashboard/tabs/services-tab";
 import { NewOrderModal } from "@/components/dashboard/modals/new-order-modal";
-import { AdvanceBookingsModal } from "@/components/dashboard/modals/advance-bookings-modal";
 import { NewExpenseModal } from "@/components/dashboard/modals/new-expense-modal";
 import { RefundOrderModal } from "@/components/dashboard/modals/refund-order-modal";
 import { SettleOrderModal } from "@/components/dashboard/modals/settle-order-modal";
-import { RescheduleOrderModal } from "@/components/dashboard/modals/reschedule-order-modal";
 import { RoleKeypadModal } from "@/components/auth/role-keypad-modal";
 import { ChangePinModal } from "@/components/dashboard/modals/change-pin-modal";
 import { lockRoleSessionAction } from "@/app/actions/auth-actions";
-import { completeOrderAction } from "@/app/dashboard/actions";
+import { transferStockAction, completeOrderAction } from "@/app/dashboard/actions";
 import { formatPhoneNumber, getPhoneDigits, BillStatusKey, formatDisplayNumber, getOrderPendingDue } from "@/lib/utils";
 import { useTenantSubscription } from "@/lib/realtime/pusher-client";
 import { signOut } from "next-auth/react";
@@ -331,9 +329,7 @@ export function DashboardClient({
       const matchedTab = resolveTabFromPathname(window.location.pathname);
       const params = new URLSearchParams(window.location.search);
       const filterParam = params.get("filter");
-      const viewParam = params.get("view");
 
-      setIsAdvanceBookingsOpen(viewParam === "advance_bookings");
       setActiveTab(matchedTab);
       if (matchedTab === "orders") {
         setOrdersFilter((filterParam as any) || "all");
@@ -344,13 +340,6 @@ export function DashboardClient({
         setBillsNavKey((k) => k + 1);
       }
     };
-
-    // Check initial view param on load
-    const params = new URLSearchParams(window.location.search);
-    if (params.get("view") === "advance_bookings") {
-      setIsAdvanceBookingsOpen(true);
-    }
-
     window.addEventListener("popstate", handlePopState);
     return () => window.removeEventListener("popstate", handlePopState);
   }, []);
@@ -388,13 +377,8 @@ export function DashboardClient({
   }, []);
 
   const handleNavigateToAdvanceOrders = useCallback(() => {
-    setIsAdvanceBookingsOpen(true);
-    if (typeof window !== "undefined") {
-      const url = new URL(window.location.href);
-      url.searchParams.set("view", "advance_bookings");
-      window.history.pushState({ view: "advance_bookings" }, "", url.toString());
-    }
-  }, []);
+    handleSelectTab("orders", "advance_paid");
+  }, [handleSelectTab]);
 
   const handleNavigateToReplacementOrders = useCallback(() => {
     handleSelectTab("orders", "replacement");
@@ -433,7 +417,7 @@ export function DashboardClient({
   const urgentOrdersCount = React.useMemo(() => {
     return orders.filter((o) => {
       const isDue = (getOrderPendingDue(o) || 0) > 0;
-      const isAdvance = o.status === "advance_paid";
+      const isAdvance = o.status === "advance_paid" || o.status === "paid_full";
       return isDue || isAdvance;
     }).length;
   }, [orders]);
@@ -707,12 +691,9 @@ export function DashboardClient({
   }, []);
 
   const [isNewOrderOpen, setIsNewOrderOpen] = useState(false);
-  const [isAdvanceBookingsOpen, setIsAdvanceBookingsOpen] = useState(false);
   const [isNewExpenseOpen, setIsNewExpenseOpen] = useState(false);
   const [refundOrder, setRefundOrder] = useState<DashboardOrder | null>(null);
   const [settleOrder, setSettleOrder] = useState<DashboardOrder | null>(null);
-  const [rescheduleOrder, setRescheduleOrder] = useState<DashboardOrder | null>(null);
-  const [lastSettledOrder, setLastSettledOrder] = useState<DashboardOrder | null>(null);
 
   // Directly use pre-saved O(1) persisted metrics (no client-side recomputation)
   const expensesTotal = todayExpense;
@@ -758,7 +739,7 @@ export function DashboardClient({
     if (order.paid > 0) {
       setTodayIncome((prev) => prev + order.paid);
     }
-    if (order.status === "advance_paid") {
+    if (order.status === "advance_paid" || order.status === "paid_full") {
       setTodayAdvance((prev) => prev + (order.advanceAmount ?? order.paid));
     }
     const orderDue = Math.max(0, order.amount - order.paid);
@@ -900,11 +881,9 @@ export function DashboardClient({
     setOrders((prev) =>
       prev.map((o) => (o.id === updatedOrder.id ? updatedOrder : o))
     );
-    setRescheduleOrder(null);
   };
 
   const handleSettleSuccess = (updatedOrder: DashboardOrder) => {
-    setLastSettledOrder(updatedOrder);
     setOrders((prev) =>
       prev.map((o) => (o.id === updatedOrder.id ? { ...o, ...updatedOrder } : o))
     );
@@ -916,6 +895,50 @@ export function DashboardClient({
         completed: (prev.completed || 0) + 1,
       };
     });
+  };
+
+  const handleMoveStock = async (id: number | string) => {
+    try {
+      const res = await transferStockAction({ productId: String(id), quantity: 1 });
+      if (res.success && res.updatedProduct) {
+        setProducts((prev) =>
+          prev.map((p) => (p.id === id ? res.updatedProduct! : p))
+        );
+      }
+    } catch (err) {
+      console.error("Failed to move stock:", err);
+    }
+  };
+
+  const handleTransferSuccess = (
+    updatedProduct: DashboardProduct,
+    newExpense?: DashboardExpense,
+    updatedSupplier?: DashboardSupplier,
+    refundAmount?: number,
+    updatedPO?: DashboardPurchaseOrder
+  ) => {
+    setProducts((prev) =>
+      prev.map((p) => (p.id === updatedProduct.id ? updatedProduct : p))
+    );
+    if (newExpense) {
+      setExpenses((prev) => [newExpense, ...prev]);
+      setTotalExpensesCount((prev) => prev + 1);
+      setExpensesTotalAmount((prev) => prev + (newExpense.amount || 0));
+      setTodayExpense((prev) => prev + (newExpense.amount || 0));
+    }
+    if (refundAmount && refundAmount > 0) {
+      setTodayIncome((prev) => prev + refundAmount);
+    }
+    if (updatedSupplier) {
+      setSuppliers((prev) =>
+        prev.map((s) => (s.id === updatedSupplier.id ? updatedSupplier : s))
+      );
+    }
+    if (updatedPO) {
+      setPurchaseOrders((prev) =>
+        prev.map((po) => (po.id === updatedPO.id ? updatedPO : po))
+      );
+    }
   };
 
   const handleStockInSuccess = (
@@ -1041,7 +1064,7 @@ export function DashboardClient({
     updatedPO?: DashboardPurchaseOrder
   ) => {
     setProducts((prev) =>
-      prev.map((p) => (String(p.id) === String(updatedProduct.id) ? { ...p, ...updatedProduct } : p))
+      prev.map((p) => (String(p.id) === String(updatedProduct.id) ? updatedProduct : p))
     );
     if (updatedSupplier) {
       setSuppliers((prev) =>
@@ -1362,6 +1385,8 @@ export function DashboardClient({
               suppliers={suppliers}
               purchaseOrders={purchaseOrders}
               onNavigateToDeliveries={() => handleNavigateToStockDeliveries("advance")}
+              onMoveStock={handleMoveStock}
+              onTransferSuccess={handleTransferSuccess}
               onStockInSuccess={handleStockInSuccess}
               onAddProduct={handleAddProduct}
               onUpdateProduct={handleUpdateProduct}
@@ -1429,16 +1454,6 @@ export function DashboardClient({
       </main>
 
       {/* Action Modals */}
-      <AdvanceBookingsModal
-        isOpen={isAdvanceBookingsOpen}
-        onClose={() => setIsAdvanceBookingsOpen(false)}
-        salonName={salonProfile.name || salonName}
-        onOpenSettle={(order) => setSettleOrder(order)}
-        onOpenReschedule={(order) => setRescheduleOrder(order)}
-        onOpenRefund={(order) => setRefundOrder(order)}
-        lastSettledOrder={lastSettledOrder}
-      />
-
       <NewOrderModal
         isOpen={isNewOrderOpen}
         onClose={() => setIsNewOrderOpen(false)}
@@ -1470,16 +1485,6 @@ export function DashboardClient({
         isOpen={Boolean(settleOrder)}
         onClose={() => setSettleOrder(null)}
         onSettleSuccess={handleSettleSuccess}
-      />
-
-      <RescheduleOrderModal
-        key={rescheduleOrder?.id || "reschedule-modal"}
-        order={rescheduleOrder}
-        isOpen={Boolean(rescheduleOrder)}
-        onClose={() => setRescheduleOrder(null)}
-        salonName={salonProfile.name || salonName}
-        onRescheduleSuccess={handleRescheduleOrder}
-        zIndex="z-[80]"
       />
 
       {/* Role PIN Gate Keypad (Session / Window Lock) */}

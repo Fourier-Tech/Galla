@@ -7,8 +7,6 @@ export interface IProduct extends Document {
   unit: "pieces";
   purchaseCost: number;
   expectedSellPrice: number;
-  stock: number;
-  inUseUnitsCount: number;
   sellStock: number;
   useStock: number;
   defectiveStock: number;
@@ -60,24 +58,24 @@ const ProductSchema = new Schema<IProduct>(
       min: [0, "Sell price cannot be negative"],
       default: 0,
     },
-    stock: {
+    sellStock: {
       type: Number,
       required: true,
+      min: [0, "Sell stock cannot be negative"],
       default: 0,
-      min: [0, "Stock cannot be negative"],
       validate: {
         validator: Number.isInteger,
-        message: "Stock must be an integer piece quantity",
+        message: "Sell stock must be an integer piece quantity",
       },
     },
-    inUseUnitsCount: {
+    useStock: {
       type: Number,
       required: true,
-      min: [0, "In-use units count cannot be negative"],
+      min: [0, "Use stock cannot be negative"],
       default: 0,
       validate: {
         validator: Number.isInteger,
-        message: "In-use units count must be an integer",
+        message: "Use stock must be an integer piece quantity",
       },
     },
     defectiveStock: {
@@ -124,23 +122,6 @@ const ProductSchema = new Schema<IProduct>(
   }
 );
 
-// Virtual accessors for unified inventory backwards compatibility
-ProductSchema.virtual("sellStock")
-  .get(function (this: IProduct) {
-    return this.stock ?? 0;
-  })
-  .set(function (this: IProduct, v: number) {
-    this.stock = v;
-  });
-
-ProductSchema.virtual("useStock")
-  .get(function (this: IProduct) {
-    return this.inUseUnitsCount ?? 0;
-  })
-  .set(function (this: IProduct, v: number) {
-    this.inUseUnitsCount = v;
-  });
-
 // Compound tenant indexes
 ProductSchema.index(
   { tenantId: 1, name: 1 },
@@ -151,7 +132,7 @@ ProductSchema.index(
   }
 );
 ProductSchema.index({ tenantId: 1, category: 1 });
-ProductSchema.index({ tenantId: 1, isActive: 1, stock: 1 });
+ProductSchema.index({ tenantId: 1, isActive: 1, sellStock: 1 });
 ProductSchema.index({ tenantId: 1, isActive: 1, expiryDate: 1 });
 
 export const Product: Model<IProduct> =

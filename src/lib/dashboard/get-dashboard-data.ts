@@ -3,7 +3,6 @@ import { Tenant } from "@/lib/db/models/tenant.model";
 import { User } from "@/lib/db/models/user.model";
 import { Order } from "@/lib/db/models/order.model";
 import { Product } from "@/lib/db/models/product.model";
-import { ProductUnit } from "@/lib/db/models/product-unit.model";
 import { Customer } from "@/lib/db/models/customer.model";
 import { Expense } from "@/lib/db/models/expense.model";
 import { Supplier } from "@/lib/db/models/supplier.model";
@@ -28,7 +27,6 @@ import {
   DashboardExpense,
   DashboardOrder,
   DashboardProduct,
-  DashboardOpenUnit,
   DashboardSupplier,
   DashboardPurchaseOrder,
   DashboardSalonProfile,
@@ -193,7 +191,6 @@ export async function getDashboardInitialData(
     replacementOrdersCount,
     todayRollup,
     customerDuesAgg,
-    rawOpenUnits,
   ] = await Promise.all([
     Order.find({ tenantId: tenantObjectId }).sort({ createdAt: -1 }).limit(20).lean(),
     Product.find({ tenantId: tenantObjectId }).sort({ createdAt: 1 }).lean(),
@@ -238,7 +235,6 @@ export async function getDashboardInitialData(
       { $match: { tenantId: tenantObjectId, isActive: true } },
       { $group: { _id: null, total: { $sum: "$stats.outstandingBalance" } } },
     ]),
-    ProductUnit.find({ tenantId: tenantObjectId, status: "open" }).sort({ unitNumber: 1 }).lean(),
   ]);
 
   const initialTodayIncome = todayRollup?.metrics?.revenue?.total ?? 0;
@@ -252,16 +248,19 @@ export async function getDashboardInitialData(
     all: count,
     created: 0,
     advance_paid: 0,
+    paid_full: 0,
     completed: 0,
     cancelled_refunded: 0,
     replacement: replacementOrdersCount,
   };
   statusAgg.forEach((item: { _id: string; count: number }) => {
-    const key = item._id === "paid_full" ? "completed" : item._id;
-    if (key && initialOrderStatusCounts[key] !== undefined) {
-      initialOrderStatusCounts[key] += item.count;
+    if (item._id && initialOrderStatusCounts[item._id] !== undefined) {
+      initialOrderStatusCounts[item._id] = item.count;
     }
   });
+  // Combine paid_full into advance_paid for unified Advance Bookings count
+  initialOrderStatusCounts.advance_paid =
+    (initialOrderStatusCounts.advance_paid || 0) + (initialOrderStatusCounts.paid_full || 0);
 
   const initialOrders: DashboardOrder[] = rawOrders.map((o) => {
     const hasTodayPayment = Boolean(
@@ -337,7 +336,7 @@ export async function getDashboardInitialData(
       amount: typeof o.totalAmount === "number" && !isNaN(o.totalAmount) ? o.totalAmount : 0,
       paid: typeof o.amountPaid === "number" && !isNaN(o.amountPaid) ? o.amountPaid : 0,
       todayPaid,
-      status: ((o.status as any) === "paid_full" ? "completed" : o.status) as OrderStatus,
+      status: o.status as OrderStatus,
       time: formatOrderTime(o.createdAt),
       lastUpdatedTime,
       isToday,
@@ -349,12 +348,6 @@ export async function getDashboardInitialData(
       scheduledFor: o.scheduledFor ? new Date(o.scheduledFor).toISOString() : undefined,
       scheduledTime: o.scheduledTime || undefined,
       customerPhone: o.customerSnapshot?.phone || undefined,
-      customerAddress: o.customerSnapshot?.address || undefined,
-      orderDate: o.orderDate
-        ? new Date(o.orderDate).toISOString()
-        : o.createdAt
-        ? new Date(o.createdAt).toISOString()
-        : undefined,
       refundAmount: o.refundDetails?.refundAmount,
       refundReason: o.refundDetails?.refundReason,
       paymentMode: (o.paymentMode || o.payments?.[o.payments.length - 1]?.mode || o.payments?.[0]?.mode) as DashboardPaymentMode | undefined,
@@ -454,53 +447,23 @@ export async function getDashboardInitialData(
     return timeB - timeA;
   });
 
-  const openUnitsByProductId = new Map<string, DashboardOpenUnit[]>();
-  for (const u of (rawOpenUnits || [])) {
-    const pId = u.productId.toString();
-    if (!openUnitsByProductId.has(pId)) {
-      openUnitsByProductId.set(pId, []);
-    }
-    openUnitsByProductId.get(pId)!.push({
-      id: u._id.toString(),
-      unitNumber: u.unitNumber,
-      openedAt: u.openedAt ? new Date(u.openedAt).toISOString() : new Date().toISOString(),
-      purchaseCost: typeof u.purchaseCost === "number" ? u.purchaseCost : 0,
-      customerCount: typeof u.customerCount === "number" ? u.customerCount : 0,
-    });
-  }
-
   const initialProducts = rawProducts
-    .map((p) => {
-      const pIdStr = p._id.toString();
-      const openUnits = openUnitsByProductId.get(pIdStr) || [];
-      const rawStock = (p as any).stock;
-      const legacyTotal = (p.sellStock || 0) + (p.useStock || 0);
-      const stockVal =
-        typeof rawStock === "number" && rawStock > 0
-          ? rawStock
-          : (legacyTotal > 0 ? legacyTotal : (typeof rawStock === "number" ? rawStock : 0));
-      const inUseVal = openUnits.length;
-
-      return {
-        id: pIdStr,
-        name: p.name,
-        category: p.category || "General Supplies",
-        stock: stockVal,
-        inUse: inUseVal,
-        sell: stockVal,
-        use: inUseVal,
-        openUnits,
-        defectiveStock: p.defectiveStock || 0,
-        price: p.expectedSellPrice,
-        purchaseCost: p.purchaseCost,
-        lowStockThreshold: p.lowStockThreshold,
-        description: p.description,
-        barcode: p.barcode,
-        expiryDate: p.expiryDate ? new Date(p.expiryDate).toISOString() : undefined,
-        expiryNotifiedAt: p.expiryNotifiedAt ? new Date(p.expiryNotifiedAt).toISOString() : undefined,
-        isActive: p.isActive !== false,
-      };
-    })
+    .map((p) => ({
+      id: p._id.toString(),
+      name: p.name,
+      category: p.category || "General Supplies",
+      sell: p.sellStock,
+      use: p.useStock,
+      defectiveStock: p.defectiveStock || 0,
+      price: p.expectedSellPrice,
+      purchaseCost: p.purchaseCost,
+      lowStockThreshold: p.lowStockThreshold,
+      description: p.description,
+      barcode: p.barcode,
+      expiryDate: p.expiryDate ? new Date(p.expiryDate).toISOString() : undefined,
+      expiryNotifiedAt: p.expiryNotifiedAt ? new Date(p.expiryNotifiedAt).toISOString() : undefined,
+      isActive: p.isActive !== false,
+    }))
     .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
 
   const initialCustomers = rawCustomers.map((c) => ({
@@ -509,7 +472,6 @@ export async function getDashboardInitialData(
     name: c.name,
     email: c.email || undefined,
     gender: c.gender || undefined,
-    address: c.address || undefined,
     notes: c.notes || undefined,
     visits: c.stats?.totalVisits ?? 0,
     lastVisit: formatCustomerVisit(c.stats?.lastVisitAt || c.updatedAt),
@@ -661,7 +623,6 @@ export async function getDashboardInitialData(
       name: p.name,
       quantity: p.quantity,
       unitCost: p.unitCost,
-      usageType: p.usageType || "one_time",
     })),
   }));
 

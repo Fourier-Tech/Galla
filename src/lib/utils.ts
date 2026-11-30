@@ -346,12 +346,10 @@ export function getWhatsAppReminderUrl(options: {
     const dueAmountStr = options.pendingAmount && options.pendingAmount > 0
       ? ` of *${formatRupee(options.pendingAmount)}*`
       : "";
-    const isPastDue = options.bookingDate ? new Date(options.bookingDate).getTime() < new Date().setHours(0, 0, 0, 0) : false;
-    const dueTiming = isPastDue && formattedDate ? ` which was due on *${formattedDate}*` : "";
 
     const message =
       `Hello ${options.customerName}! 👋\n\n` +
-      `This is a friendly reminder from *${options.salonName || "our salon"}* regarding your pending balance${dueAmountStr}${dueTiming}.\n\n` +
+      `This is a friendly reminder from *${options.salonName || "our salon"}* regarding your pending balance${dueAmountStr}.\n\n` +
       `Please let us know when you would like to clear the payment, or visit us at your convenience.\n\n` +
       `Thank you!`;
 
@@ -371,21 +369,16 @@ export function getWhatsAppReminderUrl(options: {
     return `https://api.whatsapp.com/send/?phone=${standardNumber}&text=${encodeURIComponent(message)}`;
   }
 
-  // Service or Package appointment reminder format
-  const appointmentTiming = options.isToday
-    ? "today"
-    : options.isTomorrow
-    ? "tomorrow"
-    : `on ${formattedDate}`;
-
-  const timingDetails = formattedTime ? ` (${formattedDate} at ${formattedTime})` : ` (${formattedDate})`;
-
-  const message =
-    `Hello ${options.customerName}! 👋\n\n` +
-    `This is a friendly reminder from *${options.salonName || "our salon"}* for your appointment ${appointmentTiming}${timingDetails}.\n\n` +
+  // Service appointment reminder format
+  const message = formattedTime
+    ? `Hello ${options.customerName}! 👋\n\n` +
+    `This is a friendly reminder from ${options.salonName || "our salon"} for your appointment tomorrow (${formattedDate} at ${formattedTime}).\n\n` +
     `Please let us know if you need to reschedule or adjust your time.\n\n` +
-    `We look forward to welcoming you!\n\n` +
-    `Thank you!`;
+    `We look forward to welcoming you!`
+    : `Hello ${options.customerName}! 👋\n\n` +
+    `This is a friendly reminder from ${options.salonName || "our salon"} for your appointment tomorrow (${formattedDate}).\n\n` +
+    `Please reply with your preferred time to visit the salon, or let us know if you need to reschedule.\n\n` +
+    `We look forward to welcoming you!`;
 
   return `https://api.whatsapp.com/send/?phone=${standardNumber}&text=${encodeURIComponent(message)}`;
 }
@@ -610,14 +603,14 @@ export function getBillStatus(po: {
   amountPaid: number;
   totalAmount: number;
   paymentStatus?: "paid" | "partial" | "unpaid";
-  settlementMode?: "advance" | "pending" | "completed";
+  settlementMode?: "advance" | "pending" | "paid_full" | "completed";
   stockAllocated?: boolean;
   expectedDeliveryDate?: Date | string;
   notes?: string;
   paymentMode?: string;
 }): {
   statusKey: BillStatusKey;
-  pillStatus: "advance_paid" | "completed" | "created";
+  pillStatus: "advance_paid" | "completed" | "created" | "paid_full";
   label: string;
 } {
   const isCleared = po.paymentStatus === "paid" || po.amountPending <= 0;
@@ -629,10 +622,11 @@ export function getBillStatus(po: {
 
   // 2. If stock is not yet allocated, goods are awaiting delivery (advance / pre-order)
   if (po.stockAllocated === false) {
+    const isPaidFull = po.settlementMode === "paid_full" || isCleared;
     return {
       statusKey: "advance",
-      pillStatus: "advance_paid",
-      label: "Advance",
+      pillStatus: isPaidFull ? "paid_full" : "advance_paid",
+      label: isPaidFull ? "Paid in full" : "Advance",
     };
   }
 
@@ -645,6 +639,7 @@ export function getBillStatus(po: {
   if (po.stockAllocated === undefined) {
     const isLegacyAdvance =
       po.settlementMode === "advance" ||
+      po.settlementMode === "paid_full" ||
       Boolean(po.expectedDeliveryDate) ||
       Boolean(po.notes && /advance/i.test(po.notes));
     if (isLegacyAdvance && !isCleared) {

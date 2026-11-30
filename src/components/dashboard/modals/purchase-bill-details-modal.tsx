@@ -228,6 +228,7 @@ export function PurchaseBillDetailsModal({
     const isAdvance =
       !isCompleted &&
       (bill.settlementMode === "advance" ||
+        bill.settlementMode === "paid_full" ||
         bill.stockAllocated === false ||
         Boolean(bill.expectedDeliveryDate) ||
         Boolean(bill.notes && /advance/i.test(bill.notes)));
@@ -380,6 +381,7 @@ export function PurchaseBillDetailsModal({
   const isAdvance =
     !isCompleted &&
     (bill.settlementMode === "advance" ||
+      bill.settlementMode === "paid_full" ||
       bill.stockAllocated === false ||
       Boolean(bill.expectedDeliveryDate) ||
       Boolean(bill.notes && /advance/i.test(bill.notes)));
@@ -645,7 +647,9 @@ export function PurchaseBillDetailsModal({
                     ? "Pending / Payment Due"
                     : isAdvance
                       ? "Advance Order"
-                      : "Completed"}
+                      : bill.settlementMode === "paid_full"
+                        ? "Paid in Full"
+                        : "Completed"}
               </div>
             </div>
 

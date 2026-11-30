@@ -9,7 +9,6 @@ import { Tenant } from "@/lib/db/models/tenant.model";
 import { User } from "@/lib/db/models/user.model";
 import { Order, type IOrderLineItem } from "@/lib/db/models/order.model";
 import { Product, type IProduct } from "@/lib/db/models/product.model";
-import { ProductUnit } from "@/lib/db/models/product-unit.model";
 import { PurchaseOrder } from "@/lib/db/models/purchase-order.model";
 import { Supplier } from "@/lib/db/models/supplier.model";
 import { Counter } from "@/lib/db/models/counter.model";
@@ -45,8 +44,6 @@ import {
   createSupplierSchema,
   updateSupplierSchema,
   updateCustomerSchema,
-  openProductUnitSchema,
-  markProductUnitEmptySchema,
 } from "@/lib/validations/dashboard";
 import {
   DashboardOrder,
@@ -60,7 +57,6 @@ import {
   DashboardPurchaseOrderReturn,
   DashboardSupplier,
   DashboardCustomer,
-  DashboardProductUnitRecord,
   OrderType,
   DashboardPaymentMode,
 } from "@/types/dashboard";
@@ -246,40 +242,6 @@ async function checkServiceProductsAvailability(
   let needsSellStock = false;
 
   for (const pItem of service.products) {
-    if (pItem.usageType === "partial") {
-      // Partial products check open units in salon use
-      const openUnitCount = await ProductUnit.countDocuments({
-        tenantId,
-        productId: pItem.productId,
-        status: "open",
-      }).session(session || null);
-      if (openUnitCount <= 0) {
-        // If no units currently open, check if sealed stock exists to open one
-        const sealedBatches = await getProductBatchesForInternalUse(
-          tenantId,
-          pItem.productId,
-          pItem.name,
-          session,
-        );
-        const sealedTotal = sealedBatches.reduce(
-          (sum, b) => sum + Math.max(0, typeof b.stock === "number" ? b.stock : (b.sellStock || 0)),
-          0,
-        );
-        if (sealedTotal > 0) {
-          needsSellStock = true;
-        } else {
-          missing.push({
-            name: pItem.name,
-            needed: 1,
-            available: 0,
-            useAvailable: 0,
-            sellAvailable: 0,
-          });
-        }
-      }
-      continue;
-    }
-
     const needed = serviceQuantity * pItem.quantity;
     const batches = await getProductBatchesForInternalUse(
       tenantId,
@@ -287,18 +249,29 @@ async function checkServiceProductsAvailability(
       pItem.name,
       session,
     );
-    const stockTotal = batches.reduce(
-      (sum, b) => sum + Math.max(0, typeof b.stock === "number" ? b.stock : ((b as any).sellStock || 0)),
+    const useStockTotal = batches.reduce(
+      (sum, b) => sum + Math.max(0, b.useStock),
       0,
     );
+    const sellStockTotal = batches.reduce(
+      (sum, b) => sum + Math.max(0, b.sellStock),
+      0,
+    );
+    const totalAvailable = allowSellStockUsage
+      ? useStockTotal + sellStockTotal
+      : useStockTotal;
 
-    if (stockTotal < needed) {
+    if (useStockTotal < needed && useStockTotal + sellStockTotal >= needed) {
+      needsSellStock = true;
+    }
+
+    if (totalAvailable < needed) {
       missing.push({
         name: pItem.name,
         needed,
-        available: stockTotal,
-        useAvailable: stockTotal,
-        sellAvailable: stockTotal,
+        available: totalAvailable,
+        useAvailable: useStockTotal,
+        sellAvailable: sellStockTotal,
       });
     }
   }
@@ -330,7 +303,6 @@ async function deductServiceProductsFromStock(
   if (!service || !service.products || service.products.length === 0) return;
 
   for (const pItem of service.products) {
-    if (pItem.usageType === "partial") continue; // Partial products track open units; sealed stock is deducted when unit is opened
     let remaining = serviceQuantity * pItem.quantity;
     const batches = await getProductBatchesForInternalUse(
       tenantId,
@@ -343,12 +315,20 @@ async function deductServiceProductsFromStock(
       if (remaining <= 0) break;
       let takeUnits = 0;
 
-      const batchStock = typeof batch.stock === "number" ? batch.stock : ((batch as any).sellStock || 0);
-      if (batchStock > 0) {
-        const take = Math.min(batchStock, remaining);
-        batch.stock = batchStock - take;
-        remaining -= take;
-        takeUnits += take;
+      // 1. Take from useStock first
+      if (batch.useStock > 0) {
+        const takeUse = Math.min(batch.useStock, remaining);
+        batch.useStock -= takeUse;
+        remaining -= takeUse;
+        takeUnits += takeUse;
+      }
+
+      // 2. If still remaining and confirmed/allowed by user, draw from sellStock
+      if (remaining > 0 && allowSellStockUsage && batch.sellStock > 0) {
+        const takeSell = Math.min(batch.sellStock, remaining);
+        batch.sellStock -= takeSell;
+        remaining -= takeSell;
+        takeUnits += takeSell;
       }
 
       if (takeUnits > 0) {
@@ -386,166 +366,6 @@ async function deductServiceProductsFromStock(
 
     if (batches.length > 0) {
       await cleanupProductBatchNames(tenantId, batches[0].name, session);
-    }
-  }
-}
-
-/**
- * Attributes customer count, revenue share, and one-time product costs to open product units.
- * Multi-unit services split revenue & one-time costs equally; each unit increments by customer count.
- */
-async function attributeServiceProductUnits(
-  lineItems: any[],
-  subtotal: number,
-  discountAmount: number,
-  tenantId: Types.ObjectId | string,
-  session?: ClientSession
-): Promise<void> {
-  for (const item of lineItems) {
-    if (item.itemType === "service" && item.selectedUnits && item.selectedUnits.length > 0) {
-      const lineTotal = (item.unitPrice || 0) * (item.quantity || 1);
-      const discountShare = subtotal > 0 ? (lineTotal / subtotal) * discountAmount : 0;
-      const netRevenue = Math.max(0, lineTotal - discountShare);
-
-      let serviceOneTimeCost = 0;
-      if (Types.ObjectId.isValid(item.itemId)) {
-        const srv = await Service.findOne({ _id: item.itemId, tenantId }).session(session || null);
-        if (srv && srv.products) {
-          for (const sp of srv.products) {
-            if (sp.usageType !== "partial") {
-              serviceOneTimeCost += (sp.unitCost || 0) * (sp.quantity || 1);
-            }
-          }
-        }
-      }
-      const totalOneTimeCost = serviceOneTimeCost * (item.quantity || 1);
-
-      const unitMap = new Map<string, { unitId?: any; productId?: any; unitNumber?: number; count: number }>();
-      for (const u of item.selectedUnits) {
-        const key = u.unitId ? String(u.unitId) : `${u.productId}-${u.unitNumber}`;
-        if (!unitMap.has(key)) {
-          unitMap.set(key, {
-            unitId: u.unitId,
-            productId: u.productId,
-            unitNumber: u.unitNumber,
-            count: 0,
-          });
-        }
-        unitMap.get(key)!.count += 1;
-      }
-
-      const numDistinctUnits = unitMap.size;
-      if (numDistinctUnits === 0) continue;
-
-      const revPerUnit = Math.round((netRevenue / numDistinctUnits) * 100) / 100;
-      const oneTimeCostPerUnit = Math.round((totalOneTimeCost / numDistinctUnits) * 100) / 100;
-
-      for (const [, unitInfo] of unitMap) {
-        let filter: any = null;
-        if (unitInfo.unitId && Types.ObjectId.isValid(unitInfo.unitId)) {
-          filter = { _id: new Types.ObjectId(unitInfo.unitId) };
-        } else if (unitInfo.productId && unitInfo.unitNumber !== undefined) {
-          filter = {
-            tenantId: new Types.ObjectId(tenantId),
-            productId: new Types.ObjectId(unitInfo.productId),
-            unitNumber: unitInfo.unitNumber,
-          };
-        }
-
-        if (filter) {
-          await ProductUnit.findOneAndUpdate(
-            filter,
-            {
-              $inc: {
-                customerCount: unitInfo.count,
-                attributedRevenue: revPerUnit,
-                attributedOneTimeCost: oneTimeCostPerUnit,
-              },
-            },
-            session ? { session } : undefined
-          );
-        }
-      }
-    }
-  }
-}
-
-/**
- * Reverts customer count, revenue share, and one-time costs when an order is cancelled or refunded.
- * Per Requirement 5: physical stock is NOT restored for services that were already performed.
- */
-async function revertServiceProductUnits(
-  lineItems: any[],
-  subtotal: number,
-  discountAmount: number,
-  tenantId: Types.ObjectId | string,
-  session?: ClientSession
-): Promise<void> {
-  for (const item of lineItems) {
-    if (item.itemType === "service" && item.selectedUnits && item.selectedUnits.length > 0) {
-      const lineTotal = (item.unitPrice || 0) * (item.quantity || 1);
-      const discountShare = subtotal > 0 ? (lineTotal / subtotal) * discountAmount : 0;
-      const netRevenue = Math.max(0, lineTotal - discountShare);
-
-      let serviceOneTimeCost = 0;
-      if (Types.ObjectId.isValid(item.itemId)) {
-        const srv = await Service.findOne({ _id: item.itemId, tenantId }).session(session || null);
-        if (srv && srv.products) {
-          for (const sp of srv.products) {
-            if (sp.usageType !== "partial") {
-              serviceOneTimeCost += (sp.unitCost || 0) * (sp.quantity || 1);
-            }
-          }
-        }
-      }
-      const totalOneTimeCost = serviceOneTimeCost * (item.quantity || 1);
-
-      const unitMap = new Map<string, { unitId?: any; productId?: any; unitNumber?: number; count: number }>();
-      for (const u of item.selectedUnits) {
-        const key = u.unitId ? String(u.unitId) : `${u.productId}-${u.unitNumber}`;
-        if (!unitMap.has(key)) {
-          unitMap.set(key, {
-            unitId: u.unitId,
-            productId: u.productId,
-            unitNumber: u.unitNumber,
-            count: 0,
-          });
-        }
-        unitMap.get(key)!.count += 1;
-      }
-
-      const numDistinctUnits = unitMap.size;
-      if (numDistinctUnits === 0) continue;
-
-      const revPerUnit = Math.round((netRevenue / numDistinctUnits) * 100) / 100;
-      const oneTimeCostPerUnit = Math.round((totalOneTimeCost / numDistinctUnits) * 100) / 100;
-
-      for (const [, unitInfo] of unitMap) {
-        let filter: any = null;
-        if (unitInfo.unitId && Types.ObjectId.isValid(unitInfo.unitId)) {
-          filter = { _id: new Types.ObjectId(unitInfo.unitId) };
-        } else if (unitInfo.productId && unitInfo.unitNumber !== undefined) {
-          filter = {
-            tenantId: new Types.ObjectId(tenantId),
-            productId: new Types.ObjectId(unitInfo.productId),
-            unitNumber: unitInfo.unitNumber,
-          };
-        }
-
-        if (filter) {
-          await ProductUnit.findOneAndUpdate(
-            filter,
-            {
-              $inc: {
-                customerCount: -unitInfo.count,
-                attributedRevenue: -revPerUnit,
-                attributedOneTimeCost: -oneTimeCostPerUnit,
-              },
-            },
-            session ? { session } : undefined
-          );
-        }
-      }
     }
   }
 }
@@ -600,16 +420,12 @@ async function getPackageConsolidatedProducts(
           const existing = map.get(key);
           if (existing) {
             existing.quantity += needed;
-            if (spItem.usageType === "partial") {
-              (existing as any).usageType = "partial";
-            }
           } else {
             map.set(key, {
               productId: spItem.productId,
               name: spItem.name,
               quantity: needed,
-              usageType: spItem.usageType || "one_time",
-            } as any);
+            });
           }
         }
       }
@@ -661,38 +477,6 @@ async function checkPackageProductsAvailability(
   let needsSellStock = false;
 
   for (const pItem of consolidated) {
-    if ((pItem as any).usageType === "partial") {
-      const openUnitCount = await ProductUnit.countDocuments({
-        tenantId,
-        productId: pItem.productId,
-        status: "open",
-      }).session(session || null);
-      if (openUnitCount <= 0) {
-        const sealedBatches = await getProductBatchesForInternalUse(
-          tenantId,
-          pItem.productId,
-          pItem.name,
-          session,
-        );
-        const sealedTotal = sealedBatches.reduce(
-          (sum, b) => sum + Math.max(0, typeof b.stock === "number" ? b.stock : (b.sellStock || 0)),
-          0,
-        );
-        if (sealedTotal > 0) {
-          needsSellStock = true;
-        } else {
-          missing.push({
-            name: pItem.name,
-            needed: 1,
-            available: 0,
-            useAvailable: 0,
-            sellAvailable: 0,
-          });
-        }
-      }
-      continue;
-    }
-
     const needed = pItem.quantity;
     const batches = await getProductBatchesForInternalUse(
       tenantId,
@@ -700,18 +484,29 @@ async function checkPackageProductsAvailability(
       pItem.name,
       session,
     );
-    const stockTotal = batches.reduce(
-      (sum, b) => sum + Math.max(0, typeof b.stock === "number" ? b.stock : ((b as any).sellStock || 0)),
+    const useStockTotal = batches.reduce(
+      (sum, b) => sum + Math.max(0, b.useStock),
       0,
     );
+    const sellStockTotal = batches.reduce(
+      (sum, b) => sum + Math.max(0, b.sellStock),
+      0,
+    );
+    const totalAvailable = allowSellStockUsage
+      ? useStockTotal + sellStockTotal
+      : useStockTotal;
 
-    if (stockTotal < needed) {
+    if (useStockTotal < needed && useStockTotal + sellStockTotal >= needed) {
+      needsSellStock = true;
+    }
+
+    if (totalAvailable < needed) {
       missing.push({
         name: pItem.name,
         needed,
-        available: stockTotal,
-        useAvailable: stockTotal,
-        sellAvailable: stockTotal,
+        available: totalAvailable,
+        useAvailable: useStockTotal,
+        sellAvailable: sellStockTotal,
       });
     }
   }
@@ -753,7 +548,6 @@ async function deductPackageProductsFromStock(
   const templateName = template?.name || "Package Deal";
 
   for (const pItem of consolidated) {
-    if ((pItem as any).usageType === "partial") continue; // Partial products track open units; sealed stock is deducted when unit is opened
     let remaining = pItem.quantity;
     const batches = await getProductBatchesForInternalUse(
       tenantId,
@@ -765,12 +559,18 @@ async function deductPackageProductsFromStock(
       if (remaining <= 0) break;
       let takeUnits = 0;
 
-      const batchStock = typeof batch.stock === "number" ? batch.stock : ((batch as any).sellStock || 0);
-      if (batchStock > 0) {
-        const take = Math.min(batchStock, remaining);
-        batch.stock = batchStock - take;
-        remaining -= take;
-        takeUnits += take;
+      if (batch.useStock > 0) {
+        const takeUse = Math.min(batch.useStock, remaining);
+        batch.useStock -= takeUse;
+        remaining -= takeUse;
+        takeUnits += takeUse;
+      }
+
+      if (remaining > 0 && allowSellStockUsage && batch.sellStock > 0) {
+        const takeSell = Math.min(batch.sellStock, remaining);
+        batch.sellStock -= takeSell;
+        remaining -= takeSell;
+        takeUnits += takeSell;
       }
 
       if (takeUnits > 0) {
@@ -932,15 +732,6 @@ export async function createOrderAction(rawInput: unknown): Promise<{
               ),
           finalPrice: item.finalPrice,
           fulfilled: isImmediateSale || isFullPayment,
-          selectedUnits: item.selectedUnits?.map((u) => ({
-            productId: Types.ObjectId.isValid(u.productId)
-              ? new Types.ObjectId(u.productId)
-              : (u.productId as any),
-            unitNumber: u.unitNumber,
-            unitId: u.unitId && Types.ObjectId.isValid(u.unitId)
-              ? new Types.ObjectId(u.unitId)
-              : undefined,
-          })),
         }))
         : [
           {
@@ -993,7 +784,8 @@ export async function createOrderAction(rawInput: unknown): Promise<{
         input.status !== "completed" &&
         input.status !== "created" &&
         (Boolean(input.bookingDate) ||
-          input.status === "advance_paid");
+          input.status === "advance_paid" ||
+          input.status === "paid_full");
       let hasUnfulfilledProduct = false;
       const affectedProductNames = new Set<string>();
 
@@ -1010,15 +802,24 @@ export async function createOrderAction(rawInput: unknown): Promise<{
             // Snapshot current purchaseCost for profit calculation
             item.purchaseCost =
               typeof prod.purchaseCost === "number" ? prod.purchaseCost : 0;
-            const availableStock = typeof prod.stock === "number" ? prod.stock : Math.max(0, (prod as any).sellStock || 0);
+            const availableSell = Math.max(0, prod.sellStock);
+            const availableUse = Math.max(0, prod.useStock);
             const requested = item.quantity || 1;
 
             if (isAdvancePreOrder) {
               // Pre-order: cannot fulfill now; delivery pending upon arrival
               item.fulfilled = false;
               hasUnfulfilledProduct = true;
-            } else if (availableStock >= requested) {
-              prod.stock = availableStock - requested;
+            } else if (availableSell >= requested) {
+              prod.sellStock -= requested;
+              item.fulfilled = true;
+              await prod.save({ session: dbSession });
+              affectedProductNames.add(prod.name);
+            } else if (input.allowUseStockUsage && (availableSell + availableUse) >= requested) {
+              const fromSell = availableSell;
+              const fromUse = requested - fromSell;
+              prod.sellStock -= fromSell;
+              prod.useStock -= fromUse;
               item.fulfilled = true;
               await prod.save({ session: dbSession });
               affectedProductNames.add(prod.name);
@@ -1144,14 +945,14 @@ export async function createOrderAction(rawInput: unknown): Promise<{
 
       let orderInitialStatus = input.status;
       if (hasUnfulfilledProduct) {
-        if (input.status === "created") {
-          orderInitialStatus = "created";
+        if (input.paidAmount >= input.totalAmount) {
+          orderInitialStatus = "paid_full";
+        } else if (input.paidAmount > 0) {
+          orderInitialStatus = input.status === "created" ? "created" : "advance_paid";
         } else {
-          orderInitialStatus = "advance_paid";
+          orderInitialStatus = "created";
         }
       }
-
-      const orderDateObj = input.orderDate ? new Date(input.orderDate) : new Date();
 
       const [createdOrder] = await Order.create(
         [
@@ -1161,7 +962,6 @@ export async function createOrderAction(rawInput: unknown): Promise<{
             customerSnapshot: {
               name: input.customerName,
               phone: formattedPhone,
-              address: input.customerAddress?.trim() || undefined,
             },
             orderType: dbOrderType,
             status: orderInitialStatus,
@@ -1176,7 +976,6 @@ export async function createOrderAction(rawInput: unknown): Promise<{
             amountPaid: input.paidAmount,
             amountPending: amountPending,
             paymentMode: input.paymentMode || "cash",
-            orderDate: orderDateObj,
             scheduledFor: input.bookingDate
               ? new Date(input.bookingDate)
               : undefined,
@@ -1190,7 +989,7 @@ export async function createOrderAction(rawInput: unknown): Promise<{
                   {
                     amount: input.paidAmount,
                     mode: input.paymentMode || "cash",
-                    recordedAt: orderDateObj,
+                    recordedAt: new Date(),
                     recordedBy:
                       userRole === "staff" ? "staff" : "owner",
                     type:
@@ -1208,17 +1007,6 @@ export async function createOrderAction(rawInput: unknown): Promise<{
         ],
         { session: dbSession },
       );
-
-      // Attribute customer count and revenue/costs to open units for immediately completed services
-      if (!isAdvancePreOrder) {
-        await attributeServiceProductUnits(
-          mappedLineItems,
-          input.subtotal ?? input.totalAmount,
-          input.discountAmount ?? 0,
-          tenantId,
-          dbSession
-        );
-      }
 
       // If customer is settling previous due orders with this bill
       if (input.clearedDueOrderIds && input.clearedDueOrderIds.length > 0) {
@@ -1549,7 +1337,7 @@ export async function completeOrderAction(rawInput: unknown): Promise<{
       return { success: false, error: parseResult.error.issues[0].message };
     }
 
-    const { orderId, remainingAmount, paymentMode, notes, allowSellStockUsage, allowUseStockUsage, settlementType, dueDate, completionDateTime } = parseResult.data;
+    const { orderId, remainingAmount, paymentMode, notes, allowSellStockUsage, allowUseStockUsage } = parseResult.data;
     await connectToDatabase();
 
     const tenantId = await resolveTenantId(session);
@@ -1570,11 +1358,7 @@ export async function completeOrderAction(rawInput: unknown): Promise<{
       return { success: false, error: "Cannot complete an order that has been cancelled or refunded." };
     }
 
-    const { order, isReplacementOrder, amountToCollect } = await withTransaction<{
-      order: any;
-      isReplacementOrder: boolean;
-      amountToCollect: number;
-    }>(async (dbSession) => {
+    const { order, isReplacementOrder, amountToCollect } = await withTransaction(async (dbSession) => {
       const order = await Order.findOne(query).session(dbSession);
       if (!order) {
         throw new Error("Order not found");
@@ -1585,9 +1369,6 @@ export async function completeOrderAction(rawInput: unknown): Promise<{
       if (order.status === "cancelled_refunded" || order.status === "cancelled_converted") {
         throw new Error("Cannot complete an order that has been cancelled or refunded.");
       }
-
-      const isReplacementOrder =
-        order.status === "replacement_pending" || order.status === "replacement";
 
       // Validate stock for all unfulfilled products and package products before allowing completion!
       if (order.lineItems && order.lineItems.length > 0) {
@@ -1621,10 +1402,10 @@ export async function completeOrderAction(rawInput: unknown): Promise<{
                 const missingDesc = stockCheck.missing
                   .map(
                     (m) =>
-                      `"${m.name}" (${m.available} available, ${m.needed} needed)`,
+                      `"${m.name}" (${m.available} available in ${allowSellStockUsage ? "in-use & retail" : "in-use"}, ${m.needed} needed)`,
                   )
                   .join(", ");
-                throw new Error(`Cannot complete delivery: Package "${item.name}" requires products: ${missingDesc}. Please stock in first${stockCheck.needsSellStock ? " or open a unit from sealed stock" : ""}.`);
+                throw new Error(`Cannot complete delivery: Package "${item.name}" requires products: ${missingDesc}. Please stock in first${stockCheck.needsSellStock ? " or confirm using retail shelf stock" : ""}.`);
               }
             } else if (
               item.itemType === "service" &&
@@ -1641,10 +1422,10 @@ export async function completeOrderAction(rawInput: unknown): Promise<{
                 const missingDesc = stockCheck.missing
                   .map(
                     (m) =>
-                      `"${m.name}" (${m.available} available, ${m.needed} needed)`,
+                      `"${m.name}" (${m.available} available in ${allowSellStockUsage ? "in-use & retail" : "in-use"}, ${m.needed} needed)`,
                   )
                   .join(", ");
-                throw new Error(`Cannot complete service: Service "${item.name}" requires products: ${missingDesc}. Please stock in first${stockCheck.needsSellStock ? " or open a unit from sealed stock" : ""}.`);
+                throw new Error(`Cannot complete service: Service "${item.name}" requires products: ${missingDesc}. Please stock in first${stockCheck.needsSellStock ? " or confirm using retail shelf stock" : ""}.`);
               }
             }
           }
@@ -1660,70 +1441,33 @@ export async function completeOrderAction(rawInput: unknown): Promise<{
       const amountToCollect =
         remainingAmount !== undefined ? remainingAmount : defaultRemaining;
 
-      const effectiveCompletionDate = completionDateTime ? new Date(completionDateTime) : new Date();
-      const validCompletionDate = !isNaN(effectiveCompletionDate.getTime()) ? effectiveCompletionDate : new Date();
-
-      const isPendingDue = settlementType === "pending_due";
-
-      if (isPendingDue) {
-        // Customer takes service/product, but does not clear full remaining balance.
-        // Record partial/collected payment if any:
-        if (amountToCollect > 0) {
-          order.amountPaid += amountToCollect;
-          order.payments.push({
-            amount: amountToCollect,
-            mode: paymentMode,
-            recordedAt: validCompletionDate,
-            recordedBy: userRole === "staff" ? "staff" : "owner",
-            type: "settlement",
-          });
-          order.paymentMode = paymentMode;
+      // If counter adjusted the remaining price (e.g. concession discount or add-on)
+      if (remainingAmount !== undefined && remainingAmount !== defaultRemaining) {
+        if (amountToCollect < defaultRemaining) {
+          const concession = defaultRemaining - amountToCollect;
+          order.discountAmount = (order.discountAmount || 0) + concession;
         }
-
-        const remainingPending = Math.max(0, order.totalAmount - order.amountPaid);
-        if (remainingPending > 0) {
-          order.amountPending = remainingPending;
-          order.status = "created"; // In Galla, pending payment due orders use status 'created'
-          if (dueDate) {
-            const parsedDueDate = new Date(dueDate);
-            if (!isNaN(parsedDueDate.getTime())) {
-              order.scheduledFor = parsedDueDate;
-              order.scheduledTime = undefined;
-            }
-          }
-        } else {
-          // If collected amount covered the full balance
-          order.amountPending = 0;
-          order.status = isReplacementOrder ? "replacement_completed" : "completed";
-          order.completedAt = validCompletionDate;
-        }
-      } else {
-        // Standard "Complete" settlement
-        // If counter adjusted the remaining price (e.g. concession discount or add-on)
-        if (remainingAmount !== undefined && remainingAmount !== defaultRemaining) {
-          if (amountToCollect < defaultRemaining) {
-            const concession = defaultRemaining - amountToCollect;
-            order.discountAmount = (order.discountAmount || 0) + concession;
-          }
-          order.totalAmount = order.amountPaid + amountToCollect;
-        }
-
-        if (amountToCollect > 0) {
-          order.amountPaid += amountToCollect;
-          order.payments.push({
-            amount: amountToCollect,
-            mode: paymentMode,
-            recordedAt: validCompletionDate,
-            recordedBy: userRole === "staff" ? "staff" : "owner",
-            type: "settlement",
-          });
-          order.paymentMode = paymentMode;
-        }
-
-        order.amountPending = 0;
-        order.status = isReplacementOrder ? "replacement_completed" : "completed";
-        order.completedAt = validCompletionDate;
+        order.totalAmount = order.amountPaid + amountToCollect;
       }
+
+      if (amountToCollect > 0) {
+        order.amountPaid += amountToCollect;
+        order.payments.push({
+          amount: amountToCollect,
+          mode: paymentMode,
+          recordedAt: new Date(),
+          recordedBy: userRole === "staff" ? "staff" : "owner",
+          type: "settlement",
+        });
+        order.paymentMode = paymentMode;
+      }
+
+      const isReplacementOrder =
+        order.status === "replacement_pending" || order.status === "replacement";
+
+      order.amountPending = 0;
+      order.status = isReplacementOrder ? "replacement_completed" : "completed";
+      order.completedAt = new Date();
 
       if (notes?.trim()) {
         order.notes = order.notes
@@ -1735,7 +1479,6 @@ export async function completeOrderAction(rawInput: unknown): Promise<{
       if (order.customerSnapshot?.phone) {
         const cleanPhone = formatPhoneNumber(order.customerSnapshot.phone);
         const rawDigits = cleanPhone.replace(/\D/g, "").slice(-10);
-        const balanceReduction = isPendingDue ? amountToCollect : defaultRemaining;
         await Customer.findOneAndUpdate(
           {
             tenantId,
@@ -1749,7 +1492,7 @@ export async function completeOrderAction(rawInput: unknown): Promise<{
           {
             $inc: {
               "stats.totalSpend": amountToCollect,
-              "stats.outstandingBalance": -balanceReduction,
+              "stats.outstandingBalance": -defaultRemaining,
             },
           },
           { session: dbSession },
@@ -1768,11 +1511,20 @@ export async function completeOrderAction(rawInput: unknown): Promise<{
               const prod = await Product.findOne({ _id: item.itemId, tenantId }).session(dbSession);
               if (prod) {
                 const qty = item.quantity || 1;
-                const availableStock = typeof prod.stock === "number" ? prod.stock : Math.max(0, (prod as any).sellStock || 0);
-                if (availableStock < qty) {
-                  throw new Error(`Insufficient stock for "${prod.name}".`);
+                if (allowUseStockUsage && prod.sellStock < qty) {
+                  const fromSell = Math.max(0, prod.sellStock);
+                  const fromUse = qty - fromSell;
+                  if (prod.useStock < fromUse) {
+                    throw new Error(`Insufficient salon use stock for "${prod.name}".`);
+                  }
+                  prod.sellStock -= fromSell;
+                  prod.useStock -= fromUse;
+                } else {
+                  if (prod.sellStock < qty) {
+                    throw new Error(`Insufficient shelf stock for "${prod.name}".`);
+                  }
+                  prod.sellStock -= qty;
                 }
-                prod.stock = availableStock - qty;
                 await prod.save({ session: dbSession });
                 affectedProductNames.add(prod.name);
               }
@@ -1825,15 +1577,6 @@ export async function completeOrderAction(rawInput: unknown): Promise<{
         }
       }
 
-      // Attribute customer count and costs to open units upon completion of advance booking
-      await attributeServiceProductUnits(
-        order.lineItems,
-        order.subtotal || order.totalAmount,
-        order.discountAmount || 0,
-        tenantId,
-        dbSession
-      );
-
       for (const pName of affectedProductNames) {
         await cleanupProductBatchNames(tenantId, pName, dbSession);
       }
@@ -1850,7 +1593,7 @@ export async function completeOrderAction(rawInput: unknown): Promise<{
             $set: {
               status: "completed",
               pendingQuantity: 0,
-              completedAt: validCompletionDate,
+              completedAt: new Date(),
             },
           },
           { session: dbSession }
@@ -1878,9 +1621,9 @@ export async function completeOrderAction(rawInput: unknown): Promise<{
     const calculatedTodayPaid =
       order.payments && Array.isArray(order.payments)
         ? order.payments
-          .filter((p: any) => p.recordedAt && checkIsToday(p.recordedAt))
+          .filter((p) => p.recordedAt && checkIsToday(p.recordedAt))
           .reduce(
-            (sum: number, p: any) => sum + (typeof p.amount === "number" ? p.amount : 0),
+            (sum, p) => sum + (typeof p.amount === "number" ? p.amount : 0),
             0,
           )
         : amountToCollect;
@@ -2135,7 +1878,6 @@ export async function refundOrderAction(rawInput: unknown): Promise<{
         throw new Error("This order is already marked as refunded");
       }
 
-      const wasCompleted = order.status === "completed";
       const prevPending = order.amountPending || 0;
 
       // Determine if refund happened on the same calendar day the order was created
@@ -2280,16 +2022,6 @@ export async function refundOrderAction(rawInput: unknown): Promise<{
             }
           }
         }
-      }
-
-      if (wasCompleted) {
-        await revertServiceProductUnits(
-          order.lineItems,
-          order.subtotal || order.totalAmount,
-          order.discountAmount || 0,
-          tenantId,
-          dbSession
-        );
       }
 
       if (!order.payments) order.payments = [];
@@ -2752,541 +2484,6 @@ export async function transferStockAction(rawInput: unknown): Promise<{
   }
 }
 
-export async function openProductUnitAction(rawInput: unknown): Promise<{
-  success: boolean;
-  updatedProduct?: DashboardProduct;
-  newUnit?: any;
-  error?: string;
-}> {
-  try {
-    const session = await auth();
-    if (!session?.user) {
-      return { success: false, error: "Unauthorized session" };
-    }
-
-    const parseResult = openProductUnitSchema.safeParse(rawInput);
-    if (!parseResult.success) {
-      return { success: false, error: parseResult.error.issues[0].message };
-    }
-
-    const { productId } = parseResult.data;
-    await connectToDatabase();
-
-    const tenantId = await resolveTenantId(session);
-    if (!tenantId) {
-      return { success: false, error: "Tenant not found for current session" };
-    }
-
-    const result = await withTransaction(async (dbSession) => {
-      const product = await Product.findOne({
-        _id: productId,
-        tenantId,
-      }).session(dbSession);
-
-      if (!product) {
-        throw new Error("Product not found");
-      }
-
-      // Check sealed stock
-      const currentStock = typeof product.stock === "number" ? product.stock : 0;
-
-      if (currentStock <= 0) {
-        throw new Error("Cannot open unit: No sealed stock available");
-      }
-
-      // Decrement sealed stock by 1, increment inUseUnitsCount by 1
-      product.stock = currentStock - 1;
-      product.inUseUnitsCount = (product.inUseUnitsCount || 0) + 1;
-      await product.save({ session: dbSession });
-
-      // Determine next unit number for this product
-      const lastUnit = await ProductUnit.findOne({
-        tenantId,
-        productId: product._id,
-      })
-        .sort({ unitNumber: -1 })
-        .session(dbSession);
-
-      const unitNumber = (lastUnit?.unitNumber || 0) + 1;
-
-      // Create new ProductUnit record with purchase cost snapshot
-      const newUnit = new ProductUnit({
-        tenantId,
-        productId: product._id,
-        unitNumber,
-        status: "open",
-        openedAt: new Date(),
-        purchaseCost: product.purchaseCost || 0,
-        customerCount: 0,
-        attributedRevenue: 0,
-        attributedOneTimeCost: 0,
-        hasCompleteHistory: true,
-      });
-      await newUnit.save({ session: dbSession });
-
-      // Fetch all open units for this product
-      const openUnits = await ProductUnit.find({
-        tenantId,
-        productId: product._id,
-        status: "open",
-      })
-        .sort({ unitNumber: 1 })
-        .session(dbSession)
-        .lean();
-
-      return { product, newUnit, openUnits };
-    });
-
-    revalidatePath("/dashboard");
-    broadcastUpdate(tenantId, "product_unit_opened");
-
-    return {
-      success: true,
-      updatedProduct: {
-        id: result.product._id.toString(),
-        name: result.product.name,
-        category: result.product.category,
-        stock: result.product.stock,
-        inUse: result.product.inUseUnitsCount || 0,
-        sell: result.product.stock,
-        use: result.product.inUseUnitsCount || 0,
-        openUnits: result.openUnits.map((u: any) => ({
-          id: u._id.toString(),
-          unitNumber: u.unitNumber,
-          openedAt: u.openedAt ? new Date(u.openedAt).toISOString() : new Date().toISOString(),
-          purchaseCost: u.purchaseCost || 0,
-          customerCount: u.customerCount || 0,
-        })),
-        defectiveStock: result.product.defectiveStock || 0,
-        price: result.product.expectedSellPrice,
-        purchaseCost: result.product.purchaseCost,
-        lowStockThreshold: result.product.lowStockThreshold,
-        description: result.product.description,
-        barcode: result.product.barcode,
-        isActive: result.product.isActive,
-      },
-      newUnit: {
-        id: result.newUnit._id.toString(),
-        unitNumber: result.newUnit.unitNumber,
-        openedAt: result.newUnit.openedAt.toISOString(),
-        purchaseCost: result.newUnit.purchaseCost,
-        customerCount: result.newUnit.customerCount,
-      },
-    };
-  } catch (error: any) {
-    return { success: false, error: error.message || "Failed to open new product unit" };
-  }
-}
-
-export async function markProductUnitEmptyAction(rawInput: unknown): Promise<{
-  success: boolean;
-  updatedProduct?: DashboardProduct;
-  error?: string;
-}> {
-  try {
-    const session = await auth();
-    if (!session?.user) {
-      return { success: false, error: "Unauthorized session" };
-    }
-
-    const parseResult = markProductUnitEmptySchema.safeParse(rawInput);
-    if (!parseResult.success) {
-      return { success: false, error: parseResult.error.issues[0].message };
-    }
-
-    const { unitId } = parseResult.data;
-    await connectToDatabase();
-
-    const tenantId = await resolveTenantId(session);
-    if (!tenantId) {
-      return { success: false, error: "Tenant not found for current session" };
-    }
-
-    const result = await withTransaction(async (dbSession) => {
-      const unit = await ProductUnit.findOne({
-        _id: unitId,
-        tenantId,
-        status: "open",
-      }).session(dbSession);
-
-      if (!unit) {
-        throw new Error("Open product unit not found or already closed");
-      }
-
-      unit.status = "closed";
-      unit.closedAt = new Date();
-      await unit.save({ session: dbSession });
-
-      const product = await Product.findOne({
-        _id: unit.productId,
-        tenantId,
-      }).session(dbSession);
-
-      if (product) {
-        product.inUseUnitsCount = Math.max(0, (product.inUseUnitsCount || 1) - 1);
-        await product.save({ session: dbSession });
-      }
-
-      const openUnits = await ProductUnit.find({
-        tenantId,
-        productId: unit.productId,
-        status: "open",
-      })
-        .sort({ unitNumber: 1 })
-        .session(dbSession)
-        .lean();
-
-      return { unit, product, openUnits };
-    });
-
-    revalidatePath("/dashboard");
-    broadcastUpdate(tenantId, "product_unit_closed");
-
-    return {
-      success: true,
-      updatedProduct: result.product
-        ? {
-            id: result.product._id.toString(),
-            name: result.product.name,
-            category: result.product.category,
-            stock: result.product.stock,
-            inUse: result.product.inUseUnitsCount || 0,
-            sell: result.product.stock,
-            use: result.product.inUseUnitsCount || 0,
-            openUnits: result.openUnits.map((u: any) => ({
-              id: u._id.toString(),
-              unitNumber: u.unitNumber,
-              openedAt: u.openedAt ? new Date(u.openedAt).toISOString() : new Date().toISOString(),
-              purchaseCost: u.purchaseCost || 0,
-              customerCount: u.customerCount || 0,
-            })),
-            defectiveStock: result.product.defectiveStock || 0,
-            price: result.product.expectedSellPrice,
-            purchaseCost: result.product.purchaseCost,
-            lowStockThreshold: result.product.lowStockThreshold,
-            description: result.product.description,
-            barcode: result.product.barcode,
-            isActive: result.product.isActive,
-          }
-        : undefined,
-    };
-  } catch (error: any) {
-    return { success: false, error: error.message || "Failed to mark product unit as empty" };
-  }
-}
-
-export async function getProductUnitAnalyticsAction(input: {
-  productId: string;
-}): Promise<{
-  success: boolean;
-  count?: number;
-  avgCustomersPerUnit?: number;
-  avgMarginPerUnit?: number;
-  totalRevenue?: number;
-  totalPurchaseCost?: number;
-  totalOneTimeCost?: number;
-  totalMargin?: number;
-  error?: string;
-}> {
-  try {
-    const session = await auth();
-    if (!session?.user) {
-      return { success: false, error: "Unauthorized session" };
-    }
-
-    await connectToDatabase();
-    const tenantId = await resolveTenantId(session);
-    if (!tenantId) {
-      return { success: false, error: "Tenant not found for current session" };
-    }
-
-    if (!input.productId || !Types.ObjectId.isValid(input.productId)) {
-      return { success: false, error: "Valid Product ID is required" };
-    }
-
-    const finishedUnits = await ProductUnit.find({
-      tenantId,
-      productId: new Types.ObjectId(input.productId),
-      status: "closed",
-      hasCompleteHistory: true,
-    })
-      .sort({ closedAt: -1 })
-      .limit(10)
-      .lean();
-
-    if (finishedUnits.length === 0) {
-      return {
-        success: true,
-        count: 0,
-        avgCustomersPerUnit: 0,
-        avgMarginPerUnit: 0,
-        totalRevenue: 0,
-        totalPurchaseCost: 0,
-        totalOneTimeCost: 0,
-        totalMargin: 0,
-      };
-    }
-
-    const count = finishedUnits.length;
-    const totalCustomers = finishedUnits.reduce((acc, u) => acc + (u.customerCount || 0), 0);
-    const totalRevenue = finishedUnits.reduce((acc, u) => acc + (u.attributedRevenue || 0), 0);
-    const totalPurchaseCost = finishedUnits.reduce((acc, u) => acc + (u.purchaseCost || 0), 0);
-    const totalOneTimeCost = finishedUnits.reduce((acc, u) => acc + (u.attributedOneTimeCost || 0), 0);
-    const totalMargin = totalRevenue - totalPurchaseCost - totalOneTimeCost;
-    const avgCustomersPerUnit = Math.round((totalCustomers / count) * 10) / 10;
-    const avgMarginPerUnit = Math.round((totalMargin / count) * 100) / 100;
-
-    return {
-      success: true,
-      count,
-      avgCustomersPerUnit,
-      avgMarginPerUnit,
-      totalRevenue: Math.round(totalRevenue * 100) / 100,
-      totalPurchaseCost: Math.round(totalPurchaseCost * 100) / 100,
-      totalOneTimeCost: Math.round(totalOneTimeCost * 100) / 100,
-      totalMargin: Math.round(totalMargin * 100) / 100,
-    };
-  } catch (error: any) {
-    return { success: false, error: error.message || "Failed to calculate unit analytics" };
-  }
-}
-
-export async function getProductUnitsAction(input: {
-  productId: string;
-}): Promise<{
-  success: boolean;
-  units?: DashboardProductUnitRecord[];
-  error?: string;
-}> {
-  try {
-    const session = await auth();
-    if (!session?.user) {
-      return { success: false, error: "Unauthorized session" };
-    }
-
-    await connectToDatabase();
-    const tenantId = await resolveTenantId(session);
-    if (!tenantId) {
-      return { success: false, error: "Tenant not found for current session" };
-    }
-
-    if (!input.productId || !Types.ObjectId.isValid(input.productId)) {
-      return { success: false, error: "Valid Product ID is required" };
-    }
-
-    const units = await ProductUnit.find({
-      tenantId,
-      productId: new Types.ObjectId(input.productId),
-    })
-      .sort({ unitNumber: -1 })
-      .lean();
-
-    return {
-      success: true,
-      units: units.map((u: any) => ({
-        id: u._id.toString(),
-        unitNumber: u.unitNumber,
-        status: (u.status as "open" | "closed" | "defective") || "open",
-        openedAt: u.openedAt ? new Date(u.openedAt).toISOString() : new Date().toISOString(),
-        closedAt: u.closedAt ? new Date(u.closedAt).toISOString() : undefined,
-        purchaseCost: u.purchaseCost || 0,
-        customerCount: u.customerCount || 0,
-        attributedRevenue: u.attributedRevenue || 0,
-        attributedOneTimeCost: u.attributedOneTimeCost || 0,
-        notes: u.notes,
-      })),
-    };
-  } catch (error: any) {
-    return { success: false, error: error.message || "Failed to load product units" };
-  }
-}
-
-export async function markSealedProductDefectiveAction(input: {
-  productId: string;
-  quantity: number;
-  reason?: string;
-}): Promise<{
-  success: boolean;
-  updatedProduct?: DashboardProduct;
-  error?: string;
-}> {
-  try {
-    const session = await auth();
-    if (!session?.user) return { success: false, error: "Unauthorized session" };
-    const tenantId = await resolveTenantId(session);
-    if (!tenantId) return { success: false, error: "Tenant not found" };
-
-    const { productId, quantity } = input;
-    if (!quantity || quantity <= 0 || !Number.isInteger(quantity)) {
-      return { success: false, error: "Please enter a valid whole quantity" };
-    }
-
-    const result = await withTransaction(async (dbSession) => {
-      const product = await Product.findOne({
-        _id: productId,
-        tenantId,
-      }).session(dbSession);
-
-      if (!product) throw new Error("Product not found");
-
-      const availableStock = typeof product.stock === "number" ? product.stock : 0;
-      if (availableStock < quantity) {
-        throw new Error(`Insufficient sealed stock (${availableStock} pcs available)`);
-      }
-
-      product.stock = availableStock - quantity;
-      product.defectiveStock = (product.defectiveStock || 0) + quantity;
-      await product.save({ session: dbSession });
-
-      const openUnits = await ProductUnit.find({
-        tenantId,
-        productId: product._id,
-        status: "open",
-      })
-        .sort({ unitNumber: 1 })
-        .session(dbSession)
-        .lean();
-
-      return { product, openUnits };
-    });
-
-    revalidatePath("/dashboard");
-    broadcastUpdate(tenantId, "product_updated");
-
-    return {
-      success: true,
-      updatedProduct: {
-        id: result.product._id.toString(),
-        name: result.product.name,
-        category: result.product.category,
-        stock: result.product.stock,
-        inUse: result.product.inUseUnitsCount || 0,
-        sell: result.product.stock,
-        use: result.product.inUseUnitsCount || 0,
-        openUnits: result.openUnits.map((u: any) => ({
-          id: u._id.toString(),
-          unitNumber: u.unitNumber,
-          status: (u.status as "open" | "closed" | "defective") || "open",
-          openedAt: u.openedAt ? new Date(u.openedAt).toISOString() : new Date().toISOString(),
-          closedAt: u.closedAt ? new Date(u.closedAt).toISOString() : undefined,
-          purchaseCost: u.purchaseCost || 0,
-          customerCount: u.customerCount || 0,
-          attributedRevenue: u.attributedRevenue || 0,
-          attributedOneTimeCost: u.attributedOneTimeCost || 0,
-          notes: u.notes,
-        })),
-        defectiveStock: result.product.defectiveStock || 0,
-        price: result.product.expectedSellPrice,
-        purchaseCost: result.product.purchaseCost,
-        lowStockThreshold: result.product.lowStockThreshold,
-        description: result.product.description,
-        barcode: result.product.barcode,
-        isActive: result.product.isActive,
-      },
-    };
-  } catch (error: any) {
-    return { success: false, error: error.message || "Failed to mark sealed stock defective" };
-  }
-}
-
-export async function markProductUnitDefectiveAction(input: {
-  unitId: string;
-  reason?: string;
-}): Promise<{
-  success: boolean;
-  updatedProduct?: DashboardProduct;
-  error?: string;
-}> {
-  try {
-    const session = await auth();
-    if (!session?.user) return { success: false, error: "Unauthorized session" };
-    const tenantId = await resolveTenantId(session);
-    if (!tenantId) return { success: false, error: "Tenant not found" };
-
-    const { unitId, reason } = input;
-
-    const result = await withTransaction(async (dbSession) => {
-      const unit = await ProductUnit.findOne({
-        _id: unitId,
-        tenantId,
-        status: "open",
-      }).session(dbSession);
-
-      if (!unit) {
-        throw new Error("Open product unit not found or already closed");
-      }
-
-      unit.status = "defective";
-      unit.closedAt = new Date();
-      if (reason?.trim()) {
-        unit.notes = unit.notes ? `${unit.notes} | Defective: ${reason.trim()}` : `Defective: ${reason.trim()}`;
-      }
-      await unit.save({ session: dbSession });
-
-      const product = await Product.findOne({
-        _id: unit.productId,
-        tenantId,
-      }).session(dbSession);
-
-      if (product) {
-        product.inUseUnitsCount = Math.max(0, (product.inUseUnitsCount || 1) - 1);
-        product.defectiveStock = (product.defectiveStock || 0) + 1;
-        await product.save({ session: dbSession });
-      }
-
-      const openUnits = await ProductUnit.find({
-        tenantId,
-        productId: unit.productId,
-        status: "open",
-      })
-        .sort({ unitNumber: 1 })
-        .session(dbSession)
-        .lean();
-
-      return { unit, product, openUnits };
-    });
-
-    revalidatePath("/dashboard");
-    broadcastUpdate(tenantId, "product_updated");
-
-    return {
-      success: true,
-      updatedProduct: result.product
-        ? {
-            id: result.product._id.toString(),
-            name: result.product.name,
-            category: result.product.category,
-            stock: result.product.stock,
-            inUse: result.product.inUseUnitsCount || 0,
-            sell: result.product.stock,
-            use: result.product.inUseUnitsCount || 0,
-            openUnits: result.openUnits.map((u: any) => ({
-              id: u._id.toString(),
-              unitNumber: u.unitNumber,
-              status: (u.status as "open" | "closed" | "defective") || "open",
-              openedAt: u.openedAt ? new Date(u.openedAt).toISOString() : new Date().toISOString(),
-              closedAt: u.closedAt ? new Date(u.closedAt).toISOString() : undefined,
-              purchaseCost: u.purchaseCost || 0,
-              customerCount: u.customerCount || 0,
-              attributedRevenue: u.attributedRevenue || 0,
-              attributedOneTimeCost: u.attributedOneTimeCost || 0,
-              notes: u.notes,
-            })),
-            defectiveStock: result.product.defectiveStock || 0,
-            price: result.product.expectedSellPrice,
-            purchaseCost: result.product.purchaseCost,
-            lowStockThreshold: result.product.lowStockThreshold,
-            description: result.product.description,
-            barcode: result.product.barcode,
-            isActive: result.product.isActive,
-          }
-        : undefined,
-    };
-  } catch (error: any) {
-    return { success: false, error: error.message || "Failed to mark unit defective" };
-  }
-}
-
 export async function consumeUseStockAction(rawInput: unknown): Promise<{
   success: boolean;
   updatedProduct?: DashboardProduct;
@@ -3459,11 +2656,6 @@ export async function createProductAction(rawInput: unknown): Promise<{
       name: { $regex: new RegExp(`^${escapedName}$`, "i") },
     });
 
-    const totalStock =
-      typeof input.stock === "number"
-        ? input.stock
-        : (input.sellStock || 0) + (input.useStock || 0);
-
     let newDoc;
     if (inactiveExisting) {
       inactiveExisting.name = trimmedName;
@@ -3471,8 +2663,8 @@ export async function createProductAction(rawInput: unknown): Promise<{
       inactiveExisting.unit = "pieces";
       inactiveExisting.purchaseCost = input.purchaseCost;
       inactiveExisting.expectedSellPrice = input.price;
-      inactiveExisting.stock = totalStock;
-      inactiveExisting.inUseUnitsCount = 0;
+      inactiveExisting.sellStock = input.sellStock;
+      inactiveExisting.useStock = input.useStock;
       inactiveExisting.lowStockThreshold = input.lowStockThreshold;
       inactiveExisting.barcode = input.barcode?.trim() || undefined;
       inactiveExisting.description = input.description?.trim() || undefined;
@@ -3492,8 +2684,8 @@ export async function createProductAction(rawInput: unknown): Promise<{
         unit: "pieces",
         purchaseCost: input.purchaseCost,
         expectedSellPrice: input.price,
-        stock: totalStock,
-        inUseUnitsCount: 0,
+        sellStock: input.sellStock,
+        useStock: input.useStock,
         lowStockThreshold: input.lowStockThreshold,
         barcode: input.barcode?.trim() || undefined,
         description: input.description?.trim() || undefined,
@@ -3511,11 +2703,8 @@ export async function createProductAction(rawInput: unknown): Promise<{
         id: newDoc._id.toString(),
         name: newDoc.name,
         category: newDoc.category,
-        stock: totalStock,
-        inUse: 0,
-        sell: totalStock,
-        use: 0,
-        openUnits: [],
+        sell: newDoc.sellStock,
+        use: newDoc.useStock,
         defectiveStock: newDoc.defectiveStock || 0,
         price: newDoc.expectedSellPrice,
         purchaseCost: newDoc.purchaseCost,
@@ -3625,26 +2814,6 @@ export async function updateProductAction(rawInput: unknown): Promise<{
 
     await product.save();
 
-    const openUnitsDocs = await ProductUnit.find({
-      tenantId: new Types.ObjectId(tenantId),
-      productId: product._id,
-      status: "open",
-    })
-      .sort({ unitNumber: 1 })
-      .lean();
-
-    const rawStock = (product as any).stock;
-    const legacyTotal = (product.sellStock || 0) + (product.useStock || 0);
-    const stockVal =
-      typeof rawStock === "number" && rawStock > 0
-        ? rawStock
-        : legacyTotal > 0
-          ? legacyTotal
-          : typeof rawStock === "number"
-            ? rawStock
-            : 0;
-    const inUseVal = openUnitsDocs.length;
-
     revalidatePath("/dashboard");
     broadcastUpdate(tenantId, "product_updated");
 
@@ -3654,17 +2823,8 @@ export async function updateProductAction(rawInput: unknown): Promise<{
         id: product._id.toString(),
         name: product.name,
         category: product.category,
-        stock: stockVal,
-        inUse: inUseVal,
-        sell: stockVal,
-        use: inUseVal,
-        openUnits: openUnitsDocs.map((u: any) => ({
-          id: u._id.toString(),
-          unitNumber: u.unitNumber,
-          openedAt: u.openedAt ? new Date(u.openedAt).toISOString() : new Date().toISOString(),
-          purchaseCost: u.purchaseCost || 0,
-          customerCount: u.customerCount || 0,
-        })),
+        sell: product.sellStock,
+        use: product.useStock,
         defectiveStock: product.defectiveStock || 0,
         price: product.expectedSellPrice,
         purchaseCost: product.purchaseCost,
@@ -4108,7 +3268,9 @@ export async function createPurchaseOrderAction(rawInput: unknown): Promise<{
         session: dbSession,
       });
 
-      const shouldDeferStock = input.settlementMode === "advance";
+      const shouldDeferStock =
+        input.settlementMode === "advance" ||
+        input.settlementMode === "paid_full";
       const updatedProductsList: DashboardProduct[] = [];
       const poItems = [];
       const replacementItemProductIds: Types.ObjectId[] = [];
@@ -4155,11 +3317,9 @@ export async function createPurchaseOrderAction(rawInput: unknown): Promise<{
         let targetProduct = product;
 
         if (!product) {
-          // Create new product on the fly (stock deferred to 0 if advance)
-          const itemQty = typeof item.quantity === "number" && item.quantity > 0
-            ? item.quantity
-            : (item.quantityForSell || 0) + (item.quantityForUse || 0);
-          const initialStock = shouldDeferStock ? 0 : itemQty;
+          // Create new product on the fly (stock deferred to 0 if advance/paid_full)
+          const initialSellStock = shouldDeferStock ? 0 : item.quantityForSell;
+          const initialUseStock = shouldDeferStock ? 0 : item.quantityForUse;
           const [createdProduct] = await Product.create(
             [
               {
@@ -4167,7 +3327,8 @@ export async function createPurchaseOrderAction(rawInput: unknown): Promise<{
                 name: item.productName.trim(),
                 category: item.category?.trim() || "General Supplies",
                 unit: "pieces",
-                stock: initialStock,
+                sellStock: initialSellStock,
+                useStock: initialUseStock,
                 purchaseCost: item.purchaseCost,
                 expectedSellPrice: item.expectedSellPrice,
                 lowStockThreshold: 5,
@@ -4181,9 +3342,8 @@ export async function createPurchaseOrderAction(rawInput: unknown): Promise<{
             id: createdProduct._id.toString(),
             name: createdProduct.name,
             category: createdProduct.category,
-            stock: createdProduct.stock,
-            sell: createdProduct.stock,
-            use: 0,
+            sell: createdProduct.sellStock,
+            use: createdProduct.useStock,
             defectiveStock: createdProduct.defectiveStock || 0,
             price: createdProduct.expectedSellPrice,
             purchaseCost: createdProduct.purchaseCost,
@@ -4193,9 +3353,6 @@ export async function createPurchaseOrderAction(rawInput: unknown): Promise<{
             isActive: createdProduct.isActive,
           });
         } else {
-          const itemQty = typeof item.quantity === "number" && item.quantity > 0
-            ? item.quantity
-            : (item.quantityForSell || 0) + (item.quantityForUse || 0);
           const isReplacement = Boolean(
             (item as any).isReplacement ||
             (item.purchaseCost === 0 && (product ? (product.defectiveStock || 0) > 0 : false))
@@ -4210,7 +3367,7 @@ export async function createPurchaseOrderAction(rawInput: unknown): Promise<{
             if (isReplacement) {
               const defDeduct = Math.min(
                 product.defectiveStock || 0,
-                itemQty,
+                item.quantityForSell + item.quantityForUse,
               );
               product.defectiveStock = Math.max(
                 0,
@@ -4219,8 +3376,8 @@ export async function createPurchaseOrderAction(rawInput: unknown): Promise<{
               replacementItemProductIds.push(product._id);
             }
             if (!shouldDeferStock) {
-              const prevStock = typeof product.stock === "number" ? product.stock : 0;
-              product.stock = prevStock + itemQty;
+              product.sellStock += item.quantityForSell;
+              product.useStock += item.quantityForUse;
             }
             if (
               item.category?.trim() &&
@@ -4240,9 +3397,8 @@ export async function createPurchaseOrderAction(rawInput: unknown): Promise<{
                 id: product._id.toString(),
                 name: product.name,
                 category: product.category,
-                stock: product.stock,
-                sell: product.stock,
-                use: product.inUseUnitsCount || 0,
+                sell: product.sellStock,
+                use: product.useStock,
                 defectiveStock: product.defectiveStock || 0,
                 price: product.expectedSellPrice,
                 purchaseCost: product.purchaseCost,
@@ -4278,8 +3434,8 @@ export async function createPurchaseOrderAction(rawInput: unknown): Promise<{
 
             if (matchingSibling) {
               if (!shouldDeferStock) {
-                const prevStock = typeof matchingSibling.stock === "number" ? matchingSibling.stock : 0;
-                matchingSibling.stock = prevStock + itemQty;
+                matchingSibling.sellStock += item.quantityForSell;
+                matchingSibling.useStock += item.quantityForUse;
               }
               await matchingSibling.save({ session: dbSession });
               targetProduct = matchingSibling;
@@ -4303,7 +3459,8 @@ export async function createPurchaseOrderAction(rawInput: unknown): Promise<{
                       unit: "pieces",
                       purchaseCost: item.purchaseCost,
                       expectedSellPrice: item.expectedSellPrice,
-                      stock: shouldDeferStock ? 0 : itemQty,
+                      sellStock: shouldDeferStock ? 0 : item.quantityForSell,
+                      useStock: shouldDeferStock ? 0 : item.quantityForUse,
                       lowStockThreshold: product.lowStockThreshold,
                       description: product.description,
                       isActive: !shouldDeferStock,
@@ -4342,7 +3499,8 @@ export async function createPurchaseOrderAction(rawInput: unknown): Promise<{
                       unit: "pieces",
                       purchaseCost: item.purchaseCost,
                       expectedSellPrice: item.expectedSellPrice,
-                      stock: shouldDeferStock ? 0 : itemQty,
+                      sellStock: shouldDeferStock ? 0 : item.quantityForSell,
+                      useStock: shouldDeferStock ? 0 : item.quantityForUse,
                       lowStockThreshold: product.lowStockThreshold,
                       description: product.description,
                       isActive: !shouldDeferStock,
@@ -4361,9 +3519,8 @@ export async function createPurchaseOrderAction(rawInput: unknown): Promise<{
                   id: s._id.toString(),
                   name: s.name,
                   category: s.category,
-                  stock: s.stock,
-                  sell: s.stock,
-                  use: s.inUseUnitsCount || 0,
+                  sell: s.sellStock,
+                  use: s.useStock,
                   defectiveStock: s.defectiveStock || 0,
                   price: s.expectedSellPrice,
                   purchaseCost: s.purchaseCost,
@@ -4381,9 +3538,8 @@ export async function createPurchaseOrderAction(rawInput: unknown): Promise<{
                   id: targetProduct._id.toString(),
                   name: targetProduct.name,
                   category: targetProduct.category,
-                  stock: targetProduct.stock,
-                  sell: targetProduct.stock,
-                  use: targetProduct.inUseUnitsCount || 0,
+                  sell: targetProduct.sellStock,
+                  use: targetProduct.useStock,
                   defectiveStock: targetProduct.defectiveStock || 0,
                   price: targetProduct.expectedSellPrice,
                   purchaseCost: targetProduct.purchaseCost,
@@ -4398,16 +3554,13 @@ export async function createPurchaseOrderAction(rawInput: unknown): Promise<{
         }
 
         if (targetProduct) {
-          const itemQty = typeof item.quantity === "number" && item.quantity > 0
-            ? item.quantity
-            : (item.quantityForSell || 0) + (item.quantityForUse || 0);
-          const itemTotal = itemQty * item.purchaseCost;
+          const itemTotal =
+            (item.quantityForSell + item.quantityForUse) * item.purchaseCost;
           poItems.push({
             productId: targetProduct._id,
             productName: targetProduct.name,
-            quantity: itemQty,
-            quantityForSell: itemQty,
-            quantityForUse: 0,
+            quantityForSell: item.quantityForSell,
+            quantityForUse: item.quantityForUse,
             purchaseCost: item.purchaseCost,
             expectedSellPrice: item.expectedSellPrice,
             itemTotalCost: itemTotal,
@@ -4426,7 +3579,10 @@ export async function createPurchaseOrderAction(rawInput: unknown): Promise<{
 
       // Rule 1: settlementMode, paymentMode and amountPaid calculation
       let finalAmountPaid: number;
-      if (input.settlementMode === "completed") {
+      if (
+        input.settlementMode === "completed" ||
+        input.settlementMode === "paid_full"
+      ) {
         finalAmountPaid =
           input.amountPaid !== undefined && input.amountPaid !== null
             ? input.amountPaid
@@ -5071,19 +4227,16 @@ export async function recordPurchaseOrderPaymentAction(
             }).session(dbSession);
           }
           if (prod) {
-            const addedQty = typeof item.quantity === "number" && item.quantity > 0
-              ? item.quantity
-              : ((item.quantityForSell || 0) + (item.quantityForUse || 0));
-            prod.stock = (prod.stock || 0) + addedQty;
+            prod.sellStock += item.quantityForSell || 0;
+            prod.useStock += item.quantityForUse || 0;
             if (prod.isActive === false) prod.isActive = true;
             await prod.save({ session: dbSession });
             updatedProductsList.push({
               id: prod._id.toString(),
               name: prod.name,
               category: prod.category,
-              stock: prod.stock,
-              sell: prod.stock,
-              use: prod.inUseUnitsCount || 0,
+              sell: prod.sellStock,
+              use: prod.useStock,
               defectiveStock: prod.defectiveStock || 0,
               price: prod.expectedSellPrice,
               purchaseCost: prod.purchaseCost,
@@ -5894,7 +5047,6 @@ export async function createServiceAction(rawInput: unknown): Promise<{
       name: p.name,
       quantity: p.quantity,
       unitCost: p.unitCost ?? 0,
-      usageType: p.usageType || "one_time",
     }));
 
     const newDoc = (await Service.create({
@@ -5924,7 +5076,6 @@ export async function createServiceAction(rawInput: unknown): Promise<{
           name: p.name,
           quantity: p.quantity,
           unitCost: p.unitCost,
-          usageType: p.usageType || "one_time",
         })),
       },
     };
@@ -5984,7 +5135,6 @@ export async function updateServiceAction(rawInput: unknown): Promise<{
         name: p.name,
         quantity: p.quantity,
         unitCost: p.unitCost ?? 0,
-        usageType: p.usageType || "one_time",
       }));
     }
 
@@ -6029,7 +5179,6 @@ export async function updateServiceAction(rawInput: unknown): Promise<{
           name: p.name,
           quantity: p.quantity,
           unitCost: p.unitCost,
-          usageType: p.usageType || "one_time",
         })),
       },
     };
@@ -6447,49 +5596,28 @@ export async function getLiveProductsAction(): Promise<{
       return { success: false, error: "Tenant not found for current session" };
     }
 
-    const [rawProducts, rawOpenUnits] = await Promise.all([
-      Product.find({ tenantId, isActive: true }).sort({ name: 1 }).lean(),
-      ProductUnit.find({ tenantId, status: "open" }).sort({ unitNumber: 1 }).lean(),
-    ]);
-
-    const openUnitsByProduct = new Map<string, any[]>();
-    for (const u of rawOpenUnits) {
-      const pid = u.productId.toString();
-      if (!openUnitsByProduct.has(pid)) openUnitsByProduct.set(pid, []);
-      openUnitsByProduct.get(pid)!.push({
-        id: u._id.toString(),
-        unitNumber: u.unitNumber,
-        openedAt: u.openedAt ? new Date(u.openedAt).toISOString() : new Date().toISOString(),
-        purchaseCost: u.purchaseCost || 0,
-        customerCount: u.customerCount || 0,
-      });
-    }
+    const rawProducts = await Product.find({
+      tenantId,
+      isActive: true,
+    })
+      .sort({ name: 1 })
+      .lean();
 
     const products: DashboardProduct[] = rawProducts
-      .map((p) => {
-        const pid = p._id.toString();
-        const units = openUnitsByProduct.get(pid) || [];
-        const stock = typeof p.stock === "number" ? p.stock : (p.sellStock || 0);
-        const inUse = typeof p.inUseUnitsCount === "number" ? p.inUseUnitsCount : units.length;
-
-        return {
-          id: pid,
-          name: p.name,
-          category: p.category,
-          stock,
-          inUse,
-          openUnits: units,
-          sell: stock,
-          use: inUse,
-          defectiveStock: p.defectiveStock || 0,
-          price: p.expectedSellPrice,
-          purchaseCost: p.purchaseCost,
-          lowStockThreshold: p.lowStockThreshold,
-          description: p.description,
-          barcode: p.barcode,
-          isActive: p.isActive,
-        };
-      })
+      .map((p) => ({
+        id: p._id.toString(),
+        name: p.name,
+        category: p.category,
+        sell: p.sellStock,
+        use: p.useStock,
+        defectiveStock: p.defectiveStock || 0,
+        price: p.expectedSellPrice,
+        purchaseCost: p.purchaseCost,
+        lowStockThreshold: p.lowStockThreshold,
+        description: p.description,
+        barcode: p.barcode,
+        isActive: p.isActive,
+      }))
       .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
 
     return { success: true, products };
@@ -7850,8 +6978,9 @@ export async function returnCustomerOrderItemAction(
 
       if (returnCondition === "restocked") {
         // Good condition: add to sellStock or useStock
+        const restockLoc = options?.restockLocation || "sellStock";
         if (product) {
-          product.stock = (product.stock || 0) + quantityToReturn;
+          product[restockLoc] += quantityToReturn;
           await product.save({ session: dbSession });
           await cleanupProductBatchNames(tenantId, product.name, dbSession);
         }
@@ -7941,8 +7070,8 @@ export async function returnCustomerOrderItemAction(
           if (!hasUnfulfilledItems) {
             order.status = "completed";
             order.completedAt = order.completedAt || new Date();
-          } else {
-            order.status = "advance_paid";
+          } else if (order.status === "created" || order.status === "advance_paid") {
+            order.status = "paid_full";
           }
         }
 
@@ -8479,7 +7608,12 @@ export async function settleSupplierReplacementAction(
             : quantity * unitCost;
 
         if (resolutionType === "replace_stock") {
-          product.stock = (product.stock || 0) + quantity;
+          const target = options?.targetStock || "sellStock";
+          if (target === "sellStock") {
+            product.sellStock += quantity;
+          } else {
+            product.useStock += quantity;
+          }
         } else {
           // credit_refund: write-off to salon expenses
           if (totalWriteoffAmount > 0) {
@@ -8585,7 +7719,12 @@ export async function settleSupplierReplacementAction(
       let cashRefundReceived = 0;
 
       if (resolutionType === "replace_stock") {
-        product.stock = (product.stock || 0) + quantity;
+        const target = options?.targetStock || "sellStock";
+        if (target === "sellStock") {
+          product.sellStock += quantity;
+        } else {
+          product.useStock += quantity;
+        }
 
         if (poItem) {
           poItem.replacedQuantity = (poItem.replacedQuantity || 0) + quantity;
@@ -8637,7 +7776,7 @@ export async function settleSupplierReplacementAction(
           });
         }
 
-        const noteText = `[Replacement Received] Received ${quantity}x ${product.name} into sealed inventory.${options.notes ? ` Note: ${options.notes}` : ""}`;
+        const noteText = `[Replacement Received] Received ${quantity}x ${product.name} into ${target === "sellStock" ? "retail" : "salon use"} stock.${options.notes ? ` Note: ${options.notes}` : ""}`;
         po.notes = po.notes ? `${po.notes}\n${noteText}` : noteText;
         po.markModified("notes");
         po.markModified("returns");
@@ -9353,185 +8492,6 @@ export async function sendShopExpiryDigestAction(options?: {
     };
   }
 }
-
-/**
- * Fetches all advance bookings for a given month and year in IST (Asia/Kolkata).
- * Excludes cancelled orders (cancelled_refunded, cancelled_converted).
- * Returns non-cancelled orders scheduled within that calendar month.
- */
-export async function getAdvanceBookingsForMonthAction(year: number, month: number): Promise<{
-  success: boolean;
-  orders: DashboardOrder[];
-  error?: string;
-}> {
-  try {
-    const session = await auth();
-    if (!session?.user) {
-      return { success: false, orders: [], error: "Unauthorized" };
-    }
-    const tenantId = await resolveTenantId(session);
-    if (!tenantId) {
-      return { success: false, orders: [], error: "Tenant not found for session" };
-    }
-
-    await connectToDatabase();
-
-    // In IST (UTC+5:30):
-    // Construct exact start of month: YYYY-MM-01T00:00:00+05:30 -> UTC
-    // Construct end of month: next month 1st 00:00:00+05:30 -> UTC
-    const startStr = `${year}-${String(month).padStart(2, "0")}-01T00:00:00+05:30`;
-    const startDate = new Date(startStr);
-
-    let nextYear = year;
-    let nextMonth = month + 1;
-    if (nextMonth > 12) {
-      nextMonth = 1;
-      nextYear += 1;
-    }
-    const endStr = `${nextYear}-${String(nextMonth).padStart(2, "0")}-01T00:00:00+05:30`;
-    const endDate = new Date(endStr);
-
-    const nowFormatter = new Intl.DateTimeFormat("en-CA", {
-      timeZone: "Asia/Kolkata",
-      year: "numeric",
-      month: "2-digit",
-    });
-    const [nowY, nowM] = nowFormatter.format(new Date()).split("-").map(Number);
-    const isCurrentMonth = year === nowY && month === nowM;
-
-    // Query non-cancelled, non-debt orders that have scheduledFor within this date range.
-    // When viewing the current month, also include past uncompleted advance bookings so they can be actioned.
-    const dateQuery = isCurrentMonth
-      ? {
-          $or: [
-            {
-              status: {
-                $in: [
-                  "advance_paid",
-                  "replacement",
-                  "replacement_pending",
-                  "replacement_completed",
-                  "completed",
-                  "fulfilled",
-                ],
-              },
-              scheduledFor: { $gte: startDate, $lt: endDate },
-            },
-            {
-              status: {
-                $in: [
-                  "advance_paid",
-                  "replacement",
-                  "replacement_pending",
-                ],
-              },
-              scheduledFor: { $lt: startDate },
-            },
-          ],
-        }
-      : {
-          status: {
-            $in: [
-              "advance_paid",
-              "replacement",
-              "replacement_pending",
-              "replacement_completed",
-              "completed",
-              "fulfilled",
-            ],
-          },
-          scheduledFor: { $gte: startDate, $lt: endDate },
-        };
-
-    const orders = await Order.find({
-      tenantId,
-      ...dateQuery,
-    } as any)
-      .sort({ scheduledFor: 1, scheduledTime: 1 })
-      .lean();
-
-    const advanceOrders = orders.filter((order: any) => {
-      // Exclude pure debt collection orders (pay later orders created with pending balance)
-      if (order.status === "created") return false;
-      const isDueDebt =
-        (order.amountPending || 0) > 0 &&
-        order.status !== "advance_paid";
-      if (isDueDebt) return false;
-      return true;
-    });
-
-    const mappedOrders: DashboardOrder[] = advanceOrders.map((order: any) => ({
-      id: String(order.orderNumber),
-      customer: order.customerSnapshot?.name || "Walk-in Guest",
-      type: (order.orderType as OrderType) || "service_booking",
-      amount: order.totalAmount,
-      paid: order.amountPaid,
-      status: order.status,
-      time: formatOrderTime(order.createdAt),
-      itemsSummary: (order.lineItems || []).map((li: any) => li.name).join(", "),
-      lineItems: resolveOrderLineItems(order.lineItems, order.returns),
-      payments: (order.payments || []).map((p: any) => ({
-        amount: p.amount,
-        mode: p.mode || p.paymentMode || "cash",
-        recordedAt: p.recordedAt
-          ? new Date(p.recordedAt).toISOString()
-          : new Date().toISOString(),
-        recordedBy: p.recordedBy,
-        type: p.type || undefined,
-      })),
-      refundAmount: order.refundDetails?.refundAmount,
-      refundMode: order.refundDetails?.refundMode,
-      refundReason: order.refundDetails?.refundReason,
-      refundedAt: order.refundDetails?.refundedAt
-        ? new Date(order.refundDetails.refundedAt).toISOString()
-        : undefined,
-      scheduledFor: order.scheduledFor
-        ? new Date(order.scheduledFor).toISOString()
-        : undefined,
-      scheduledTime: order.scheduledTime || order.appointmentTime || undefined,
-      notes: order.notes,
-      customerPhone: order.customerSnapshot?.phone
-        ? formatPhoneNumber(order.customerSnapshot.phone)
-        : undefined,
-      createdAt: order.createdAt
-        ? new Date(order.createdAt).toISOString()
-        : undefined,
-      returns: (order.returns || []).map((ret: any) => ({
-        returnNumber: ret.returnNumber,
-        lineItemId: ret.lineItemId ? ret.lineItemId.toString() : undefined,
-        lineItemIndex: ret.lineItemIndex,
-        productId: ret.productId ? ret.productId.toString() : undefined,
-        productName: ret.productName,
-        quantity: ret.quantity,
-        unitPrice: ret.unitPrice,
-        refundAmount: ret.refundAmount,
-        dueDeduction: ret.dueDeduction,
-        cashRefund: ret.cashRefund,
-        returnCondition: ret.returnCondition,
-        customerResolution: ret.customerResolution,
-        refundMode: ret.refundMode,
-        supplierClaim: ret.supplierClaim,
-        notes: ret.notes,
-        recordedBy: ret.recordedBy,
-        returnedAt: ret.returnedAt ? new Date(ret.returnedAt).toISOString() : undefined,
-      })),
-      recordedBy: order.recordedBy,
-    }));
-
-    return {
-      success: true,
-      orders: mappedOrders,
-    };
-  } catch (err: any) {
-    console.error("Failed to fetch advance bookings for month:", err);
-    return {
-      success: false,
-      orders: [],
-      error: err.message || "Failed to fetch advance bookings",
-    };
-  }
-}
-
 
 
 

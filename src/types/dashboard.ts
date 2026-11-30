@@ -1,5 +1,6 @@
 export type OrderStatus =
   | "completed"
+  | "paid_full"
   | "fulfilled"
   | "advance_paid"
   | "cancelled_refunded"
@@ -18,13 +19,11 @@ export interface DashboardOrderLineItem {
   name: string;
   itemType: "product" | "service" | "package";
   itemId?: string;
-  originalUnitPrice?: number;
   unitPrice: number;
   quantity: number;
   discount?: number;
   finalPrice: number;
   fulfilled?: boolean;
-  selectedUnits?: { productId: string; unitNumber: number; unitId?: string }[];
   packageDetails?: {
     isCustomized?: boolean;
     components?: { name: string; componentPrice: number }[];
@@ -103,8 +102,6 @@ export interface DashboardOrder {
   scheduledFor?: string;
   scheduledTime?: string;
   customerPhone?: string;
-  customerAddress?: string;
-  orderDate?: string;
   subtotal?: number;
   discountType?: "flat" | "percentage";
   discountValue?: number;
@@ -116,30 +113,12 @@ export interface DashboardOrder {
   recordedBy?: "owner" | "staff";
 }
 
-export interface DashboardProductUnitRecord {
-  id: string;
-  unitNumber: number;
-  status?: "open" | "closed" | "defective";
-  openedAt: string;
-  closedAt?: string;
-  purchaseCost: number;
-  customerCount: number;
-  attributedRevenue?: number;
-  attributedOneTimeCost?: number;
-  notes?: string;
-}
-
-export type DashboardOpenUnit = DashboardProductUnitRecord;
-
 export interface DashboardProduct {
   id: number | string;
   name: string;
   category?: string;
-  stock?: number;
-  inUse?: number;
   sell: number;
   use: number;
-  openUnits?: DashboardOpenUnit[];
   defectiveStock: number;
   price: number;
   purchaseCost?: number;
@@ -157,7 +136,6 @@ export interface DashboardCustomer {
   name: string;
   email?: string;
   gender?: "female" | "male" | "other";
-  address?: string;
   notes?: string;
   visits: number;
   lastVisit: string;
@@ -204,7 +182,6 @@ export interface DashboardServiceProductItem {
   name: string;
   quantity: number;
   unitCost?: number;
-  usageType?: "one_time" | "partial";
 }
 
 export interface DashboardService {
@@ -349,7 +326,7 @@ export interface DashboardPurchaseOrder {
   dueDate?: string;
   expectedDeliveryDate?: string;
   deliveryTime?: string;
-  settlementMode?: "completed" | "pending" | "advance";
+  settlementMode?: "completed" | "pending" | "advance" | "paid_full";
   stockAllocated?: boolean;
   dealerInvoiceNumber?: string;
   notes?: string;

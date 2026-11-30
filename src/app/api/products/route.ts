@@ -5,8 +5,7 @@ import { connectToDatabase } from "@/lib/db/mongodb";
 import { Tenant } from "@/lib/db/models/tenant.model";
 import { User } from "@/lib/db/models/user.model";
 import { Product } from "@/lib/db/models/product.model";
-import { ProductUnit } from "@/lib/db/models/product-unit.model";
-import { DashboardProduct, DashboardOpenUnit } from "@/types/dashboard";
+import { DashboardProduct } from "@/types/dashboard";
 
 export async function GET(request: Request) {
   try {
@@ -93,8 +92,8 @@ export async function GET(request: Request) {
       sortObj.name = sortOrder;
     }
 
-    // Fetch products, category aggregations, and open units in parallel
-    const [rawProducts, rawCategories, inactiveCount, rawOpenUnits] = await Promise.all([
+    // Fetch products and category aggregations in parallel
+    const [rawProducts, rawCategories, inactiveCount] = await Promise.all([
       Product.find(query).sort(sortObj).lean(),
       Product.aggregate([
         {
@@ -112,55 +111,24 @@ export async function GET(request: Request) {
         { $sort: { _id: 1 } },
       ]),
       Product.countDocuments({ tenantId, isActive: false }),
-      ProductUnit.find({ tenantId, status: "open" }).sort({ unitNumber: 1 }).lean(),
     ]);
 
-    const openUnitsByProductId = new Map<string, DashboardOpenUnit[]>();
-    for (const u of (rawOpenUnits || [])) {
-      const pId = u.productId.toString();
-      if (!openUnitsByProductId.has(pId)) {
-        openUnitsByProductId.set(pId, []);
-      }
-      openUnitsByProductId.get(pId)!.push({
-        id: u._id.toString(),
-        unitNumber: u.unitNumber,
-        openedAt: u.openedAt ? new Date(u.openedAt).toISOString() : new Date().toISOString(),
-        purchaseCost: typeof u.purchaseCost === "number" ? u.purchaseCost : 0,
-        customerCount: typeof u.customerCount === "number" ? u.customerCount : 0,
-      });
-    }
-
-    const products: DashboardProduct[] = rawProducts.map((p) => {
-      const pIdStr = p._id.toString();
-      const openUnits = openUnitsByProductId.get(pIdStr) || [];
-      const rawStock = (p as any).stock;
-      const legacyTotal = (p.sellStock || 0) + (p.useStock || 0);
-      const stockVal =
-        typeof rawStock === "number" && rawStock > 0
-          ? rawStock
-          : (legacyTotal > 0 ? legacyTotal : (typeof rawStock === "number" ? rawStock : 0));
-      const inUseVal = openUnits.length;
-
-      return {
-        id: pIdStr,
-        name: p.name,
-        category: p.category || "General Supplies",
-        stock: stockVal,
-        inUse: inUseVal,
-        sell: stockVal,
-        use: inUseVal,
-        openUnits,
-        defectiveStock: p.defectiveStock || 0,
-        price: p.expectedSellPrice,
-        purchaseCost: p.purchaseCost,
-        lowStockThreshold: p.lowStockThreshold,
-        description: p.description,
-        barcode: p.barcode,
-        expiryDate: p.expiryDate ? new Date(p.expiryDate).toISOString() : undefined,
-        expiryNotifiedAt: p.expiryNotifiedAt ? new Date(p.expiryNotifiedAt).toISOString() : undefined,
-        isActive: p.isActive !== false,
-      };
-    });
+    const products: DashboardProduct[] = rawProducts.map((p) => ({
+      id: p._id.toString(),
+      name: p.name,
+      category: p.category || "General Supplies",
+      sell: p.sellStock,
+      use: p.useStock,
+      defectiveStock: p.defectiveStock || 0,
+      price: p.expectedSellPrice,
+      purchaseCost: p.purchaseCost,
+      lowStockThreshold: p.lowStockThreshold,
+      description: p.description,
+      barcode: p.barcode,
+      expiryDate: p.expiryDate ? new Date(p.expiryDate).toISOString() : undefined,
+      expiryNotifiedAt: p.expiryNotifiedAt ? new Date(p.expiryNotifiedAt).toISOString() : undefined,
+      isActive: p.isActive !== false,
+    }));
 
     // ponytail: In-memory low-stock sort and slicing assumes salon catalog <= 5,000 SKUs. Upgrade path: MongoDB $facet aggregation pipeline with computed $lte if catalog reaches enterprise scale.
     // By default, sort low stock products to the top

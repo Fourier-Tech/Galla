@@ -923,14 +923,11 @@ export function ServicesTab({
       )}
 
       {/* SERVICE MODAL */}
-      {!isReadOnly && isServiceModalOpen && (
+      {!isReadOnly && (
         <ServiceModal
-          key={serviceToEdit ? `edit-${serviceToEdit.id}` : "create-service"}
+          key={serviceToEdit?.id || (isServiceModalOpen ? "service-open" : "service-closed")}
           isOpen={isServiceModalOpen}
-          onClose={() => {
-            setIsServiceModalOpen(false);
-            setServiceToEdit(null);
-          }}
+          onClose={() => setIsServiceModalOpen(false)}
           serviceToEdit={serviceToEdit}
           existingCategories={existingCategories}
           availableProducts={products}
@@ -945,14 +942,11 @@ export function ServicesTab({
       )}
 
       {/* PACKAGE MODAL */}
-      {!isReadOnly && isPackageModalOpen && (
+      {!isReadOnly && (
         <PackageModal
-          key={packageToEdit ? `edit-${packageToEdit.id}` : "create-package"}
+          key={packageToEdit?.id || (isPackageModalOpen ? "pkg-open" : "pkg-closed")}
           isOpen={isPackageModalOpen}
-          onClose={() => {
-            setIsPackageModalOpen(false);
-            setPackageToEdit(null);
-          }}
+          onClose={() => setIsPackageModalOpen(false)}
           packageToEdit={packageToEdit}
           availableServices={services}
           availableProducts={products}

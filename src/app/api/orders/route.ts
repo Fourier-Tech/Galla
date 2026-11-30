@@ -57,7 +57,7 @@ export async function GET(request: Request) {
     // Status filter
     if (status && status !== "all") {
       if (status === "advance_paid") {
-        conditions.push({ status: "advance_paid" });
+        conditions.push({ status: { $in: ["advance_paid", "paid_full"] } });
       } else if (status === "replacement") {
         conditions.push({
           status: { $in: ["replacement", "replacement_pending", "replacement_completed"] },
@@ -136,16 +136,18 @@ export async function GET(request: Request) {
       all: overallTotal,
       created: 0,
       advance_paid: 0,
+      paid_full: 0,
       completed: 0,
       cancelled_refunded: 0,
       replacement: replacementCount,
     };
     statusAgg.forEach((item: { _id: string; count: number }) => {
-      const key = item._id === "paid_full" ? "completed" : item._id;
-      if (key && statusCounts[key] !== undefined) {
-        statusCounts[key] += item.count;
+      if (item._id && statusCounts[item._id] !== undefined) {
+        statusCounts[item._id] = item.count;
       }
     });
+    // Combine paid_full into advance_paid for unified Advance Bookings count
+    statusCounts.advance_paid = (statusCounts.advance_paid || 0) + (statusCounts.paid_full || 0);
 
     const orders: DashboardOrder[] = rawOrders.map((o) => {
       const hasTodayPayment = Boolean(
