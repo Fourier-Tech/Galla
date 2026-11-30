@@ -1595,8 +1595,17 @@ export function NewOrderModal({
 
       const extraChargeNote =
         extraCharge > 0 ? `Extra Charge: ₹${extraCharge}` : undefined;
+      const previousDueNote =
+        includePreviousDue && customerDueOrders.length > 0
+          ? `Includes previous dues: ${customerDueOrders
+              .map(
+                (o) =>
+                  `#${formatDisplayNumber(o.id)} (₹${getOrderPendingDue(o)})`,
+              )
+              .join(", ")}`
+          : undefined;
       const combinedNotes =
-        [notes.trim(), extraChargeNote].filter(Boolean).join(" | ") ||
+        [notes.trim(), extraChargeNote, previousDueNote].filter(Boolean).join(" | ") ||
         undefined;
 
       if (editingOrder) {

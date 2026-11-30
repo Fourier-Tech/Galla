@@ -643,7 +643,7 @@ export function OrdersTab({
           {/* Desktop Table View (Hidden on mobile) */}
           <div className="hidden md:block min-w-[920px]">
             {/* Table Header */}
-            <div className="grid grid-cols-[115px_minmax(200px,1.5fr)_165px_140px_185px] gap-x-6 items-center px-[21px] py-[12px] bg-galla-paper/60 border-b border-galla-line text-[12px] font-medium text-galla-ink-soft">
+            <div className="grid grid-cols-[105px_minmax(190px,1fr)_195px_130px_225px] gap-x-5 items-center px-[21px] py-[12px] bg-galla-paper/60 border-b border-galla-line text-[12px] font-medium text-galla-ink-soft">
               <span>Order</span>
               <span>Customer &amp; Service</span>
               <span className="text-right">Settlement</span>
@@ -672,7 +672,7 @@ export function OrdersTab({
                   <div
                     key={order.id}
                     onClick={() => setSelectedOrderDetails(order)}
-                    className="grid grid-cols-[115px_minmax(200px,1.5fr)_165px_140px_185px] gap-x-6 items-center px-[21px] py-[16px] hover:bg-galla-paper/50 transition-colors cursor-pointer"
+                    className="grid grid-cols-[105px_minmax(190px,1fr)_195px_130px_225px] gap-x-5 items-center px-[21px] py-[16px] hover:bg-galla-paper/50 transition-colors cursor-pointer"
                   >
                     <span className="tabular-nums text-[13px] font-normal text-galla-ink-soft">
                       {formatDisplayNumber(order.id)}
@@ -1538,6 +1538,7 @@ export function OrdersTab({
       <OrderDetailsModal
         order={selectedOrderDetails}
         isOpen={Boolean(selectedOrderDetails)}
+        orders={orders}
         onClose={() => setSelectedOrderDetails(null)}
         salonName={salonName}
         onOpenSettle={onOpenSettle}

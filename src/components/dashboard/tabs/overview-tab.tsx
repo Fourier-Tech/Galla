@@ -914,7 +914,7 @@ export function OverviewTab({
             {/* Desktop Table View (Hidden on mobile) */}
             <div className="hidden md:flex min-w-[900px] flex-1 flex-col">
               {/* Sticky Table Header */}
-              <div className="shrink-0 grid grid-cols-[115px_minmax(180px,1.5fr)_165px_140px_185px] gap-x-6 items-center px-[21px] py-[11px] bg-galla-paper/70 border-b border-galla-line text-[12px] font-medium text-galla-ink-soft z-10">
+              <div className="shrink-0 grid grid-cols-[105px_minmax(190px,1fr)_195px_130px_225px] gap-x-5 items-center px-[21px] py-[11px] bg-galla-paper/70 border-b border-galla-line text-[12px] font-medium text-galla-ink-soft z-10">
                 <span>Order</span>
                 <span>Customer &amp; service</span>
                 <span className="text-right">Settlement</span>
@@ -946,7 +946,7 @@ export function OverviewTab({
                     <div
                       key={order.id}
                       onClick={() => setSelectedOrderDetails(order)}
-                      className="grid grid-cols-[115px_minmax(180px,1.5fr)_165px_140px_185px] gap-x-6 items-center px-[21px] py-[14px] hover:bg-galla-paper/50 transition-colors cursor-pointer"
+                      className="grid grid-cols-[105px_minmax(190px,1fr)_195px_130px_225px] gap-x-5 items-center px-[21px] py-[14px] hover:bg-galla-paper/50 transition-colors cursor-pointer"
                     >
                       <span className="tabular-nums text-[13px] font-normal text-galla-ink-soft">
                         {formatDisplayNumber(order.id)}
@@ -1845,6 +1845,7 @@ export function OverviewTab({
       <OrderDetailsModal
         order={selectedOrderDetails}
         isOpen={Boolean(selectedOrderDetails)}
+        orders={orders}
         onClose={() => setSelectedOrderDetails(null)}
         salonName={salonName}
         onOpenSettle={onOpenSettle}

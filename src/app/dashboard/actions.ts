@@ -1273,6 +1273,7 @@ export async function createOrderAction(rawInput: unknown): Promise<{
           ],
         }).session(dbSession);
 
+        const settledList: { orderNumber: string; amount: number }[] = [];
         for (const prevOrder of previousOrders) {
           const priorDueDeductions = prevOrder.returns
             ? prevOrder.returns.reduce(
@@ -1302,9 +1303,25 @@ export async function createOrderAction(rawInput: unknown): Promise<{
               type: "settlement",
             });
             prevOrder.notes = prevOrder.notes
-              ? `${prevOrder.notes} | Cleared via Order ${formatDisplayNumber(orderNumber)}`
-              : `Cleared via Order ${formatDisplayNumber(orderNumber)}`;
+              ? `${prevOrder.notes} | Cleared via Order ${formatDisplayNumber(orderNumber)} (₹${remainingToSettle})`
+              : `Cleared via Order ${formatDisplayNumber(orderNumber)} (₹${remainingToSettle})`;
             await prevOrder.save({ session: dbSession });
+            settledList.push({
+              orderNumber: prevOrder.orderNumber,
+              amount: remainingToSettle,
+            });
+          }
+        }
+
+        if (settledList.length > 0) {
+          const prevDueMemo = `Includes previous dues: ${settledList
+            .map((s) => `#${formatDisplayNumber(s.orderNumber)} (₹${s.amount})`)
+            .join(", ")}`;
+          if (!createdOrder.notes?.includes("Includes previous dues:")) {
+            createdOrder.notes = createdOrder.notes
+              ? `${createdOrder.notes} | ${prevDueMemo}`
+              : prevDueMemo;
+            await createdOrder.save({ session: dbSession });
           }
         }
       }
@@ -3019,6 +3036,7 @@ export async function editOrderAction(rawInput: unknown): Promise<{
           ],
         }).session(dbSession);
 
+        const settledList: { orderNumber: string; amount: number }[] = [];
         for (const prevOrder of previousOrders) {
           if (prevOrder._id.equals(order._id)) continue;
           const priorDueDeductions = prevOrder.returns
@@ -3049,9 +3067,25 @@ export async function editOrderAction(rawInput: unknown): Promise<{
               type: "settlement",
             });
             prevOrder.notes = prevOrder.notes
-              ? `${prevOrder.notes} | Cleared via Order ${formatDisplayNumber(order.orderNumber)}`
-              : `Cleared via Order ${formatDisplayNumber(order.orderNumber)}`;
+              ? `${prevOrder.notes} | Cleared via Order ${formatDisplayNumber(order.orderNumber)} (₹${remainingToSettle})`
+              : `Cleared via Order ${formatDisplayNumber(order.orderNumber)} (₹${remainingToSettle})`;
             await prevOrder.save({ session: dbSession });
+            settledList.push({
+              orderNumber: prevOrder.orderNumber,
+              amount: remainingToSettle,
+            });
+          }
+        }
+
+        if (settledList.length > 0) {
+          const prevDueMemo = `Includes previous dues: ${settledList
+            .map((s) => `#${formatDisplayNumber(s.orderNumber)} (₹${s.amount})`)
+            .join(", ")}`;
+          if (!order.notes?.includes("Includes previous dues:")) {
+            order.notes = order.notes
+              ? `${order.notes} | ${prevDueMemo}`
+              : prevDueMemo;
+            await order.save({ session: dbSession });
           }
         }
       }
