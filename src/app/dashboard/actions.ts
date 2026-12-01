@@ -78,6 +78,7 @@ import {
   getBillLastUpdatedTime,
   resolveOrderLineItems,
   resolvePurchaseOrderItems,
+  resolveProductStock,
 } from "@/lib/utils";
 
 interface SessionLike {
@@ -8559,36 +8560,26 @@ export async function returnCustomerOrderItemAction(
             ? new Types.ObjectId(item.itemId)
             : new Types.ObjectId());
 
-        const availableShelf = targetReplacementProduct ? targetReplacementProduct.sellStock : 0;
+        const availableStock = targetReplacementProduct ? resolveProductStock(targetReplacementProduct).stock : 0;
         let handedQty = 0;
 
-        if (options?.replaceFromUseStock) {
-          const availableUse = targetReplacementProduct ? targetReplacementProduct.useStock : 0;
-          if (availableUse < quantityToReturn) {
-            throw new Error(`Insufficient salon use-stock in ${targetReplacementProduct?.name || item.name} to hand over ${quantityToReturn} items (${availableUse} available).`);
-          }
-          handedQty = quantityToReturn;
-        } else if (options?.replacementOption === "immediate_partial") {
-          handedQty = Math.min(availableShelf, options.handedQuantity ?? availableShelf);
+        if (options?.replacementOption === "immediate_partial") {
+          handedQty = Math.min(availableStock, options.handedQuantity ?? availableStock);
         } else if (options?.replacementOption === "immediate_full") {
           handedQty = quantityToReturn;
         } else if (options?.replacementOption === "wait_all") {
           handedQty = 0;
         } else {
-          handedQty = availableShelf >= quantityToReturn ? quantityToReturn : availableShelf;
+          handedQty = availableStock >= quantityToReturn ? quantityToReturn : availableStock;
         }
 
         const pendingQty = Math.max(0, quantityToReturn - handedQty);
 
         if (handedQty > 0 && targetReplacementProduct) {
-          if (options?.replaceFromUseStock) {
-            targetReplacementProduct.useStock -= handedQty;
-          } else {
-            if (targetReplacementProduct.sellStock < handedQty) {
-              throw new Error(`Insufficient shelf stock in ${targetReplacementProduct.name} to hand over ${handedQty} items.`);
-            }
-            targetReplacementProduct.sellStock -= handedQty;
+          if (availableStock < handedQty) {
+            throw new Error(`Insufficient stock in ${targetReplacementProduct.name} to hand over ${handedQty} items.`);
           }
+          targetReplacementProduct.stock = availableStock - handedQty;
         }
 
         // Handle price difference between old purchased price and replacement unit price
@@ -8758,7 +8749,7 @@ export async function returnCustomerOrderItemAction(
                 amountPending: 0,
                 paymentMode: order.paymentMode || "cash",
                 payments: [],
-                notes: `Immediate replacement for ${quantityToReturn}x ${replacementProductName} handed from ${options?.replaceFromUseStock ? "salon use-stock" : "shelf stock"} (Original Order #${formatDisplayNumber(order.orderNumber)}).${priceDiff !== 0 ? ` Price difference: ${priceDiff > 0 ? `+₹${priceDiff} paid` : `-₹${Math.abs(priceDiff)} refunded`}.` : ""}${notes ? ` ${notes}` : ""}`,
+                notes: `Immediate replacement for ${quantityToReturn}x ${replacementProductName} handed from inventory stock (Original Order #${formatDisplayNumber(order.orderNumber)}).${priceDiff !== 0 ? ` Price difference: ${priceDiff > 0 ? `+₹${priceDiff} paid` : `-₹${Math.abs(priceDiff)} refunded`}.` : ""}${notes ? ` ${notes}` : ""}`,
                 recordedBy: userRole === "staff" ? "staff" : "owner",
                 completedAt: new Date(),
               },
@@ -9576,11 +9567,8 @@ export async function markCustomerReplacementCollectedAction(
       }).session(dbSession);
 
       if (product) {
-        if (product.sellStock >= cr.pendingQuantity) {
-          product.sellStock -= cr.pendingQuantity;
-        } else {
-          product.sellStock = 0;
-        }
+        const curStock = resolveProductStock(product).stock;
+        product.stock = Math.max(0, curStock - cr.pendingQuantity);
         await product.save({ session: dbSession });
       }
 
@@ -9767,14 +9755,18 @@ export async function getProductByIdAction(productId: string): Promise<{
     const p = await Product.findOne({ _id: productId, tenantId }).lean();
     if (!p) return { success: false, error: "Product not found" };
 
+    const { stock: stockVal, inUse: inUseVal } = resolveProductStock(p);
+
     return {
       success: true,
       product: {
         id: p._id.toString(),
         name: p.name,
         category: p.category,
-        sell: p.sellStock,
-        use: p.useStock,
+        stock: stockVal,
+        inUse: inUseVal,
+        sell: stockVal,
+        use: inUseVal,
         defectiveStock: p.defectiveStock || 0,
         price: p.expectedSellPrice,
         purchaseCost: p.purchaseCost,
@@ -9837,37 +9829,47 @@ export async function getProductBatchesForReturnAction(
         name: new RegExp(`^${escapedBase}(\\s*\\((Old|New|Batch[^\)]*)\\))?$`, "i"),
       }).lean();
 
-      batches = batchDocs.map((p) => ({
-        id: p._id.toString(),
-        name: p.name,
-        category: p.category,
-        sell: p.sellStock,
-        use: p.useStock,
-        defectiveStock: p.defectiveStock || 0,
-        price: p.expectedSellPrice,
-        purchaseCost: p.purchaseCost,
-        lowStockThreshold: p.lowStockThreshold,
-        description: p.description,
-        barcode: p.barcode,
-        isActive: p.isActive,
-      }));
+      batches = batchDocs.map((p) => {
+        const { stock: stockVal, inUse: inUseVal } = resolveProductStock(p);
+        return {
+          id: p._id.toString(),
+          name: p.name,
+          category: p.category,
+          stock: stockVal,
+          inUse: inUseVal,
+          sell: stockVal,
+          use: inUseVal,
+          defectiveStock: p.defectiveStock || 0,
+          price: p.expectedSellPrice,
+          purchaseCost: p.purchaseCost,
+          lowStockThreshold: p.lowStockThreshold,
+          description: p.description,
+          barcode: p.barcode,
+          isActive: p.isActive,
+        };
+      });
     }
 
     const mappedProduct: DashboardProduct | undefined = productDoc
-      ? {
-        id: productDoc._id.toString(),
-        name: productDoc.name,
-        category: productDoc.category,
-        sell: productDoc.sellStock,
-        use: productDoc.useStock,
-        defectiveStock: productDoc.defectiveStock || 0,
-        price: productDoc.expectedSellPrice,
-        purchaseCost: productDoc.purchaseCost,
-        lowStockThreshold: productDoc.lowStockThreshold,
-        description: productDoc.description,
-        barcode: productDoc.barcode,
-        isActive: productDoc.isActive,
-      }
+      ? (() => {
+        const { stock: stockVal, inUse: inUseVal } = resolveProductStock(productDoc);
+        return {
+          id: productDoc._id.toString(),
+          name: productDoc.name,
+          category: productDoc.category,
+          stock: stockVal,
+          inUse: inUseVal,
+          sell: stockVal,
+          use: inUseVal,
+          defectiveStock: productDoc.defectiveStock || 0,
+          price: productDoc.expectedSellPrice,
+          purchaseCost: productDoc.purchaseCost,
+          lowStockThreshold: productDoc.lowStockThreshold,
+          description: productDoc.description,
+          barcode: productDoc.barcode,
+          isActive: productDoc.isActive,
+        };
+      })()
       : undefined;
 
     return {

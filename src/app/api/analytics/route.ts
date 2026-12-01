@@ -12,6 +12,7 @@ import { Supplier } from "@/lib/db/models/supplier.model";
 import { PurchaseOrder } from "@/lib/db/models/purchase-order.model";
 import { Expense } from "@/lib/db/models/expense.model";
 import { ensureDailyRollupsForRange } from "@/lib/analytics/rollup-service";
+import { resolveProductStock } from "@/lib/utils";
 import {
   AnalyticsRangePreset,
   AnalyticsResponseData,
@@ -647,7 +648,7 @@ export async function GET(request: Request) {
         ]),
         Product.find(
           { tenantId, isActive: true },
-          { name: 1, category: 1, sellStock: 1, purchaseCost: 1 }
+          { name: 1, category: 1, stock: 1, sellStock: 1, purchaseCost: 1 }
         ).lean(),
       ]);
 
@@ -684,7 +685,7 @@ export async function GET(request: Request) {
             category: matchingProduct?.category || "Retail",
             unitsSold: p.unitsSold || 0,
             grossRevenue: p.grossRevenue || 0,
-            currentStock: matchingProduct?.sellStock || 0,
+            currentStock: resolveProductStock(matchingProduct).stock,
           };
         }
       );
@@ -699,22 +700,25 @@ export async function GET(request: Request) {
         bookingsCount: c.bookingsCount || 0,
       }));
 
-      // Slow Moving & Dead Stock Warning (products with sellStock > 0 and 0 retail sales in this window)
+      // Slow Moving & Dead Stock Warning (products with stock > 0 and 0 retail sales in this window)
       const slowMovingStock = (allActiveProducts || [])
         .filter(
           (p: any) =>
-            p.sellStock > 0 &&
+            resolveProductStock(p).stock > 0 &&
             !soldProductIds.has(p._id.toString()) &&
             p.purchaseCost > 0
         )
-        .map((p: any) => ({
-          id: p._id.toString(),
-          name: p.name,
-          category: p.category || "General",
-          sellStock: p.sellStock || 0,
-          purchaseCost: p.purchaseCost || 0,
-          lockedCapital: (p.sellStock || 0) * (p.purchaseCost || 0),
-        }))
+        .map((p: any) => {
+          const curStock = resolveProductStock(p).stock;
+          return {
+            id: p._id.toString(),
+            name: p.name,
+            category: p.category || "General",
+            sellStock: curStock,
+            purchaseCost: p.purchaseCost || 0,
+            lockedCapital: curStock * (p.purchaseCost || 0),
+          };
+        })
         .sort((a: any, b: any) => b.lockedCapital - a.lockedCapital)
         .slice(0, 5);
 

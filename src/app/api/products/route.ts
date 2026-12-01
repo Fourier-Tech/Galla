@@ -7,6 +7,7 @@ import { User } from "@/lib/db/models/user.model";
 import { Product } from "@/lib/db/models/product.model";
 import { ProductUnit } from "@/lib/db/models/product-unit.model";
 import { DashboardProduct, DashboardOpenUnit } from "@/types/dashboard";
+import { resolveProductStock } from "@/lib/utils";
 
 export async function GET(request: Request) {
   try {
@@ -68,7 +69,12 @@ export async function GET(request: Request) {
 
     // Low stock filter
     if (lowStockOnly) {
-      query.$expr = { $lte: ["$sellStock", { $ifNull: ["$lowStockThreshold", 2] }] };
+      query.$expr = {
+        $lte: [
+          { $ifNull: ["$stock", { $ifNull: ["$sellStock", 0] }] },
+          { $ifNull: ["$lowStockThreshold", 2] },
+        ],
+      };
     }
 
     // Search filter (name, category, description)
@@ -85,8 +91,8 @@ export async function GET(request: Request) {
     const sortObj: Record<string, 1 | -1> = {};
     if (sortBy === "price") {
       sortObj.expectedSellPrice = sortOrder;
-    } else if (sortBy === "sellStock") {
-      sortObj.sellStock = sortOrder;
+    } else if (sortBy === "sellStock" || sortBy === "stock") {
+      sortObj.stock = sortOrder;
     } else if (sortBy === "createdAt") {
       sortObj.createdAt = sortOrder;
     } else {
@@ -133,12 +139,7 @@ export async function GET(request: Request) {
     const products: DashboardProduct[] = rawProducts.map((p) => {
       const pIdStr = p._id.toString();
       const openUnits = openUnitsByProductId.get(pIdStr) || [];
-      const rawStock = (p as any).stock;
-      const legacyTotal = (p.sellStock || 0) + (p.useStock || 0);
-      const stockVal =
-        typeof rawStock === "number" && rawStock > 0
-          ? rawStock
-          : (legacyTotal > 0 ? legacyTotal : (typeof rawStock === "number" ? rawStock : 0));
+      const { stock: stockVal } = resolveProductStock(p);
       const inUseVal = openUnits.length;
 
       return {
