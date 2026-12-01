@@ -1472,5 +1472,26 @@ export function computeOrderTodayPaid(o: {
   return Math.max(0, Math.min(rawTodayPaid, netRetained));
 }
 
-
+/**
+ * Resolves unified product stock and in-use unit count from either a lean MongoDB document
+ * (where Mongoose virtuals like sellStock/useStock are absent) or a hydrated document/legacy shape.
+ */
+export function resolveProductStock(p: any): { stock: number; inUse: number } {
+  if (!p) return { stock: 0, inUse: 0 };
+  const rawStock = p.stock;
+  const legacyTotal = (p.sellStock || 0) + (p.useStock || 0);
+  const stock =
+    typeof rawStock === "number" && rawStock > 0
+      ? rawStock
+      : legacyTotal > 0
+        ? legacyTotal
+        : typeof rawStock === "number"
+          ? rawStock
+          : 0;
+  const inUse =
+    typeof p.inUseUnitsCount === "number"
+      ? p.inUseUnitsCount
+      : p.useStock || 0;
+  return { stock, inUse };
+}
 

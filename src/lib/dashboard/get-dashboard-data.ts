@@ -21,6 +21,7 @@ import {
   getBillLastUpdatedTime,
   resolveOrderLineItems,
   resolvePurchaseOrderItems,
+  resolveProductStock,
   formatNoteDisplay,
   canOrderBeModified24h,
   computeOrderTodayPaid,
@@ -469,12 +470,7 @@ export async function getDashboardInitialData(
     .map((p) => {
       const pIdStr = p._id.toString();
       const openUnits = openUnitsByProductId.get(pIdStr) || [];
-      const rawStock = (p as any).stock;
-      const legacyTotal = (p.sellStock || 0) + (p.useStock || 0);
-      const stockVal =
-        typeof rawStock === "number" && rawStock > 0
-          ? rawStock
-          : (legacyTotal > 0 ? legacyTotal : (typeof rawStock === "number" ? rawStock : 0));
+      const { stock: stockVal } = resolveProductStock(p);
       const inUseVal = openUnits.length;
 
       return {

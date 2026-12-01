@@ -60,7 +60,6 @@ export function ReturnCustomerOrderItemModal({
   // Basic fields
   const [quantity, setQuantity] = useState<string>("1");
   const [isGoodCondition, setIsGoodCondition] = useState<boolean>(true);
-  const [restockLocation, setRestockLocation] = useState<"sellStock" | "useStock">("sellStock");
 
   // Defective resolution
   const [defectiveResolution, setDefectiveResolution] = useState<"refund" | "replacement">("replacement");
@@ -76,7 +75,7 @@ export function ReturnCustomerOrderItemModal({
   const [customAmountStr, setCustomAmountStr] = useState<string>("");
   const [notes, setNotes] = useState("");
 
-  // Product Shelf Stock & Batches resolution
+  // Product Stock & Batches resolution
   const [matchedProduct, setMatchedProduct] = useState<DashboardProduct | null>(() => {
     const found = products.find(
       (p) =>
@@ -90,7 +89,6 @@ export function ReturnCustomerOrderItemModal({
   const [replacementResolutionType, setReplacementResolutionType] = useState<"upgrade_available" | "wait_original">("upgrade_available");
   const [priceDiffPaymentMode, setPriceDiffPaymentMode] = useState<"cash" | "upi" | "card">("cash");
   const [customNewPriceStr, setCustomNewPriceStr] = useState<string>("");
-  const [replaceFromUseStock, setReplaceFromUseStock] = useState<boolean>(false);
   const [isLoadingStock, setIsLoadingStock] = useState<boolean>(false);
 
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -126,7 +124,11 @@ export function ReturnCustomerOrderItemModal({
       getProductBatchesForReturnAction(lineItem.itemId, lineItem.name)
         .then((res) => {
           if (res.success) {
-            if (res.product) setMatchedProduct(res.product);
+            if (res.product) {
+              setMatchedProduct(res.product);
+            } else if (res.batches && res.batches.length > 0) {
+              setMatchedProduct(res.batches[0]);
+            }
             if (res.batches) setAvailableBatches(res.batches);
           }
         })
@@ -142,7 +144,6 @@ export function ReturnCustomerOrderItemModal({
       setQuantity("1");
       setCustomAmountStr(String(Math.floor(unitPrice)));
       setIsGoodCondition(true);
-      setRestockLocation("sellStock");
       setDefectiveResolution("replacement");
       setReplacementOption("immediate_full");
       setSelectedReplacementBatchId("");
@@ -153,7 +154,6 @@ export function ReturnCustomerOrderItemModal({
       d.setDate(d.getDate() + 2);
       setExpectedPickupDate(getLocalDateString(d));
       setRefundMode("cash");
-      setReplaceFromUseStock(false);
       setError(null);
       setNotes("");
     }
@@ -168,18 +168,21 @@ export function ReturnCustomerOrderItemModal({
   const dueDeduction = Math.floor(Math.min(pendingAmount, finalReturnAmount));
   const cashRefund = Math.max(0, Math.floor(finalReturnAmount - dueDeduction));
 
+  const getProductStock = (p?: DashboardProduct | null) =>
+    p ? (typeof p.stock === "number" ? p.stock : (p.sell ?? 0)) : 0;
+
   // Collect all in-stock products matching this item (either matchedProduct or from availableBatches)
   const inStockProducts = useMemo(() => {
     const list: DashboardProduct[] = [];
     const seen = new Set<string>();
 
-    if (matchedProduct && matchedProduct.sell > 0) {
+    if (matchedProduct && getProductStock(matchedProduct) > 0) {
       list.push(matchedProduct);
       seen.add(String(matchedProduct.id));
     }
 
     for (const b of availableBatches) {
-      if (b.sell > 0 && !seen.has(String(b.id))) {
+      if (getProductStock(b) > 0 && !seen.has(String(b.id))) {
         list.push(b);
         seen.add(String(b.id));
       }
@@ -190,26 +193,22 @@ export function ReturnCustomerOrderItemModal({
 
   // Batch having exact same catalog selling price / MRP as purchased product
   const samePriceBatch = useMemo(() => {
-    // 1. Direct match: matchedProduct if in stock and price matches original catalog price
     if (
       matchedProduct &&
-      matchedProduct.sell > 0 &&
-      (matchedProduct.price === catalogUnitPrice || String(matchedProduct.id) === String(lineItem.itemId))
+      getProductStock(matchedProduct) > 0 &&
+      Math.floor(matchedProduct.price || 0) === catalogUnitPrice
     ) {
-      if (matchedProduct.price === catalogUnitPrice) {
-        return matchedProduct;
-      }
+      return matchedProduct;
     }
-    // 2. Otherwise find any in-stock sibling batch with the exact same catalog price
-    return inStockProducts.find((p) => p.price === catalogUnitPrice) || null;
-  }, [inStockProducts, matchedProduct, catalogUnitPrice, lineItem.itemId]);
+    return inStockProducts.find((p) => Math.floor(p.price || 0) === catalogUnitPrice) || null;
+  }, [inStockProducts, matchedProduct, catalogUnitPrice]);
 
-  const samePriceStock = samePriceBatch ? samePriceBatch.sell : 0;
+  const samePriceStock = getProductStock(samePriceBatch);
 
   // Batches available at a different price / new MRP
   const newMRPProducts = useMemo(() => {
     return inStockProducts
-      .filter((p) => p.price !== catalogUnitPrice)
+      .filter((p) => Math.floor(p.price || 0) !== catalogUnitPrice)
       .sort((a, b) =>
         (a.name || "").localeCompare(b.name || "", undefined, { sensitivity: "base" })
       );
@@ -268,11 +267,11 @@ export function ReturnCustomerOrderItemModal({
     hasNewMRPAvailable &&
     replacementResolutionType === "upgrade_available";
 
-  // Auto-adjust replacement option based on available shelf stock
+  // Auto-adjust replacement option based on available stock
   useEffect(() => {
     if (!isGoodCondition && defectiveResolution === "replacement" && isValidQty) {
       if (isUpgradingToNewMRP && selectedNewMRPProduct) {
-        if (selectedNewMRPProduct.sell >= parsedQty) {
+        if (getProductStock(selectedNewMRPProduct) >= parsedQty) {
           setReplacementOption("immediate_full");
         } else {
           setReplacementOption("immediate_partial");
@@ -289,11 +288,8 @@ export function ReturnCustomerOrderItemModal({
 
   const handedQuantityPreview = useMemo(() => {
     if (isGoodCondition || defectiveResolution !== "replacement") return 0;
-    if (replaceFromUseStock) {
-      return parsedQty;
-    }
     if (isUpgradingToNewMRP) {
-      const availableStock = targetReplacementProduct ? targetReplacementProduct.sell : 0;
+      const availableStock = getProductStock(targetReplacementProduct);
       return Math.min(availableStock, parsedQty);
     } else if (samePriceStock >= parsedQty) {
       return parsedQty;
@@ -304,7 +300,6 @@ export function ReturnCustomerOrderItemModal({
   }, [
     isGoodCondition,
     defectiveResolution,
-    replaceFromUseStock,
     isUpgradingToNewMRP,
     targetReplacementProduct,
     samePriceStock,
@@ -416,10 +411,8 @@ export function ReturnCustomerOrderItemModal({
 
     let handedQty = 0;
     if (!isGoodCondition && customerResolution === "replacement") {
-      if (replaceFromUseStock) {
-        handedQty = parsedQty;
-      } else if (isUpgradingToNewMRP) {
-        const availableStock = targetReplacementProduct ? targetReplacementProduct.sell : 0;
+      if (isUpgradingToNewMRP) {
+        const availableStock = getProductStock(targetReplacementProduct);
         handedQty = Math.min(availableStock, parsedQty);
       } else if (samePriceStock >= parsedQty) {
         handedQty = parsedQty;
@@ -451,36 +444,31 @@ export function ReturnCustomerOrderItemModal({
         finalReturnAmount,
         customerResolution,
         {
-          restockLocation: isGoodCondition ? restockLocation : undefined,
-          replaceFromUseStock: !isGoodCondition && customerResolution === "replacement" ? replaceFromUseStock : false,
+          restockLocation: isGoodCondition ? "sellStock" : undefined,
           replacementOption:
             !isGoodCondition && customerResolution === "replacement"
-              ? replaceFromUseStock
-                ? "immediate_full"
-                : isUpgradingToNewMRP
-                  ? handedQty >= parsedQty
-                    ? "immediate_full"
-                    : handedQty > 0
-                      ? "immediate_partial"
-                      : "wait_all"
-                  : samePriceStock >= parsedQty
-                    ? "immediate_full"
-                    : samePriceStock > 0
-                      ? "immediate_partial"
-                      : "wait_all"
+              ? isUpgradingToNewMRP
+                ? handedQty >= parsedQty
+                  ? "immediate_full"
+                  : handedQty > 0
+                    ? "immediate_partial"
+                    : "wait_all"
+                : samePriceStock >= parsedQty
+                  ? "immediate_full"
+                  : samePriceStock > 0
+                    ? "immediate_partial"
+                    : "wait_all"
               : undefined,
           handedQuantity: handedQty,
           expectedPickupDate:
             !isGoodCondition && customerResolution === "replacement"
-              ? replaceFromUseStock
-                ? undefined
-                : isUpgradingToNewMRP
-                  ? handedQty < parsedQty
-                    ? expectedPickupDate
-                    : undefined
-                  : samePriceStock < parsedQty
-                    ? expectedPickupDate
-                    : undefined
+              ? isUpgradingToNewMRP
+                ? handedQty < parsedQty
+                  ? expectedPickupDate
+                  : undefined
+                : samePriceStock < parsedQty
+                  ? expectedPickupDate
+                  : undefined
               : undefined,
           replacementProductId:
             targetReplacementProduct ? String(targetReplacementProduct.id) : undefined,
@@ -860,8 +848,13 @@ export function ReturnCustomerOrderItemModal({
                     {/* Defective -> Choice 2: Product Replacement */}
                     {defectiveResolution === "replacement" && (
                       <div className="space-y-4 pt-2">
-                        {/* Case 1: Same Price Stock Available */}
-                        {samePriceStock >= parsedQty ? (
+                        {isLoadingStock ? (
+                          <div className="p-4 rounded-[8px] bg-galla-paper/60 border border-galla-line text-galla-ink-soft text-[12.5px] font-sans flex items-center gap-2">
+                            <Loader2 className="h-4 w-4 animate-spin text-galla-teal shrink-0" />
+                            <span>Checking available inventory stock...</span>
+                          </div>
+                        ) : samePriceStock >= parsedQty ? (
+                          /* Case 1: Same Price Stock Available */
                           <div className="p-3.5 rounded-[8px] bg-emerald-50/80 border border-emerald-300 text-emerald-950 text-[12.5px] font-sans space-y-1 shadow-2xs">
                             <div className="flex items-center gap-2 font-bold text-emerald-900 text-[13.5px]">
                               <CheckCircle2 className="h-5 w-5 text-emerald-600 shrink-0" />
@@ -905,7 +898,7 @@ export function ReturnCustomerOrderItemModal({
                                   >
                                     {newMRPProducts.map((b) => (
                                       <option key={b.id} value={b.id}>
-                                        {b.name} ({b.sell} pcs @ {formatRupee(b.price)})
+                                        {b.name} ({getProductStock(b)} pcs @ {formatRupee(b.price)})
                                       </option>
                                     ))}
                                   </select>
@@ -915,8 +908,8 @@ export function ReturnCustomerOrderItemModal({
                               </div>
 
                               <div className="flex items-center justify-between">
-                                <span className="text-galla-ink-soft font-medium">Shelf Stock Available:</span>
-                                <span className="tabular-nums font-semibold text-emerald-800">{selectedNewMRPProduct.sell} pcs on shelf</span>
+                                <span className="text-galla-ink-soft font-medium">Stock Available:</span>
+                                <span className="tabular-nums font-semibold text-emerald-800">{getProductStock(selectedNewMRPProduct)} pcs in stock</span>
                               </div>
 
                               <div className="grid grid-cols-2 gap-3 pt-2 border-t border-galla-line/60 items-center">
@@ -930,7 +923,7 @@ export function ReturnCustomerOrderItemModal({
                                 <div className="text-right">
                                   <div className="flex items-center justify-end gap-1.5">
                                     <label htmlFor="replacement-price-input" className="text-[11.5px] text-galla-ink-soft block font-medium">
-                                      New Shelf Price:
+                                      New Product Price:
                                     </label>
                                     {customNewPriceStr.trim() !== "" &&
                                       !isNaN(parseFloat(customNewPriceStr)) &&
@@ -1072,60 +1065,29 @@ export function ReturnCustomerOrderItemModal({
                           <div className="p-4 rounded-[8px] bg-amber-50 border border-amber-200 text-amber-950 text-[12.5px] font-sans space-y-3.5 shadow-2xs">
                             <div className="flex items-center gap-2 font-bold text-amber-900 text-[13.5px]">
                               <AlertCircle className="h-5 w-5 text-amber-600 shrink-0" />
-                              <span>Out of Retail Stock &mdash; Schedule Replacement</span>
+                              <span>Out of Stock &mdash; Schedule Replacement</span>
                             </div>
                             <p className="text-[12px] text-amber-800 leading-relaxed">
-                              No shelf inventory is currently available for immediate handover. Set an expected pickup date when restocked item will be ready.
+                              No inventory is currently available for immediate handover. Set an expected pickup date when restocked item will be ready.
                             </p>
 
-                            {/* Use-Stock Checkbox: available in useStock */}
-                            {(matchedProduct?.use || 0) > 0 && (
-                              <div className="p-3 bg-white border border-amber-300 rounded-[6px] shadow-2xs">
-                                <label className="flex items-start gap-2.5 cursor-pointer">
-                                  <input
-                                    type="checkbox"
-                                    checked={replaceFromUseStock}
-                                    onChange={(e) => setReplaceFromUseStock(e.target.checked)}
-                                    className="mt-0.5 h-4 w-4 rounded text-galla-teal focus:ring-galla-teal cursor-pointer"
-                                  />
-                                  <div className="text-[12px]">
-                                    <span className="font-semibold text-galla-ink block">
-                                      Replace from salon use-stock ({matchedProduct?.use} pcs available)
-                                    </span>
-                                    <span className="text-[11.5px] text-galla-ink-soft block mt-0.5 leading-snug">
-                                      Take replacement unit immediately from salon internal station stock. No pickup scheduling needed.
-                                    </span>
-                                  </div>
-                                </label>
-                              </div>
-                            )}
-
-                            {replaceFromUseStock ? (
-                              <div className="p-3 bg-emerald-50 border border-emerald-300 rounded-[6px] text-emerald-950 text-[12px] flex items-center gap-2 shadow-2xs">
-                                <CheckCircle2 className="h-4.5 w-4.5 text-emerald-600 shrink-0" />
-                                <span>
-                                  Ready for immediate handover! {parsedQty} unit{parsedQty > 1 ? "s" : ""} will be deducted from salon station use-stock.
-                                </span>
-                              </div>
-                            ) : (
-                              <div>
-                                <label className="block text-[12px] font-semibold text-galla-ink mb-1.5">
-                                  Expected Client Pickup Date <span className="text-red-600">*</span>
-                                </label>
-                                <input
-                                  type="date"
-                                  min={getLocalDateString()}
-                                  value={expectedPickupDate}
-                                  onChange={(e) => setExpectedPickupDate(e.target.value)}
-                                  required
-                                  className="w-full h-10 px-3 bg-white border border-galla-line rounded-[6px] font-sans tabular-nums text-[13.5px] font-medium text-galla-ink focus:outline-none focus:border-amber-700 focus:ring-1 focus:ring-amber-700 transition-colors shadow-2xs"
-                                />
-                                <p className="text-[11px] text-amber-800/90 mt-1 flex items-center gap-1">
-                                  <Clock className="h-3.5 w-3.5 text-amber-700 shrink-0" />
-                                  <span>An urgency alert will appear on the Overview tab 1 day before this date to inform the salon.</span>
-                                </p>
-                              </div>
-                            )}
+                            <div>
+                              <label className="block text-[12px] font-semibold text-galla-ink mb-1.5">
+                                Expected Client Pickup Date <span className="text-red-600">*</span>
+                              </label>
+                              <input
+                                type="date"
+                                min={getLocalDateString()}
+                                value={expectedPickupDate}
+                                onChange={(e) => setExpectedPickupDate(e.target.value)}
+                                required
+                                className="w-full h-10 px-3 bg-white border border-galla-line rounded-[6px] font-sans tabular-nums text-[13.5px] font-medium text-galla-ink focus:outline-none focus:border-amber-700 focus:ring-1 focus:ring-amber-700 transition-colors shadow-2xs"
+                              />
+                              <p className="text-[11px] text-amber-800/90 mt-1 flex items-center gap-1">
+                                <Clock className="h-3.5 w-3.5 text-amber-700 shrink-0" />
+                                <span>An urgency alert will appear on the Overview tab 1 day before this date to inform the salon.</span>
+                              </p>
+                            </div>
                           </div>
                         ) : (
                           /* Case 4: Partial Stock */
@@ -1321,18 +1283,17 @@ export function ReturnCustomerOrderItemModal({
                 </div>
 
                 {/* Handover & Schedule Banner */}
-                {!isGoodCondition && defectiveResolution === "replacement" && (
+                {!isGoodCondition && defectiveResolution === "replacement" && !isLoadingStock && (
                   <div className="p-3 rounded-[6px] bg-galla-surface border border-galla-line text-[11.5px] space-y-1.5">
                     {handedQuantityPreview > 0 && (
                       <div className="flex items-center gap-1.5 text-emerald-800 font-semibold">
                         <Check className="h-4 w-4 text-emerald-600 shrink-0" />
                         <span>
                           Immediate Handover: {handedQuantityPreview} unit(s)
-                          {replaceFromUseStock ? " (from salon use-stock)" : ""}
                         </span>
                       </div>
                     )}
-                    {!replaceFromUseStock && parsedQty - handedQuantityPreview > 0 && (
+                    {parsedQty - handedQuantityPreview > 0 && (
                       <div className="flex items-center gap-1.5 text-amber-800 font-semibold">
                         <Calendar className="h-4 w-4 text-amber-600 shrink-0" />
                         <span>Scheduled Pickup: {parsedQty - handedQuantityPreview} unit(s) on {expectedPickupDate}</span>
@@ -1352,7 +1313,7 @@ export function ReturnCustomerOrderItemModal({
                 <div className="space-y-2 pt-2">
                   <button
                     type="submit"
-                    disabled={isSubmitting || !isValidQty}
+                    disabled={isSubmitting || !isValidQty || (defectiveResolution === "replacement" && !isGoodCondition && isLoadingStock)}
                     className="w-full py-2.5 px-4 rounded-[6px] bg-rose-700 hover:bg-rose-800 font-sans text-[13px] font-bold text-white transition-colors cursor-pointer flex items-center justify-center gap-2 shadow-xs disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     {isSubmitting && <Loader2 className="h-4 w-4 animate-spin" />}
@@ -1370,11 +1331,9 @@ export function ReturnCustomerOrderItemModal({
                               : totalPriceDiff < 0
                                 ? `Confirm Replacement (Refund ${formatRupee(Math.abs(totalPriceDiff))})`
                                 : "Confirm Replacement (₹0 Diff)"
-                            : replaceFromUseStock
-                              ? "Confirm Immediate Replacement"
-                              : replacementResolutionType === "wait_original" || samePriceStock === 0
-                                ? "Schedule Replacement"
-                                : "Confirm Immediate Replacement"
+                            : replacementResolutionType === "wait_original" || samePriceStock === 0
+                              ? "Schedule Replacement"
+                              : "Confirm Immediate Replacement"
                           : pendingAmount > 0
                             ? cashRefund > 0
                               ? `Confirm Return (${formatRupee(dueDeduction)} Due + ${formatRupee(cashRefund)} Refund)`
