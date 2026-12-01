@@ -78,6 +78,10 @@ import {
   getBillLastUpdatedTime,
   resolveOrderLineItems,
   resolvePurchaseOrderItems,
+  canOrderBeModified24h,
+  canOrderBeDeleted24h,
+  computeOrderTodayPaid,
+  serializeClearedDues,
 } from "@/lib/utils";
 
 interface SessionLike {
@@ -396,11 +400,12 @@ async function deductServiceProductsFromStock(
  * Attributes customer count, revenue share, and one-time product costs to open product units.
  * Multi-unit services split revenue & one-time costs equally; each unit increments by customer count.
  */
-async function attributeServiceProductUnits(
+async function applyServiceProductUnitsDelta(
   lineItems: any[],
   subtotal: number,
   discountAmount: number,
   tenantId: Types.ObjectId | string,
+  direction: 1 | -1,
   session?: ClientSession
 ): Promise<void> {
   for (const item of lineItems) {
@@ -445,7 +450,7 @@ async function attributeServiceProductUnits(
       for (const [, unitInfo] of unitMap) {
         let filter: any = null;
         if (unitInfo.unitId && Types.ObjectId.isValid(unitInfo.unitId)) {
-          filter = { _id: new Types.ObjectId(unitInfo.unitId) };
+          filter = { _id: new Types.ObjectId(unitInfo.unitId), tenantId: new Types.ObjectId(tenantId) };
         } else if (unitInfo.productId && unitInfo.unitNumber !== undefined) {
           filter = {
             tenantId: new Types.ObjectId(tenantId),
@@ -455,17 +460,19 @@ async function attributeServiceProductUnits(
         }
 
         if (filter) {
-          await ProductUnit.findOneAndUpdate(
-            filter,
-            {
-              $inc: {
-                customerCount: unitInfo.count,
-                attributedRevenue: revPerUnit,
-                attributedOneTimeCost: oneTimeCostPerUnit,
-              },
-            },
-            session ? { session } : undefined
-          );
+          const unitDoc = await ProductUnit.findOne(filter).session(session || null);
+          if (unitDoc) {
+            unitDoc.customerCount = Math.max(0, (unitDoc.customerCount || 0) + direction * unitInfo.count);
+            unitDoc.attributedRevenue = Math.max(
+              0,
+              Math.round(((unitDoc.attributedRevenue || 0) + direction * revPerUnit) * 100) / 100
+            );
+            unitDoc.attributedOneTimeCost = Math.max(
+              0,
+              Math.round(((unitDoc.attributedOneTimeCost || 0) + direction * oneTimeCostPerUnit) * 100) / 100
+            );
+            await unitDoc.save(session ? { session } : undefined);
+          }
         }
       }
     }
@@ -473,8 +480,21 @@ async function attributeServiceProductUnits(
 }
 
 /**
- * Reverts customer count, revenue share, and one-time costs when an order is cancelled or refunded.
- * Per Requirement 5: physical stock is NOT restored for services that were already performed.
+ * Attributes customer count, revenue share, and one-time product costs to open product units.
+ * Multi-unit services/packages split revenue & one-time costs equally; each unit increments by customer count.
+ */
+async function attributeServiceProductUnits(
+  lineItems: any[],
+  subtotal: number,
+  discountAmount: number,
+  tenantId: Types.ObjectId | string,
+  session?: ClientSession
+): Promise<void> {
+  return applyServiceProductUnitsDelta(lineItems, subtotal, discountAmount, tenantId, 1, session);
+}
+
+/**
+ * Reverts customer count, revenue share, and one-time costs when an order is voided, edited, or refunded.
  */
 async function revertServiceProductUnits(
   lineItems: any[],
@@ -483,73 +503,7 @@ async function revertServiceProductUnits(
   tenantId: Types.ObjectId | string,
   session?: ClientSession
 ): Promise<void> {
-  for (const item of lineItems) {
-    if (item.itemType === "service" && item.selectedUnits && item.selectedUnits.length > 0) {
-      const lineTotal = (item.unitPrice || 0) * (item.quantity || 1);
-      const discountShare = subtotal > 0 ? (lineTotal / subtotal) * discountAmount : 0;
-      const netRevenue = Math.max(0, lineTotal - discountShare);
-
-      let serviceOneTimeCost = 0;
-      if (Types.ObjectId.isValid(item.itemId)) {
-        const srv = await Service.findOne({ _id: item.itemId, tenantId }).session(session || null);
-        if (srv && srv.products) {
-          for (const sp of srv.products) {
-            if (sp.usageType !== "partial") {
-              serviceOneTimeCost += (sp.unitCost || 0) * (sp.quantity || 1);
-            }
-          }
-        }
-      }
-      const totalOneTimeCost = serviceOneTimeCost * (item.quantity || 1);
-
-      const unitMap = new Map<string, { unitId?: any; productId?: any; unitNumber?: number; count: number }>();
-      for (const u of item.selectedUnits) {
-        const key = u.unitId ? String(u.unitId) : `${u.productId}-${u.unitNumber}`;
-        if (!unitMap.has(key)) {
-          unitMap.set(key, {
-            unitId: u.unitId,
-            productId: u.productId,
-            unitNumber: u.unitNumber,
-            count: 0,
-          });
-        }
-        unitMap.get(key)!.count += 1;
-      }
-
-      const numDistinctUnits = unitMap.size;
-      if (numDistinctUnits === 0) continue;
-
-      const revPerUnit = Math.round((netRevenue / numDistinctUnits) * 100) / 100;
-      const oneTimeCostPerUnit = Math.round((totalOneTimeCost / numDistinctUnits) * 100) / 100;
-
-      for (const [, unitInfo] of unitMap) {
-        let filter: any = null;
-        if (unitInfo.unitId && Types.ObjectId.isValid(unitInfo.unitId)) {
-          filter = { _id: new Types.ObjectId(unitInfo.unitId) };
-        } else if (unitInfo.productId && unitInfo.unitNumber !== undefined) {
-          filter = {
-            tenantId: new Types.ObjectId(tenantId),
-            productId: new Types.ObjectId(unitInfo.productId),
-            unitNumber: unitInfo.unitNumber,
-          };
-        }
-
-        if (filter) {
-          await ProductUnit.findOneAndUpdate(
-            filter,
-            {
-              $inc: {
-                customerCount: -unitInfo.count,
-                attributedRevenue: -revPerUnit,
-                attributedOneTimeCost: -oneTimeCostPerUnit,
-              },
-            },
-            session ? { session } : undefined
-          );
-        }
-      }
-    }
-  }
+  return applyServiceProductUnitsDelta(lineItems, subtotal, discountAmount, tenantId, -1, session);
 }
 
 /**
@@ -878,6 +832,339 @@ function mapOrderType(type?: string): OrderType {
   return "Product sale";
 }
 
+function resolveOrderTypeFromLineItems(
+  lineItems: Array<{ itemType: string }>,
+): "product_sale" | "service_booking" | "package_sale" | "mixed" {
+  const distinct = new Set(lineItems.map((i) => i.itemType));
+  if (distinct.size > 1) return "mixed";
+  if (distinct.has("product")) return "product_sale";
+  if (distinct.has("package")) return "package_sale";
+  return "service_booking";
+}
+
+async function buildAffectedProductsList(
+  tenantId: Types.ObjectId | string,
+  affectedProductNames: Set<string>,
+  dbSession: ClientSession,
+): Promise<DashboardProduct[]> {
+  const result: DashboardProduct[] = [];
+  const seenIds = new Set<string>();
+  for (const pName of affectedProductNames) {
+    await cleanupProductBatchNames(tenantId, pName, dbSession);
+    const cleanBase = pName.replace(/\s*\((Old|New|Batch[^\)]*)\)$/i, "").trim();
+    const escapedBase = cleanBase.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const prods = await Product.find({
+      tenantId,
+      name: new RegExp(`^${escapedBase}`, "i"),
+    }).session(dbSession);
+    for (const p of prods) {
+      const idStr = p._id.toString();
+      if (seenIds.has(idStr)) continue;
+      seenIds.add(idStr);
+      result.push({
+        id: idStr,
+        name: p.name,
+        category: p.category,
+        sell: p.sellStock,
+        use: p.useStock,
+        defectiveStock: p.defectiveStock || 0,
+        price: p.expectedSellPrice,
+        purchaseCost: p.purchaseCost,
+        lowStockThreshold: p.lowStockThreshold,
+        description: p.description,
+        barcode: p.barcode,
+        isActive: p.isActive,
+      });
+    }
+  }
+  return result;
+}
+
+async function settleClearedDueOrders(params: {
+  tenantId: Types.ObjectId | string;
+  clearedDueOrderIds: string[];
+  targetOrder: any;
+  paymentMode: "cash" | "upi" | "card";
+  userRole: string;
+  dbSession: ClientSession;
+}): Promise<{ settledList: { orderId: Types.ObjectId; orderNumber: string; amount: number; previousStatus: string }[]; totalSettled: number }> {
+  const { tenantId, clearedDueOrderIds, targetOrder, paymentMode, userRole, dbSession } = params;
+  if (!clearedDueOrderIds || clearedDueOrderIds.length === 0) {
+    return { settledList: [], totalSettled: 0 };
+  }
+
+  const orderIds = clearedDueOrderIds.flatMap((id) => [
+    id,
+    id.startsWith("#") ? id.slice(1) : `#${id}`,
+  ]);
+  const idRegexes = clearedDueOrderIds.map(
+    (id) => new RegExp(`(^|\\b|-)${id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "i"),
+  );
+  const objectIds = clearedDueOrderIds
+    .filter((id) => Types.ObjectId.isValid(id))
+    .map((id) => new Types.ObjectId(id));
+
+  const previousOrders = await Order.find({
+    tenantId,
+    isDeleted: { $ne: true },
+    $or: [
+      { orderNumber: { $in: orderIds } },
+      { orderNumber: { $in: idRegexes } },
+      ...(objectIds.length > 0 ? [{ _id: { $in: objectIds } }] : []),
+    ],
+  }).session(dbSession);
+
+  const settledList: { orderId: Types.ObjectId; orderNumber: string; amount: number; previousStatus: string }[] = [];
+  let totalSettled = 0;
+
+  for (const prevOrder of previousOrders) {
+    if (prevOrder._id.equals(targetOrder._id)) continue;
+    const priorDueDeductions = prevOrder.returns
+      ? prevOrder.returns.reduce(
+          (sum: number, r: any) =>
+            sum + (r.dueDeduction || (r.refundMode === "reduce_due" ? r.refundAmount || 0 : 0)),
+          0,
+        )
+      : 0;
+    const remainingToSettle = Math.max(0, prevOrder.totalAmount - prevOrder.amountPaid - priorDueDeductions);
+    if (remainingToSettle > 0) {
+      const previousStatus = prevOrder.status;
+      prevOrder.amountPaid += remainingToSettle;
+      prevOrder.amountPending = 0;
+      prevOrder.status = "completed";
+      prevOrder.completedAt = new Date();
+      prevOrder.payments.push({
+        amount: remainingToSettle,
+        mode: paymentMode || "cash",
+        recordedAt: new Date(),
+        recordedBy: userRole === "staff" ? "staff" : "owner",
+        type: "settlement",
+        // Identifies cross-order settlements so Today's Income / rollups don't double-count what targetOrder already collected
+        notes: `Cleared via Order ${formatDisplayNumber(targetOrder.orderNumber)}`,
+      });
+      prevOrder.notes = prevOrder.notes
+        ? `${prevOrder.notes} | Cleared via Order ${formatDisplayNumber(targetOrder.orderNumber)} (₹${remainingToSettle})`
+        : `Cleared via Order ${formatDisplayNumber(targetOrder.orderNumber)} (₹${remainingToSettle})`;
+      await prevOrder.save({ session: dbSession });
+
+      settledList.push({
+        orderId: prevOrder._id,
+        orderNumber: prevOrder.orderNumber,
+        amount: remainingToSettle,
+        previousStatus,
+      });
+      totalSettled += remainingToSettle;
+    }
+  }
+
+  if (settledList.length > 0) {
+    targetOrder.clearedDues = settledList;
+    const baseNotes = (targetOrder.notes || "")
+      .split(/\s*\|\s*/)
+      .filter((part: string) => part.trim() && !/^Includes previous dues:/i.test(part.trim()));
+    const prevDueMemo = `Includes previous dues: ${settledList
+      .map((s) => `#${formatDisplayNumber(s.orderNumber)} (₹${s.amount})`)
+      .join(", ")}`;
+    targetOrder.notes = [...baseNotes, prevDueMemo].join(" | ");
+    await targetOrder.save({ session: dbSession });
+  } else {
+    targetOrder.clearedDues = [];
+  }
+
+  return { settledList, totalSettled };
+}
+
+async function findCustomerForOrder(
+  tenantId: Types.ObjectId | string,
+  order: any,
+  dbSession: ClientSession,
+) {
+  if (order.customerId) {
+    const byId = await Customer.findOne({ _id: order.customerId, tenantId }).session(dbSession);
+    if (byId) return byId;
+  }
+  if (order.customerSnapshot?.phone) {
+    const cleanPhone = formatPhoneNumber(order.customerSnapshot.phone);
+    const rawDigits = cleanPhone.replace(/\D/g, "").slice(-10);
+    const byPhone = await Customer.findOne({
+      tenantId,
+      $or: [
+        { phone: cleanPhone },
+        ...(rawDigits.length === 10
+          ? [{ phone: rawDigits }, { phone: `+91${rawDigits}` }, { phone: `0${rawDigits}` }]
+          : []),
+      ],
+    }).session(dbSession);
+    if (byPhone) return byPhone;
+  }
+  if (order.customerSnapshot?.name && order.customerSnapshot.name !== "Walk-in Guest") {
+    return Customer.findOne({ tenantId, name: order.customerSnapshot.name }).session(dbSession);
+  }
+  return null;
+}
+
+async function revertOrderEffects(params: {
+  order: any;
+  tenantId: Types.ObjectId | string;
+  dbSession: ClientSession;
+  revertVisit: boolean;
+}): Promise<{
+  affectedProductNames: Set<string>;
+  oldCustomerId?: Types.ObjectId;
+  revertedClearedDueAmount: number;
+  revertedClearedOrderIds: string[];
+  deletedExpenseIds: string[];
+}> {
+  const { order, tenantId, dbSession, revertVisit } = params;
+  const affectedProductNames = new Set<string>();
+  const deletedExpenseIds: string[] = [];
+
+  // 1. Restore fulfilled retail product inventory
+  if (order.lineItems && order.lineItems.length > 0) {
+    for (const item of order.lineItems) {
+      if (item.fulfilled && item.itemType === "product" && Types.ObjectId.isValid(item.itemId)) {
+        const prod = await Product.findOne({ _id: item.itemId, tenantId }).session(dbSession);
+        if (prod) {
+          const curStock = typeof prod.stock === "number" ? prod.stock : Math.max(0, (prod as any).sellStock || 0);
+          const qtyToRestore = Math.max(0, (item.quantity || 1) - (item.returnedQuantity || 0));
+          if (qtyToRestore > 0) {
+            prod.stock = curStock + qtyToRestore;
+            await prod.save({ session: dbSession });
+            affectedProductNames.add(prod.name);
+          }
+        }
+      }
+    }
+  }
+
+  // 2. Restore single-use Service/Package stock deductions and remove auto-created expenses linked to this order (internal transfers + refund expenses)
+  const dispNum = formatDisplayNumber(order.orderNumber).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const linkedExpenses = await Expense.find({
+    tenantId,
+    $or: [
+      { linkedOrderId: order._id },
+      { paymentMode: "internal_transfer", linkedProductId: { $ne: null }, notes: new RegExp(`in order ${dispNum}(?:\\.|$|\\s)`, "i") },
+    ],
+  }).session(dbSession);
+
+  for (const exp of linkedExpenses) {
+    if (exp.paymentMode === "internal_transfer" && exp.linkedProductId && exp.linkedQuantity && exp.linkedQuantity > 0) {
+      const prod = await Product.findOne({ _id: exp.linkedProductId, tenantId }).session(dbSession);
+      if (prod) {
+        const curStock = typeof prod.stock === "number" ? prod.stock : Math.max(0, (prod as any).sellStock || 0);
+        prod.stock = curStock + exp.linkedQuantity;
+        await prod.save({ session: dbSession });
+        affectedProductNames.add(prod.name);
+      }
+    }
+    deletedExpenseIds.push(exp._id.toString());
+    await Expense.deleteOne({ _id: exp._id }, { session: dbSession });
+  }
+
+  // Clean up any CustomerReplacement records linked directly to this order
+  await CustomerReplacement.deleteMany(
+    {
+      tenantId,
+      $or: [{ orderId: order._id }, { orderNumber: order.orderNumber }],
+    },
+    { session: dbSession },
+  );
+
+  // 3. Revert Dabba (ProductUnit) attribution only if it had been attributed (i.e., not an uncompleted advance booking)
+  if (
+    order.lineItems &&
+    order.lineItems.length > 0 &&
+    order.status !== "advance_paid" &&
+    order.status !== "cancelled_refunded" &&
+    order.status !== "cancelled_converted"
+  ) {
+    await revertServiceProductUnits(
+      order.lineItems,
+      order.subtotal || order.totalAmount || 0,
+      order.discountAmount || 0,
+      tenantId,
+      dbSession,
+    );
+  }
+
+  // 4. Revert any previous due orders cleared by this bill
+  let revertedClearedDueAmount = 0;
+  const revertedClearedOrderIds: string[] = [];
+  if (Array.isArray(order.clearedDues) && order.clearedDues.length > 0) {
+    const escapedOrderNum = formatDisplayNumber(order.orderNumber).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    for (const cd of order.clearedDues) {
+      const prevOrder = await Order.findOne({ _id: cd.orderId, tenantId }).session(dbSession);
+      if (!prevOrder) continue;
+
+      const amt = Math.min(cd.amount || 0, prevOrder.amountPaid || 0);
+      prevOrder.amountPaid = Math.max(0, (prevOrder.amountPaid || 0) - amt);
+      prevOrder.amountPending = Math.max(0, (prevOrder.totalAmount || 0) - prevOrder.amountPaid);
+
+      // Remove matching settlement payment entry added by this order
+      if (Array.isArray(prevOrder.payments)) {
+        const revPayments = [...prevOrder.payments].reverse();
+        const noteRegex = new RegExp(`^Cleared via Order #?${escapedOrderNum}\\b`, "i");
+        let payIdx = revPayments.findIndex(
+          (p: any) => p.type === "settlement" && typeof p.notes === "string" && noteRegex.test(p.notes),
+        );
+        if (payIdx < 0) {
+          payIdx = revPayments.findIndex(
+            (p: any) => p.type === "settlement" && Math.abs((p.amount || 0) - cd.amount) < 0.01,
+          );
+        }
+        if (payIdx >= 0) {
+          const actualIdx = prevOrder.payments.length - 1 - payIdx;
+          prevOrder.payments.splice(actualIdx, 1);
+          prevOrder.markModified("payments");
+        }
+      }
+
+      // Remove "Cleared via Order ..." note segment
+      if (prevOrder.notes) {
+        const cleanedParts = prevOrder.notes
+          .split(/\s*\|\s*/)
+          .filter((part: string) => !new RegExp(`Cleared via Order #?${escapedOrderNum}`, "i").test(part));
+        prevOrder.notes = cleanedParts.join(" | ").trim() || undefined;
+      }
+
+      if (prevOrder.amountPending > 0) {
+        prevOrder.status = cd.previousStatus === "advance_paid" ? "advance_paid" : "created";
+        prevOrder.completedAt = undefined;
+      }
+
+      await prevOrder.save({ session: dbSession });
+      revertedClearedDueAmount += cd.amount || 0;
+      revertedClearedOrderIds.push(prevOrder.orderNumber);
+    }
+  }
+
+  // 5. Revert Customer lifetime stats (avoid double-subtracting amounts already reverted by refundOrderAction)
+  const oldCust = await findCustomerForOrder(tenantId, order, dbSession);
+  if (oldCust) {
+    oldCust.stats = oldCust.stats || { totalVisits: 0, totalSpend: 0, outstandingBalance: 0 };
+    const spendAlreadyRefunded =
+      order.status === "cancelled_refunded"
+        ? Math.min(order.amountPaid || 0, order.refundDetails?.refundAmount || 0)
+        : 0;
+    const netSpendToRevert = Math.max(0, (order.amountPaid || 0) - spendAlreadyRefunded);
+    oldCust.stats.totalSpend = Math.max(0, (oldCust.stats.totalSpend || 0) - netSpendToRevert);
+    oldCust.stats.outstandingBalance =
+      (oldCust.stats.outstandingBalance || 0) - (order.amountPending || 0) + revertedClearedDueAmount;
+    if (revertVisit) {
+      oldCust.stats.totalVisits = Math.max(0, (oldCust.stats.totalVisits || 0) - 1);
+    }
+    await oldCust.save({ session: dbSession });
+  }
+
+  return {
+    affectedProductNames,
+    oldCustomerId: oldCust?._id,
+    revertedClearedDueAmount,
+    revertedClearedOrderIds,
+    deletedExpenseIds,
+  };
+}
+
 export async function createOrderAction(rawInput: unknown): Promise<{
   success: boolean;
   order?: DashboardOrder;
@@ -988,23 +1275,12 @@ export async function createOrderAction(rawInput: unknown): Promise<{
         ];
 
     // Determine order type based on item types: P (product), S (service), K (package), or M (mixed)
-    const distinctItemTypes = new Set(
-      mappedLineItems.map((item) => item.itemType),
-    );
-    let dbOrderType:
-      "product_sale" | "service_booking" | "package_sale" | "mixed";
-    if (distinctItemTypes.size > 1) {
-      dbOrderType = "mixed";
-    } else if (distinctItemTypes.has("product")) {
-      dbOrderType = "product_sale";
-    } else if (distinctItemTypes.has("package")) {
-      dbOrderType = "package_sale";
-    } else {
-      dbOrderType = "service_booking";
-    }
+    const dbOrderType = resolveOrderTypeFromLineItems(mappedLineItems);
 
     // Execute atomic order creation and stock clamping inside transaction
     const newDoc = await withTransaction(async (dbSession) => {
+      const preAllocatedOrderId = new Types.ObjectId();
+
       // Auto-generate atomic sequence number scoped by { tenantId, type, YYMM }
       const { fullNumber: orderNumber } = await Counter.getNextSequence({
         tenantId,
@@ -1078,7 +1354,7 @@ export async function createOrderAction(rawInput: unknown): Promise<{
               item.itemId,
               item.quantity || 1,
               dbSession,
-              undefined,
+              preAllocatedOrderId,
               orderNumber,
               input.allowSellStockUsage === true,
             );
@@ -1110,14 +1386,13 @@ export async function createOrderAction(rawInput: unknown): Promise<{
             item.fulfilled = false;
             hasUnfulfilledProduct = true;
           } else {
-            item.fulfilled = isFullPayment;
-            if (!item.fulfilled) hasUnfulfilledProduct = true;
+            item.fulfilled = true;
             await deductServiceProductsFromStock(
               tenantId,
               item.itemId,
               item.quantity || 1,
               dbSession,
-              undefined,
+              preAllocatedOrderId,
               orderNumber,
               input.allowSellStockUsage === true,
             );
@@ -1134,34 +1409,11 @@ export async function createOrderAction(rawInput: unknown): Promise<{
         }
       }
 
-      const affectedProductsList: DashboardProduct[] = [];
-      for (const pName of affectedProductNames) {
-        await cleanupProductBatchNames(tenantId, pName, dbSession);
-        const cleanBase = pName
-          .replace(/\s*\((Old|New|Batch[^\)]*)\)$/i, "")
-          .trim();
-        const escapedBase = cleanBase.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-        const prods = await Product.find({
-          tenantId,
-          name: new RegExp(`^${escapedBase}`, "i"),
-        }).session(dbSession);
-        for (const p of prods) {
-          affectedProductsList.push({
-            id: p._id.toString(),
-            name: p.name,
-            category: p.category,
-            sell: p.sellStock,
-            use: p.useStock,
-            defectiveStock: p.defectiveStock || 0,
-            price: p.expectedSellPrice,
-            purchaseCost: p.purchaseCost,
-            lowStockThreshold: p.lowStockThreshold,
-            description: p.description,
-            barcode: p.barcode,
-            isActive: p.isActive,
-          });
-        }
-      }
+      const affectedProductsList = await buildAffectedProductsList(
+        tenantId,
+        affectedProductNames,
+        dbSession,
+      );
 
       if (input.status === "completed" && hasUnfulfilledProduct && !isAdvancePreOrder) {
         throw new Error(
@@ -1183,6 +1435,7 @@ export async function createOrderAction(rawInput: unknown): Promise<{
       const [createdOrder] = await Order.create(
         [
           {
+            _id: preAllocatedOrderId,
             tenantId,
             orderNumber,
             customerSnapshot: {
@@ -1248,83 +1501,17 @@ export async function createOrderAction(rawInput: unknown): Promise<{
       }
 
       // If customer is settling previous due orders with this bill
-      if (input.clearedDueOrderIds && input.clearedDueOrderIds.length > 0) {
-        const orderIds = input.clearedDueOrderIds.flatMap((id) => [
-          id,
-          id.startsWith("#") ? id.slice(1) : `#${id}`,
-        ]);
-        const idRegexes = input.clearedDueOrderIds.map(
-          (id) =>
-            new RegExp(
-              `(^|\\b|-)${id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`,
-              "i",
-            ),
-        );
-        const objectIds = input.clearedDueOrderIds
-          .filter((id) => Types.ObjectId.isValid(id))
-          .map((id) => new Types.ObjectId(id));
-
-        const previousOrders = await Order.find({
-          tenantId,
-          $or: [
-            { orderNumber: { $in: orderIds } },
-            { orderNumber: { $in: idRegexes } },
-            ...(objectIds.length > 0 ? [{ _id: { $in: objectIds } }] : []),
-          ],
-        }).session(dbSession);
-
-        const settledList: { orderNumber: string; amount: number }[] = [];
-        for (const prevOrder of previousOrders) {
-          const priorDueDeductions = prevOrder.returns
-            ? prevOrder.returns.reduce(
-              (sum: number, r: any) =>
-                sum +
-                (r.dueDeduction ||
-                  (r.refundMode === "reduce_due"
-                    ? r.refundAmount || 0
-                    : 0)),
-              0,
-            )
-            : 0;
-          const remainingToSettle = Math.max(
-            0,
-            prevOrder.totalAmount - prevOrder.amountPaid - priorDueDeductions,
-          );
-          if (remainingToSettle > 0) {
-            prevOrder.amountPaid += remainingToSettle;
-            prevOrder.amountPending = 0;
-            prevOrder.status = "completed";
-            prevOrder.completedAt = new Date();
-            prevOrder.payments.push({
-              amount: remainingToSettle,
-              mode: input.paymentMode || "cash",
-              recordedAt: new Date(),
-              recordedBy: userRole === "staff" ? "staff" : "owner",
-              type: "settlement",
-            });
-            prevOrder.notes = prevOrder.notes
-              ? `${prevOrder.notes} | Cleared via Order ${formatDisplayNumber(orderNumber)} (₹${remainingToSettle})`
-              : `Cleared via Order ${formatDisplayNumber(orderNumber)} (₹${remainingToSettle})`;
-            await prevOrder.save({ session: dbSession });
-            settledList.push({
-              orderNumber: prevOrder.orderNumber,
-              amount: remainingToSettle,
-            });
-          }
-        }
-
-        if (settledList.length > 0) {
-          const prevDueMemo = `Includes previous dues: ${settledList
-            .map((s) => `#${formatDisplayNumber(s.orderNumber)} (₹${s.amount})`)
-            .join(", ")}`;
-          if (!createdOrder.notes?.includes("Includes previous dues:")) {
-            createdOrder.notes = createdOrder.notes
-              ? `${createdOrder.notes} | ${prevDueMemo}`
-              : prevDueMemo;
-            await createdOrder.save({ session: dbSession });
-          }
-        }
-      }
+      const settledDuesRes =
+        input.clearedDueOrderIds && input.clearedDueOrderIds.length > 0
+          ? await settleClearedDueOrders({
+              tenantId,
+              clearedDueOrderIds: input.clearedDueOrderIds,
+              targetOrder: createdOrder,
+              paymentMode: input.paymentMode || "cash",
+              userRole: userRole || "staff",
+              dbSession,
+            })
+          : { settledList: [], totalSettled: 0 };
 
       // Update customer visit stats if customer exists
       if (formattedPhone) {
@@ -1372,7 +1559,7 @@ export async function createOrderAction(rawInput: unknown): Promise<{
           existingCustomer.stats.totalSpend =
             (existingCustomer.stats.totalSpend || 0) + input.paidAmount;
           const netBalanceAdjustment =
-            amountPending - (input.clearedDueAmount || 0);
+            amountPending - (settledDuesRes.totalSettled || 0);
           existingCustomer.stats.outstandingBalance =
             (existingCustomer.stats.outstandingBalance || 0) +
             netBalanceAdjustment;
@@ -1442,7 +1629,7 @@ export async function createOrderAction(rawInput: unknown): Promise<{
                 }
                 concurrentCust.stats.totalVisits = (concurrentCust.stats.totalVisits || 0) + 1;
                 concurrentCust.stats.totalSpend = (concurrentCust.stats.totalSpend || 0) + input.paidAmount;
-                const netBalanceAdjustment = amountPending - (input.clearedDueAmount || 0);
+                const netBalanceAdjustment = amountPending - (settledDuesRes.totalSettled || 0);
                 concurrentCust.stats.outstandingBalance = (concurrentCust.stats.outstandingBalance || 0) + netBalanceAdjustment;
                 concurrentCust.stats.lastVisitAt = new Date();
                 await concurrentCust.save({ session: dbSession });
@@ -1458,7 +1645,7 @@ export async function createOrderAction(rawInput: unknown): Promise<{
         }
       } else {
         const netBalanceAdjustment =
-          amountPending - (input.clearedDueAmount || 0);
+          amountPending - (settledDuesRes.totalSettled || 0);
         await Customer.findOneAndUpdate(
           { tenantId, name: input.customerName },
           {
@@ -1478,7 +1665,7 @@ export async function createOrderAction(rawInput: unknown): Promise<{
 
     broadcastUpdate(tenantId, "order_created");
     broadcastUpdate(tenantId, "customer_updated");
-    triggerLiveRollupSync(tenantId);
+    await triggerLiveRollupSync(tenantId);
 
     const newOrderDoc = newDoc.createdOrder;
 
@@ -1500,6 +1687,12 @@ export async function createOrderAction(rawInput: unknown): Promise<{
         createdAt: newOrderDoc.createdAt
           ? new Date(newOrderDoc.createdAt).toISOString()
           : new Date().toISOString(),
+        orderDate: newOrderDoc.orderDate
+          ? new Date(newOrderDoc.orderDate).toISOString()
+          : undefined,
+        canEditOrDelete: true,
+        isDeleted: false,
+        clearedDues: serializeClearedDues(newOrderDoc.clearedDues),
         paymentMode: newOrderDoc.paymentMode,
         advanceAmount:
           newOrderDoc.status === "advance_paid"
@@ -1575,7 +1768,7 @@ export async function completeOrderAction(rawInput: unknown): Promise<{
       return { success: false, error: parseResult.error.issues[0].message };
     }
 
-    const { orderId, remainingAmount, paymentMode, notes, allowSellStockUsage, allowUseStockUsage, settlementType, dueDate, completionDateTime } = parseResult.data;
+    const { orderId, remainingAmount, paymentMode, notes, allowSellStockUsage, allowUseStockUsage, settlementType, dueDate, completionDateTime, lineItemFulfillments } = parseResult.data;
     await connectToDatabase();
 
     const tenantId = await resolveTenantId(session);
@@ -1782,11 +1975,91 @@ export async function completeOrderAction(rawInput: unknown): Promise<{
         );
       }
 
+      // Apply optional staff & partial product unit selections captured at completion time
+      if (
+        lineItemFulfillments &&
+        lineItemFulfillments.length > 0 &&
+        order.lineItems &&
+        order.lineItems.length > 0
+      ) {
+        for (const f of lineItemFulfillments) {
+          const targetItem = order.lineItems[f.lineItemIndex];
+          if (!targetItem) continue;
+
+          if (f.staffName !== undefined) {
+            targetItem.staffName = f.staffName.trim() || undefined;
+          }
+
+          if (
+            f.packageStaffAssignments &&
+            targetItem.itemType === "package"
+          ) {
+            // Hydrate packageDetails components from PackageTemplate if historical order lacked them
+            if (
+              (!targetItem.packageDetails ||
+                !Array.isArray(targetItem.packageDetails.components) ||
+                targetItem.packageDetails.components.length === 0) &&
+              Types.ObjectId.isValid(targetItem.itemId)
+            ) {
+              const pkgTmpl = await PackageTemplate.findOne({
+                _id: targetItem.itemId,
+                tenantId,
+              }).session(dbSession);
+              if (pkgTmpl && Array.isArray(pkgTmpl.services)) {
+                targetItem.packageDetails = {
+                  templateId: pkgTmpl._id,
+                  isCustomized: false,
+                  components: pkgTmpl.services.map((s: any) => ({
+                    serviceId: s.serviceId,
+                    name: s.name,
+                    componentPrice: s.componentPrice || 0,
+                  })),
+                };
+              }
+            }
+
+            if (targetItem.packageDetails?.components) {
+              for (const comp of targetItem.packageDetails.components) {
+                const compSvcId = comp.serviceId ? String(comp.serviceId) : "";
+                if (compSvcId && f.packageStaffAssignments[compSvcId] !== undefined) {
+                  comp.staffName = f.packageStaffAssignments[compSvcId].trim() || undefined;
+                } else if (f.staffName !== undefined && !comp.staffName) {
+                  comp.staffName = f.staffName.trim() || undefined;
+                }
+              }
+            }
+          }
+
+          if (f.selectedUnits !== undefined) {
+            targetItem.selectedUnits = f.selectedUnits
+              .filter((u) => Types.ObjectId.isValid(u.productId))
+              .map((u) => ({
+                productId: new Types.ObjectId(u.productId),
+                productName: u.productName,
+                unitNumber: u.unitNumber,
+                unitId:
+                  u.unitId && Types.ObjectId.isValid(u.unitId)
+                    ? new Types.ObjectId(u.unitId)
+                    : undefined,
+                staffName: u.staffName || targetItem.staffName,
+                serviceId:
+                  u.serviceId && Types.ObjectId.isValid(u.serviceId)
+                    ? new Types.ObjectId(u.serviceId)
+                    : undefined,
+                serviceName: u.serviceName,
+              }));
+          }
+        }
+        order.markModified("lineItems");
+      }
+
       // Mark line items fulfilled & deduct stock upon customer pickup for backordered / pre-ordered / replacement products & packages
       const affectedProductNames = new Set<string>();
+      const newlyFulfilledItems: any[] = [];
       if (order.lineItems && order.lineItems.length > 0) {
         for (const item of order.lineItems) {
           if (!item.fulfilled) {
+            newlyFulfilledItems.push(item);
             if (
               item.itemType === "product" &&
               Types.ObjectId.isValid(item.itemId)
@@ -1819,6 +2092,7 @@ export async function completeOrderAction(rawInput: unknown): Promise<{
                 tenantId,
                 item.itemId,
                 item.quantity || 1,
+                dbSession,
               );
               for (const pr of consolidated) {
                 affectedProductNames.add(pr.name);
@@ -1851,14 +2125,16 @@ export async function completeOrderAction(rawInput: unknown): Promise<{
         }
       }
 
-      // Attribute customer count and costs to open units upon completion of advance booking
-      await attributeServiceProductUnits(
-        order.lineItems,
-        order.subtotal || order.totalAmount,
-        order.discountAmount || 0,
-        tenantId,
-        dbSession
-      );
+      // Attribute customer count and costs to open units ONLY for newly fulfilled service/package items
+      if (newlyFulfilledItems.length > 0) {
+        await attributeServiceProductUnits(
+          newlyFulfilledItems,
+          order.subtotal || order.totalAmount,
+          order.discountAmount || 0,
+          tenantId,
+          dbSession
+        );
+      }
 
       for (const pName of affectedProductNames) {
         await cleanupProductBatchNames(tenantId, pName, dbSession);
@@ -1892,7 +2168,7 @@ export async function completeOrderAction(rawInput: unknown): Promise<{
     if (isReplacementOrder) {
       broadcastUpdate(tenantId, "customer_replacement_updated");
     }
-    triggerLiveRollupSync(tenantId);
+    await triggerLiveRollupSync(tenantId);
 
     const mappedType = mapOrderType(order.orderType);
 
@@ -1901,15 +2177,7 @@ export async function completeOrderAction(rawInput: unknown): Promise<{
       order.payments.length > 1 &&
       order.payments[0].amount < order.totalAmount,
     );
-    const calculatedTodayPaid =
-      order.payments && Array.isArray(order.payments)
-        ? order.payments
-          .filter((p: any) => p.recordedAt && checkIsToday(p.recordedAt))
-          .reduce(
-            (sum: number, p: any) => sum + (typeof p.amount === "number" ? p.amount : 0),
-            0,
-          )
-        : amountToCollect;
+    const calculatedTodayPaid = computeOrderTodayPaid(order);
 
     return {
       success: true,
@@ -2463,7 +2731,7 @@ export async function refundOrderAction(rawInput: unknown): Promise<{
         broadcastUpdate(tenantId, "inventory_updated");
         broadcastUpdate(tenantId, "order_returned");
       }
-      triggerLiveRollupSync(tenantId);
+      await triggerLiveRollupSync(tenantId);
     } catch (revalErr) {
       console.warn("revalidatePath warning:", revalErr);
     }
@@ -2582,12 +2850,14 @@ export async function refundOrderAction(rawInput: unknown): Promise<{
 export async function deleteOrderAction(rawInput: unknown): Promise<{
   success: boolean;
   orderId?: string;
+  updatedProducts?: DashboardProduct[];
+  revertedClearedOrderIds?: string[];
+  deletedExpenseIds?: string[];
   error?: string;
 }> {
   try {
     const session = await auth();
     const roleSession = await getRoleSession();
-    const userRole = roleSession.role;
     if (!session?.user) {
       return { success: false, error: "Unauthorized session" };
     }
@@ -2597,7 +2867,7 @@ export async function deleteOrderAction(rawInput: unknown): Promise<{
       return { success: false, error: parseResult.error.issues[0].message };
     }
 
-    const { orderId, reason } = parseResult.data;
+    const { orderId } = parseResult.data;
     await connectToDatabase();
 
     const tenantId = await resolveTenantId(session);
@@ -2611,86 +2881,60 @@ export async function deleteOrderAction(rawInput: unknown): Promise<{
       return { success: false, error: "Order not found or already deleted" };
     }
 
-    // 24-Hour Edit/Delete Window Enforcement:
-    // Back-dated entries stay editable for 24h from when they were created into the database.
-    const createdTime = existingOrder.createdAt ? new Date(existingOrder.createdAt).getTime() : 0;
-    if (createdTime > 0 && Date.now() - createdTime > 24 * 60 * 60 * 1000) {
+    // 24-Hour Delete Window Guard (allows deleting refunded/returned/replacement orders within 24h)
+    const delCheck = canOrderBeDeleted24h(existingOrder);
+    if (!delCheck.allowed) {
       return {
         success: false,
-        error: "This order cannot be deleted. The 24-hour modification window has expired.",
+        error: delCheck.reason || "This order cannot be deleted.",
       };
     }
 
-    await withTransaction(async (dbSession) => {
+    const txResult = await withTransaction(async (dbSession) => {
       const order = await Order.findOne({ ...query, isDeleted: { $ne: true } }).session(dbSession);
       if (!order) {
         throw new Error("Order not found or already deleted");
       }
 
-      // 1. Revert Inventory for fulfilled product line items
-      if (order.lineItems && order.lineItems.length > 0) {
-        for (const item of order.lineItems) {
-          if (item.fulfilled) {
-            if (item.itemType === "product" && Types.ObjectId.isValid(item.itemId)) {
-              const prod = await Product.findOne({ _id: item.itemId, tenantId }).session(dbSession);
-              if (prod) {
-                const curStock = typeof prod.stock === "number" ? prod.stock : Math.max(0, (prod as any).sellStock || 0);
-                prod.stock = curStock + (item.quantity || 1);
-                await prod.save({ session: dbSession });
-              }
-            }
-          }
-        }
+      const revertRes = await revertOrderEffects({
+        order,
+        tenantId,
+        dbSession,
+        revertVisit: true,
+      });
 
-        // 2. Revert ProductUnits ("Dabbas") customerCount, attributedRevenue, attributedOneTimeCost
-        await revertServiceProductUnits(
-          order.lineItems,
-          order.subtotal,
-          order.discountAmount,
-          tenantId,
-          dbSession
-        );
-      }
+      const updatedProducts = await buildAffectedProductsList(
+        tenantId,
+        revertRes.affectedProductNames,
+        dbSession,
+      );
 
-      // 3. Revert Customer lifetime stats
-      if (order.customerSnapshot?.phone) {
-        const cleanPhone = formatPhoneNumber(order.customerSnapshot.phone);
-        const rawDigits = cleanPhone.replace(/\D/g, "").slice(-10);
-        await Customer.findOneAndUpdate(
-          {
-            tenantId,
-            $or: [
-              { phone: cleanPhone },
-              ...(rawDigits.length === 10 ? [{ phone: rawDigits }] : []),
-            ],
-          },
-          {
-            $inc: {
-              "stats.totalSpend": -(order.amountPaid || 0),
-              "stats.outstandingBalance": -(order.amountPending || 0),
-              "stats.totalVisits": -1,
-            },
-          },
-          { session: dbSession }
-        );
-      }
-
-      // 4. Permanently delete the order document from database
-      // Inventory, dabba attributions, and customer stats are already cleanly reverted.
-      // Permanently removing the document ensures no fake "cancelled_refunded" ghost records appear on older versions or reports.
+      // Permanently remove the order document so no ghost "cancelled_refunded" records leak anywhere
       await Order.deleteOne({ _id: order._id }, { session: dbSession });
+
+      return {
+        updatedProducts,
+        revertedClearedOrderIds: revertRes.revertedClearedOrderIds,
+        deletedExpenseIds: revertRes.deletedExpenseIds,
+      };
     });
 
     try {
       revalidatePath("/dashboard");
       broadcastUpdate(tenantId, "order_deleted");
       broadcastUpdate(tenantId, "inventory_updated");
-      triggerLiveRollupSync(tenantId);
+      await triggerLiveRollupSync(tenantId);
     } catch (e) {
       console.warn("revalidate error:", e);
     }
 
-    return { success: true, orderId };
+    return {
+      success: true,
+      orderId,
+      updatedProducts: txResult.updatedProducts,
+      revertedClearedOrderIds: txResult.revertedClearedOrderIds,
+      deletedExpenseIds: txResult.deletedExpenseIds,
+    };
   } catch (err: any) {
     console.error("deleteOrderAction error:", err);
     return {
@@ -2704,6 +2948,8 @@ export async function editOrderAction(rawInput: unknown): Promise<{
   success: boolean;
   order?: DashboardOrder;
   clearedDueOrderIds?: string[];
+  revertedClearedOrderIds?: string[];
+  updatedProducts?: DashboardProduct[];
   error?: string;
 }> {
   try {
@@ -2734,22 +2980,21 @@ export async function editOrderAction(rawInput: unknown): Promise<{
       return { success: false, error: "Order not found or already deleted" };
     }
 
-    // 24-Hour Edit Window Enforcement:
-    const createdTime = existingOrder.createdAt ? new Date(existingOrder.createdAt).getTime() : 0;
-    if (createdTime > 0 && Date.now() - createdTime > 24 * 60 * 60 * 1000) {
+    // 24-Hour Edit Window & Status Guard:
+    const modCheck = canOrderBeModified24h(existingOrder);
+    if (!modCheck.allowed) {
       return {
         success: false,
-        error: "This order cannot be edited. The 24-hour modification window has expired.",
+        error: modCheck.reason || "This order cannot be edited.",
       };
     }
 
-    const updatedOrderDoc = await withTransaction(async (dbSession) => {
+    const txResult = await withTransaction(async (dbSession) => {
       const order = await Order.findOne({ ...query, isDeleted: { $ne: true } }).session(dbSession);
       if (!order) {
         throw new Error("Order not found or already deleted");
       }
 
-      // Snapshot old state for audit history
       const oldSnapshot = {
         totalAmount: order.totalAmount,
         amountPaid: order.amountPaid,
@@ -2759,53 +3004,44 @@ export async function editOrderAction(rawInput: unknown): Promise<{
         lineItemsCount: (order.lineItems || []).length,
         customerName: order.customerSnapshot?.name,
       };
+      const previousPaidAmount = order.amountPaid || 0;
 
-      // 1. REVERT OLD INVENTORY & ATTRIBUTION
-      if (order.lineItems && order.lineItems.length > 0) {
-        for (const item of order.lineItems) {
-          if (item.fulfilled && item.itemType === "product" && Types.ObjectId.isValid(item.itemId)) {
-            const prod = await Product.findOne({ _id: item.itemId, tenantId }).session(dbSession);
-            if (prod) {
-              const curStock = typeof prod.stock === "number" ? prod.stock : Math.max(0, (prod as any).sellStock || 0);
-              prod.stock = curStock + (item.quantity || 1);
-              await prod.save({ session: dbSession });
-            }
-          }
-        }
+      // 1. REVERT OLD INVENTORY, EXPENSES, DABBA ATTRIBUTION, CLEARED DUES & CUSTOMER SPEND/DUE
+      const revertRes = await revertOrderEffects({
+        order,
+        tenantId,
+        dbSession,
+        revertVisit: false,
+      });
+      const affectedProductNames = revertRes.affectedProductNames;
 
-        await revertServiceProductUnits(
-          order.lineItems,
-          order.subtotal,
-          order.discountAmount,
-          tenantId,
-          dbSession
-        );
+      // 2. RESOLVE STATUS & FULFILLMENT MODE
+      const newSubtotal =
+        typeof input.subtotal === "number"
+          ? input.subtotal
+          : input.lineItems.reduce((s, it) => s + it.finalPrice, 0);
+      const newDiscountAmount =
+        typeof input.discountAmount === "number"
+          ? input.discountAmount
+          : Math.max(0, newSubtotal - input.totalAmount);
+      const newTotalAmount = input.totalAmount;
+      const newPaidAmount = input.paidAmount;
+      const newAmountPending = Math.max(0, newTotalAmount - newPaidAmount);
+      const isFullPayment = newPaidAmount >= newTotalAmount;
+
+      let resolvedStatus: "completed" | "created" | "advance_paid";
+      if (isFullPayment) {
+        resolvedStatus = "completed";
+      } else if (input.status === "advance_paid" || input.status === "created") {
+        resolvedStatus = input.status;
+      } else if (order.status === "advance_paid" || Boolean(input.bookingDate)) {
+        resolvedStatus = "advance_paid";
+      } else {
+        resolvedStatus = "created";
       }
-
-      // 2. REVERT OLD CUSTOMER SPEND/BALANCE
-      if (order.customerSnapshot?.phone) {
-        const cleanOldPhone = formatPhoneNumber(order.customerSnapshot.phone);
-        const rawOldDigits = cleanOldPhone.replace(/\D/g, "").slice(-10);
-        await Customer.findOneAndUpdate(
-          {
-            tenantId,
-            $or: [
-              { phone: cleanOldPhone },
-              ...(rawOldDigits.length === 10 ? [{ phone: rawOldDigits }] : []),
-            ],
-          },
-          {
-            $inc: {
-              "stats.totalSpend": -(order.amountPaid || 0),
-              "stats.outstandingBalance": -(order.amountPending || 0),
-            },
-          },
-          { session: dbSession }
-        );
-      }
+      const isAdvancePreOrder = resolvedStatus === "advance_paid";
 
       // 3. MAP & APPLY NEW LINE ITEMS
-      const isImmediateSale = input.paidAmount >= input.totalAmount;
       const mappedLineItems: IOrderLineItem[] = input.lineItems.map((item) => ({
         itemType: item.itemType,
         itemId: Types.ObjectId.isValid(item.itemId)
@@ -2816,114 +3052,154 @@ export async function editOrderAction(rawInput: unknown): Promise<{
         quantity: item.quantity || 1,
         discount: typeof item.discount === "number" ? item.discount : 0,
         finalPrice: item.finalPrice,
-        fulfilled: isImmediateSale,
+        fulfilled: !isAdvancePreOrder,
         staffName: item.staffName,
+        packageDetails: item.packageDetails
+          ? {
+              templateId:
+                item.packageDetails.templateId && Types.ObjectId.isValid(item.packageDetails.templateId)
+                  ? new Types.ObjectId(item.packageDetails.templateId)
+                  : undefined,
+              isCustomized: Boolean(item.packageDetails.isCustomized),
+              components: Array.isArray(item.packageDetails.components)
+                ? item.packageDetails.components.map((c) => ({
+                    serviceId:
+                      c.serviceId && Types.ObjectId.isValid(c.serviceId)
+                        ? new Types.ObjectId(c.serviceId)
+                        : new Types.ObjectId(),
+                    name: c.name,
+                    componentPrice: c.componentPrice || 0,
+                    staffName: c.staffName,
+                  }))
+                : [],
+            }
+          : undefined,
         selectedUnits: item.selectedUnits?.map((u) => ({
           productId: Types.ObjectId.isValid(u.productId)
             ? new Types.ObjectId(u.productId)
             : (u.productId as any),
+          productName: u.productName,
           unitNumber: u.unitNumber,
-          unitId: u.unitId && Types.ObjectId.isValid(u.unitId)
-            ? new Types.ObjectId(u.unitId)
-            : undefined,
+          unitId:
+            u.unitId && Types.ObjectId.isValid(u.unitId)
+              ? new Types.ObjectId(u.unitId)
+              : undefined,
           staffName: u.staffName || item.staffName,
+          serviceId:
+            u.serviceId && Types.ObjectId.isValid(u.serviceId)
+              ? new Types.ObjectId(u.serviceId)
+              : undefined,
+          serviceName: u.serviceName,
         })),
       }));
 
-      // Deduct stock for new products
+      // Deduct stock for retail products, services, and packages (when not an advance booking)
       for (const item of mappedLineItems) {
         if (item.itemType === "product" && Types.ObjectId.isValid(item.itemId)) {
           const prod = await Product.findOne({ _id: item.itemId, tenantId }).session(dbSession);
           if (prod) {
             item.purchaseCost = typeof prod.purchaseCost === "number" ? prod.purchaseCost : 0;
-            const availableStock = typeof prod.stock === "number" ? prod.stock : Math.max(0, (prod as any).sellStock || 0);
+            const availableStock =
+              typeof prod.stock === "number" ? prod.stock : Math.max(0, (prod as any).sellStock || 0);
             const requested = item.quantity || 1;
-            if (isImmediateSale) {
-              if (availableStock < requested) {
-                throw new Error(`Insufficient stock for product "${prod.name}" (${availableStock} available, ${requested} requested)`);
-              }
+            if (isAdvancePreOrder) {
+              item.fulfilled = false;
+            } else if (availableStock >= requested) {
               prod.stock = availableStock - requested;
               item.fulfilled = true;
               await prod.save({ session: dbSession });
+              affectedProductNames.add(prod.name);
+            } else if (resolvedStatus === "completed") {
+              throw new Error(
+                `Insufficient stock for product "${prod.name}" (${availableStock} available, ${requested} requested)`,
+              );
             } else {
               item.fulfilled = false;
+            }
+          }
+        } else if (item.itemType === "package" && Types.ObjectId.isValid(item.itemId)) {
+          const stockCheck = await checkPackageProductsAvailability(
+            tenantId,
+            item.itemId,
+            item.quantity || 1,
+            dbSession,
+            input.allowSellStockUsage === true,
+          );
+          if (!stockCheck.available || isAdvancePreOrder) {
+            if (resolvedStatus === "completed" && !isAdvancePreOrder) {
+              throw new Error(`Insufficient product stock for package "${item.name}".`);
+            }
+            item.fulfilled = false;
+          } else {
+            item.fulfilled = true;
+            await deductPackageProductsFromStock(
+              tenantId,
+              item.itemId,
+              item.quantity || 1,
+              dbSession,
+              order._id,
+              order.orderNumber,
+              input.allowSellStockUsage === true,
+            );
+            const consolidated = await getPackageConsolidatedProducts(
+              tenantId,
+              item.itemId,
+              item.quantity || 1,
+              dbSession,
+            );
+            for (const pr of consolidated) affectedProductNames.add(pr.name);
+          }
+        } else if (item.itemType === "service" && Types.ObjectId.isValid(item.itemId)) {
+          const stockCheck = await checkServiceProductsAvailability(
+            tenantId,
+            item.itemId,
+            item.quantity || 1,
+            dbSession,
+            input.allowSellStockUsage === true,
+          );
+          if (!stockCheck.available || isAdvancePreOrder) {
+            if (resolvedStatus === "completed" && !isAdvancePreOrder) {
+              throw new Error(`Insufficient product stock for service "${item.name}".`);
+            }
+            item.fulfilled = false;
+          } else {
+            item.fulfilled = true;
+            await deductServiceProductsFromStock(
+              tenantId,
+              item.itemId,
+              item.quantity || 1,
+              dbSession,
+              order._id,
+              order.orderNumber,
+              input.allowSellStockUsage === true,
+            );
+            const srv = await Service.findOne({ _id: item.itemId, tenantId }).session(dbSession);
+            if (srv?.products) {
+              for (const pr of srv.products) affectedProductNames.add(pr.name);
             }
           }
         }
       }
 
-      // Calculate financial totals
-      const newSubtotal = typeof input.subtotal === "number"
-        ? input.subtotal
-        : mappedLineItems.reduce((s, it) => s + it.finalPrice, 0);
-      const newDiscountAmount = typeof input.discountAmount === "number"
-        ? input.discountAmount
-        : Math.max(0, newSubtotal - input.totalAmount);
-      const newTotalAmount = input.totalAmount;
-      const newPaidAmount = input.paidAmount;
-      const newAmountPending = Math.max(0, newTotalAmount - newPaidAmount);
-
-      // Attribute new service product units
-      await attributeServiceProductUnits(
-        mappedLineItems,
-        newSubtotal,
-        newDiscountAmount,
-        tenantId,
-        dbSession
-      );
-
-      // 4. UPDATE CUSTOMER RECORD & STATS
-      const formattedNewPhone = input.customerPhone ? formatPhoneNumber(input.customerPhone) : "";
-      if (formattedNewPhone) {
-        const rawNewDigits = formattedNewPhone.replace(/\D/g, "").slice(-10);
-        let cust = await Customer.findOne({
+      // Attribute dabbas only when NOT an advance booking
+      if (!isAdvancePreOrder) {
+        await attributeServiceProductUnits(
+          mappedLineItems,
+          newSubtotal,
+          newDiscountAmount,
           tenantId,
-          $or: [
-            { phone: formattedNewPhone },
-            ...(rawNewDigits.length === 10 ? [{ phone: rawNewDigits }] : []),
-          ],
-        }).session(dbSession);
-
-        if (!cust) {
-          const created = await Customer.create(
-            [
-              {
-                tenantId,
-                name: input.customerName,
-                phone: formattedNewPhone,
-                address: input.customerAddress?.trim() || undefined,
-                stats: {
-                  totalVisits: 1,
-                  totalSpend: newPaidAmount,
-                  outstandingBalance: newAmountPending,
-                  lastVisitAt: new Date(),
-                },
-              },
-            ],
-            { session: dbSession }
-          );
-          cust = created[0];
-        } else {
-          cust.name = input.customerName;
-          if (input.customerAddress?.trim()) {
-            cust.address = input.customerAddress.trim();
-          }
-          cust.stats = cust.stats || { totalVisits: 1, totalSpend: 0, outstandingBalance: 0 };
-          cust.stats.totalSpend = (cust.stats.totalSpend || 0) + newPaidAmount;
-          const netBalanceAdjustment = newAmountPending - (input.clearedDueAmount || 0);
-          cust.stats.outstandingBalance = (cust.stats.outstandingBalance || 0) + netBalanceAdjustment;
-          cust.stats.lastVisitAt = new Date();
-          await cust.save({ session: dbSession });
-        }
-        order.customerId = cust._id;
+          dbSession,
+        );
       }
 
-      // 5. UPDATE ORDER DOCUMENT
+      // 4. UPDATE ORDER DOCUMENT FIELDS FIRST SO SETTLED DUES HAVE UPDATED NUMBER/NOTES
+      const formattedNewPhone = input.customerPhone ? formatPhoneNumber(input.customerPhone) : "";
       order.customerSnapshot = {
         name: input.customerName,
         phone: formattedNewPhone || order.customerSnapshot?.phone || "",
         address: input.customerAddress?.trim() || order.customerSnapshot?.address,
       };
+      order.orderType = resolveOrderTypeFromLineItems(mappedLineItems);
       order.lineItems = mappedLineItems;
       order.subtotal = newSubtotal;
       order.discountType = input.discountType || "flat";
@@ -2942,29 +3218,31 @@ export async function editOrderAction(rawInput: unknown): Promise<{
       if (input.bookingDate) {
         order.scheduledFor = new Date(input.bookingDate);
         order.scheduledTime = input.bookingTime || undefined;
-      }
-
-      // Determine effective status
-      if (newPaidAmount >= newTotalAmount) {
-        order.status = "completed";
-        order.completedAt = order.completedAt || new Date();
-      } else if (input.bookingDate || order.status === "advance_paid") {
-        order.status = "advance_paid";
       } else {
-        order.status = "created";
+        order.scheduledFor = undefined;
+        order.scheduledTime = undefined;
       }
 
-      // Update payment record to reflect the corrected settled amount
-      // CRITICAL: NEVER create negative payment or refund entries for 24h clerical edits!
-      // An edit is a bill correction, NOT a customer refund.
+      order.status = resolvedStatus;
+      if (resolvedStatus === "completed") {
+        order.completedAt = order.completedAt || new Date();
+      } else {
+        order.completedAt = undefined;
+      }
+
+      // Update payment record without ever creating negative/refund entries for 24h edits
       if (order.payments && order.payments.length > 0) {
         if (order.payments.length === 1) {
           order.payments[0].amount = newPaidAmount;
           order.payments[0].mode = input.paymentMode || order.payments[0].mode;
-          order.payments[0].type = newPaidAmount >= newTotalAmount ? "full_payment" : "advance";
+          order.payments[0].type =
+            newPaidAmount >= newTotalAmount
+              ? "full_payment"
+              : resolvedStatus === "advance_paid"
+                ? "advance"
+                : "partial_payment";
           order.payments[0].notes = "Corrected on 24h order edit";
-        } else {
-          // If there were multiple settlement payments, consolidate to the true corrected settled amount
+        } else if (newPaidAmount !== previousPaidAmount) {
           order.payments = [
             {
               amount: newPaidAmount,
@@ -2983,7 +3261,12 @@ export async function editOrderAction(rawInput: unknown): Promise<{
             mode: input.paymentMode || "cash",
             recordedAt: new Date(),
             recordedBy: userRole === "staff" ? "staff" : "owner",
-            type: newPaidAmount >= newTotalAmount ? "full_payment" : "partial_payment",
+            type:
+              newPaidAmount >= newTotalAmount
+                ? "full_payment"
+                : resolvedStatus === "advance_paid"
+                  ? "advance"
+                  : "partial_payment",
             notes: "Settled on order edit",
           },
         ];
@@ -2991,9 +3274,106 @@ export async function editOrderAction(rawInput: unknown): Promise<{
         order.payments = [];
       }
 
-      // Ensure no refund record is generated or marked on an edit correction
       if (order.refundDetails && !order.refundDetails.refundedAt) {
         order.refundDetails = undefined;
+      }
+
+      order.clearedDues = [];
+      // Strip stale previous-dues auto-note segment before re-applying any settled dues
+      if (order.notes) {
+        const cleanedNotes = order.notes
+          .split(/\s*\|\s*/)
+          .filter((part: string) => part.trim() && !/^Includes previous dues:/i.test(part.trim()));
+        order.notes = cleanedNotes.join(" | ").trim() || undefined;
+      }
+
+      // 5. SETTLE PREVIOUS DUES (IF ANY SELECTED)
+      const settledDuesRes =
+        input.clearedDueOrderIds && input.clearedDueOrderIds.length > 0
+          ? await settleClearedDueOrders({
+              tenantId,
+              clearedDueOrderIds: input.clearedDueOrderIds,
+              targetOrder: order,
+              paymentMode: input.paymentMode || "cash",
+              userRole: userRole || "staff",
+              dbSession,
+            })
+          : { settledList: [], totalSettled: 0 };
+
+      // 6. UPDATE CUSTOMER RECORD & LIFETIME STATS
+      const netBalanceAdjustment = newAmountPending - settledDuesRes.totalSettled;
+      if (formattedNewPhone) {
+        const rawNewDigits = formattedNewPhone.replace(/\D/g, "").slice(-10);
+        let cust = await Customer.findOne({
+          tenantId,
+          $or: [
+            { phone: formattedNewPhone },
+            ...(rawNewDigits.length === 10
+              ? [{ phone: rawNewDigits }, { phone: `+91${rawNewDigits}` }, { phone: `0${rawNewDigits}` }]
+              : []),
+          ],
+        }).session(dbSession);
+
+        if (!cust) {
+          const created = await Customer.create(
+            [
+              {
+                tenantId,
+                name: input.customerName,
+                phone: formattedNewPhone,
+                address: input.customerAddress?.trim() || undefined,
+                stats: {
+                  totalVisits: 1,
+                  totalSpend: newPaidAmount,
+                  outstandingBalance: netBalanceAdjustment,
+                  lastVisitAt: new Date(),
+                },
+              },
+            ],
+            { session: dbSession },
+          );
+          cust = created[0];
+          if (revertRes.oldCustomerId) {
+            await Customer.updateOne(
+              { _id: revertRes.oldCustomerId, tenantId },
+              { $inc: { "stats.totalVisits": -1 } },
+              { session: dbSession },
+            );
+          }
+        } else {
+          if (input.customerName && input.customerName !== "Walk-in Guest") {
+            cust.name = input.customerName;
+          }
+          if (input.customerAddress?.trim()) {
+            cust.address = input.customerAddress.trim();
+          }
+          const isDifferentCustomer =
+            revertRes.oldCustomerId && !revertRes.oldCustomerId.equals(cust._id);
+          cust.stats = cust.stats || { totalVisits: 0, totalSpend: 0, outstandingBalance: 0 };
+          cust.stats.totalSpend = (cust.stats.totalSpend || 0) + newPaidAmount;
+          cust.stats.outstandingBalance = (cust.stats.outstandingBalance || 0) + netBalanceAdjustment;
+          if (isDifferentCustomer || !revertRes.oldCustomerId) {
+            cust.stats.totalVisits = (cust.stats.totalVisits || 0) + 1;
+            if (revertRes.oldCustomerId) {
+              await Customer.updateOne(
+                { _id: revertRes.oldCustomerId, tenantId },
+                { $inc: { "stats.totalVisits": -1 } },
+                { session: dbSession },
+              );
+            }
+          }
+          cust.stats.lastVisitAt = new Date();
+          await cust.save({ session: dbSession });
+        }
+        order.customerId = cust._id;
+      } else if (revertRes.oldCustomerId) {
+        const oldCust = await Customer.findOne({ _id: revertRes.oldCustomerId, tenantId }).session(dbSession);
+        if (oldCust) {
+          oldCust.stats = oldCust.stats || { totalVisits: 1, totalSpend: 0, outstandingBalance: 0 };
+          oldCust.stats.totalSpend = (oldCust.stats.totalSpend || 0) + newPaidAmount;
+          oldCust.stats.outstandingBalance = (oldCust.stats.outstandingBalance || 0) + netBalanceAdjustment;
+          await oldCust.save({ session: dbSession });
+        }
       }
 
       // Record edit audit history
@@ -3010,98 +3390,28 @@ export async function editOrderAction(rawInput: unknown): Promise<{
       order.markModified("editHistory");
       await order.save({ session: dbSession });
 
-      // If customer is settling previous due orders with this edited bill
-      if (input.clearedDueOrderIds && input.clearedDueOrderIds.length > 0) {
-        const orderIds = input.clearedDueOrderIds.flatMap((id) => [
-          id,
-          id.startsWith("#") ? id.slice(1) : `#${id}`,
-        ]);
-        const idRegexes = input.clearedDueOrderIds.map(
-          (id) =>
-            new RegExp(
-              `(^|\\b|-)${id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`,
-              "i",
-            ),
-        );
-        const objectIds = input.clearedDueOrderIds
-          .filter((id) => Types.ObjectId.isValid(id))
-          .map((id) => new Types.ObjectId(id));
+      const updatedProducts = await buildAffectedProductsList(tenantId, affectedProductNames, dbSession);
+      const newlyClearedSet = new Set(settledDuesRes.settledList.map((s) => s.orderNumber));
+      const actuallyRevertedIds = revertRes.revertedClearedOrderIds.filter((id) => !newlyClearedSet.has(id));
 
-        const previousOrders = await Order.find({
-          tenantId,
-          $or: [
-            { orderNumber: { $in: orderIds } },
-            { orderNumber: { $in: idRegexes } },
-            ...(objectIds.length > 0 ? [{ _id: { $in: objectIds } }] : []),
-          ],
-        }).session(dbSession);
-
-        const settledList: { orderNumber: string; amount: number }[] = [];
-        for (const prevOrder of previousOrders) {
-          if (prevOrder._id.equals(order._id)) continue;
-          const priorDueDeductions = prevOrder.returns
-            ? prevOrder.returns.reduce(
-                (sum: number, r: any) =>
-                  sum +
-                  (r.dueDeduction ||
-                    (r.refundMode === "reduce_due"
-                      ? r.refundAmount || 0
-                      : 0)),
-                0,
-              )
-            : 0;
-          const remainingToSettle = Math.max(
-            0,
-            prevOrder.totalAmount - prevOrder.amountPaid - priorDueDeductions,
-          );
-          if (remainingToSettle > 0) {
-            prevOrder.amountPaid += remainingToSettle;
-            prevOrder.amountPending = 0;
-            prevOrder.status = "completed";
-            prevOrder.completedAt = new Date();
-            prevOrder.payments.push({
-              amount: remainingToSettle,
-              mode: input.paymentMode || "cash",
-              recordedAt: new Date(),
-              recordedBy: userRole === "staff" ? "staff" : "owner",
-              type: "settlement",
-            });
-            prevOrder.notes = prevOrder.notes
-              ? `${prevOrder.notes} | Cleared via Order ${formatDisplayNumber(order.orderNumber)} (₹${remainingToSettle})`
-              : `Cleared via Order ${formatDisplayNumber(order.orderNumber)} (₹${remainingToSettle})`;
-            await prevOrder.save({ session: dbSession });
-            settledList.push({
-              orderNumber: prevOrder.orderNumber,
-              amount: remainingToSettle,
-            });
-          }
-        }
-
-        if (settledList.length > 0) {
-          const prevDueMemo = `Includes previous dues: ${settledList
-            .map((s) => `#${formatDisplayNumber(s.orderNumber)} (₹${s.amount})`)
-            .join(", ")}`;
-          if (!order.notes?.includes("Includes previous dues:")) {
-            order.notes = order.notes
-              ? `${order.notes} | ${prevDueMemo}`
-              : prevDueMemo;
-            await order.save({ session: dbSession });
-          }
-        }
-      }
-
-      return order;
+      return {
+        order,
+        updatedProducts,
+        clearedDueOrderIds: settledDuesRes.settledList.map((s) => s.orderNumber),
+        revertedClearedOrderIds: actuallyRevertedIds,
+      };
     });
 
     try {
       revalidatePath("/dashboard");
       broadcastUpdate(tenantId, "order_updated");
       broadcastUpdate(tenantId, "inventory_updated");
-      triggerLiveRollupSync(tenantId);
+      await triggerLiveRollupSync(tenantId);
     } catch (e) {
       console.warn("revalidate error:", e);
     }
 
+    const updatedOrderDoc = txResult.order;
     const mappedType = mapOrderType(updatedOrderDoc.orderType);
     const updatedDashboardOrder: DashboardOrder = {
       id: updatedOrderDoc.orderNumber,
@@ -3109,8 +3419,12 @@ export async function editOrderAction(rawInput: unknown): Promise<{
       type: mappedType,
       amount: updatedOrderDoc.totalAmount,
       paid: updatedOrderDoc.amountPaid,
+      todayPaid: checkIsToday(updatedOrderDoc.createdAt) ? updatedOrderDoc.amountPaid : 0,
       status: updatedOrderDoc.status,
       time: formatOrderTime(updatedOrderDoc.createdAt),
+      lastUpdatedTime: formatOrderTime(new Date()),
+      isToday: checkIsToday(updatedOrderDoc.createdAt),
+      isLast24Hours: checkIsLast24Hours(updatedOrderDoc.createdAt),
       itemsSummary: (updatedOrderDoc.lineItems || []).map((li: any) => li.name).join(", "),
       lineItems: resolveOrderLineItems(updatedOrderDoc.lineItems, updatedOrderDoc.returns),
       payments: (updatedOrderDoc.payments || []).map((p: any) => ({
@@ -3121,20 +3435,36 @@ export async function editOrderAction(rawInput: unknown): Promise<{
         recordedBy: p.recordedBy,
         type: p.type,
       })),
+      subtotal: updatedOrderDoc.subtotal ?? updatedOrderDoc.totalAmount,
+      discountType: updatedOrderDoc.discountType,
+      discountValue: updatedOrderDoc.discountValue,
+      discountAmount: updatedOrderDoc.discountAmount,
       notes: updatedOrderDoc.notes,
       customerPhone: updatedOrderDoc.customerSnapshot?.phone || undefined,
       customerAddress: updatedOrderDoc.customerSnapshot?.address || undefined,
-      scheduledFor: updatedOrderDoc.scheduledFor ? new Date(updatedOrderDoc.scheduledFor).toISOString() : undefined,
+      orderDate: updatedOrderDoc.orderDate
+        ? new Date(updatedOrderDoc.orderDate).toISOString()
+        : undefined,
+      scheduledFor: updatedOrderDoc.scheduledFor
+        ? new Date(updatedOrderDoc.scheduledFor).toISOString()
+        : undefined,
       scheduledTime: updatedOrderDoc.scheduledTime || undefined,
-      createdAt: updatedOrderDoc.createdAt ? new Date(updatedOrderDoc.createdAt).toISOString() : undefined,
+      createdAt: updatedOrderDoc.createdAt
+        ? new Date(updatedOrderDoc.createdAt).toISOString()
+        : undefined,
+      latestActivityAt: new Date().toISOString(),
+      recordedBy: updatedOrderDoc.recordedBy || undefined,
       canEditOrDelete: true,
       isDeleted: false,
+      clearedDues: serializeClearedDues(updatedOrderDoc.clearedDues),
     };
 
     return {
       success: true,
       order: updatedDashboardOrder,
-      clearedDueOrderIds: input.clearedDueOrderIds,
+      clearedDueOrderIds: txResult.clearedDueOrderIds,
+      revertedClearedOrderIds: txResult.revertedClearedOrderIds,
+      updatedProducts: txResult.updatedProducts,
     };
   } catch (err: any) {
     console.error("editOrderAction error:", err);
