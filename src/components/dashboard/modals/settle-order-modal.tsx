@@ -1,18 +1,28 @@
 "use client";
 
-import React, { useState } from "react";
-import { X, AlertCircle, Check, Loader2, Calendar, ChevronDown, Clock } from "lucide-react";
-import { DashboardOrder } from "@/types/dashboard";
-import { completeOrderAction } from "@/app/dashboard/actions";
+import React, { useState, useEffect, useCallback } from "react";
+import { X, AlertCircle, Check, Loader2, Calendar, ChevronDown, Clock, Scissors, Layers } from "lucide-react";
+import {
+  DashboardOrder,
+  DashboardService,
+  DashboardPackage,
+  DashboardProduct,
+} from "@/types/dashboard";
+import { completeOrderAction, getLiveProductsAction } from "@/app/dashboard/actions";
 import { formatRupee, formatBookingDate, formatDisplayNumber, getLocalDateString } from "@/lib/utils";
 import { ConfirmModal } from "./confirm-modal";
 import { PaymentModeSelect } from "../payment-mode-select";
+import { SelectPartialUnitsModal, SelectedPartialUnit } from "./select-partial-units-modal";
+import { SelectPackageUnitsModal } from "./select-package-units-modal";
 
 interface SettleOrderModalProps {
   order: DashboardOrder | null;
   isOpen: boolean;
   onClose: () => void;
   onSettleSuccess: (updatedOrder: DashboardOrder) => void;
+  services?: DashboardService[];
+  packages?: DashboardPackage[];
+  initialProducts?: DashboardProduct[];
 }
 
 export function SettleOrderModal({
@@ -20,6 +30,9 @@ export function SettleOrderModal({
   isOpen,
   onClose,
   onSettleSuccess,
+  services = [],
+  packages = [],
+  initialProducts = [],
 }: SettleOrderModalProps) {
   if (!isOpen || !order) return null;
 
@@ -29,18 +42,33 @@ export function SettleOrderModal({
       order={order}
       onClose={onClose}
       onSettleSuccess={onSettleSuccess}
+      services={services}
+      packages={packages}
+      initialProducts={initialProducts}
     />
   );
+}
+
+interface LineItemFulfillmentDraft {
+  staffName?: string;
+  packageStaffAssignments?: Record<string, string>;
+  selectedUnits?: SelectedPartialUnit[];
 }
 
 function SettleOrderModalContent({
   order,
   onClose,
   onSettleSuccess,
+  services,
+  packages,
+  initialProducts,
 }: {
   order: DashboardOrder;
   onClose: () => void;
   onSettleSuccess: (updatedOrder: DashboardOrder) => void;
+  services: DashboardService[];
+  packages: DashboardPackage[];
+  initialProducts: DashboardProduct[];
 }) {
   const isReplacement =
     order.status === "replacement_pending" || order.status === "replacement";
@@ -61,6 +89,83 @@ function SettleOrderModalContent({
   const isSubmittingRef = React.useRef(false);
   const [showConfirm, setShowConfirm] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const [liveProducts, setLiveProducts] = useState<DashboardProduct[]>(initialProducts);
+  useEffect(() => {
+    if (initialProducts.length > 0) setLiveProducts(initialProducts);
+  }, [initialProducts]);
+
+  const fetchLiveProducts = useCallback(async () => {
+    try {
+      const res = await getLiveProductsAction();
+      if (res.success && res.products) {
+        setLiveProducts(res.products);
+      }
+    } catch {
+      // ignore background product refresh errors
+    }
+  }, []);
+
+  const isAdvanceOrder = order.status === "advance_paid";
+  const unfulfilledServiceItems = React.useMemo(() => {
+    if (!isAdvanceOrder || !order.lineItems) return [];
+    return order.lineItems
+      .map((item, idx) => ({ item, idx }))
+      .filter(
+        ({ item }) =>
+          !item.fulfilled && (item.itemType === "service" || item.itemType === "package")
+      );
+  }, [isAdvanceOrder, order.lineItems]);
+
+  useEffect(() => {
+    if (unfulfilledServiceItems.length > 0) {
+      fetchLiveProducts();
+    }
+  }, [unfulfilledServiceItems.length, fetchLiveProducts]);
+
+  const [fulfillments, setFulfillments] = useState<Record<number, LineItemFulfillmentDraft>>(() => {
+    const init: Record<number, LineItemFulfillmentDraft> = {};
+    (order.lineItems || []).forEach((li, idx) => {
+      if (!li.fulfilled && (li.itemType === "service" || li.itemType === "package")) {
+        const staffAssignments: Record<string, string> = {};
+        if (li.itemType === "package" && li.packageDetails?.components) {
+          for (const comp of li.packageDetails.components) {
+            if (comp.serviceId && comp.staffName) {
+              staffAssignments[String(comp.serviceId)] = comp.staffName;
+            }
+          }
+        }
+        init[idx] = {
+          staffName: li.staffName,
+          packageStaffAssignments:
+            Object.keys(staffAssignments).length > 0 ? staffAssignments : undefined,
+          selectedUnits: li.selectedUnits?.map((u, uIdx) => ({
+            qtyIndex: uIdx,
+            productId: u.productId,
+            productName: u.productName || "",
+            unitId: u.unitId || `${u.productId}-${u.unitNumber}`,
+            unitNumber: u.unitNumber,
+            staffName: u.staffName,
+            serviceId: u.serviceId,
+            serviceName: u.serviceName,
+          })),
+        };
+      }
+    });
+    return init;
+  });
+
+  const [partialModalTarget, setPartialModalTarget] = useState<{
+    lineItemIndex: number;
+    service: DashboardService;
+    quantity: number;
+  } | null>(null);
+
+  const [packageModalTarget, setPackageModalTarget] = useState<{
+    lineItemIndex: number;
+    pkg: DashboardPackage;
+    quantity: number;
+  } | null>(null);
 
   const isPendingDue = settlementType === "pending_due";
   const enteredNum = remainingAmount === "" ? 0 : Number(remainingAmount);
@@ -88,6 +193,27 @@ function SettleOrderModalContent({
     setShowConfirm(false);
     if (isSubmittingRef.current) return; isSubmittingRef.current = true; setIsSubmitting(true);
     try {
+      const lineItemFulfillments =
+        unfulfilledServiceItems.length > 0
+          ? unfulfilledServiceItems.map(({ idx }) => {
+              const draft = fulfillments[idx] || {};
+              return {
+                lineItemIndex: idx,
+                staffName: draft.staffName,
+                packageStaffAssignments: draft.packageStaffAssignments,
+                selectedUnits: draft.selectedUnits?.map((u) => ({
+                  productId: u.productId,
+                  productName: u.productName,
+                  unitNumber: u.unitNumber,
+                  unitId: u.unitId,
+                  staffName: u.staffName,
+                  serviceId: u.serviceId,
+                  serviceName: u.serviceName,
+                })),
+              };
+            })
+          : undefined;
+
       const res = await completeOrderAction({
         orderId: order.id,
         remainingAmount: enteredNum,
@@ -99,6 +225,7 @@ function SettleOrderModalContent({
           !isPendingDue && isCustomCompletionDate && customCompletionDateTime
             ? new Date(customCompletionDateTime).toISOString()
             : undefined,
+        lineItemFulfillments,
       });
 
       if (res.success && res.order) {
@@ -120,7 +247,7 @@ function SettleOrderModalContent({
       aria-modal="true"
       className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/40 backdrop-blur-[2px]"
     >
-      <div className="w-full max-w-[420px] bg-galla-surface border border-galla-line rounded-[5px] p-[21px] shadow-xl">
+      <div className="w-full max-w-[460px] max-h-[90vh] overflow-y-auto bg-galla-surface border border-galla-line rounded-[5px] p-[21px] shadow-xl">
         {/* Header */}
         <div className="flex items-center justify-between gap-3 mb-4">
           <div>
@@ -438,6 +565,131 @@ function SettleOrderModalContent({
             />
           </div>
 
+          {/* Optional Service & Package Staff / Product Unit Tracking at Advance Completion */}
+          {unfulfilledServiceItems.length > 0 && (
+            <div className="p-3 rounded-[6px] border border-galla-line bg-galla-paper/40 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[12px] font-semibold text-galla-ink">
+                  Services &amp; Products Used (Optional)
+                </span>
+                <span className="text-[11px] text-galla-ink-soft">
+                  Assign who served &amp; units used
+                </span>
+              </div>
+
+              <div className="space-y-2">
+                {unfulfilledServiceItems.map(({ item, idx }) => {
+                  const draft = fulfillments[idx] || {};
+                  const unitCount = draft.selectedUnits?.length || 0;
+                  const assignedPkgCount = draft.packageStaffAssignments
+                    ? Object.values(draft.packageStaffAssignments).filter(Boolean).length
+                    : 0;
+
+                  const matchedService: DashboardService | null =
+                    item.itemType === "service"
+                      ? services.find(
+                          (s) =>
+                            s.id === item.itemId ||
+                            s.name.toLowerCase() === item.name.toLowerCase()
+                        ) || {
+                          id: item.itemId || String(idx),
+                          name: item.name,
+                          price: item.unitPrice || 0,
+                          category: "",
+                          products: [],
+                          isActive: true,
+                        }
+                      : null;
+
+                  const matchedPkg: DashboardPackage | null =
+                    item.itemType === "package"
+                      ? packages.find(
+                          (p) =>
+                            p.id === item.itemId ||
+                            p.name.toLowerCase() === item.name.toLowerCase()
+                        ) || {
+                          id: item.itemId || String(idx),
+                          name: item.name,
+                          pricingType: "fixed",
+                          packagePrice: item.unitPrice || 0,
+                          products: [],
+                          isActive: true,
+                          services: (item.packageDetails?.components || []).map((c, cIdx) => ({
+                            serviceId: c.serviceId ? String(c.serviceId) : String(cIdx),
+                            name: c.name,
+                            regularPrice: c.componentPrice || 0,
+                            componentPrice: c.componentPrice || 0,
+                          })),
+                        }
+                      : null;
+
+                  const summaryText = [
+                    draft.staffName
+                      ? `Staff: ${draft.staffName}`
+                      : assignedPkgCount > 0
+                        ? `${assignedPkgCount} staff`
+                        : null,
+                    unitCount > 0 ? `${unitCount} ${unitCount === 1 ? "unit" : "units"}` : null,
+                  ]
+                    .filter(Boolean)
+                    .join(" • ");
+
+                  return (
+                    <div
+                      key={idx}
+                      className="flex items-center justify-between gap-2 bg-galla-surface border border-galla-line/80 rounded-[5px] px-2.5 py-2"
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        {item.itemType === "package" ? (
+                          <Layers className="h-3.5 w-3.5 text-amber-700 shrink-0" />
+                        ) : (
+                          <Scissors className="h-3.5 w-3.5 text-purple-600 shrink-0" />
+                        )}
+                        <div className="min-w-0">
+                          <div className="text-[12.5px] font-medium text-galla-ink truncate">
+                            {item.name}
+                            {(item.quantity || 1) > 1 ? ` ×${item.quantity}` : ""}
+                          </div>
+                          {summaryText && (
+                            <div className="text-[11px] text-galla-teal font-medium truncate">
+                              {summaryText}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (item.itemType === "package" && matchedPkg) {
+                            setPackageModalTarget({
+                              lineItemIndex: idx,
+                              pkg: matchedPkg,
+                              quantity: item.quantity || 1,
+                            });
+                          } else if (matchedService) {
+                            setPartialModalTarget({
+                              lineItemIndex: idx,
+                              service: matchedService,
+                              quantity: item.quantity || 1,
+                            });
+                          }
+                        }}
+                        className="text-[11.5px] font-medium text-galla-teal hover:underline cursor-pointer shrink-0"
+                      >
+                        {summaryText
+                          ? "Edit"
+                          : item.itemType === "package"
+                            ? `+ Services & Units (${matchedPkg?.services?.length || 0})`
+                            : "+ Staff & Units"}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           {/* Action Buttons */}
           <div className="pt-2 flex gap-2.5">
             <button
@@ -530,6 +782,63 @@ function SettleOrderModalContent({
           onConfirm={executeSettleOrder}
           onClose={() => setShowConfirm(false)}
         />
+
+        {partialModalTarget && (
+          <SelectPartialUnitsModal
+            key={`${partialModalTarget.lineItemIndex}-${partialModalTarget.service.id}`}
+            isOpen={true}
+            onClose={() => setPartialModalTarget(null)}
+            service={partialModalTarget.service}
+            quantity={partialModalTarget.quantity}
+            initialSelection={fulfillments[partialModalTarget.lineItemIndex]?.selectedUnits}
+            initialStaffName={fulfillments[partialModalTarget.lineItemIndex]?.staffName}
+            availableProducts={liveProducts}
+            onRefreshProducts={fetchLiveProducts}
+            onConfirm={(units, staffName) => {
+              const targetIdx = partialModalTarget.lineItemIndex;
+              setFulfillments((prev) => ({
+                ...prev,
+                [targetIdx]: {
+                  ...prev[targetIdx],
+                  selectedUnits: units,
+                  staffName: staffName || undefined,
+                },
+              }));
+              setPartialModalTarget(null);
+            }}
+          />
+        )}
+
+        {packageModalTarget && (
+          <SelectPackageUnitsModal
+            key={`${packageModalTarget.lineItemIndex}-${packageModalTarget.pkg.id}`}
+            isOpen={true}
+            onClose={() => setPackageModalTarget(null)}
+            pkg={packageModalTarget.pkg}
+            services={services}
+            quantity={packageModalTarget.quantity}
+            initialSelection={fulfillments[packageModalTarget.lineItemIndex]?.selectedUnits}
+            initialStaffName={fulfillments[packageModalTarget.lineItemIndex]?.staffName}
+            initialStaffAssignments={
+              fulfillments[packageModalTarget.lineItemIndex]?.packageStaffAssignments
+            }
+            availableProducts={liveProducts}
+            onRefreshProducts={fetchLiveProducts}
+            onConfirm={(units, primaryStaff, assignments) => {
+              const targetIdx = packageModalTarget.lineItemIndex;
+              setFulfillments((prev) => ({
+                ...prev,
+                [targetIdx]: {
+                  ...prev[targetIdx],
+                  selectedUnits: units,
+                  staffName: primaryStaff || undefined,
+                  packageStaffAssignments: assignments,
+                },
+              }));
+              setPackageModalTarget(null);
+            }}
+          />
+        )}
       </div>
     </div>
   );
