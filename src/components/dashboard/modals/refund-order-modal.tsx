@@ -158,7 +158,7 @@ function RefundOrderModalContent({
     >
       <div className={`w-full ${isProductOrder ? "max-w-[460px]" : "max-w-[420px]"} bg-galla-surface border border-galla-line rounded-[8px] p-5 shadow-2xl transition-all max-h-[90vh] overflow-y-auto`}>
         {/* Header */}
-        <div className="flex items-center justify-between pb-3 border-b border-galla-line/60 mb-3">
+        <div className="flex items-center justify-between gap-3 pb-3 border-b border-galla-line/60 mb-3">
           <div>
             <div className="flex items-center gap-2">
               <h3 className="text-[15px] font-bold text-galla-ink">
@@ -179,7 +179,7 @@ function RefundOrderModalContent({
             onClick={onClose}
             type="button"
             disabled={isSubmitting}
-            className="text-galla-ink-soft hover:text-galla-ink p-1 rounded transition-colors disabled:opacity-50 cursor-pointer"
+            className="h-9 w-9 rounded-[6px] bg-galla-surface border border-galla-line hover:bg-galla-paper flex items-center justify-center text-galla-ink shadow-2xs transition-all cursor-pointer shrink-0 disabled:opacity-50"
           >
             <X className="h-4 w-4" />
           </button>

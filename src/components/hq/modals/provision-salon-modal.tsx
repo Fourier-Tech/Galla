@@ -190,7 +190,7 @@ export function ProvisionSalonModal({ isOpen, onClose }: Props) {
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-galla-ink/40 backdrop-blur-sm font-sans">
       <div className="bg-white rounded-[12px] shadow-2xl w-full max-w-[560px] flex flex-col max-h-[92vh] overflow-hidden border border-galla-line animate-in fade-in zoom-in-95 duration-150">
         {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-galla-line bg-white shrink-0">
+        <div className="flex items-center justify-between gap-3 px-6 py-4 border-b border-galla-line bg-white shrink-0">
           <div className="flex items-center gap-3">
             <div className="h-9 w-9 rounded-[8px] bg-galla-teal/10 flex items-center justify-center">
               <Store className="h-5 w-5 text-galla-teal" />
@@ -202,9 +202,9 @@ export function ProvisionSalonModal({ isOpen, onClose }: Props) {
           </div>
           <button
             onClick={handleClose}
-            className="p-1.5 rounded-full hover:bg-galla-paper text-galla-ink-soft hover:text-galla-ink transition-colors cursor-pointer"
+            className="h-9 w-9 rounded-[6px] bg-galla-surface border border-galla-line hover:bg-galla-paper flex items-center justify-center text-galla-ink shadow-2xs transition-all cursor-pointer shrink-0"
           >
-            <X className="h-5 w-5" />
+            <X className="h-4 w-4" />
           </button>
         </div>
 
