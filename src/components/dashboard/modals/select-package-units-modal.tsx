@@ -30,6 +30,7 @@ interface SelectPackageUnitsModalProps {
   initialStaffName?: string;
   initialStaffAssignments?: Record<string, string>;
   availableProducts: DashboardProduct[];
+  staffOnly?: boolean;
   onConfirm: (
     selectedUnits: SelectedPartialUnit[],
     primaryStaffName: string,
@@ -51,6 +52,7 @@ export function SelectPackageUnitsModal({
   initialStaffName = "",
   initialStaffAssignments = EMPTY_ASSIGNMENTS,
   availableProducts,
+  staffOnly = false,
   onConfirm,
   onRefreshProducts,
 }: SelectPackageUnitsModalProps) {
@@ -257,24 +259,9 @@ export function SelectPackageUnitsModal({
   };
 
   const handleConfirm = () => {
-    // Validate: each service with partial products must have at least one unit selected
-    for (const bSvc of bundledServices) {
-      if (bSvc.partialProducts.length > 0) {
-        const hasSelection = selectedUnits.some(
-          (u) => u.serviceId === bSvc.serviceId
-        );
-        if (!hasSelection) {
-          setErrorMsg(
-            `Please select an open product unit for service "${bSvc.name}".`
-          );
-          return;
-        }
-      }
-    }
-
     setErrorMsg(null);
 
-    // Build finalized assignments and attach staff to each unit
+    // Build finalized assignments and attach staff to each unit (all optional)
     const finalAssignments: Record<string, string> = {};
     for (const bSvc of bundledServices) {
       const staff = getEffectiveStaff(bSvc.serviceId);
@@ -284,14 +271,16 @@ export function SelectPackageUnitsModal({
     }
 
     const trimmedCommonStaff = commonStaffName.trim();
-    const finalUnits = selectedUnits.map((u) => {
-      const sId = u.serviceId || "";
-      const unitStaff = finalAssignments[sId] || trimmedCommonStaff || undefined;
-      return {
-        ...u,
-        staffName: unitStaff,
-      };
-    });
+    const finalUnits = staffOnly
+      ? []
+      : selectedUnits.map((u) => {
+          const sId = u.serviceId || "";
+          const unitStaff = finalAssignments[sId] || trimmedCommonStaff || undefined;
+          return {
+            ...u,
+            staffName: unitStaff,
+          };
+        });
 
     // Primary staff label: if common staff entered, use it; otherwise join unique staff
     const uniqueStaff = Array.from(
@@ -316,7 +305,11 @@ export function SelectPackageUnitsModal({
             </div>
             <div>
               <h3 className="font-semibold text-[14.5px] text-galla-ink flex items-center gap-2">
-                <span>Configure Package Units & Staff</span>
+                <span>
+                  {staffOnly
+                    ? "Package Services & Staff (Optional)"
+                    : "Configure Package Services, Units & Staff (Optional)"}
+                </span>
                 <span className="text-[10px] uppercase font-bold tracking-wider px-1.5 py-0.2 rounded-[4px] bg-amber-100 text-amber-900 border border-amber-300">
                   Package
                 </span>
@@ -380,6 +373,12 @@ export function SelectPackageUnitsModal({
             </div>
           )}
 
+          {staffOnly && (
+            <div className="p-2.5 rounded-[5px] bg-amber-50/70 border border-amber-200 text-[12px] text-amber-900">
+              Product units will be selected and deducted when this advance booking is completed.
+            </div>
+          )}
+
           <div className="space-y-4">
             {bundledServices.map((bSvc, sIdx) => {
               const hasPartial = bSvc.partialProducts.length > 0;
@@ -411,11 +410,11 @@ export function SelectPackageUnitsModal({
                   </div>
 
                   {/* Partial Products for this Service */}
-                  {hasPartial ? (
+                  {!staffOnly && hasPartial ? (
                     <div className="space-y-2.5 pt-0.5">
                       <div className="text-[11.5px] font-medium text-galla-ink-soft flex items-center gap-1">
                         <Sparkles className="h-3 w-3 text-purple-600" />
-                        <span>Select In-Salon Product Unit:</span>
+                        <span>Select In-Salon Product Unit (Optional):</span>
                       </div>
 
                       {bSvc.partialProducts.map((pItem) => {
@@ -546,36 +545,32 @@ export function SelectPackageUnitsModal({
                         );
                       })}
                     </div>
-                  ) : (
+                  ) : !staffOnly ? (
                     <div className="py-1 text-[11.5px] text-galla-ink-soft italic">
                       No salon-use product units required for this service.
                     </div>
-                  )}
+                  ) : null}
 
-                  {/* Individual Staff Input if applySameStaff is false and (not a partial product service OR product unit is checked) */}
-                  {!applySameStaff &&
-                    (!hasPartial ||
-                      selectedUnits.some(
-                        (u) => u.serviceId === bSvc.serviceId
-                      )) && (
-                      <div className="pt-1 border-t border-galla-line/50 flex items-center gap-2 animate-in fade-in-50">
-                        <span className="text-[11.5px] font-medium text-galla-ink-soft shrink-0">
-                          Staff for this service:
-                        </span>
-                        <input
-                          type="text"
-                          value={currentStaff}
-                          onChange={(e) =>
-                            handleStaffChangeForService(
-                              bSvc.serviceId,
-                              e.target.value
-                            )
-                          }
-                          placeholder="e.g. Pooja, Sneha..."
-                          className="flex-1 px-2.5 py-1 text-[12px] rounded-[4px] border border-galla-line bg-galla-surface text-galla-ink placeholder:text-galla-ink-soft focus:outline-none focus:ring-1 focus:ring-galla-teal"
-                        />
-                      </div>
-                    )}
+                  {/* Individual Staff Input when applying per-service staff */}
+                  {!applySameStaff && (
+                    <div className="pt-1 border-t border-galla-line/50 flex items-center gap-2 animate-in fade-in-50">
+                      <span className="text-[11.5px] font-medium text-galla-ink-soft shrink-0">
+                        Staff for this service:
+                      </span>
+                      <input
+                        type="text"
+                        value={currentStaff}
+                        onChange={(e) =>
+                          handleStaffChangeForService(
+                            bSvc.serviceId,
+                            e.target.value
+                          )
+                        }
+                        placeholder="e.g. Pooja, Sneha..."
+                        className="flex-1 px-2.5 py-1 text-[12px] rounded-[4px] border border-galla-line bg-galla-surface text-galla-ink placeholder:text-galla-ink-soft focus:outline-none focus:ring-1 focus:ring-galla-teal"
+                      />
+                    </div>
+                  )}
                 </div>
               );
             })}

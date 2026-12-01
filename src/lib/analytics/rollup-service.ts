@@ -149,6 +149,17 @@ export async function syncRollupForPeriod(
                                 { $lte: ["$$this.recordedAt", endDate] },
                                 { $gt: ["$$this.amount", 0] },
                                 { $ne: ["$$this.type", "refund"] },
+                                {
+                                  $not: [
+                                    {
+                                      $regexMatch: {
+                                        input: { $ifNull: ["$$this.notes", ""] },
+                                        regex: "^Cleared via Order\\b",
+                                        options: "i",
+                                      },
+                                    },
+                                  ],
+                                },
                               ],
                             },
                             "$$this.amount",

@@ -6,7 +6,7 @@ import { Tenant } from "@/lib/db/models/tenant.model";
 import { User } from "@/lib/db/models/user.model";
 import { Order } from "@/lib/db/models/order.model";
 import { DashboardOrder, DashboardPaymentMode, DashboardRefundMode } from "@/types/dashboard";
-import { formatOrderTime, checkIsToday, checkIsLast24Hours, resolveOrderLineItems, formatNoteDisplay } from "@/lib/utils";
+import { formatOrderTime, checkIsToday, checkIsLast24Hours, resolveOrderLineItems, formatNoteDisplay, canOrderBeModified24h, computeOrderTodayPaid, serializeClearedDues } from "@/lib/utils";
 
 export async function GET(request: Request) {
   try {
@@ -165,27 +165,7 @@ export async function GET(request: Request) {
       const isToday = checkIsToday(o.createdAt) || Boolean(o.completedAt && checkIsToday(o.completedAt)) || hasTodayPayment || hasTodayRefund || hasTodayReturn;
       const isLast24Hours = checkIsLast24Hours(o.createdAt) || Boolean(o.completedAt && checkIsLast24Hours(o.completedAt)) || hasLast24hPayment || hasLast24hRefund || hasLast24hReturn;
 
-      const todayPaid = (() => {
-        let rawTodayPaid = 0;
-        if (o.payments && Array.isArray(o.payments) && o.payments.length > 0) {
-          rawTodayPaid = o.payments
-            .filter((p: any) => {
-              if (!p.recordedAt || !checkIsToday(p.recordedAt)) return false;
-              if (checkIsToday(o.createdAt)) return true;
-              return p.type !== "refund" && p.amount > 0;
-            })
-            .reduce((sum: number, p: any) => sum + (typeof p.amount === "number" && !isNaN(p.amount) ? p.amount : 0), 0);
-        } else {
-          rawTodayPaid = checkIsToday(o.createdAt) ? (typeof o.amountPaid === "number" && !isNaN(o.amountPaid) ? o.amountPaid : 0) : 0;
-        }
-
-        const totalCashRefunds = o.returns && Array.isArray(o.returns)
-          ? o.returns.reduce((sum: number, r: any) => sum + (r.cashRefund || (r.refundMode !== "reduce_due" && r.customerResolution === "refund" ? r.refundAmount || 0 : 0)), 0)
-          : (o.refundDetails?.refundAmount || 0);
-
-        const netRetained = Math.max(0, (o.amountPaid || 0) - (o.status === "cancelled_refunded" ? (o.refundDetails?.refundAmount || o.amountPaid || 0) : totalCashRefunds));
-        return Math.max(0, Math.min(rawTodayPaid, netRetained));
-      })();
+      const todayPaid = computeOrderTodayPaid(o);
 
       const latestPaymentDate = (o.payments && Array.isArray(o.payments) && o.payments.length > 0)
         ? o.payments[o.payments.length - 1]?.recordedAt
@@ -236,8 +216,9 @@ export async function GET(request: Request) {
         lastUpdatedTime,
         isToday,
         isLast24Hours,
-        canEditOrDelete: createdTime > 0 && Date.now() - createdTime <= 24 * 60 * 60 * 1000,
+        canEditOrDelete: canOrderBeModified24h(o).allowed,
         isDeleted: Boolean(o.isDeleted),
+        clearedDues: serializeClearedDues((o as any).clearedDues),
         createdAt: o.createdAt ? new Date(o.createdAt).toISOString() : undefined,
         completedAt: o.completedAt ? new Date(o.completedAt).toISOString() : undefined,
         refundedAt: o.refundDetails?.refundedAt ? new Date(o.refundDetails.refundedAt).toISOString() : undefined,

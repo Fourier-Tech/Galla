@@ -14,7 +14,7 @@ import {
   Phone,
   MessageSquare,
 } from "lucide-react";
-import { DashboardOrder, DashboardProduct, DashboardService, OrderStatus } from "@/types/dashboard";
+import { DashboardOrder, DashboardProduct, DashboardService, DashboardPackage, DashboardCustomer, OrderStatus } from "@/types/dashboard";
 import { StatusPill } from "@/components/dashboard/status-pill";
 import { RescheduleOrderModal } from "@/components/dashboard/modals/reschedule-order-modal";
 import { OrderDetailsModal } from "@/components/dashboard/modals/order-details-modal";
@@ -37,11 +37,14 @@ import {
   getOrderPendingDue,
   getOrderEffectiveStatus,
   getOrderEffectiveBilling,
+  applyClearedDueOrderUpdate,
 } from "@/lib/utils";
 
 interface OrdersTabProps {
   orders: DashboardOrder[];
   services?: DashboardService[];
+  packages?: DashboardPackage[];
+  customers?: DashboardCustomer[];
   products?: DashboardProduct[];
   initialTotalCount?: number;
   initialStatusCounts?: Record<string, number>;
@@ -52,8 +55,18 @@ interface OrdersTabProps {
   onOpenRefund?: (order: DashboardOrder) => void;
   onRescheduleOrder?: (updatedOrder: DashboardOrder) => void;
   onOpenSettle?: (order: DashboardOrder) => void;
-  onDeleteOrder?: (orderId: string) => void;
-  onEditOrder?: (updatedOrder: DashboardOrder, clearedDueOrderIds?: string[]) => void;
+  onDeleteOrder?: (
+    orderId: string,
+    updatedProducts?: DashboardProduct[],
+    revertedClearedOrderIds?: string[],
+    deletedExpenseIds?: string[],
+  ) => void;
+  onEditOrder?: (
+    updatedOrder: DashboardOrder,
+    clearedDueOrderIds?: string[],
+    revertedClearedOrderIds?: string[],
+    updatedProducts?: DashboardProduct[],
+  ) => void;
 }
 
 const FILTER_OPTIONS: { id: "all" | OrderStatus | "replacement"; label: string }[] = [
@@ -69,6 +82,8 @@ const FILTER_OPTIONS: { id: "all" | OrderStatus | "replacement"; label: string }
 export function OrdersTab({
   orders,
   services = [],
+  packages = [],
+  customers = [],
   products = [],
   initialTotalCount,
   initialStatusCounts,
@@ -1555,10 +1570,20 @@ export function OrdersTab({
         <DeleteOrderModal
           order={orderToDelete}
           onClose={() => setOrderToDelete(null)}
-          onDeleteSuccess={(deletedId) => {
-            setDisplayedOrders((prev) => prev.filter((o) => o.id !== deletedId));
+          onDeleteSuccess={(deletedId, updatedProducts, revertedClearedOrderIds, deletedExpenseIds) => {
+            const revertedSet = new Set(revertedClearedOrderIds || []);
+            setDisplayedOrders((prev) =>
+              prev
+                .filter((o) => o.id !== deletedId)
+                .map((o) => {
+                  if (!revertedSet.has(o.id)) return o;
+                  const clearedAmt =
+                    orderToDelete.clearedDues?.find((cd) => cd.id === o.id)?.amount || 0;
+                  return applyClearedDueOrderUpdate(o, { revertAmount: clearedAmt });
+                })
+            );
             setTotalCount((prev) => Math.max(0, prev - 1));
-            onDeleteOrder?.(deletedId);
+            onDeleteOrder?.(deletedId, updatedProducts, revertedClearedOrderIds, deletedExpenseIds);
             setOrderToDelete(null);
             if (selectedOrderDetails?.id === deletedId) {
               setSelectedOrderDetails(null);
@@ -1573,26 +1598,32 @@ export function OrdersTab({
           isOpen={true}
           editingOrder={orderToEdit}
           services={services}
+          packages={packages}
           initialProducts={products}
           orders={orders}
-          customers={[]}
+          customers={customers}
           onClose={() => setOrderToEdit(null)}
-          onEditOrder={(updated, clearedDueOrderIds) => {
+          onEditOrder={(updated, clearedDueOrderIds, revertedClearedOrderIds, updatedProducts) => {
+            const oldClearedMap = new Map((orderToEdit.clearedDues || []).map((cd) => [cd.id, cd.amount]));
+            const newClearedMap = new Map((updated.clearedDues || []).map((cd) => [cd.id, cd.amount]));
+            const clearedSet = new Set(clearedDueOrderIds || []);
+            const revertedSet = new Set(revertedClearedOrderIds || []);
             setDisplayedOrders((prev) =>
               prev.map((o) => {
                 if (o.id === updated.id) return updated;
-                if (clearedDueOrderIds && clearedDueOrderIds.includes(o.id)) {
-                  return {
-                    ...o,
-                    paid: o.amount,
-                    status: "completed" as const,
-                    latestActivityAt: new Date().toISOString(),
-                  };
+                if (clearedSet.has(o.id)) {
+                  const settledAmt =
+                    (newClearedMap.get(o.id) ?? Math.max(0, (o.amount || 0) - (o.paid || 0))) -
+                    (oldClearedMap.get(o.id) || 0);
+                  return settledAmt > 0 ? applyClearedDueOrderUpdate(o, { settleAmount: settledAmt }) : o;
+                }
+                if (revertedSet.has(o.id)) {
+                  return applyClearedDueOrderUpdate(o, { revertAmount: oldClearedMap.get(o.id) || 0 });
                 }
                 return o;
               })
             );
-            onEditOrder?.(updated, clearedDueOrderIds);
+            onEditOrder?.(updated, clearedDueOrderIds, revertedClearedOrderIds, updatedProducts);
             setSelectedOrderDetails((prev) => (prev?.id === updated.id ? updated : prev));
             setOrderToEdit(null);
           }}

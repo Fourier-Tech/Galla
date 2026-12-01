@@ -656,10 +656,28 @@ export function getBillStatus(po: {
   return { statusKey: "pending", pillStatus: "created", label: "Pending" };
 }
 
+export function getOrderSettledDuesAmount(order: {
+  clearedDues?: { id?: string; amount?: number }[];
+  notes?: string;
+}): number {
+  if (Array.isArray(order.clearedDues) && order.clearedDues.length > 0) {
+    return order.clearedDues.reduce((sum, cd) => sum + (cd.amount || 0), 0);
+  }
+  if (!order.notes) return 0;
+  const match = order.notes.match(/Includes previous dues:\s*([^|]+)/i);
+  if (!match) return 0;
+  return match[1].split(",").reduce((sum, part) => {
+    const amtMatch = part.match(/\(₹?\s*([0-9]+(?:\.[0-9]+)?)\)/);
+    return sum + (amtMatch ? Number(amtMatch[1]) || 0 : 0);
+  }, 0);
+}
+
 export function getOrderRefundBreakdown(order: {
   status: string;
   paid?: number;
   refundAmount?: number;
+  notes?: string;
+  clearedDues?: Array<{ id?: string; amount?: number }>;
   payments?: Array<{ amount: number; type?: string }>;
   returns?: Array<{ cashRefund?: number; refundMode?: string; customerResolution?: string; refundAmount?: number }>;
 }): {
@@ -668,8 +686,10 @@ export function getOrderRefundBreakdown(order: {
   totalCollected: number;
   totalRefunded: number;
   retainedAmount: number;
+  settledDuesAmount: number;
 } {
   const effectiveStatus = getOrderEffectiveStatus(order);
+  const settledDuesAmount = getOrderSettledDuesAmount(order);
   const isRefunded = order.status === "cancelled_refunded" || effectiveStatus === "cancelled_refunded";
   if (!isRefunded) {
     return {
@@ -678,6 +698,7 @@ export function getOrderRefundBreakdown(order: {
       totalCollected: order.paid || 0,
       totalRefunded: 0,
       retainedAmount: 0,
+      settledDuesAmount,
     };
   }
 
@@ -698,7 +719,7 @@ export function getOrderRefundBreakdown(order: {
       : cashRefundTotal > 0
       ? cashRefundTotal
       : (order.paid || 0);
-  const retainedAmount = Math.max(0, totalCollected - totalRefunded);
+  const retainedAmount = Math.max(0, totalCollected - totalRefunded - settledDuesAmount);
   const isPartialRefund = retainedAmount > 0;
 
   return {
@@ -707,6 +728,7 @@ export function getOrderRefundBreakdown(order: {
     totalCollected,
     totalRefunded,
     retainedAmount,
+    settledDuesAmount,
   };
 }
 
@@ -1026,6 +1048,430 @@ export function canOrderBeRefunded(order: {
   return (order.paid || 0) > 0;
 }
 
+const LOCKED_MODIFY_STATUSES = new Set([
+  "cancelled_refunded",
+  "cancelled_converted",
+  "replacement",
+  "replacement_pending",
+  "replacement_completed",
+]);
+
+/**
+ * Checks whether an order is eligible for 24-hour clerical edit or void/delete.
+ * Disallows modification after 24h from DB creation, or after refunds/conversions/returns/replacements.
+ */
+export function canOrderBeModified24h(
+  order: {
+    createdAt?: Date | string;
+    isDeleted?: boolean;
+    status?: string;
+    returns?: unknown[];
+    lineItems?: Array<{ returnedQuantity?: number; replacedQuantity?: number }>;
+  },
+  nowMs: number = Date.now(),
+): { allowed: boolean; reason?: string } {
+  if (order.isDeleted) {
+    return { allowed: false, reason: "Order has already been deleted." };
+  }
+  const createdTime = order.createdAt ? new Date(order.createdAt).getTime() : 0;
+  if (!createdTime || nowMs - createdTime > 24 * 60 * 60 * 1000) {
+    return { allowed: false, reason: "The 24-hour modification window has expired." };
+  }
+  if (order.status && LOCKED_MODIFY_STATUSES.has(order.status)) {
+    return {
+      allowed: false,
+      reason: "Refunded, converted, or replacement orders cannot be edited.",
+    };
+  }
+  const hasReturns =
+    (Array.isArray(order.returns) && order.returns.length > 0) ||
+    (Array.isArray(order.lineItems) &&
+      order.lineItems.some((li) => (li.returnedQuantity || 0) > 0 || (li.replacedQuantity || 0) > 0));
+  if (hasReturns) {
+    return {
+      allowed: false,
+      reason: "Orders with returned or replaced items cannot be edited.",
+    };
+  }
+  return { allowed: true };
+}
+
+/**
+ * Checks whether an order is eligible for permanent deletion within 24 hours of creation.
+ * Strictly gated by the 24h window — includes refunded, returned, and replacement orders
+ * so clerical mistakes can be cleanly wiped within 24h (while edits stay locked).
+ */
+export function canOrderBeDeleted24h(
+  order: {
+    createdAt?: Date | string;
+    isDeleted?: boolean;
+  },
+  nowMs: number = Date.now(),
+): { allowed: boolean; reason?: string } {
+  if (order.isDeleted) {
+    return { allowed: false, reason: "Order has already been deleted." };
+  }
+  const createdTime = order.createdAt ? new Date(order.createdAt).getTime() : 0;
+  if (!createdTime || nowMs - createdTime > 24 * 60 * 60 * 1000) {
+    return { allowed: false, reason: "The 24-hour delete window has expired." };
+  }
+  return { allowed: true };
+}
+
+/**
+ * Formats a Date/ISO string as local YYYY-MM-DDTHH:mm for <input type="datetime-local"> without UTC drift.
+ */
+export function toLocalDateTimeInputString(dateInput: Date | string = new Date()): string {
+  const d = typeof dateInput === "string" ? new Date(dateInput) : dateInput;
+  if (isNaN(d.getTime())) return "";
+  const tzOffsetMs = d.getTimezoneOffset() * 60000;
+  return new Date(d.getTime() - tzOffsetMs).toISOString().slice(0, 16);
+}
+
+export type BillRowTone = "default" | "muted" | "emerald" | "amber" | "rose";
+
+export interface BillBreakdownRow {
+  label: string;
+  value: string;
+  tone: BillRowTone;
+  bold?: boolean;
+  dividerBefore?: boolean;
+}
+
+export interface BillBreakdownResult {
+  rows: BillBreakdownRow[];
+  highlight: {
+    label: string;
+    value: string;
+    tone: BillRowTone;
+    boxed?: boolean;
+  };
+  statusNote?: {
+    text: string;
+    tone: "emerald" | "muted" | "amber" | "rose";
+  };
+}
+
+export interface BillBreakdownInput {
+  subtotal: number;
+  discountAmount: number;
+  discountLabel?: string;
+  previousDuesAdded: number;
+  extraPaid: number;
+  originalBillAmount: number;
+  replacementUpgrade: number;
+  replacementDowngrade: number;
+  returnDeduction: number;
+  totalCollected: number;
+  netAmountPaid: number;
+  totalRefunded: number;
+  settledDuesTotal: number;
+  retainedByShop: number;
+  netBillAmount: number;
+  dueAmount: number;
+  isDue: boolean;
+  isRefunded: boolean;
+  isConverted: boolean;
+}
+
+/**
+ * Builds deduplicated accounting rows and a single primary highlighted outcome
+ * for the OrderDetailsModal Bill & Settlement sidebar across all order states.
+ */
+export function buildOrderBillBreakdown(input: BillBreakdownInput): BillBreakdownResult {
+  const {
+    subtotal,
+    discountAmount,
+    discountLabel = "Discount",
+    previousDuesAdded,
+    extraPaid,
+    originalBillAmount,
+    replacementUpgrade,
+    replacementDowngrade,
+    returnDeduction,
+    totalCollected,
+    netAmountPaid,
+    totalRefunded,
+    settledDuesTotal,
+    retainedByShop,
+    netBillAmount,
+    dueAmount,
+    isDue,
+    isRefunded,
+    isConverted,
+  } = input;
+
+  const rows: BillBreakdownRow[] = [];
+  const baseBill = Math.max(0, originalBillAmount - replacementUpgrade);
+  const hasBaseAdjustments = discountAmount > 0 || previousDuesAdded > 0 || extraPaid > 0;
+  const hasPostAdjustments =
+    replacementUpgrade > 0 || replacementDowngrade > 0 || returnDeduction > 0;
+
+  const pushBaseRows = (includeBaseBill: boolean) => {
+    if (hasBaseAdjustments) {
+      rows.push({ label: "Items Subtotal", value: formatRupee(subtotal), tone: "muted" });
+      if (discountAmount > 0) {
+        rows.push({ label: discountLabel, value: `- ${formatRupee(discountAmount)}`, tone: "emerald" });
+      }
+      if (previousDuesAdded > 0) {
+        rows.push({ label: "Previous Dues Added", value: `+${formatRupee(previousDuesAdded)}`, tone: "amber" });
+      }
+      if (extraPaid > 0) {
+        rows.push({ label: "Extra Paid", value: `+${formatRupee(extraPaid)}`, tone: "amber" });
+      }
+      if (includeBaseBill) {
+        rows.push({
+          label: "Total Bill",
+          value: formatRupee(baseBill),
+          tone: "default",
+          bold: true,
+          dividerBefore: true,
+        });
+      }
+    } else if (includeBaseBill) {
+      rows.push({
+        label: hasPostAdjustments ? "Original Bill" : "Total Bill",
+        value: formatRupee(baseBill),
+        tone: "muted",
+      });
+    }
+  };
+
+  const pushPostAdjustmentRows = () => {
+    if (replacementUpgrade > 0) {
+      rows.push({ label: "Replacement Upgrade", value: `+${formatRupee(replacementUpgrade)}`, tone: "default" });
+    }
+    if (returnDeduction > 0) {
+      rows.push({ label: "Returned Items", value: `- ${formatRupee(returnDeduction)}`, tone: "rose" });
+    }
+    if (replacementDowngrade > 0) {
+      rows.push({
+        label: "Replacement Downgrade",
+        value: `- ${formatRupee(replacementDowngrade)}`,
+        tone: "rose",
+      });
+    }
+  };
+
+  if (isRefunded) {
+    pushBaseRows(true);
+    if (totalCollected !== baseBill) {
+      rows.push({ label: "Amount Collected", value: formatRupee(totalCollected), tone: "muted" });
+    }
+    if (replacementUpgrade > 0) {
+      rows.push({ label: "Replacement Upgrade", value: `+${formatRupee(replacementUpgrade)}`, tone: "default" });
+    }
+    if (returnDeduction > 0 && Math.abs(totalRefunded - returnDeduction) < 0.01) {
+      rows.push({ label: "Returned & Refunded", value: `- ${formatRupee(totalRefunded)}`, tone: "rose" });
+    } else {
+      if (returnDeduction > 0) {
+        rows.push({ label: "Returned Items", value: `- ${formatRupee(returnDeduction)}`, tone: "rose" });
+      }
+      if (totalRefunded > 0) {
+        rows.push({ label: "Refund Issued", value: `- ${formatRupee(totalRefunded)}`, tone: "rose" });
+      }
+    }
+
+    if (settledDuesTotal > 0 && retainedByShop > 0) {
+      rows.push({ label: "Applied to Previous Dues", value: formatRupee(settledDuesTotal), tone: "amber" });
+      return {
+        rows,
+        highlight: {
+          label: "Retained Charge / Fee",
+          value: `+${formatRupee(retainedByShop)}`,
+          tone: "emerald",
+          boxed: true,
+        },
+      };
+    }
+    if (settledDuesTotal > 0) {
+      return {
+        rows,
+        highlight: {
+          label: "Settled on Previous Dues",
+          value: formatRupee(settledDuesTotal),
+          tone: "amber",
+          boxed: true,
+        },
+      };
+    }
+    if (retainedByShop > 0) {
+      return {
+        rows,
+        highlight: {
+          label: "Retained Charge / Fee",
+          value: `+${formatRupee(retainedByShop)}`,
+          tone: "emerald",
+          boxed: true,
+        },
+      };
+    }
+    return {
+      rows,
+      highlight: { label: "Net Retained", value: formatRupee(0), tone: "rose" },
+      statusNote: {
+        text: totalRefunded > 0 ? "Refunded in full" : "Cancelled • ₹0 collected",
+        tone: "muted",
+      },
+    };
+  }
+
+  if (isConverted) {
+    if (hasBaseAdjustments || originalBillAmount !== netAmountPaid) {
+      pushBaseRows(true);
+    }
+    return {
+      rows,
+      highlight: {
+        label: "Converted Amount",
+        value: formatRupee(netAmountPaid),
+        tone: "default",
+      },
+      statusNote: { text: "Order cancelled & converted", tone: "muted" },
+    };
+  }
+
+  if (isDue) {
+    const hasPaymentDeduction = netAmountPaid > 0;
+    pushBaseRows(hasPostAdjustments || hasPaymentDeduction);
+    pushPostAdjustmentRows();
+    if (hasPostAdjustments && hasPaymentDeduction) {
+      rows.push({
+        label: "Net Bill",
+        value: formatRupee(netBillAmount),
+        tone: "default",
+        bold: true,
+        dividerBefore: true,
+      });
+    }
+    if (hasPaymentDeduction) {
+      rows.push({ label: "Amount Paid", value: `- ${formatRupee(netAmountPaid)}`, tone: "emerald" });
+    }
+    return {
+      rows,
+      highlight: {
+        label: "Balance Due",
+        value: formatRupee(dueAmount),
+        tone: "rose",
+      },
+      statusNote: hasPaymentDeduction ? undefined : { text: "No payment recorded yet", tone: "muted" },
+    };
+  }
+
+  // Fully settled (completed / advance_paid with 0 due / replacement)
+  pushBaseRows(hasPostAdjustments);
+  pushPostAdjustmentRows();
+  if (netAmountPaid > 0 && Math.abs(netAmountPaid - netBillAmount) >= 1) {
+    rows.push({ label: "Amount Paid", value: formatRupee(netAmountPaid), tone: "emerald" });
+  }
+  return {
+    rows,
+    highlight: {
+      label: hasPostAdjustments ? "Net Bill" : "Total Bill",
+      value: formatRupee(netBillAmount),
+      tone: "default",
+    },
+    statusNote: { text: "Settled in full", tone: "emerald" },
+  };
+}
+
+/**
+ * Identifies synthetic settlement entries written onto a previous due order when
+ * it was settled via another order's bill (revenue is already recorded on the settling order).
+ */
+export function isCrossOrderSettlementPayment(p?: { notes?: string } | null): boolean {
+  return Boolean(p?.notes && /^Cleared via Order\b/i.test(p.notes));
+}
+
+export function serializeClearedDues(
+  clearedDues?: Array<{ orderNumber?: string; id?: string; amount?: number }> | null,
+): Array<{ id: string; amount: number }> | undefined {
+  if (!Array.isArray(clearedDues) || clearedDues.length === 0) return undefined;
+  return clearedDues.map((cd) => ({ id: cd.orderNumber || cd.id || "", amount: cd.amount || 0 }));
+}
+
+/**
+ * Computes optimistic updated `paid` & `status` for a prior due order when cleared or reverted.
+ */
+export function applyClearedDueOrderUpdate<
+  T extends { amount?: number; paid?: number; status: any; advanceAmount?: number; scheduledFor?: string; latestActivityAt?: string },
+>(
+  o: T,
+  opts: { settleAmount?: number; revertAmount?: number },
+): T {
+  const total = o.amount || 0;
+  if (opts.settleAmount !== undefined) {
+    const nextPaid = Math.min(total, (o.paid || 0) + opts.settleAmount);
+    return {
+      ...o,
+      paid: nextPaid,
+      status: nextPaid >= total ? "completed" : o.status,
+      latestActivityAt: new Date().toISOString(),
+    };
+  }
+  const restoredPaid = Math.max(0, (o.paid || 0) - (opts.revertAmount || 0));
+  return {
+    ...o,
+    paid: restoredPaid,
+    status:
+      restoredPaid >= total
+        ? "completed"
+        : o.advanceAmount || o.scheduledFor
+          ? "advance_paid"
+          : "created",
+  };
+}
+
+/**
+ * Computes net cash/digital collection recorded today for an order doc,
+ * excluding refunds and cross-order settlement memos already billed on the settling order.
+ */
+export function computeOrderTodayPaid(o: {
+  createdAt?: Date | string;
+  amountPaid?: number;
+  status?: string;
+  payments?: Array<{ amount?: number; type?: string; recordedAt?: Date | string; notes?: string }>;
+  refundDetails?: { refundAmount?: number };
+  returns?: Array<{ cashRefund?: number; refundMode?: string; customerResolution?: string; refundAmount?: number }>;
+}): number {
+  let rawTodayPaid = 0;
+  if (o.payments && Array.isArray(o.payments) && o.payments.length > 0) {
+    rawTodayPaid = o.payments
+      .filter((p) => {
+        if (!p.recordedAt || !checkIsToday(p.recordedAt)) return false;
+        if (isCrossOrderSettlementPayment(p)) return false;
+        if (o.createdAt && checkIsToday(o.createdAt)) return true;
+        return p.type !== "refund" && (p.amount || 0) > 0;
+      })
+      .reduce((sum, p) => sum + (typeof p.amount === "number" && !isNaN(p.amount) ? p.amount : 0), 0);
+  } else {
+    rawTodayPaid =
+      o.createdAt && checkIsToday(o.createdAt)
+        ? typeof o.amountPaid === "number" && !isNaN(o.amountPaid)
+          ? o.amountPaid
+          : 0
+        : 0;
+  }
+
+  const totalCashRefunds =
+    o.returns && Array.isArray(o.returns)
+      ? o.returns.reduce(
+          (sum, r) =>
+            sum +
+            (r.cashRefund ||
+              (r.refundMode !== "reduce_due" && r.customerResolution === "refund" ? r.refundAmount || 0 : 0)),
+          0,
+        )
+      : o.refundDetails?.refundAmount || 0;
+
+  const netRetained = Math.max(
+    0,
+    (o.amountPaid || 0) -
+      (o.status === "cancelled_refunded" ? o.refundDetails?.refundAmount || o.amountPaid || 0 : totalCashRefunds),
+  );
+  return Math.max(0, Math.min(rawTodayPaid, netRetained));
+}
+
 /**
  * Resolves unified product stock and in-use unit count from either a lean MongoDB document
  * (where Mongoose virtuals like sellStock/useStock are absent) or a hydrated document/legacy shape.
@@ -1048,5 +1494,4 @@ export function resolveProductStock(p: any): { stock: number; inUse: number } {
       : p.useStock || 0;
   return { stock, inUse };
 }
-
 

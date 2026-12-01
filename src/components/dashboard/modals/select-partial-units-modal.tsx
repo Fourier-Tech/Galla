@@ -24,6 +24,7 @@ interface SelectPartialUnitsModalProps {
   initialSelection?: SelectedPartialUnit[];
   initialStaffName?: string;
   availableProducts: DashboardProduct[];
+  staffOnly?: boolean;
   onConfirm: (selectedUnits: SelectedPartialUnit[], staffName?: string) => void;
   onRefreshProducts: () => Promise<void>;
 }
@@ -38,10 +39,16 @@ export function SelectPartialUnitsModal({
   initialSelection = EMPTY_SELECTION,
   initialStaffName = "",
   availableProducts,
+  staffOnly = false,
   onConfirm,
   onRefreshProducts,
 }: SelectPartialUnitsModalProps) {
-  const [step, setStep] = useState<"units" | "staff">("units");
+  const partialProducts = (service.products || []).filter(
+    (p) => p.usageType === "partial"
+  );
+  const skipUnitsStep = staffOnly || partialProducts.length === 0;
+
+  const [step, setStep] = useState<"units" | "staff">(skipUnitsStep ? "staff" : "units");
   const [staffName, setStaffName] = useState(initialStaffName);
   const [applySameToAll, setApplySameToAll] = useState(true);
   const [activeQtyIndex, setActiveQtyIndex] = useState(0);
@@ -59,17 +66,13 @@ export function SelectPartialUnitsModal({
 
   useEffect(() => {
     if (isOpen) {
-      setStep("units");
+      setStep(skipUnitsStep ? "staff" : "units");
       setStaffName(initialStaffName || "");
       setErrorMsg(null);
     }
-  }, [isOpen, initialStaffName]);
+  }, [isOpen, initialStaffName, skipUnitsStep]);
 
   if (!isOpen) return null;
-
-  const partialProducts = (service.products || []).filter(
-    (p) => p.usageType === "partial"
-  );
 
   const isUnitSelected = (qtyIdx: number, productId: string, unitId: string) => {
     if (applySameToAll) {
@@ -202,20 +205,18 @@ export function SelectPartialUnitsModal({
   };
 
   const handleNextToStaff = () => {
-    if (selectedUnits.length === 0) {
-      setErrorMsg("Please select at least one open product unit for this service.");
-      return;
-    }
     setErrorMsg(null);
     setStep("staff");
   };
 
   const handleFinalConfirm = () => {
     const trimmedStaff = staffName.trim();
-    const finalUnits = selectedUnits.map((u) => ({
-      ...u,
-      staffName: trimmedStaff || undefined,
-    }));
+    const finalUnits = staffOnly
+      ? []
+      : selectedUnits.map((u) => ({
+          ...u,
+          staffName: trimmedStaff || undefined,
+        }));
     onConfirm(finalUnits, trimmedStaff || undefined);
     onClose();
   };
@@ -231,7 +232,11 @@ export function SelectPartialUnitsModal({
             </div>
             <div>
               <h3 className="font-semibold text-[14px] text-galla-ink">
-                {step === "units" ? "Select Product Units" : "Assign Staff / Stylist"}
+                {step === "units"
+                  ? "Select Product Units (Optional)"
+                  : staffOnly
+                    ? "Preferred Staff / Stylist (Optional)"
+                    : "Assign Staff / Stylist (Optional)"}
               </h3>
               <p className="text-[11px] text-galla-ink-soft">
                 Service: <span className="font-medium text-galla-ink">{service.name}</span>
@@ -406,27 +411,35 @@ export function SelectPartialUnitsModal({
           ) : (
             <div className="space-y-4 animate-in fade-in-50">
               {/* Selected Units Summary */}
-              <div className="p-3 bg-purple-50/60 border border-purple-200/80 rounded-[6px] space-y-2">
-                <div className="text-[12px] font-semibold text-purple-950 flex items-center gap-1.5">
-                  <Sparkles className="h-3.5 w-3.5 text-purple-700" />
-                  <span>Selected Product Units ({selectedUnits.length})</span>
+              {!staffOnly && selectedUnits.length > 0 && (
+                <div className="p-3 bg-purple-50/60 border border-purple-200/80 rounded-[6px] space-y-2">
+                  <div className="text-[12px] font-semibold text-purple-950 flex items-center gap-1.5">
+                    <Sparkles className="h-3.5 w-3.5 text-purple-700" />
+                    <span>Selected Product Units ({selectedUnits.length})</span>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {selectedUnits.map((u, i) => (
+                      <span
+                        key={`${u.productId}-${u.unitNumber}-${i}`}
+                        className="px-2.5 py-1 rounded-[4px] bg-white border border-purple-200 text-purple-900 font-medium text-[11.5px]"
+                      >
+                        {u.productName} #{u.unitNumber}
+                      </span>
+                    ))}
+                  </div>
                 </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {selectedUnits.map((u, i) => (
-                    <span
-                      key={`${u.productId}-${u.unitNumber}-${i}`}
-                      className="px-2.5 py-1 rounded-[4px] bg-white border border-purple-200 text-purple-900 font-medium text-[11.5px]"
-                    >
-                      {u.productName} #{u.unitNumber}
-                    </span>
-                  ))}
+              )}
+
+              {staffOnly && (
+                <div className="p-2.5 rounded-[6px] bg-amber-50/70 border border-amber-200 text-[12px] text-amber-900">
+                  Product units will be selected and deducted when this advance booking is completed.
                 </div>
-              </div>
+              )}
 
               {/* Staff Name Input */}
               <div className="space-y-1.5 pt-1">
                 <label className="block text-[12.5px] font-semibold text-galla-ink">
-                  Staff / Stylist Name
+                  {staffOnly ? "Preferred Staff / Stylist (Optional)" : "Staff / Stylist Name (Optional)"}
                 </label>
                 <div className="relative">
                   <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-galla-ink-soft">
@@ -471,26 +484,36 @@ export function SelectPartialUnitsModal({
                 onClick={handleNextToStaff}
                 className="px-4 py-1.5 bg-galla-teal text-white rounded-[5px] text-[12.5px] font-semibold hover:opacity-95 transition-opacity cursor-pointer shadow-2xs flex items-center gap-1.5 ml-auto"
               >
-                <span>Next</span>
+                <span>{selectedUnits.length > 0 ? "Next" : "Skip Units / Next"}</span>
                 <ArrowRight className="h-3.5 w-3.5" />
               </button>
             </>
           ) : (
             <>
-              <button
-                type="button"
-                onClick={() => setStep("units")}
-                className="px-3.5 py-1.5 border border-galla-line rounded-[5px] text-[12.5px] font-medium text-galla-ink hover:bg-galla-paper transition-colors cursor-pointer flex items-center gap-1.5"
-              >
-                <ArrowLeft className="h-3.5 w-3.5" />
-                <span>Back</span>
-              </button>
+              {skipUnitsStep ? (
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="px-3.5 py-1.5 border border-galla-line rounded-[5px] text-[12.5px] font-medium text-galla-ink hover:bg-galla-paper transition-colors cursor-pointer"
+                >
+                  Cancel
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setStep("units")}
+                  className="px-3.5 py-1.5 border border-galla-line rounded-[5px] text-[12.5px] font-medium text-galla-ink hover:bg-galla-paper transition-colors cursor-pointer flex items-center gap-1.5"
+                >
+                  <ArrowLeft className="h-3.5 w-3.5" />
+                  <span>Back</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={handleFinalConfirm}
-                className="px-4 py-1.5 bg-galla-teal text-white rounded-[5px] text-[12.5px] font-semibold hover:opacity-95 transition-opacity cursor-pointer shadow-2xs"
+                className="px-4 py-1.5 bg-galla-teal text-white rounded-[5px] text-[12.5px] font-semibold hover:opacity-95 transition-opacity cursor-pointer shadow-2xs ml-auto"
               >
-                Confirm Selection
+                Save Selection
               </button>
             </>
           )}

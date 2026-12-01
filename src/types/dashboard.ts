@@ -130,6 +130,10 @@ export interface DashboardOrder {
   recordedBy?: "owner" | "staff";
   isDeleted?: boolean;
   canEditOrDelete?: boolean;
+  clearedDues?: {
+    id: string;
+    amount: number;
+  }[];
 }
 
 export interface DashboardProductUnitRecord {

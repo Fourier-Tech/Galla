@@ -10,7 +10,7 @@ import {
 } from "lucide-react";
 import { DashboardOrder, DashboardExpense, DashboardProduct } from "@/types/dashboard";
 import { refundOrderAction } from "@/app/dashboard/actions";
-import { formatRupee, formatDisplayNumber } from "@/lib/utils";
+import { formatRupee, formatDisplayNumber, getOrderSettledDuesAmount } from "@/lib/utils";
 import { ConfirmModal } from "./confirm-modal";
 import { PaymentModeSelect } from "../payment-mode-select";
 
@@ -78,10 +78,12 @@ function RefundOrderModalContent({
     return sum + Math.floor((item.unitPrice || 0) * unret);
   }, 0);
 
+  const settledDuesAmount = getOrderSettledDuesAmount(order);
+
   const remainingRefundable =
     isReplacementOrder && totalPaid === 0
       ? Math.max(0, unreturnedCatalogValue - totalCashRefunds)
-      : Math.max(0, Math.floor(totalPaid - totalCashRefunds));
+      : Math.max(0, Math.floor(totalPaid - totalCashRefunds - settledDuesAmount));
 
   const [refundAmount, setRefundAmount] = useState(String(remainingRefundable));
   const [refundMode, setRefundMode] = useState<"cash" | "upi" | "card">(

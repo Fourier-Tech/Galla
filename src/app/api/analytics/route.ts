@@ -288,6 +288,48 @@ const EXCLUDED_ORDER_STATUSES = [
   "replacement_completed",
 ];
 
+// Excludes synthetic cross-order settlement memos ("Cleared via Order ...") so charts don't double-count settled dues
+const EFFECTIVE_ORDER_PAID_EXPR = {
+  $cond: [
+    { $gt: [{ $size: { $ifNull: ["$payments", []] } }, 0] },
+    {
+      $reduce: {
+        input: "$payments",
+        initialValue: 0,
+        in: {
+          $add: [
+            "$$value",
+            {
+              $cond: [
+                {
+                  $and: [
+                    { $gt: ["$$this.amount", 0] },
+                    { $ne: ["$$this.type", "refund"] },
+                    {
+                      $not: [
+                        {
+                          $regexMatch: {
+                            input: { $ifNull: ["$$this.notes", ""] },
+                            regex: "^Cleared via Order\\b",
+                            options: "i",
+                          },
+                        },
+                      ],
+                    },
+                  ],
+                },
+                "$$this.amount",
+                0,
+              ],
+            },
+          ],
+        },
+      },
+    },
+    { $ifNull: ["$amountPaid", 0] },
+  ],
+};
+
 export async function GET(request: Request) {
   try {
     const session = await auth();
@@ -359,7 +401,7 @@ export async function GET(request: Request) {
         },
         {
           $project: {
-            amountPaid: 1,
+            effectivePaid: EFFECTIVE_ORDER_PAID_EXPR,
             hour: { $hour: { date: "$createdAt", timezone: "+05:30" } },
           },
         },
@@ -367,7 +409,7 @@ export async function GET(request: Request) {
           $group: {
             _id: "$hour",
             count: { $sum: 1 },
-            revenue: { $sum: "$amountPaid" },
+            revenue: { $sum: "$effectivePaid" },
           },
         },
       ]);
@@ -416,7 +458,7 @@ export async function GET(request: Request) {
         },
         {
           $project: {
-            amountPaid: 1,
+            effectivePaid: EFFECTIVE_ORDER_PAID_EXPR,
             dayOfWeek: { $dayOfWeek: { date: "$createdAt", timezone: "+05:30" } }, // 1=Sun, 2=Mon... 7=Sat
           },
         },
@@ -424,7 +466,7 @@ export async function GET(request: Request) {
           $group: {
             _id: "$dayOfWeek",
             count: { $sum: 1 },
-            revenue: { $sum: "$amountPaid" },
+            revenue: { $sum: "$effectivePaid" },
           },
         },
       ]);
@@ -948,6 +990,7 @@ export async function GET(request: Request) {
             paymentMode: 1,
             amountPaid: 1,
             createdAt: 1,
+            hasPaymentHistory: { $gt: [{ $size: { $ifNull: ["$payments", []] } }, 0] },
             payments: {
               $filter: {
                 input: { $ifNull: ["$payments", []] },
@@ -958,6 +1001,17 @@ export async function GET(request: Request) {
                     { $lte: ["$$p.recordedAt", endDate] },
                     { $gt: ["$$p.amount", 0] },
                     { $ne: ["$$p.type", "refund"] },
+                    {
+                      $not: [
+                        {
+                          $regexMatch: {
+                            input: { $ifNull: ["$$p.notes", ""] },
+                            regex: "^Cleared via Order\\b",
+                            options: "i",
+                          },
+                        },
+                      ],
+                    },
                   ],
                 },
               },
@@ -968,7 +1022,7 @@ export async function GET(request: Request) {
           $project: {
             effectivePayments: {
               $cond: [
-                { $gt: [{ $size: "$payments" }, 0] },
+                "$hasPaymentHistory",
                 "$payments",
                 {
                   $cond: [
@@ -1060,7 +1114,7 @@ export async function GET(request: Request) {
           {
             $group: {
               _id: { $hour: { date: "$createdAt", timezone: "+05:30" } },
-              revenue: { $sum: "$amountPaid" },
+              revenue: { $sum: EFFECTIVE_ORDER_PAID_EXPR },
             },
           },
         ]),

@@ -2,14 +2,19 @@
 
 import React, { useState } from "react";
 import { AlertTriangle, Trash2, X, Loader2, Clock, CheckCircle2 } from "lucide-react";
-import { DashboardOrder } from "@/types/dashboard";
+import { DashboardOrder, DashboardProduct } from "@/types/dashboard";
 import { formatRupee, formatDisplayNumber } from "@/lib/utils";
 import { deleteOrderAction } from "@/app/dashboard/actions";
 
 interface DeleteOrderModalProps {
   order: DashboardOrder;
   onClose: () => void;
-  onDeleteSuccess: (orderId: string) => void;
+  onDeleteSuccess: (
+    orderId: string,
+    updatedProducts?: DashboardProduct[],
+    revertedClearedOrderIds?: string[],
+    deletedExpenseIds?: string[],
+  ) => void;
 }
 
 export function DeleteOrderModal({
@@ -49,7 +54,12 @@ export function DeleteOrderModal({
         return;
       }
 
-      onDeleteSuccess(order.id);
+      onDeleteSuccess(
+        order.id,
+        res.updatedProducts,
+        res.revertedClearedOrderIds,
+        res.deletedExpenseIds,
+      );
       onClose();
     } catch (err: any) {
       setErrorMsg(err?.message || "An unexpected error occurred");
