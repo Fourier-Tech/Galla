@@ -40,6 +40,7 @@ import {
   formatDisplayNumber,
   getPhoneDigits,
   getOrderPendingDue,
+  toLocalDateTimeInputString,
 } from "@/lib/utils";
 import { ConfirmModal } from "./confirm-modal";
 import { OrderDetailsModal } from "./order-details-modal";
@@ -517,6 +518,8 @@ interface NewOrderModalProps {
   onEditOrder?: (
     order: DashboardOrder,
     clearedDueOrderIds?: string[],
+    revertedClearedOrderIds?: string[],
+    updatedProducts?: DashboardProduct[],
   ) => void;
   editingOrder?: DashboardOrder | null;
   customers?: DashboardCustomer[];
@@ -557,7 +560,6 @@ export function NewOrderModal({
   const [isMobileBillOpen, setIsMobileBillOpen] = useState(false);
   const [liveProducts, setLiveProducts] =
     useState<DashboardProduct[]>(initialProducts);
-  const [, setIsLoadingProducts] = useState(false);
 
   useEffect(() => {
     if (initialProducts && initialProducts.length > 0) {
@@ -567,7 +569,6 @@ export function NewOrderModal({
 
   // Fetch live products on open to ensure live stock accurate
   const fetchLiveProducts = React.useCallback(async () => {
-    setIsLoadingProducts(true);
     try {
       const res = await getLiveProductsAction();
       if (res.success && res.products) {
@@ -575,8 +576,6 @@ export function NewOrderModal({
       }
     } catch (err) {
       console.error("Failed to fetch live products:", err);
-    } finally {
-      setIsLoadingProducts(false);
     }
   }, []);
 
@@ -616,7 +615,7 @@ export function NewOrderModal({
   const [payLaterPaid, setPayLaterPaid] = useState("");
   const [advance, setAdvance] = useState("");
   const [dueDate, setDueDate] = useState("");
-  const [includePreviousDue, setIncludePreviousDue] = useState(false);
+  const [selectedDueOrderIds, setSelectedDueOrderIds] = useState<string[]>([]);
   const [bookingDate, setBookingDate] = useState(() => getLocalDateString());
   const [bookingTime, setBookingTime] = useState("");
   const [notes, setNotes] = useState("");
@@ -699,12 +698,21 @@ export function NewOrderModal({
     );
   }, [phone, customer, customers]);
 
-  // Previous due orders calculation
+  // Previous due orders calculation (includes orders currently cleared by editingOrder so they can be kept or unchecked)
+  const editingClearedMap = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const cd of editingOrder?.clearedDues || []) {
+      map.set(cd.id, cd.amount);
+    }
+    return map;
+  }, [editingOrder]);
+
   const customerDueOrders = useMemo(() => {
     if (!customer.trim() && !phone.trim()) return [];
     const cleanPhone = getPhoneDigits(phone);
     return orders.filter((o) => {
       if (editingOrder && o.id === editingOrder.id) return false;
+      if (editingClearedMap.has(o.id)) return true;
       if (o.status !== "created" && o.status !== "advance_paid") return false;
       const orderPending = getOrderPendingDue(o);
       if (orderPending <= 0) return false;
@@ -723,11 +731,28 @@ export function NewOrderModal({
       }
       return false;
     });
-  }, [customer, phone, orders, editingOrder]);
+  }, [customer, phone, orders, editingOrder, editingClearedMap]);
+
+  const getEffectiveOrderDue = React.useCallback(
+    (o: DashboardOrder) => editingClearedMap.get(o.id) ?? getOrderPendingDue(o),
+    [editingClearedMap],
+  );
 
   const totalPreviousDue = useMemo(() => {
-    return customerDueOrders.reduce((sum, o) => sum + getOrderPendingDue(o), 0);
-  }, [customerDueOrders]);
+    return customerDueOrders.reduce((sum, o) => sum + getEffectiveOrderDue(o), 0);
+  }, [customerDueOrders, getEffectiveOrderDue]);
+
+  const effectiveSelectedDueOrders = useMemo(() => {
+    if (settlementMode === "pay_later") return [];
+    return customerDueOrders.filter((o) => selectedDueOrderIds.includes(o.id));
+  }, [customerDueOrders, selectedDueOrderIds, settlementMode]);
+
+  const selectedPreviousDueAmount = useMemo(() => {
+    return effectiveSelectedDueOrders.reduce(
+      (sum, o) => sum + getEffectiveOrderDue(o),
+      0,
+    );
+  }, [effectiveSelectedDueOrders, getEffectiveOrderDue]);
 
   // Financial calculations
   const calculatedSubtotal = useMemo(() => {
@@ -750,22 +775,16 @@ export function NewOrderModal({
 
   const baseOrderTotal = useMemo(() => {
     const base = Math.max(0, calculatedSubtotal - calculatedDiscountAmount);
-    return includePreviousDue ? base + totalPreviousDue : base;
+    return base + selectedPreviousDueAmount;
   }, [
     calculatedSubtotal,
     calculatedDiscountAmount,
-    includePreviousDue,
-    totalPreviousDue,
+    selectedPreviousDueAmount,
   ]);
 
   const finalTotal = useMemo(() => {
     return baseOrderTotal + extraCharge;
   }, [baseOrderTotal, extraCharge]);
-
-  const isTotalBelowBase = useMemo(() => {
-    if (!isEditingTotal || totalInput.trim() === "") return false;
-    return Number(totalInput) < baseOrderTotal;
-  }, [isEditingTotal, totalInput, baseOrderTotal]);
 
   useEffect(() => {
     if (selectedItems.length === 0) {
@@ -1036,7 +1055,7 @@ export function NewOrderModal({
     setPayLaterPaid("");
     setAdvance("");
     setDueDate("");
-    setIncludePreviousDue(false);
+    setSelectedDueOrderIds([]);
     setBookingDate(getLocalDateString());
     setBookingTime("");
     setNotes("");
@@ -1066,51 +1085,121 @@ export function NewOrderModal({
     )
   );
 
-  // Populate order fields when editingOrder is provided
+  const initializedOpenKeyRef = React.useRef<string | null>(null);
+
+  // Populate order fields once per modal open / target order (never reset on liveProducts refresh)
   useEffect(() => {
-    if (isOpen && editingOrder) {
+    if (!isOpen) {
+      initializedOpenKeyRef.current = null;
+      return;
+    }
+    const openKey = editingOrder ? `edit:${editingOrder.id}` : "new";
+    if (initializedOpenKeyRef.current === openKey) {
+      return;
+    }
+    initializedOpenKeyRef.current = openKey;
+
+    if (editingOrder) {
       setCustomer(editingOrder.customer || "");
       setPhone(editingOrder.customerPhone || "");
       setAddress(editingOrder.customerAddress || "");
       const dateVal = editingOrder.orderDate || editingOrder.createdAt;
       if (dateVal) {
         setIsCustomOrderDate(true);
-        try {
-          const d = new Date(dateVal);
-          setCustomOrderDateTime(d.toISOString().slice(0, 16));
-        } catch {}
+        const localStr = toLocalDateTimeInputString(dateVal);
+        if (localStr) setCustomOrderDateTime(localStr);
       }
-      if (editingOrder.lineItems && editingOrder.lineItems.length > 0) {
-        setSelectedItems(
-          editingOrder.lineItems.map((li, idx) => ({
-            id: li.itemId || `item-${idx}-${Date.now()}`,
-            type: (li.itemType as any) || "service",
-            name: li.name,
-            price: li.unitPrice || 0,
-            customPrice: li.unitPrice,
-            quantity: li.quantity || 1,
-            staffName: li.staffName,
-            selectedUnits: li.selectedUnits?.map((u, uIdx) => ({
-              qtyIndex: uIdx,
-              productId: String(u.productId),
-              productName: "",
-              unitId: u.unitId ? String(u.unitId) : "",
-              unitNumber: u.unitNumber,
-              staffName: u.staffName,
-            })),
-          }))
-        );
-      }
-      setDiscount(
-        editingOrder.discountValue ? String(editingOrder.discountValue) : ""
-      );
-      setDiscountType(editingOrder.discountType || "flat");
+
+      const prefilledItems: SelectedOrderItem[] =
+        editingOrder.lineItems && editingOrder.lineItems.length > 0
+          ? editingOrder.lineItems.map((li, idx) => {
+              const itemType = (li.itemType as "service" | "package" | "product") || "service";
+              const catalogPrice =
+                itemType === "service"
+                  ? services.find((s) => s.id === li.itemId)?.price
+                  : itemType === "package"
+                    ? packages.find((p) => p.id === li.itemId)?.packagePrice
+                    : liveProducts.find((p) => String(p.id) === String(li.itemId))?.price;
+
+              const staffAssignments: Record<string, string> = {};
+              if (itemType === "package" && li.packageDetails?.components) {
+                for (const c of li.packageDetails.components) {
+                  if (c.serviceId && c.staffName) {
+                    staffAssignments[String(c.serviceId)] = c.staffName;
+                  }
+                }
+              }
+
+              return {
+                id: li.itemId || `item-${idx}-${Date.now()}`,
+                type: itemType,
+                name: li.name,
+                price: catalogPrice ?? li.originalUnitPrice ?? li.unitPrice ?? 0,
+                customPrice: li.unitPrice,
+                quantity: li.quantity || 1,
+                staffName: li.staffName,
+                packageStaffAssignments:
+                  Object.keys(staffAssignments).length > 0 ? staffAssignments : undefined,
+                selectedUnits: li.selectedUnits?.map((u, uIdx) => ({
+                  qtyIndex: uIdx,
+                  productId: String(u.productId),
+                  productName:
+                    u.productName ||
+                    liveProducts.find((p) => String(p.id) === String(u.productId))?.name ||
+                    "",
+                  unitId: u.unitId ? String(u.unitId) : "",
+                  unitNumber: u.unitNumber,
+                  staffName: u.staffName,
+                  serviceId: u.serviceId,
+                  serviceName: u.serviceName,
+                })),
+              };
+            })
+          : [];
+      setSelectedItems(prefilledItems);
+
+      const discVal = editingOrder.discountValue ?? editingOrder.discountAmount ?? 0;
+      const discType = editingOrder.discountType || "flat";
+      setDiscount(discVal ? String(discVal) : "");
+      setDiscountType(discType);
       setPaymentMode(
         editingOrder.paymentMode === "split"
           ? "cash"
-          : (editingOrder.paymentMode as any) || "cash"
+          : (editingOrder.paymentMode as "cash" | "upi" | "card") || "cash"
       );
-      setNotes(editingOrder.notes || "");
+
+      // Strip auto-generated Extra Charge and Previous Dues memos from editable notes so re-saving does not duplicate them
+      const rawNoteParts = (editingOrder.notes || "")
+        .split(/\s*\|\s*/)
+        .map((p) => p.trim())
+        .filter(
+          (p) =>
+            p &&
+            !/^Extra Charge:\s*₹/i.test(p) &&
+            !/^Includes previous dues:/i.test(p),
+        );
+      setNotes(rawNoteParts.join(" | "));
+
+      // Preserve previously cleared dues and manual extra charge
+      const clearedList = editingOrder.clearedDues || [];
+      setSelectedDueOrderIds(clearedList.map((c) => c.id));
+      const clearedSum = clearedList.reduce((sum, c) => sum + (c.amount || 0), 0);
+
+      const preSubtotal = prefilledItems.reduce(
+        (sum, it) => sum + (it.customPrice ?? it.price) * (it.quantity || 1),
+        0,
+      );
+      const preDiscount =
+        discVal > 0
+          ? discType === "percentage"
+            ? Math.round((preSubtotal * Math.min(100, discVal)) / 100)
+            : Math.min(preSubtotal, discVal)
+          : 0;
+      const preBase = Math.max(0, preSubtotal - preDiscount);
+      const inferredExtra = Math.max(0, (editingOrder.amount || 0) - preBase - clearedSum);
+      setExtraCharge(inferredExtra);
+      setTotalInput("");
+      setIsEditingTotal(false);
 
       const total = editingOrder.amount || 0;
       const paid = editingOrder.paid || 0;
@@ -1126,6 +1215,9 @@ export function NewOrderModal({
             );
           } catch {}
         }
+        if (editingOrder.scheduledTime) {
+          setBookingTime(editingOrder.scheduledTime);
+        }
       } else {
         setSettlementMode("pay_later");
         setPayLaterPaid(String(paid));
@@ -1137,10 +1229,10 @@ export function NewOrderModal({
           } catch {}
         }
       }
-    } else if (isOpen && !editingOrder) {
+    } else {
       handleReset();
     }
-  }, [isOpen, editingOrder, handleReset]);
+  }, [isOpen, editingOrder, handleReset, services, packages, liveProducts]);
 
   if (!isOpen) return null;
 
@@ -1151,83 +1243,28 @@ export function NewOrderModal({
     }
   };
 
-  // Toggle item in catalog
+  // Toggle item in catalog without forcing popups (staff & product units are optional via cart controls)
   const handleToggleItem = (item: {
     id: string;
     type: "service" | "package" | "product";
     name: string;
     price: number;
   }) => {
-    if (item.type === "service") {
-      const srv = services.find((s) => s.id === item.id);
-      const partialProducts = (srv?.products || []).filter(
-        (p) => p.usageType === "partial",
-      );
-      const exists = selectedItems.some(
-        (i) => i.id === item.id && i.type === "service",
-      );
-
-      if (exists) {
-        setSelectedItems((prev) =>
-          prev.filter((i) => !(i.id === item.id && i.type === "service")),
-        );
-        return;
-      }
-
-      if (partialProducts.length > 0 && srv) {
-        setPartialUnitsModalTarget({
-          service: srv,
-          quantity: 1,
-        });
-        return;
-      }
-    }
-
-    if (item.type === "package") {
-      const pkg = packages.find((p) => p.id === item.id);
-      const exists = selectedItems.some(
-        (i) => i.id === item.id && i.type === "package",
-      );
-
-      if (exists) {
-        setSelectedItems((prev) =>
-          prev.filter((i) => !(i.id === item.id && i.type === "package")),
-        );
-        return;
-      }
-
-      if (pkg) {
-        const hasServicesWithPartial = (pkg.services || []).some((sItem) => {
-          const srv = services.find((s) => s.id === sItem.serviceId);
-          return (srv?.products || []).some((p) => p.usageType === "partial");
-        });
-
-        if (hasServicesWithPartial) {
-          setPackageUnitsModalTarget({
-            pkg,
-            quantity: 1,
-          });
-          return;
-        }
-      }
-    }
-
     setSelectedItems((prev) => {
       const exists = prev.some((i) => i.id === item.id && i.type === item.type);
       if (exists) {
         return prev.filter((i) => !(i.id === item.id && i.type === item.type));
-      } else {
-        return [
-          ...prev,
-          {
-            id: item.id,
-            type: item.type,
-            name: item.name,
-            price: item.price,
-            quantity: 1,
-          },
-        ];
       }
+      return [
+        ...prev,
+        {
+          id: item.id,
+          type: item.type,
+          name: item.name,
+          price: item.price,
+          quantity: 1,
+        },
+      ];
     });
   };
 
@@ -1278,7 +1315,7 @@ export function NewOrderModal({
         copy[existingIdx] = {
           ...copy[existingIdx],
           selectedUnits: units,
-          staffName: staffName || copy[existingIdx].staffName,
+          staffName: staffName || undefined,
         };
         return copy;
       } else {
@@ -1317,7 +1354,7 @@ export function NewOrderModal({
         copy[existingIdx] = {
           ...copy[existingIdx],
           selectedUnits: units,
-          staffName: primaryStaffName || copy[existingIdx].staffName,
+          staffName: primaryStaffName || undefined,
           packageStaffAssignments: staffAssignments,
         };
         return copy;
@@ -1392,13 +1429,6 @@ export function NewOrderModal({
 
     if (selectedItems.length === 0) {
       setErrorMsg("Please select at least one item to create the order.");
-      return;
-    }
-
-    if (isTotalBelowBase) {
-      setErrorMsg(
-        `Total cannot be less than order amount (${formatRupee(baseOrderTotal)}). To give a discount, use the Discount field.`,
-      );
       return;
     }
 
@@ -1505,13 +1535,11 @@ export function NewOrderModal({
           : undefined;
 
       const clearedDueOrderIds =
-        includePreviousDue && totalPreviousDue > 0
-          ? customerDueOrders.map((o) => o.id)
+        effectiveSelectedDueOrders.length > 0 && selectedPreviousDueAmount > 0
+          ? effectiveSelectedDueOrders.map((o) => o.id)
           : undefined;
       const clearedDueAmount =
-        includePreviousDue && totalPreviousDue > 0
-          ? totalPreviousDue
-          : undefined;
+        selectedPreviousDueAmount > 0 ? selectedPreviousDueAmount : undefined;
 
       let remainingDiscountToDistribute = calculatedDiscountAmount;
       const lineItems = selectedItems.map((item, index) => {
@@ -1576,15 +1604,18 @@ export function NewOrderModal({
           finalPrice: itemFinalPrice,
           staffName: item.staffName,
           packageDetails: packageComponents,
-          selectedUnits: item.selectedUnits?.map((u) => ({
-            productId: u.productId,
-            productName: u.productName,
-            unitNumber: u.unitNumber,
-            unitId: u.unitId,
-            staffName: u.staffName || item.staffName,
-            serviceId: u.serviceId,
-            serviceName: u.serviceName,
-          })),
+          selectedUnits:
+            settlementMode === "advance"
+              ? undefined
+              : item.selectedUnits?.map((u) => ({
+                  productId: u.productId,
+                  productName: u.productName,
+                  unitNumber: u.unitNumber,
+                  unitId: u.unitId,
+                  staffName: u.staffName || item.staffName,
+                  serviceId: u.serviceId,
+                  serviceName: u.serviceName,
+                })),
         };
       });
 
@@ -1596,11 +1627,11 @@ export function NewOrderModal({
       const extraChargeNote =
         extraCharge > 0 ? `Extra Charge: ₹${extraCharge}` : undefined;
       const previousDueNote =
-        includePreviousDue && customerDueOrders.length > 0
-          ? `Includes previous dues: ${customerDueOrders
+        effectiveSelectedDueOrders.length > 0
+          ? `Includes previous dues: ${effectiveSelectedDueOrders
               .map(
                 (o) =>
-                  `#${formatDisplayNumber(o.id)} (₹${getOrderPendingDue(o)})`,
+                  `#${formatDisplayNumber(o.id)} (₹${getEffectiveOrderDue(o)})`,
               )
               .join(", ")}`
           : undefined;
@@ -1627,6 +1658,7 @@ export function NewOrderModal({
               : editingOrder.orderDate || new Date().toISOString(),
           totalAmount: finalTotal,
           paidAmount: paidAmount,
+          status: status,
           paymentMode: paymentMode,
           subtotal: calculatedSubtotal,
           discountType: discountType,
@@ -1637,24 +1669,37 @@ export function NewOrderModal({
           notes: combinedNotes,
           clearedDueOrderIds,
           clearedDueAmount,
+          allowSellStockUsage,
           lineItems: lineItems.map((li) => ({
             itemId: String(li.itemId),
             itemType: li.itemType,
             name: li.name,
+            originalUnitPrice: li.originalUnitPrice,
             unitPrice: li.unitPrice,
             quantity: li.quantity,
             discount: li.discount,
             finalPrice: li.finalPrice,
             staffName: li.staffName,
+            packageDetails: li.packageDetails,
             selectedUnits: li.selectedUnits,
           })),
         });
 
         if (res.success && res.order) {
           if (onEditOrder) {
-            onEditOrder(res.order, res.clearedDueOrderIds);
+            onEditOrder(
+              res.order,
+              res.clearedDueOrderIds,
+              res.revertedClearedOrderIds,
+              res.updatedProducts,
+            );
           } else if (onAddOrder) {
-            onAddOrder(res.order, formattedPhone, res.clearedDueOrderIds);
+            onAddOrder(
+              res.order,
+              formattedPhone,
+              res.clearedDueOrderIds,
+              res.updatedProducts,
+            );
           }
           setCreatedOrderResult(res.order);
         } else {
@@ -1976,57 +2021,99 @@ export function NewOrderModal({
                             )}
                         </div>
 
-                        {/* Service Subtext: Edit Link */}
-                        {item.type === "service" && (
-                          <div className="mt-0.5">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                const srv = services.find(
-                                  (s) => s.id === item.id,
-                                );
-                                if (srv) {
-                                  setPartialUnitsModalTarget({
-                                    service: srv,
-                                    quantity: item.quantity || 1,
-                                    initialSelection: item.selectedUnits,
-                                    initialStaffName: item.staffName,
-                                  });
-                                }
-                              }}
-                              className="text-[11px] text-galla-teal hover:underline font-medium cursor-pointer"
-                            >
-                              Edit Units / Staff
-                            </button>
-                          </div>
-                        )}
+                        {/* Service Optional Staff & Units Link */}
+                        {item.type === "service" && (() => {
+                          const srv = services.find((s) => s.id === item.id);
+                          const unitCount = settlementMode === "advance" ? 0 : (item.selectedUnits?.length || 0);
+                          const hasPartialProducts = (srv?.products || []).some((p) => p.usageType === "partial");
+                          const hasMeta = Boolean(item.staffName) || unitCount > 0;
+                          const summaryParts = [
+                            item.staffName ? `Staff: ${item.staffName}` : null,
+                            unitCount > 0 ? `${unitCount} ${unitCount === 1 ? "unit" : "units"}` : null,
+                          ].filter(Boolean);
 
-                        {/* Package Subtext: Edit Link */}
-                        {item.type === "package" && (
-                          <div className="mt-0.5">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                const pkg = packages.find(
-                                  (p) => p.id === item.id,
-                                );
-                                if (pkg) {
-                                  setPackageUnitsModalTarget({
-                                    pkg,
-                                    quantity: item.quantity || 1,
-                                    initialSelection: item.selectedUnits,
-                                    initialStaffName: item.staffName,
-                                    initialStaffAssignments:
-                                      item.packageStaffAssignments,
-                                  });
-                                }
-                              }}
-                              className="text-[11px] text-galla-teal hover:underline font-medium cursor-pointer"
-                            >
-                              Edit Units / Staff
-                            </button>
-                          </div>
-                        )}
+                          return (
+                            <div className="mt-0.5 flex items-center gap-2 flex-wrap">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (srv) {
+                                    setPartialUnitsModalTarget({
+                                      service: srv,
+                                      quantity: item.quantity || 1,
+                                      initialSelection: item.selectedUnits,
+                                      initialStaffName: item.staffName,
+                                    });
+                                  }
+                                }}
+                                className="text-[11.5px] font-medium text-galla-teal hover:underline cursor-pointer text-left"
+                              >
+                                {hasMeta
+                                  ? `${summaryParts.join(" • ")} (Edit)`
+                                  : settlementMode === "advance"
+                                    ? "+ Staff (Optional)"
+                                    : hasPartialProducts
+                                      ? "+ Staff & Units"
+                                      : "+ Staff (Optional)"}
+                              </button>
+                              {settlementMode === "advance" && hasPartialProducts && (
+                                <span className="text-[10.5px] text-amber-800">
+                                  &bull; Units at completion
+                                </span>
+                              )}
+                            </div>
+                          );
+                        })()}
+
+                        {/* Package Optional Services, Staff & Units Link */}
+                        {item.type === "package" && (() => {
+                          const pkg = packages.find((p) => p.id === item.id);
+                          const svcCount = pkg?.services?.length || 0;
+                          const unitCount = settlementMode === "advance" ? 0 : (item.selectedUnits?.length || 0);
+                          const assignedCount = item.packageStaffAssignments
+                            ? Object.values(item.packageStaffAssignments).filter(Boolean).length
+                            : 0;
+                          const hasMeta = Boolean(item.staffName) || assignedCount > 0 || unitCount > 0;
+                          const summaryParts = [
+                            item.staffName
+                              ? `Staff: ${item.staffName}`
+                              : assignedCount > 0
+                                ? `${assignedCount}/${svcCount || assignedCount} staff`
+                                : null,
+                            unitCount > 0 ? `${unitCount} ${unitCount === 1 ? "unit" : "units"}` : null,
+                          ].filter(Boolean);
+
+                          return (
+                            <div className="mt-0.5 flex items-center gap-2 flex-wrap">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (pkg) {
+                                    setPackageUnitsModalTarget({
+                                      pkg,
+                                      quantity: item.quantity || 1,
+                                      initialSelection: item.selectedUnits,
+                                      initialStaffName: item.staffName,
+                                      initialStaffAssignments: item.packageStaffAssignments,
+                                    });
+                                  }
+                                }}
+                                className="text-[11.5px] font-medium text-galla-teal hover:underline cursor-pointer text-left"
+                              >
+                                {hasMeta
+                                  ? `${summaryParts.join(" • ")} (Edit)`
+                                  : settlementMode === "advance"
+                                    ? `+ Services & Staff${svcCount > 0 ? ` (${svcCount})` : ""}`
+                                    : `+ Services, Staff & Units${svcCount > 0 ? ` (${svcCount})` : ""}`}
+                              </button>
+                              {settlementMode === "advance" && (
+                                <span className="text-[10.5px] text-amber-800">
+                                  &bull; Units at completion
+                                </span>
+                              )}
+                            </div>
+                          );
+                        })()}
                       </div>
 
                       {/* Box 2: Quantity Stepper */}
@@ -2137,21 +2224,73 @@ export function NewOrderModal({
             {/* Previous Due Alert & Opt-in */}
             {customerDueOrders.length > 0 && settlementMode !== "pay_later" && (
               <div className="p-2.5 bg-amber-50/70 border border-amber-200/80 rounded-[5px] text-[12px] space-y-1.5">
-                <div className="text-amber-900 font-medium">
-                  Previous unpaid due:{" "}
-                  <strong className="text-rose-700">
-                    {formatRupee(totalPreviousDue)}
-                  </strong>
+                <div className="flex items-center justify-between gap-2 text-amber-900 font-medium">
+                  <span>
+                    Previous unpaid due:{" "}
+                    <strong className="text-rose-700 tabular-nums">
+                      {formatRupee(totalPreviousDue)}
+                    </strong>
+                  </span>
+                  {customerDueOrders.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setSelectedDueOrderIds(
+                          effectiveSelectedDueOrders.length === customerDueOrders.length
+                            ? []
+                            : customerDueOrders.map((o) => o.id),
+                        )
+                      }
+                      className="text-[11px] font-semibold text-galla-teal hover:underline cursor-pointer"
+                    >
+                      {effectiveSelectedDueOrders.length === customerDueOrders.length
+                        ? "Clear all"
+                        : "Select all"}
+                    </button>
+                  )}
                 </div>
-                <label className="flex items-center gap-2 font-medium text-galla-ink cursor-pointer select-none">
-                  <input
-                    type="checkbox"
-                    checked={includePreviousDue}
-                    onChange={(e) => setIncludePreviousDue(e.target.checked)}
-                    className="h-4 w-4 rounded-[4px] border-amber-400 text-galla-teal focus:ring-galla-teal cursor-pointer shrink-0"
-                  />
-                  <span>Add previous due to this bill</span>
-                </label>
+                <div className="space-y-1">
+                  {customerDueOrders.map((o) => {
+                    const dueAmt = getEffectiveOrderDue(o);
+                    const isChecked = selectedDueOrderIds.includes(o.id);
+                    return (
+                      <label
+                        key={o.id}
+                        className="flex items-center justify-between gap-2 font-medium text-galla-ink cursor-pointer select-none"
+                      >
+                        <span className="flex items-center gap-2 min-w-0">
+                          <input
+                            type="checkbox"
+                            checked={isChecked}
+                            onChange={(e) => {
+                              setSelectedDueOrderIds((prev) =>
+                                e.target.checked
+                                  ? prev.includes(o.id)
+                                    ? prev
+                                    : [...prev, o.id]
+                                  : prev.filter((id) => id !== o.id),
+                              );
+                            }}
+                            className="h-4 w-4 rounded-[4px] border-amber-400 text-galla-teal focus:ring-galla-teal cursor-pointer shrink-0"
+                          />
+                          <span className="truncate">
+                            {customerDueOrders.length === 1
+                              ? `Add previous due (#${formatDisplayNumber(o.id)})`
+                              : `#${formatDisplayNumber(o.id)}`}
+                          </span>
+                        </span>
+                        <span className="shrink-0 tabular-nums font-semibold text-rose-700">
+                          +{formatRupee(dueAmt)}
+                          {o.amount > dueAmt && (
+                            <span className="ml-1 font-normal text-galla-ink-soft">
+                              (of {formatRupee(o.amount)})
+                            </span>
+                          )}
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
               </div>
             )}
 
@@ -2222,11 +2361,11 @@ export function NewOrderModal({
                 </div>
               )}
 
-              {includePreviousDue && totalPreviousDue > 0 && (
+              {selectedPreviousDueAmount > 0 && (
                 <div className="flex justify-between text-amber-800">
                   <span>Previous Dues Added</span>
                   <span className="tabular-nums font-medium">
-                    + {formatRupee(totalPreviousDue)}
+                    + {formatRupee(selectedPreviousDueAmount)}
                   </span>
                 </div>
               )}
@@ -2280,52 +2419,49 @@ export function NewOrderModal({
                       onChange={(e) => {
                         const raw = e.target.value.replace(/\D/g, "");
                         setTotalInput(raw);
-                        if (raw !== "") {
-                          const val = Number(raw);
-                          if (val >= baseOrderTotal) {
-                            setExtraCharge(val - baseOrderTotal);
-                          } else {
-                            setExtraCharge(0);
-                          }
+                        const preDiscountTotal = calculatedSubtotal + selectedPreviousDueAmount;
+                        if (raw === "") {
+                          setExtraCharge(0);
+                          setDiscount("");
+                          return;
+                        }
+                        const val = Number(raw);
+                        if (val >= preDiscountTotal) {
+                          setExtraCharge(val - preDiscountTotal);
+                          if (discount !== "") setDiscount("");
                         } else {
                           setExtraCharge(0);
+                          setDiscountType("flat");
+                          const neededDiscount = Math.min(
+                            calculatedSubtotal,
+                            preDiscountTotal - Math.max(val, selectedPreviousDueAmount),
+                          );
+                          setDiscount(neededDiscount > 0 ? String(neededDiscount) : "");
                         }
                       }}
                       onBlur={() => {
                         setIsEditingTotal(false);
-                        if (totalInput !== "") {
-                          const val = Number(totalInput);
-                          if (val < baseOrderTotal) {
-                            setExtraCharge(0);
-                            setTotalInput(String(baseOrderTotal));
-                          } else {
-                            setExtraCharge(val - baseOrderTotal);
-                            setTotalInput(String(val));
-                          }
-                        } else {
-                          setExtraCharge(0);
-                          setTotalInput(String(baseOrderTotal));
-                        }
+                        const clamped = totalInput !== "" ? Math.max(Number(totalInput), selectedPreviousDueAmount) : calculatedSubtotal + selectedPreviousDueAmount;
+                        setTotalInput(String(clamped));
                       }}
-                      placeholder={String(baseOrderTotal)}
+                      placeholder={String(calculatedSubtotal + selectedPreviousDueAmount)}
                       disabled={selectedItems.length === 0}
                       className={`w-full pl-6 pr-2.5 py-1.5 text-right text-[17px] font-bold tabular-nums rounded-[5px] border transition-all focus:outline-none shadow-2xs ${
-                        isTotalBelowBase
-                          ? "border-rose-400 bg-rose-50/50 text-rose-700 focus:border-rose-500 ring-1 ring-rose-300"
-                          : extraCharge > 0
-                            ? "border-amber-300 bg-amber-50/40 text-galla-teal focus:border-amber-400 ring-1 ring-amber-200"
-                            : "border-galla-line bg-galla-surface text-galla-teal focus:border-galla-teal focus:ring-1 focus:ring-galla-teal"
+                        extraCharge > 0
+                          ? "border-amber-300 bg-amber-50/40 text-galla-teal focus:border-amber-400 ring-1 ring-amber-200"
+                          : "border-galla-line bg-galla-surface text-galla-teal focus:border-galla-teal focus:ring-1 focus:ring-galla-teal"
                       } disabled:opacity-50 disabled:bg-galla-paper/50 cursor-text`}
                     />
                   </div>
                 </div>
-                {isTotalBelowBase && (
-                  <p className="text-[11px] text-rose-600 text-center font-medium">
-                    Total cannot be less than order amount (
-                    {formatRupee(baseOrderTotal)}). Use the Discount field for
-                    discounts.
-                  </p>
-                )}
+                {isEditingTotal &&
+                  totalInput !== "" &&
+                  selectedPreviousDueAmount > 0 &&
+                  Number(totalInput) < selectedPreviousDueAmount && (
+                    <p className="text-[11px] text-amber-700 text-right font-medium">
+                      Includes {formatRupee(selectedPreviousDueAmount)} previous due (cannot be discounted).
+                    </p>
+                  )}
               </div>
 
               {/* Settlement specifics */}
@@ -2395,7 +2531,6 @@ export function NewOrderModal({
                   selectedItems.length === 0 ||
                   !customer.trim() ||
                   getPhoneDigits(phone).length < 10 ||
-                  isTotalBelowBase ||
                   (Boolean(editingOrder) && is24hExpired)
                 }
                 className="w-full py-3 rounded-[5px] bg-galla-teal hover:opacity-95 text-white font-semibold text-[14px] shadow-sm disabled:opacity-40 cursor-pointer flex items-center justify-center gap-2 transition-all"
@@ -2723,10 +2858,7 @@ export function NewOrderModal({
                 </button>
                 <button
                   type="button"
-                  onClick={() => {
-                    setCatalogTab("products");
-                    fetchLiveProducts();
-                  }}
+                  onClick={() => setCatalogTab("products")}
                   className={`px-3.5 py-1.5 text-[12px] font-sans font-medium rounded-[4px] transition-all cursor-pointer ${
                     catalogTab === "products"
                       ? "bg-galla-teal text-white shadow-xs font-semibold"
@@ -3232,11 +3364,11 @@ export function NewOrderModal({
               <strong className="font-semibold text-galla-ink">
                 {formatRupee(finalTotal)}
               </strong>
-              {includePreviousDue && totalPreviousDue > 0 ? (
+              {selectedPreviousDueAmount > 0 ? (
                 <>
                   , including previous due of{" "}
                   <strong className="font-semibold text-rose-700">
-                    {formatRupee(totalPreviousDue)}
+                    {formatRupee(selectedPreviousDueAmount)}
                   </strong>
                 </>
               ) : null}{" "}
@@ -3507,7 +3639,7 @@ export function NewOrderModal({
       {/* Select Partial Product Units Modal */}
       {partialUnitsModalTarget && (
         <SelectPartialUnitsModal
-          key={`${partialUnitsModalTarget.service.id}-${partialUnitsModalTarget.quantity}`}
+          key={`${partialUnitsModalTarget.service.id}-${partialUnitsModalTarget.quantity}-${settlementMode}`}
           isOpen={true}
           onClose={() => setPartialUnitsModalTarget(null)}
           service={partialUnitsModalTarget.service}
@@ -3515,6 +3647,7 @@ export function NewOrderModal({
           initialSelection={partialUnitsModalTarget.initialSelection}
           initialStaffName={partialUnitsModalTarget.initialStaffName}
           availableProducts={liveProducts}
+          staffOnly={settlementMode === "advance"}
           onConfirm={handleConfirmPartialUnits}
           onRefreshProducts={fetchLiveProducts}
         />
@@ -3523,7 +3656,7 @@ export function NewOrderModal({
       {/* Select Package Bundled Units & Staff Modal */}
       {packageUnitsModalTarget && (
         <SelectPackageUnitsModal
-          key={`${packageUnitsModalTarget.pkg.id}-${packageUnitsModalTarget.quantity}`}
+          key={`${packageUnitsModalTarget.pkg.id}-${packageUnitsModalTarget.quantity}-${settlementMode}`}
           isOpen={true}
           onClose={() => setPackageUnitsModalTarget(null)}
           pkg={packageUnitsModalTarget.pkg}
@@ -3535,6 +3668,7 @@ export function NewOrderModal({
             packageUnitsModalTarget.initialStaffAssignments
           }
           availableProducts={liveProducts}
+          staffOnly={settlementMode === "advance"}
           onConfirm={handleConfirmPackageUnits}
           onRefreshProducts={fetchLiveProducts}
         />

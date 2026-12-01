@@ -38,7 +38,7 @@ import { RoleKeypadModal } from "@/components/auth/role-keypad-modal";
 import { ChangePinModal } from "@/components/dashboard/modals/change-pin-modal";
 import { lockRoleSessionAction } from "@/app/actions/auth-actions";
 import { completeOrderAction } from "@/app/dashboard/actions";
-import { formatPhoneNumber, getPhoneDigits, BillStatusKey, formatDisplayNumber, getOrderPendingDue } from "@/lib/utils";
+import { formatPhoneNumber, getPhoneDigits, BillStatusKey, formatDisplayNumber, getOrderPendingDue, applyClearedDueOrderUpdate } from "@/lib/utils";
 import { useTenantSubscription } from "@/lib/realtime/pusher-client";
 import { signOut } from "next-auth/react";
 import { MobileBottomNav } from "@/components/dashboard/mobile-bottom-nav";
@@ -718,6 +718,15 @@ export function DashboardClient({
   const expensesTotal = todayExpense;
   const pendingAmount = customerDues;
 
+  const mergeProducts = (updatedProducts?: DashboardProduct[]) => {
+    if (!updatedProducts || updatedProducts.length === 0) return;
+    setProducts((prev) => {
+      const map = new Map(prev.map((p) => [String(p.id), p]));
+      for (const up of updatedProducts) map.set(String(up.id), up);
+      return Array.from(map.values());
+    });
+  };
+
   const handleAddOrder = (
     order: DashboardOrder,
     customerPhone?: string,
@@ -726,17 +735,27 @@ export function DashboardClient({
   ) => {
     const enrichedOrder = customerPhone && !order.customerPhone ? { ...order, customerPhone } : order;
     const phoneDigits = customerPhone ? getPhoneDigits(customerPhone) : "";
+    const clearedAmountMap = new Map((order.clearedDues || []).map((cd) => [cd.id, cd.amount]));
+    const statusDeltas: Record<string, number> = {};
+
+    if (clearedDueOrderIds && clearedDueOrderIds.length > 0) {
+      for (const o of orders) {
+        if (!clearedDueOrderIds.includes(o.id)) continue;
+        const settledAmt = clearedAmountMap.get(o.id) ?? Math.max(0, (o.amount || 0) - (o.paid || 0));
+        const nextStatus = applyClearedDueOrderUpdate(o, { settleAmount: settledAmt }).status;
+        if (nextStatus !== o.status) {
+          statusDeltas[o.status] = (statusDeltas[o.status] || 0) - 1;
+          statusDeltas[nextStatus] = (statusDeltas[nextStatus] || 0) + 1;
+        }
+      }
+    }
 
     setOrders((prev) => {
       const updated = prev.map((o) => {
         let mod = o;
         if (clearedDueOrderIds && clearedDueOrderIds.includes(o.id)) {
-          mod = {
-            ...mod,
-            paid: mod.amount,
-            status: "completed" as const,
-            latestActivityAt: new Date().toISOString(),
-          };
+          const settledAmt = clearedAmountMap.get(o.id) ?? Math.max(0, (o.amount || 0) - (o.paid || 0));
+          mod = applyClearedDueOrderUpdate(mod, { settleAmount: settledAmt });
         }
         if (
           phoneDigits &&
@@ -762,8 +781,13 @@ export function DashboardClient({
       setTodayAdvance((prev) => prev + (order.advanceAmount ?? order.paid));
     }
     const orderDue = Math.max(0, order.amount - order.paid);
-    if (orderDue > 0) {
-      setCustomerDues((prev) => prev + orderDue);
+    const clearedDuesTotal = (order.clearedDues || []).reduce(
+      (s, cd) => s + (cd.amount || 0),
+      0,
+    );
+    const addDueDelta = orderDue - clearedDuesTotal;
+    if (addDueDelta !== 0) {
+      setCustomerDues((prev) => Math.max(0, prev + addDueDelta));
     }
 
     setTotalOrdersCount((prev) => prev + 1);
@@ -771,19 +795,13 @@ export function DashboardClient({
       const counts = { ...(prev || {}) };
       counts.all = (counts.all || 0) + 1;
       counts[order.status] = (counts[order.status] || 0) + 1;
-      if (clearedDueOrderIds && clearedDueOrderIds.length > 0) {
-        counts.created = Math.max(0, (counts.created || 0) - clearedDueOrderIds.length);
-        counts.completed = (counts.completed || 0) + clearedDueOrderIds.length;
+      for (const [k, d] of Object.entries(statusDeltas)) {
+        counts[k] = Math.max(0, (counts[k] || 0) + d);
       }
       return counts;
     });
 
-    if (updatedProducts && updatedProducts.length > 0) {
-      setProducts((prev) => {
-        const map = new Map(updatedProducts.map((p) => [p.id, p]));
-        return prev.map((p) => (map.has(p.id) ? map.get(p.id)! : p));
-      });
-    }
+    mergeProducts(updatedProducts);
 
     if (order.customer && order.customer !== "Walk-in Guest") {
       const formatted = customerPhone ? formatPhoneNumber(customerPhone) : "";
@@ -903,39 +921,212 @@ export function DashboardClient({
     setRescheduleOrder(null);
   };
 
-  const handleDeleteOrder = useCallback((deletedId: string) => {
-    setOrders((prev) => prev.filter((o) => o.id !== deletedId));
-    setTotalOrdersCount((prev) => Math.max(0, prev - 1));
-  }, []);
-
-  const handleEditOrder = useCallback(
-    (updatedOrder: DashboardOrder, clearedDueOrderIds?: string[]) => {
-      setOrders((prev) =>
-        prev.map((o) => {
-          if (o.id === updatedOrder.id) return updatedOrder;
-          if (clearedDueOrderIds && clearedDueOrderIds.includes(o.id)) {
-            return {
-              ...o,
-              paid: o.amount,
-              status: "completed" as const,
-              latestActivityAt: new Date().toISOString(),
-            };
-          }
-          return o;
-        })
+  const handleDeleteOrder = useCallback(
+    (
+      deletedId: string,
+      updatedProducts?: DashboardProduct[],
+      revertedClearedOrderIds?: string[],
+      deletedExpenseIds?: string[],
+    ) => {
+      const targetOrder = orders.find((o) => o.id === deletedId);
+      const clearedByDeleted = new Map(
+        (targetOrder?.clearedDues || []).map((cd) => [cd.id, cd.amount]),
       );
-      if (clearedDueOrderIds && clearedDueOrderIds.length > 0) {
+      const revertedSet = new Set(revertedClearedOrderIds || []);
+      const statusDeltas: Record<string, number> = {};
+      for (const o of orders) {
+        if (!revertedSet.has(o.id)) continue;
+        const nextStatus = applyClearedDueOrderUpdate(o, { revertAmount: clearedByDeleted.get(o.id) || 0 }).status;
+        if (nextStatus !== o.status) {
+          statusDeltas[o.status] = (statusDeltas[o.status] || 0) - 1;
+          statusDeltas[nextStatus] = (statusDeltas[nextStatus] || 0) + 1;
+        }
+      }
+
+      setOrders((prev) =>
+        prev
+          .filter((o) => o.id !== deletedId)
+          .map((o) =>
+            revertedSet.has(o.id)
+              ? applyClearedDueOrderUpdate(o, { revertAmount: clearedByDeleted.get(o.id) || 0 })
+              : o,
+          ),
+      );
+      setTotalOrdersCount((prev) => Math.max(0, prev - 1));
+
+      if (targetOrder) {
+        if (targetOrder.isToday && (targetOrder.todayPaid ?? targetOrder.paid) > 0) {
+          setTodayIncome((prev) =>
+            Math.max(0, prev - (targetOrder.todayPaid ?? targetOrder.paid ?? 0)),
+          );
+        }
+        if (targetOrder.isToday && targetOrder.status === "advance_paid") {
+          setTodayAdvance((prev) =>
+            Math.max(0, prev - (targetOrder.advanceAmount ?? targetOrder.paid ?? 0)),
+          );
+        }
+        const ownDue = Math.max(0, (targetOrder.amount || 0) - (targetOrder.paid || 0));
+        const restoredDue = (revertedClearedOrderIds || []).reduce(
+          (s, id) => s + (clearedByDeleted.get(id) || 0),
+          0,
+        );
+        if (ownDue !== 0 || restoredDue !== 0) {
+          setCustomerDues((prev) => Math.max(0, prev - ownDue + restoredDue));
+        }
+
         setOrderStatusCounts((prev) => {
           if (!prev) return prev;
-          return {
-            ...prev,
-            created: Math.max(0, (prev.created || 0) - clearedDueOrderIds.length),
-            completed: (prev.completed || 0) + clearedDueOrderIds.length,
-          };
+          const next = { ...prev };
+          next.all = Math.max(0, (next.all || 0) - 1);
+          if (targetOrder.status && next[targetOrder.status] !== undefined) {
+            next[targetOrder.status] = Math.max(0, (next[targetOrder.status] || 0) - 1);
+          }
+          for (const [k, d] of Object.entries(statusDeltas)) {
+            next[k] = Math.max(0, (next[k] || 0) + d);
+          }
+          return next;
         });
       }
+
+      if (deletedExpenseIds && deletedExpenseIds.length > 0) {
+        const delSet = new Set(deletedExpenseIds.map(String));
+        const removed = expenses.filter((e) => delSet.has(String(e.id)));
+        setExpenses((prev) => prev.filter((e) => !delSet.has(String(e.id))));
+        if (removed.length > 0) {
+          const todayStr = new Date().toDateString();
+          const removedTotal = removed.reduce((s, e) => s + (e.amount || 0), 0);
+          const removedToday = removed.reduce(
+            (s, e) =>
+              s +
+              (e.isToday ||
+              (e.createdAt ? new Date(e.createdAt).toDateString() === todayStr : false)
+                ? e.amount || 0
+                : 0),
+            0,
+          );
+          setTotalExpensesCount((prev) => Math.max(0, prev - removed.length));
+          setExpensesTotalAmount((prev) => Math.max(0, prev - removedTotal));
+          if (removedToday > 0) {
+            setTodayExpense((prev) => Math.max(0, prev - removedToday));
+          }
+          setExpenseCategoryCounts((prev) => {
+            if (!prev) return prev;
+            const next = { ...prev };
+            next.all = Math.max(0, (next.all || 0) - removed.length);
+            for (const e of removed) {
+              const cat = e.category || "Day-to-day";
+              if (next[cat] !== undefined) {
+                next[cat] = Math.max(0, (next[cat] || 0) - 1);
+              }
+            }
+            return next;
+          });
+        }
+      }
+
+      mergeProducts(updatedProducts);
     },
-    []
+    [orders, expenses],
+  );
+
+  const handleEditOrder = useCallback(
+    (
+      updatedOrder: DashboardOrder,
+      clearedDueOrderIds?: string[],
+      revertedClearedOrderIds?: string[],
+      updatedProducts?: DashboardProduct[],
+    ) => {
+      const oldOrder = orders.find((o) => o.id === updatedOrder.id);
+      const oldClearedMap = new Map(
+        (oldOrder?.clearedDues || []).map((cd) => [cd.id, cd.amount]),
+      );
+      const newClearedMap = new Map(
+        (updatedOrder.clearedDues || []).map((cd) => [cd.id, cd.amount]),
+      );
+      const clearedSet = new Set(clearedDueOrderIds || []);
+      const revertedSet = new Set(revertedClearedOrderIds || []);
+
+      const statusDeltas: Record<string, number> = {};
+      if (oldOrder && oldOrder.status !== updatedOrder.status) {
+        statusDeltas[oldOrder.status] = (statusDeltas[oldOrder.status] || 0) - 1;
+        statusDeltas[updatedOrder.status] = (statusDeltas[updatedOrder.status] || 0) + 1;
+      }
+
+      const transformOrder = (o: DashboardOrder) => {
+        if (o.id === updatedOrder.id) return updatedOrder;
+        if (clearedSet.has(o.id)) {
+          // Only add net delta if o wasn't already holding oldClearedAmt in client state
+          const settledAmt =
+            (newClearedMap.get(o.id) ?? Math.max(0, (o.amount || 0) - (o.paid || 0))) -
+            (oldClearedMap.get(o.id) || 0);
+          return settledAmt > 0 ? applyClearedDueOrderUpdate(o, { settleAmount: settledAmt }) : o;
+        }
+        if (revertedSet.has(o.id)) {
+          return applyClearedDueOrderUpdate(o, { revertAmount: oldClearedMap.get(o.id) || 0 });
+        }
+        return o;
+      };
+
+      for (const o of orders) {
+        if (o.id === updatedOrder.id) continue;
+        const nextStatus = transformOrder(o).status;
+        if (nextStatus !== o.status) {
+          statusDeltas[o.status] = (statusDeltas[o.status] || 0) - 1;
+          statusDeltas[nextStatus] = (statusDeltas[nextStatus] || 0) + 1;
+        }
+      }
+
+      setOrders((prev) => prev.map(transformOrder));
+
+      if (oldOrder) {
+        const oldTodayPaid = oldOrder.isToday ? (oldOrder.todayPaid ?? oldOrder.paid ?? 0) : 0;
+        const newTodayPaid = updatedOrder.isToday ? (updatedOrder.todayPaid ?? updatedOrder.paid ?? 0) : 0;
+        if (newTodayPaid !== oldTodayPaid) {
+          setTodayIncome((prev) => Math.max(0, prev + (newTodayPaid - oldTodayPaid)));
+        }
+
+        const oldTodayAdv =
+          oldOrder.isToday && oldOrder.status === "advance_paid"
+            ? (oldOrder.advanceAmount ?? oldOrder.paid ?? 0)
+            : 0;
+        const newTodayAdv =
+          updatedOrder.isToday && updatedOrder.status === "advance_paid"
+            ? (updatedOrder.advanceAmount ?? updatedOrder.paid ?? 0)
+            : 0;
+        if (newTodayAdv !== oldTodayAdv) {
+          setTodayAdvance((prev) => Math.max(0, prev + (newTodayAdv - oldTodayAdv)));
+        }
+
+        const oldDue = Math.max(0, (oldOrder.amount || 0) - (oldOrder.paid || 0));
+        const newDue = Math.max(0, (updatedOrder.amount || 0) - (updatedOrder.paid || 0));
+        const newlyClearedDues = (updatedOrder.clearedDues || []).reduce(
+          (s, cd) => s + (cd.amount || 0),
+          0,
+        );
+        const oldAlreadyCleared = (oldOrder.clearedDues || []).reduce(
+          (s, cd) => s + (cd.amount || 0),
+          0,
+        );
+        // clearedDues changes cancel symmetrically on cleared orders, so net change across shop dues excludes separate restoredOldDues addition
+        const dueDelta =
+          newDue - oldDue - (newlyClearedDues - oldAlreadyCleared);
+        if (dueDelta !== 0) {
+          setCustomerDues((prev) => Math.max(0, prev + dueDelta));
+        }
+      }
+
+      setOrderStatusCounts((prev) => {
+        if (!prev) return prev;
+        const counts = { ...prev };
+        for (const [k, d] of Object.entries(statusDeltas)) {
+          if (d !== 0) counts[k] = Math.max(0, (counts[k] || 0) + d);
+        }
+        return counts;
+      });
+
+      mergeProducts(updatedProducts);
+    },
+    [orders],
   );
 
   const handleSettleSuccess = (updatedOrder: DashboardOrder) => {
@@ -1331,6 +1522,8 @@ export function DashboardClient({
               orders={orders}
               products={products}
               services={services}
+              packages={packages}
+              customers={customers}
               suppliers={suppliers}
               purchaseOrders={purchaseOrders}
               expensesTotal={expensesTotal}
@@ -1368,6 +1561,8 @@ export function DashboardClient({
               key={`orders-${ordersNavKey}`}
               orders={orders}
               services={services}
+              packages={packages}
+              customers={customers}
               products={products}
               initialTotalCount={totalOrdersCount}
               initialStatusCounts={orderStatusCounts}
@@ -1512,6 +1707,9 @@ export function DashboardClient({
         isOpen={Boolean(settleOrder)}
         onClose={() => setSettleOrder(null)}
         onSettleSuccess={handleSettleSuccess}
+        services={services}
+        packages={packages}
+        initialProducts={products}
       />
 
       <RescheduleOrderModal

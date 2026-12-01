@@ -15,7 +15,6 @@ import {
   FileText,
   RotateCcw,
   Receipt,
-  Wallet,
   Undo2,
   ArrowLeft,
   MapPin,
@@ -38,6 +37,10 @@ import {
   formatNoteDisplay,
   canOrderBeRefunded,
   getOrderEffectiveStatus,
+  canOrderBeModified24h,
+  canOrderBeDeleted24h,
+  getOrderSettledDuesAmount,
+  buildOrderBillBreakdown,
 } from "@/lib/utils";
 import { ReturnCustomerOrderItemModal } from "@/components/dashboard/modals/return-customer-order-item-modal";
 import { useState } from "react";
@@ -194,16 +197,37 @@ export function OrderDetailsModal({
       )
       : order.amount;
 
+  const replacementUpgradeTotal = returnEvents
+    .filter((r) => r.customerResolution === "replacement" && (r.priceDifference || 0) > 0)
+    .reduce((sum, r) => sum + (r.priceDifference || 0), 0);
+
+  const replacementDowngradeTotal = returnEvents
+    .filter((r) => r.customerResolution === "replacement" && (r.priceDifference || 0) < 0)
+    .reduce((sum, r) => sum + Math.abs(r.priceDifference || 0), 0);
+
   const positivePayments = (order.payments || [])
     .filter((p) => p.amount > 0 && p.type !== "refund")
     .reduce((sum, p) => sum + p.amount, 0);
 
+  const negativePayments = (order.payments || [])
+    .filter((p) => p.amount < 0 || p.type === "refund")
+    .reduce((sum, p) => sum + Math.abs(p.amount), 0);
+
   const originalAmountPaid =
     positivePayments > 0 ? positivePayments : (order.paid || 0) + totalCashRefund;
 
-  // Net Computed Values after Return Events
-  const netBillAmount = Math.max(0, originalBillAmount - totalReturnRefundAmount);
-  const netAmountPaid = Math.max(0, originalAmountPaid - totalCashRefund);
+  // Net Computed Values after Return / Replacement Events
+  const netBillAmount = Math.max(
+    0,
+    originalBillAmount - totalReturnRefundAmount - replacementDowngradeTotal
+  );
+  const netAmountPaid =
+    positivePayments > 0
+      ? Math.max(
+          0,
+          positivePayments - Math.max(negativePayments, totalCashRefund + replacementDowngradeTotal)
+        )
+      : Math.max(0, originalAmountPaid - totalCashRefund);
   const balanceDue = Math.max(0, netBillAmount - netAmountPaid);
 
   const dueAmount = balanceDue;
@@ -213,6 +237,7 @@ export function OrderDetailsModal({
   const isCompleted = effectiveStatus === "completed" || effectiveStatus === "replacement_completed";
   const isReplacement = effectiveStatus === "replacement_pending" || effectiveStatus === "replacement";
   const isRefunded = effectiveStatus === "cancelled_refunded";
+  const isConverted = order.status === "cancelled_converted";
   const hasPendingDelivery = Boolean(
     (order.lineItems && order.lineItems.some((li) => !li.fulfilled)) || isReplacement
   );
@@ -274,7 +299,7 @@ export function OrderDetailsModal({
   };
 
   const expectedNet = Math.max(0, originalSubtotal - originalDiscountAmount);
-  const extraOnBill = originalBillAmount > expectedNet ? originalBillAmount - expectedNet : 0;
+  const otherExtraOnBill = Math.max(0, originalBillAmount - expectedNet - replacementUpgradeTotal);
 
   const combinedPayments = (() => {
     const list = [...(order.payments || [])];
@@ -315,7 +340,35 @@ export function OrderDetailsModal({
     ? (order.refundAmount ?? Math.abs(order.payments?.filter((p) => p.amount < 0).reduce((sum, p) => sum + p.amount, 0) || 0) ?? order.paid)
     : totalReturnRefundAmount;
 
-  const retainedByShop = Math.max(0, totalCollected - totalRefunded);
+  const clearedOrdersTotal = clearedOrders.reduce((sum, co) => sum + (co.amount || 0), 0);
+  const settledDuesTotal = clearedOrdersTotal > 0 ? clearedOrdersTotal : getOrderSettledDuesAmount(order);
+  const retainedByShop = Math.max(0, totalCollected - totalRefunded - settledDuesTotal);
+
+  const previousDuesOnBill = settledDuesTotal > 0 ? Math.min(otherExtraOnBill, settledDuesTotal) : 0;
+  const extraPaidOnBill = Math.max(0, otherExtraOnBill - previousDuesOnBill);
+
+  const billBreakdown = buildOrderBillBreakdown({
+    subtotal: originalSubtotal,
+    discountAmount: originalDiscountAmount,
+    discountLabel:
+      order.discountType === "percentage" ? `Discount (${order.discountValue}%)` : "Discount",
+    previousDuesAdded: previousDuesOnBill,
+    extraPaid: extraPaidOnBill,
+    originalBillAmount,
+    replacementUpgrade: replacementUpgradeTotal,
+    replacementDowngrade: replacementDowngradeTotal,
+    returnDeduction: hasReturns ? totalReturnRefundAmount : 0,
+    totalCollected,
+    netAmountPaid,
+    totalRefunded,
+    settledDuesTotal,
+    retainedByShop,
+    netBillAmount,
+    dueAmount,
+    isDue,
+    isRefunded,
+    isConverted,
+  });
 
   return (
     <div
@@ -341,11 +394,11 @@ export function OrderDetailsModal({
             <div className="p-1.5 rounded-[5px] bg-galla-teal-soft text-galla-teal">
               <Receipt className="h-4 w-4" />
             </div>
-            <h1 className="text-[16px] font-bold text-galla-ink">
+            <h1 className="text-[15px] font-bold text-galla-ink">
               Order {formatDisplayNumber(order.id)}
             </h1>
             <StatusPill status={effectiveStatus} />
-            <span className="text-[12px] text-galla-ink-soft hidden md:inline">
+            <span className="text-[13px] text-galla-ink-soft hidden md:inline">
               &bull; {order.type} &bull; {order.time}
             </span>
           </div>
@@ -374,23 +427,23 @@ export function OrderDetailsModal({
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <User className="h-4 w-4 text-galla-teal" />
-                <h2 className="text-[14px] font-bold text-galla-ink uppercase tracking-wider">
+                <h2 className="text-[13px] font-bold text-galla-ink uppercase tracking-wider">
                   Customer Details
                 </h2>
               </div>
-              <div className="text-[12px] text-galla-ink-soft">
+              <div className="text-[13px] text-galla-ink-soft">
                 {order.type}
               </div>
             </div>
 
             <div className="p-4 bg-galla-paper/40 border border-galla-line/70 rounded-[6px] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div className="flex items-center gap-3.5">
-                <div className="h-12 w-12 rounded-full bg-galla-teal-soft border border-galla-teal/30 flex items-center justify-center text-galla-teal font-bold text-[16px] shrink-0">
+                <div className="h-12 w-12 rounded-full bg-galla-teal-soft border border-galla-teal/30 flex items-center justify-center text-galla-teal font-bold text-[15px] shrink-0">
                   {order.customer.slice(0, 1).toUpperCase()}
                 </div>
                 <div>
                   <div className="flex items-center gap-2 flex-wrap">
-                    <span className="font-bold text-[16px] text-galla-ink">
+                    <span className="font-bold text-[15px] text-galla-ink">
                       {order.customer}
                     </span>
                   </div>
@@ -400,12 +453,12 @@ export function OrderDetailsModal({
                       <span>{formatPhoneNumber(order.customerPhone)}</span>
                     </div>
                   ) : (
-                    <div className="text-[12px] text-galla-ink-soft/70 italic mt-0.5">
+                    <div className="text-[13px] text-galla-ink-soft/70 italic mt-0.5">
                       No phone number recorded
                     </div>
                   )}
                   {order.customerAddress && (
-                    <div className="text-[12.5px] text-galla-ink-soft mt-1 flex items-start gap-1.5">
+                    <div className="text-[13px] text-galla-ink-soft mt-1 flex items-start gap-1.5">
                       <MapPin className="h-3.5 w-3.5 text-galla-teal shrink-0 mt-0.5" />
                       <span className="line-clamp-2">{order.customerAddress}</span>
                     </div>
@@ -417,7 +470,7 @@ export function OrderDetailsModal({
                 <div className="flex items-center gap-2 shrink-0">
                   <a
                     href={`tel:${order.customerPhone.replace(/\s+/g, "")}`}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[5px] text-[12.5px] font-medium bg-galla-surface text-galla-ink border border-galla-line hover:border-galla-teal hover:text-galla-teal transition-all shadow-2xs"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[5px] text-[13px] font-medium bg-galla-surface text-galla-ink border border-galla-line hover:border-galla-teal hover:text-galla-teal transition-all shadow-2xs"
                     title={`Call ${order.customer}`}
                   >
                     <Phone className="h-3.5 w-3.5 text-galla-teal" />
@@ -428,7 +481,7 @@ export function OrderDetailsModal({
                       href={waUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[5px] text-[12.5px] font-medium bg-emerald-50 text-emerald-800 border border-emerald-300 hover:bg-emerald-100 transition-all shadow-2xs"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[5px] text-[13px] font-medium bg-emerald-50 text-emerald-800 border border-emerald-300 hover:bg-emerald-100 transition-all shadow-2xs"
                       title="Open WhatsApp message"
                     >
                       <MessageSquare className="h-3.5 w-3.5 text-emerald-700" />
@@ -444,7 +497,7 @@ export function OrderDetailsModal({
           <section className="bg-galla-surface border border-galla-line rounded-[8px] p-5 shadow-xs space-y-4">
             <div className="flex items-center gap-2">
               <Calendar className="h-4 w-4 text-galla-teal" />
-              <h2 className="text-[14px] font-bold text-galla-ink uppercase tracking-wider">
+              <h2 className="text-[13px] font-bold text-galla-ink uppercase tracking-wider">
                 Timeline &amp; Order Status
               </h2>
             </div>
@@ -454,14 +507,14 @@ export function OrderDetailsModal({
               <div className="p-3.5 bg-galla-paper/30 border border-galla-line rounded-[5px] flex items-start gap-3">
                 <Calendar className="h-4 w-4 text-galla-teal shrink-0 mt-0.5" />
                 <div>
-                  <span className="block text-[12px] font-medium text-galla-ink-soft">
+                  <span className="block text-[13px] font-medium text-galla-ink-soft">
                     Order Placed
                   </span>
                   <span className="text-[13px] font-semibold text-galla-ink mt-0.5 block">
                     {formatDateTime(order.orderDate || order.createdAt) || order.time}
                   </span>
                   {order.recordedBy && (
-                    <span className="text-[11.5px] text-galla-ink-soft/75 mt-0.5 block capitalize">
+                    <span className="text-[13px] text-galla-ink-soft/75 mt-0.5 block capitalize">
                       Recorded by: {order.recordedBy}
                     </span>
                   )}
@@ -474,14 +527,14 @@ export function OrderDetailsModal({
                   <CheckCircle2 className="h-4 w-4 text-emerald-700 shrink-0 mt-0.5" />
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1.5 flex-wrap">
-                      <span className="block text-[12px] font-semibold text-emerald-900">
+                      <span className="block text-[13px] font-semibold text-emerald-900">
                         {order.scheduledFor
                           ? order.type === "Product sale"
                             ? "Picked Up (Completed)"
                             : "Appointment Slot (Completed)"
                           : "Completed & Settled"}
                       </span>
-                      <span className="text-[10.5px] font-semibold px-1.5 py-0.5 rounded-[4px] bg-emerald-100 text-emerald-800 border border-emerald-300/80">
+                      <span className="text-[13px] font-semibold px-2 py-0.5 rounded-[4px] bg-emerald-100 text-emerald-800 border border-emerald-300/80">
                         Done
                       </span>
                     </div>
@@ -495,10 +548,10 @@ export function OrderDetailsModal({
                   <RotateCcw className="h-4 w-4 text-rose-700 shrink-0 mt-0.5" />
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1.5 flex-wrap">
-                      <span className="block text-[12px] font-semibold text-rose-900">
+                      <span className="block text-[13px] font-semibold text-rose-900">
                         Order Refunded
                       </span>
-                      <span className="text-[10.5px] font-semibold px-1.5 py-0.5 rounded-[4px] bg-rose-100 text-rose-800 border border-rose-300/80">
+                      <span className="text-[13px] font-semibold px-2 py-0.5 rounded-[4px] bg-rose-100 text-rose-800 border border-rose-300/80">
                         Refunded
                       </span>
                     </div>
@@ -533,7 +586,7 @@ export function OrderDetailsModal({
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1.5 flex-wrap">
                       <span
-                        className={`block text-[12px] font-semibold ${(isReplacement && isTomorrow) || isToday
+                        className={`block text-[13px] font-semibold ${(isReplacement && isTomorrow) || isToday
                           ? "text-rose-900"
                           : isOverdue
                             ? "text-red-900"
@@ -549,7 +602,7 @@ export function OrderDetailsModal({
                               : "Appointment Slot"}
                       </span>
                       <span
-                        className={`text-[10.5px] font-semibold px-1.5 py-0.5 rounded-[4px] border ${isReplacement && isTomorrow
+                        className={`text-[13px] font-semibold px-2 py-0.5 rounded-[4px] border ${isReplacement && isTomorrow
                           ? "bg-rose-100 text-rose-800 border-rose-300 font-semibold"
                           : isToday
                             ? "bg-rose-100 text-rose-800 border-rose-300 font-semibold"
@@ -578,10 +631,10 @@ export function OrderDetailsModal({
                   <AlertCircle className="h-4 w-4 text-amber-700 shrink-0 mt-0.5" />
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1.5 flex-wrap">
-                      <span className="block text-[12px] font-semibold text-amber-900">
+                      <span className="block text-[13px] font-semibold text-amber-900">
                         Payment Due
                       </span>
-                      <span className="text-[10.5px] font-semibold px-1.5 py-0.5 rounded-[4px] bg-amber-100 text-amber-800 border border-amber-300/80">
+                      <span className="text-[13px] font-semibold px-2 py-0.5 rounded-[4px] bg-amber-100 text-amber-800 border border-amber-300/80">
                         Pending
                       </span>
                     </div>
@@ -594,7 +647,7 @@ export function OrderDetailsModal({
                 <div className="p-3.5 bg-galla-paper/30 border border-galla-line rounded-[5px] flex items-start gap-3">
                   <Clock className="h-4 w-4 text-galla-teal shrink-0 mt-0.5" />
                   <div className="min-w-0 flex-1">
-                    <span className="block text-[12px] font-medium text-galla-ink-soft">
+                    <span className="block text-[13px] font-medium text-galla-ink-soft">
                       Last Activity
                     </span>
                     <span className="text-[13px] font-semibold text-galla-ink mt-0.5 block">
@@ -607,17 +660,19 @@ export function OrderDetailsModal({
           </section>
 
           {/* Card 3: Items Purchased */}
-          <section className="bg-galla-surface border border-galla-line rounded-[8px] p-5 shadow-xs space-y-4">
-            <div className="flex items-center justify-between">
+          <section className="bg-galla-surface border border-galla-line rounded-[8px] p-5 shadow-xs space-y-3.5">
+            <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <Receipt className="h-4 w-4 text-galla-teal" />
-                <h2 className="text-[14px] font-bold text-galla-ink uppercase tracking-wider">
+                <h2 className="text-[13px] font-semibold text-galla-ink-soft uppercase tracking-wider">
                   Items Purchased ({order.lineItems?.length || (order.itemsSummary ? 1 : 0)})
                 </h2>
               </div>
-              <span className="text-[12px] font-semibold text-galla-ink-soft tabular-nums">
-                {totalUnits} {totalUnits === 1 ? "unit" : "units"} total
-              </span>
+              {totalUnits > (order.lineItems?.length || 1) && (
+                <span className="text-[13px] font-medium text-galla-ink-soft tabular-nums">
+                  {totalUnits} units total
+                </span>
+              )}
             </div>
 
             <div className="border border-galla-line rounded-[6px] overflow-hidden bg-galla-surface">
@@ -646,9 +701,19 @@ export function OrderDetailsModal({
 
                     const isFullyReturned = returnedQty >= item.quantity;
                     const totalHandled = returnedQty + replacedQty;
+                    const usedServiceProducts =
+                      item.itemType === "service" && item.selectedUnits
+                        ? Array.from(
+                            new Set(
+                              item.selectedUnits
+                                .map((u) => cleanProductName(u.productName))
+                                .filter(Boolean),
+                            ),
+                          )
+                        : [];
 
                     return (
-                      <div key={idx} className="p-4 hover:bg-galla-paper/20 transition-colors">
+                      <div key={idx} className="p-4 hover:bg-galla-paper/20 transition-colors text-[13px]">
                         <div className="flex items-start justify-between gap-4">
                           <div className="space-y-1.5 flex-1 min-w-0">
                             <div className="flex items-center gap-2 flex-wrap">
@@ -659,11 +724,11 @@ export function OrderDetailsModal({
                               ) : (
                                 <Scissors className="h-4 w-4 text-purple-600 shrink-0" />
                               )}
-                              <span className={`font-semibold text-[14px] ${isFullyReturned ? "text-galla-ink-soft line-through" : "text-galla-ink"}`}>
+                              <span className={`font-semibold text-[13px] ${isFullyReturned ? "text-galla-ink-soft line-through" : "text-galla-ink"}`}>
                                 {item.name}
                               </span>
                               <span
-                                className={`text-[10.5px] font-semibold uppercase px-1.5 py-0.5 rounded-[4px] border ${item.itemType === "product"
+                                className={`text-[13px] font-medium px-2 py-0.5 rounded-[4px] border capitalize ${item.itemType === "product"
                                   ? "bg-blue-50 text-blue-700 border-blue-200"
                                   : item.itemType === "package"
                                     ? "bg-indigo-50 text-indigo-700 border-indigo-200"
@@ -673,12 +738,12 @@ export function OrderDetailsModal({
                                 {item.itemType}
                               </span>
                               {returnedQty > 0 && (
-                                <span className="text-[11px] font-semibold px-2 py-0.5 rounded-[4px] bg-rose-50 text-rose-700 border border-rose-200">
+                                <span className="text-[13px] font-medium px-2 py-0.5 rounded-[4px] bg-rose-50 text-rose-700 border border-rose-200">
                                   {returnedQty} Returned
                                 </span>
                               )}
                               {replacedQty > 0 && (
-                                <span className="text-[11px] font-semibold px-2 py-0.5 rounded-[4px] bg-blue-50 text-blue-700 border border-blue-200">
+                                <span className="text-[13px] font-medium px-2 py-0.5 rounded-[4px] bg-blue-50 text-blue-700 border border-blue-200">
                                   {replacedQty} Replaced
                                 </span>
                               )}
@@ -691,9 +756,9 @@ export function OrderDetailsModal({
                                   <button
                                     type="button"
                                     onClick={() => setReturningItemIndex(idx)}
-                                    className="text-[11.5px] font-medium text-rose-600 hover:text-rose-700 bg-rose-50 hover:bg-rose-100 px-2 py-0.5 rounded-[4px] border border-rose-200 transition-colors flex items-center gap-1 cursor-pointer"
+                                    className="text-[13px] font-medium text-rose-600 hover:text-rose-700 bg-rose-50 hover:bg-rose-100 px-2 py-0.5 rounded-[4px] border border-rose-200 transition-colors flex items-center gap-1 cursor-pointer"
                                   >
-                                    <Undo2 className="h-3 w-3" />
+                                    <Undo2 className="h-3.5 w-3.5" />
                                     <span>Return Item</span>
                                   </button>
                                 )}
@@ -701,22 +766,22 @@ export function OrderDetailsModal({
 
                             {/* Fulfillment status for products */}
                             {item.itemType === "product" && (
-                              <div className="pl-6 text-[11.5px]">
+                              <div className="pl-6 text-[13px]">
                                 {item.fulfilled ? (
-                                  <span className="text-emerald-700 font-medium inline-flex items-center gap-1">
-                                    <CheckCircle2 className="h-3.5 w-3.5" /> Delivered / Handed over
+                                  <span className="text-emerald-700 font-medium inline-flex items-center gap-1.5">
+                                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0" /> Delivered
                                   </span>
                                 ) : order.paid >= order.amount ? (
-                                  <span className="text-blue-700 font-medium inline-flex items-center gap-1">
-                                    <Clock className="h-3.5 w-3.5" /> Fully Paid &bull; Delivery Pending (Awaiting Stock Pickup)
+                                  <span className="text-blue-700 font-medium inline-flex items-center gap-1.5">
+                                    <Clock className="h-3.5 w-3.5 shrink-0" /> Paid &bull; Awaiting Stock Pickup
                                   </span>
                                 ) : order.paid > 0 ? (
-                                  <span className="text-amber-800 font-medium inline-flex items-center gap-1">
-                                    <Clock className="h-3.5 w-3.5" /> Advance Received &bull; Delivery Pending
+                                  <span className="text-amber-800 font-medium inline-flex items-center gap-1.5">
+                                    <Clock className="h-3.5 w-3.5 shrink-0" /> Advance Paid &bull; Delivery Pending
                                   </span>
                                 ) : (
-                                  <span className="text-amber-700 font-medium inline-flex items-center gap-1">
-                                    <Clock className="h-3.5 w-3.5" /> Pending Pickup / Backorder
+                                  <span className="text-amber-700 font-medium inline-flex items-center gap-1.5">
+                                    <Clock className="h-3.5 w-3.5 shrink-0" /> Pending Pickup / Backorder
                                   </span>
                                 )}
                               </div>
@@ -840,14 +905,14 @@ export function OrderDetailsModal({
                                 }
 
                                 return (
-                                  <div className="pl-6 text-[11.5px] space-y-1.5 pt-0.5">
+                                  <div className="pl-6 text-[13px] space-y-1.5 pt-0.5">
                                     {item.fulfilled ? (
-                                      <span className="text-emerald-700 font-medium inline-flex items-center gap-1">
-                                        <CheckCircle2 className="h-3.5 w-3.5" /> Package Rendered &bull; Products Deducted
+                                      <span className="text-emerald-700 font-medium inline-flex items-center gap-1.5">
+                                        <CheckCircle2 className="h-3.5 w-3.5 shrink-0" /> Package Completed
                                       </span>
                                     ) : (
-                                      <span className="text-indigo-700 font-medium inline-flex items-center gap-1">
-                                        <Clock className="h-3.5 w-3.5" /> Advance Booking &bull; Products deducted on order completion
+                                      <span className="text-indigo-700 font-medium inline-flex items-center gap-1.5">
+                                        <Clock className="h-3.5 w-3.5 shrink-0" /> Advance Booking &bull; Products deducted on completion
                                       </span>
                                     )}
 
@@ -858,7 +923,7 @@ export function OrderDetailsModal({
                                           onClick={() =>
                                             togglePackageExpanded(idx)
                                           }
-                                          className="inline-flex items-center gap-1 text-[11.5px] font-semibold text-galla-teal hover:underline cursor-pointer py-0.5"
+                                          className="inline-flex items-center gap-1 text-[13px] font-semibold text-galla-teal hover:underline cursor-pointer py-0.5"
                                         >
                                           {isExpanded ? (
                                             <ChevronUp className="h-3.5 w-3.5" />
@@ -868,38 +933,34 @@ export function OrderDetailsModal({
                                           <span>
                                             {isExpanded
                                               ? "Hide Included Services"
-                                              : `Included Services & Staff (${servicesList.length})`}
+                                              : `Included Services (${servicesList.length})`}
                                           </span>
                                         </button>
 
                                         {isExpanded && (
-                                          <div className="mt-1.5 space-y-1.5 border border-galla-line/60 rounded-[6px] p-2.5 bg-galla-paper/30 animate-in fade-in-50">
+                                          <div className="mt-1.5 space-y-1.5 border border-galla-line/60 rounded-[6px] p-3 bg-galla-paper/30 animate-in fade-in-50">
                                             {servicesList.map((svc, sIdx) => (
                                               <div
                                                 key={sIdx}
-                                                className="text-[11.5px] py-1 border-b border-galla-line/40 last:border-0 space-y-0.5"
+                                                className="text-[13px] py-1 border-b border-galla-line/40 last:border-0 space-y-0.5"
                                               >
                                                 <div className="font-semibold text-galla-ink">
                                                   {svc.serviceName}
                                                 </div>
-                                                <div className="flex items-center gap-3 text-galla-ink-soft flex-wrap text-[11px]">
-                                                  {svc.staffName && (
-                                                    <div className="flex items-center gap-1">
-                                                      <span>Staff:</span>
-                                                      <span className="font-semibold text-galla-ink px-1.5 py-0.2 rounded-[3px] bg-purple-50 text-purple-900 border border-purple-200">
-                                                        {svc.staffName}
+                                                {(svc.staffName || svc.productName) && (
+                                                  <div className="flex items-center gap-x-4 gap-y-0.5 text-galla-ink-soft flex-wrap">
+                                                    {svc.staffName && (
+                                                      <span>
+                                                        Staff: <span className="font-medium text-galla-ink">{svc.staffName}</span>
                                                       </span>
-                                                    </div>
-                                                  )}
-                                                  {svc.productName && (
-                                                    <div className="flex items-center gap-1">
-                                                      <span>Product:</span>
-                                                      <span className="font-semibold text-galla-ink px-1.5 py-0.2 rounded-[3px] bg-amber-50 text-amber-900 border border-amber-200">
-                                                        {svc.productName}
+                                                    )}
+                                                    {svc.productName && (
+                                                      <span>
+                                                        Product: <span className="font-medium text-galla-ink">{svc.productName}</span>
                                                       </span>
-                                                    </div>
-                                                  )}
-                                                </div>
+                                                    )}
+                                                  </div>
+                                                )}
                                               </div>
                                             ))}
                                           </div>
@@ -911,49 +972,30 @@ export function OrderDetailsModal({
                               })()}
 
                             {item.itemType === "service" && (
-                              <div className="pl-6 text-[11.5px] space-y-1.5 pt-0.5">
+                              <div className="pl-6 text-[13px] space-y-1 pt-0.5">
                                 {item.fulfilled ? (
-                                  <span className="text-emerald-700 font-medium inline-flex items-center gap-1">
-                                    <CheckCircle2 className="h-3.5 w-3.5" /> Service Rendered
+                                  <span className="text-emerald-700 font-medium inline-flex items-center gap-1.5">
+                                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0" /> Service Completed
                                   </span>
                                 ) : (
-                                  <span className="text-purple-700 font-medium inline-flex items-center gap-1">
-                                    <Clock className="h-3.5 w-3.5" /> Advance Booking &bull; Consumed products deducted on completion
+                                  <span className="text-purple-700 font-medium inline-flex items-center gap-1.5">
+                                    <Clock className="h-3.5 w-3.5 shrink-0" /> Advance Booking &bull; Products deducted on completion
                                   </span>
                                 )}
-                                {item.staffName && (
-                                  <div className="flex items-center gap-1.5 text-galla-ink-soft">
-                                    <span>Staff / Stylist:</span>
-                                    <span className="font-semibold text-galla-ink px-1.5 py-0.5 rounded-[4px] bg-purple-50 text-purple-900 border border-purple-200">
-                                      {item.staffName}
-                                    </span>
+                                {(item.staffName || usedServiceProducts.length > 0) && (
+                                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-galla-ink-soft">
+                                    {item.staffName && (
+                                      <span>
+                                        Staff: <span className="font-medium text-galla-ink">{item.staffName}</span>
+                                      </span>
+                                    )}
+                                    {usedServiceProducts.length > 0 && (
+                                      <span>
+                                        Product Used: <span className="font-medium text-galla-ink">{usedServiceProducts.join(", ")}</span>
+                                      </span>
+                                    )}
                                   </div>
                                 )}
-                                {item.selectedUnits &&
-                                  item.selectedUnits.length > 0 &&
-                                  item.selectedUnits.some((u) =>
-                                    cleanProductName(u.productName),
-                                  ) && (
-                                    <div className="flex items-center gap-1.5 text-galla-ink-soft flex-wrap">
-                                      <span>Product:</span>
-                                      {Array.from(
-                                        new Set(
-                                          item.selectedUnits
-                                            .map((u) =>
-                                              cleanProductName(u.productName),
-                                            )
-                                            .filter(Boolean),
-                                        ),
-                                      ).map((pName, uIdx) => (
-                                        <span
-                                          key={uIdx}
-                                          className="font-semibold text-galla-ink px-1.5 py-0.5 rounded-[4px] bg-amber-50 text-amber-900 border border-amber-200"
-                                        >
-                                          {pName}
-                                        </span>
-                                      ))}
-                                    </div>
-                                  )}
                               </div>
                             )}
                           </div>
@@ -962,27 +1004,31 @@ export function OrderDetailsModal({
                             <div className="text-[15px] font-bold text-galla-ink tabular-nums">
                               {formatRupee(item.unitPrice * (item.quantity || 1))}
                             </div>
-                            <div className="text-[11.5px] text-galla-ink-soft tabular-nums mt-0.5">
-                              {item.quantity} &times; {formatRupee(item.unitPrice)}
-                            </div>
+                            {(item.quantity || 1) > 1 && (
+                              <div className="text-[13px] text-galla-ink-soft tabular-nums mt-0.5">
+                                {item.quantity} &times; {formatRupee(item.unitPrice)}
+                              </div>
+                            )}
                           </div>
                         </div>
                       </div>
                     );
                   })}
 
-                  {/* Subtotal row */}
-                  <div className="px-5 py-3.5 bg-galla-paper/70 border-t border-galla-line flex items-center justify-between">
-                    <span className="text-[13px] font-semibold text-galla-ink">
-                      Items Subtotal ({order.lineItems.length} {order.lineItems.length === 1 ? "Item" : "Items"} &bull; {totalUnits} {totalUnits === 1 ? "Unit" : "Units"})
-                    </span>
-                    <span className="text-[15px] font-bold text-galla-ink tabular-nums">
-                      {formatRupee(originalSubtotal)}
-                    </span>
-                  </div>
+                  {/* Subtotal footer only when multiple line items exist */}
+                  {order.lineItems.length > 1 && (
+                    <div className="px-4 py-3 bg-galla-paper/70 border-t border-galla-line flex items-center justify-between">
+                      <span className="text-[13px] font-semibold text-galla-ink">
+                        Items Subtotal ({order.lineItems.length} Items &bull; {totalUnits} {totalUnits === 1 ? "Unit" : "Units"})
+                      </span>
+                      <span className="text-[15px] font-bold text-galla-ink tabular-nums">
+                        {formatRupee(originalSubtotal)}
+                      </span>
+                    </div>
+                  )}
                 </div>
               ) : (
-                <div className="p-5 text-[13px] text-galla-ink-soft">
+                <div className="p-4 text-[13px] text-galla-ink-soft">
                   {order.itemsSummary ? (
                     <div className="flex items-center justify-between">
                       <span className="font-semibold text-galla-ink">{order.itemsSummary}</span>
@@ -1004,7 +1050,7 @@ export function OrderDetailsModal({
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
                   <RotateCcw className="h-4 w-4 text-rose-700" />
-                  <h2 className="text-[14px] font-bold text-rose-950 uppercase tracking-wider">
+                  <h2 className="text-[13px] font-bold text-rose-950 uppercase tracking-wider">
                     Item Returns &amp; Replacements ({order.returns!.length})
                   </h2>
                 </div>
@@ -1014,7 +1060,7 @@ export function OrderDetailsModal({
                 {order.returns!.map((ret, rIdx) => (
                   <div
                     key={rIdx}
-                    className="p-3.5 bg-rose-50/40 rounded-[5px] border border-rose-200/70 text-[12px] space-y-1.5"
+                    className="p-3.5 bg-rose-50/40 rounded-[5px] border border-rose-200/70 text-[13px] space-y-1.5"
                   >
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-2">
@@ -1022,7 +1068,7 @@ export function OrderDetailsModal({
                           {ret.quantity}x {ret.productName}
                         </span>
                         <span
-                          className={`text-[10.5px] font-semibold px-1.5 py-0.5 rounded-[4px] border ${ret.returnCondition === "defective_dealer_claim"
+                          className={`text-[13px] font-semibold px-2 py-0.5 rounded-[4px] border ${ret.returnCondition === "defective_dealer_claim"
                             ? "bg-rose-50 text-rose-700 border-rose-200"
                             : "bg-emerald-50 text-emerald-800 border-emerald-200"
                             }`}
@@ -1030,12 +1076,12 @@ export function OrderDetailsModal({
                           {ret.returnCondition === "defective_dealer_claim" ? "Defective" : "Good (Restocked)"}
                         </span>
                       </div>
-                      <span className="tabular-nums text-[11.5px] text-galla-ink-soft">
+                      <span className="tabular-nums text-[13px] text-galla-ink-soft">
                         {ret.returnedAt ? formatDateTime(ret.returnedAt) : ""}
                       </span>
                     </div>
 
-                    <div className="flex items-center gap-2 flex-wrap text-[11.5px] text-galla-ink-soft">
+                    <div className="flex items-center gap-2 flex-wrap text-[13px] text-galla-ink-soft">
                       <span>
                         Resolution:{" "}
                         <strong className="text-galla-ink font-semibold">
@@ -1070,7 +1116,7 @@ export function OrderDetailsModal({
                     </div>
 
                     {ret.notes && (
-                      <div className="text-[11.5px] text-galla-ink-soft/80 italic pt-1 border-t border-rose-200/50 whitespace-pre-wrap break-words">
+                      <div className="text-[13px] text-galla-ink-soft/80 italic pt-1 border-t border-rose-200/50 whitespace-pre-wrap break-words">
                         &ldquo;{formatNoteDisplay(ret.notes)}&rdquo;
                       </div>
                     )}
@@ -1094,8 +1140,17 @@ export function OrderDetailsModal({
                 </span>
               </div>
 
+              {settledDuesTotal > 0 && (
+                <div className="flex items-center justify-between text-[13px] text-amber-900 font-semibold pt-1.5 border-t border-rose-200/60">
+                  <span>Applied to Previous Dues:</span>
+                  <span className="tabular-nums font-bold text-amber-800">
+                    {formatRupee(settledDuesTotal)}
+                  </span>
+                </div>
+              )}
+
               {retainedByShop > 0 && (
-                <div className="flex items-center justify-between text-[12.5px] text-emerald-800 font-semibold pt-1.5 border-t border-rose-200/60">
+                <div className="flex items-center justify-between text-[13px] text-emerald-800 font-semibold pt-1.5 border-t border-rose-200/60">
                   <span className="inline-flex items-center gap-1">
                     <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
                     <span>Retained by Shop (Charge / Fee):</span>
@@ -1107,7 +1162,7 @@ export function OrderDetailsModal({
               )}
 
               {order.refundReason && (
-                <div className="text-[12px] text-rose-800 pt-1">
+                <div className="text-[13px] text-rose-800 pt-1">
                   Reason: {order.refundReason}
                 </div>
               )}
@@ -1116,10 +1171,10 @@ export function OrderDetailsModal({
 
           {/* Card 6: Order Notes & Settlement Memo */}
           {(order.notes || clearedOrders.length > 0) && (
-            <section className="bg-amber-50/50 border border-amber-200/80 rounded-[8px] p-5 shadow-xs space-y-2 text-[12.5px] text-amber-950">
+            <section className="bg-amber-50/50 border border-amber-200/80 rounded-[8px] p-5 shadow-xs space-y-2 text-[13px] text-amber-950">
               <div className="flex items-center gap-2">
                 <FileText className="h-4 w-4 text-amber-700 shrink-0" />
-                <h2 className="text-[14px] font-bold text-amber-950 uppercase tracking-wider">
+                <h2 className="text-[13px] font-bold text-amber-950 uppercase tracking-wider">
                   Notes &amp; Settlement Memo
                 </h2>
               </div>
@@ -1159,151 +1214,105 @@ export function OrderDetailsModal({
           </div>
 
           {/* Scrollable Summary Body */}
-          <div className="flex-1 overflow-y-auto p-4 space-y-4">
+          <div className="flex-1 overflow-y-auto p-4 space-y-5">
             {/* Financial Breakdown */}
             <div className="space-y-2 text-[13px]">
-              <span className="block text-[12px] font-semibold text-galla-ink-soft border-b border-galla-line/60 pb-1.5 uppercase tracking-wider">
+              <span className="block text-[13px] font-semibold text-galla-ink-soft border-b border-galla-line/60 pb-1.5 uppercase tracking-wider">
                 Financial Breakdown
               </span>
 
-              {/* 1. Subtotal */}
-              <div className="flex justify-between text-galla-ink-soft">
-                <span>Items Subtotal</span>
-                <span className="tabular-nums font-medium text-galla-ink">
-                  {formatRupee(originalSubtotal)}
-                </span>
-              </div>
+              {billBreakdown.rows.map((row, idx) => {
+                const labelToneClass =
+                  row.tone === "emerald"
+                    ? "text-emerald-700 font-medium"
+                    : row.tone === "amber"
+                      ? "text-amber-800 font-medium"
+                      : row.tone === "rose"
+                        ? "text-rose-700 font-medium"
+                        : row.tone === "muted"
+                          ? "text-galla-ink-soft"
+                          : "text-galla-ink";
+                const valueToneClass =
+                  row.tone === "emerald"
+                    ? "text-emerald-700 font-semibold"
+                    : row.tone === "amber"
+                      ? "text-amber-800 font-semibold"
+                      : row.tone === "rose"
+                        ? "text-rose-700 font-semibold"
+                        : row.bold
+                          ? "text-galla-ink font-semibold"
+                          : "text-galla-ink font-medium";
 
-              {/* 2. Discount */}
-              {originalDiscountAmount > 0 && (
-                <div className="flex justify-between text-emerald-700 font-medium">
-                  <span>
-                    Discount {order.discountType === "percentage" ? `(${order.discountValue}%)` : ""}
-                  </span>
-                  <span className="tabular-nums font-semibold">
-                    - {formatRupee(originalDiscountAmount)}
-                  </span>
-                </div>
-              )}
-
-              {/* Extra paid / Previous Dues Added */}
-              {extraOnBill > 0 && (
-                <div className="flex justify-between text-amber-800 font-medium">
-                  <span>
-                    {clearedOrders.length > 0
-                      ? "Previous Dues Added"
-                      : "Extra Paid"}
-                  </span>
-                  <span className="tabular-nums font-semibold">
-                    +{formatRupee(extraOnBill)}
-                  </span>
-                </div>
-              )}
-
-              {/* 3. Total Bill Amount */}
-              <div className="flex justify-between items-center pt-2 border-t border-galla-line text-[15px] font-bold text-galla-ink">
-                <span>Total Bill Amount</span>
-                <span className="tabular-nums text-galla-ink">
-                  {formatRupee(originalBillAmount)}
-                </span>
-              </div>
-
-              {/* 4. Returns Deduction if any */}
-              {hasReturns && totalReturnRefundAmount > 0 && (
-                <div className="space-y-1.5 pt-1.5 border-t border-dashed border-rose-200">
-                  <div className="flex justify-between text-rose-700 font-medium">
-                    <span className="flex items-center gap-1">
-                      <RotateCcw className="h-3 w-3" />
-                      <span>Returned Items Deduction</span>
+                return (
+                  <div
+                    key={`${row.label}-${idx}`}
+                    className={`flex justify-between items-baseline gap-3 text-[13px] ${
+                      row.dividerBefore ? "pt-2 mt-1 border-t border-galla-line/70" : ""
+                    }`}
+                  >
+                    <span className={`${labelToneClass} ${row.bold ? "font-semibold" : ""}`}>
+                      {row.label}
                     </span>
-                    <span className="tabular-nums font-semibold">
-                      - {formatRupee(totalReturnRefundAmount)}
+                    <span className={`tabular-nums shrink-0 ${valueToneClass}`}>
+                      {row.value}
                     </span>
                   </div>
+                );
+              })}
 
-                  <div className="flex justify-between text-[13px] font-semibold text-galla-ink pt-1 border-t border-galla-line/40">
-                    <span>Reduced Net Bill</span>
-                    <span className="tabular-nums font-bold text-galla-teal">
-                      {formatRupee(netBillAmount)}
-                    </span>
-                  </div>
-                </div>
-              )}
+              {/* Primary Highlighted Outcome (single larger size: 15px bold) */}
+              {(() => {
+                const h = billBreakdown.highlight;
+                const highlightToneClass =
+                  h.tone === "emerald"
+                    ? "text-emerald-800"
+                    : h.tone === "amber"
+                      ? "text-amber-900"
+                      : h.tone === "rose"
+                        ? "text-rose-700"
+                        : "text-galla-ink";
+                const boxClass = h.boxed
+                  ? h.tone === "emerald"
+                    ? "bg-emerald-50/70 px-3 py-2 rounded-[6px] border border-emerald-200/80"
+                    : h.tone === "amber"
+                      ? "bg-amber-50/70 px-3 py-2 rounded-[6px] border border-amber-200/80"
+                      : "bg-galla-paper/60 px-3 py-2 rounded-[6px] border border-galla-line"
+                  : billBreakdown.rows.length > 0
+                    ? "pt-2.5 mt-1 border-t border-galla-line"
+                    : "pt-1";
 
-              {/* 5. Payments & Due / Settled */}
-              {isRefunded ? (
-                <div className="space-y-1.5 pt-2 border-t border-galla-line/60">
-                  <div className="flex justify-between text-galla-ink font-medium">
-                    <span className="flex items-center gap-1.5">
-                      <Wallet className="h-3.5 w-3.5 text-galla-ink-soft" />
-                      <span>Amount Collected</span>
-                    </span>
-                    <span className="tabular-nums font-medium">{formatRupee(totalCollected)}</span>
+                return (
+                  <div
+                    className={`flex justify-between items-baseline gap-3 text-[15px] font-bold ${highlightToneClass} ${boxClass}`}
+                  >
+                    <span>{h.label}</span>
+                    <span className="tabular-nums shrink-0">{h.value}</span>
                   </div>
-                  <div className="flex justify-between text-rose-700 font-semibold">
-                    <span className="flex items-center gap-1.5">
-                      <Undo2 className="h-3.5 w-3.5" />
-                      <span>Total Refunded</span>
-                    </span>
-                    <span className="tabular-nums font-bold">- {formatRupee(totalRefunded)}</span>
-                  </div>
-                  {retainedByShop > 0 && (
-                    <div className="flex justify-between text-emerald-800 font-semibold bg-emerald-50/70 p-2 rounded-[5px] border border-emerald-200/80">
-                      <span>Retained Charge / Fee</span>
-                      <span className="tabular-nums font-bold">+{formatRupee(retainedByShop)}</span>
-                    </div>
+                );
+              })()}
+
+              {billBreakdown.statusNote && (
+                <div
+                  className={`flex items-center gap-1.5 text-[13px] pt-0.5 ${
+                    billBreakdown.statusNote.tone === "emerald"
+                      ? "text-emerald-700 font-medium"
+                      : billBreakdown.statusNote.tone === "amber"
+                        ? "text-amber-800 font-medium"
+                        : billBreakdown.statusNote.tone === "rose"
+                          ? "text-rose-700 font-medium"
+                          : "text-galla-ink-soft"
+                  }`}
+                >
+                  {billBreakdown.statusNote.tone === "emerald" && (
+                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
                   )}
-                </div>
-              ) : isDue ? (
-                <div className="space-y-1.5 pt-2 border-t border-galla-line/60">
-                  <div className="flex justify-between text-emerald-700 font-medium">
-                    <span className="flex items-center gap-1.5">
-                      <Wallet className="h-3.5 w-3.5" />
-                      <span>Amount Paid</span>
-                      {order.paymentMode && (
-                        <span className="text-[10.5px] font-medium px-1.5 py-0.2 rounded-[4px] bg-galla-paper text-galla-ink-soft border border-galla-line/60 uppercase">
-                          {order.paymentMode}
-                        </span>
-                      )}
-                    </span>
-                    <span className="tabular-nums font-bold">{formatRupee(netAmountPaid)}</span>
-                  </div>
-
-                  <div className="flex justify-between items-center text-[15px] text-rose-700 font-bold pt-1.5 border-t border-rose-200">
-                    <span className="flex items-center gap-1.5">
-                      <AlertCircle className="h-4 w-4 shrink-0 text-rose-600" />
-                      <span>Balance Due</span>
-                    </span>
-                    <span className="tabular-nums font-bold text-rose-700">
-                      {formatRupee(dueAmount)}
-                    </span>
-                  </div>
-                </div>
-              ) : (
-                <div className="space-y-1.5 pt-2 border-t border-galla-line/60">
-                  <div className="flex justify-between text-emerald-700 font-medium">
-                    <span className="flex items-center gap-1.5">
-                      <Wallet className="h-3.5 w-3.5" />
-                      <span>Amount Paid</span>
-                    </span>
-                    <span className="tabular-nums font-bold">
-                      {formatRupee(netAmountPaid || (hasReturns ? netBillAmount : originalBillAmount))}
-                    </span>
-                  </div>
-
-                  <div className="flex justify-between text-[13px] text-emerald-800 font-semibold pt-1 border-t border-emerald-200">
-                    <span className="flex items-center gap-1">
-                      <CheckCircle2 className="h-4 w-4 text-emerald-600" />
-                      <span>Settlement Status</span>
-                    </span>
-                    <span>Fully Settled (₹0 Due)</span>
-                  </div>
+                  <span>{billBreakdown.statusNote.text}</span>
                 </div>
               )}
             </div>
 
             {/* Payment History Log */}
-            {combinedPayments.length > 0 && (() => {
+            {(() => {
               const getPaymentBadge = (p: typeof combinedPayments[number], idx: number, total: number) => {
                 if (p.type === "refund" || p.amount < 0) {
                   return { label: "Refund", style: "bg-rose-50 text-rose-800 border-rose-200/90" };
@@ -1350,47 +1359,67 @@ export function OrderDetailsModal({
               };
 
               return (
-                <div className="pt-2 border-t border-galla-line/60 space-y-2">
-                  <span className="text-[12px] font-semibold text-galla-ink-soft block uppercase tracking-wider">
+                <div className="pt-3 border-t border-galla-line/60 space-y-2.5 text-[13px]">
+                  <span className="block text-[13px] font-semibold text-galla-ink-soft uppercase tracking-wider">
                     Payment History ({combinedPayments.length})
                   </span>
-                  <div className="space-y-1.5">
-                    {combinedPayments.map((p, pIdx) => {
-                      const badge = getPaymentBadge(p, pIdx, combinedPayments.length);
-                      const isRefund = p.type === "refund" || p.amount < 0;
-                      return (
-                        <div
-                          key={pIdx}
-                          className="bg-galla-paper/30 rounded-[5px] border border-galla-line/60 flex flex-col overflow-hidden"
-                        >
-                          <div className="flex items-center justify-between text-[12px] px-3 py-2 text-galla-ink-soft">
-                            <div className="flex items-center gap-2">
+                  {combinedPayments.length === 0 ? (
+                    <div className="px-3 py-2.5 rounded-[5px] border border-galla-line/60 bg-galla-paper/30 text-[13px] text-galla-ink-soft">
+                      No payments recorded yet
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      {combinedPayments.map((p, pIdx) => {
+                        const badge = getPaymentBadge(p, pIdx, combinedPayments.length);
+                        const isRefund = p.type === "refund" || p.amount < 0;
+                        return (
+                          <div
+                            key={pIdx}
+                            className="bg-galla-paper/30 rounded-[6px] border border-galla-line/60 px-3 py-2.5 space-y-1 text-[13px]"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-2 min-w-0">
+                                <span
+                                  className={`font-semibold px-2 py-0.5 rounded-[4px] border shrink-0 ${badge.style}`}
+                                >
+                                  {badge.label}
+                                </span>
+                                <span className="uppercase font-medium text-galla-ink truncate">
+                                  {p.mode}
+                                </span>
+                              </div>
                               <span
-                                className={`text-[10.5px] font-semibold px-1.5 py-0.5 rounded-[4px] border shrink-0 ${badge.style}`}
+                                className={`tabular-nums font-semibold shrink-0 ${
+                                  isRefund ? "text-rose-700" : "text-galla-ink"
+                                }`}
                               >
-                                {badge.label}
-                              </span>
-                              <span>
-                                <strong className={isRefund ? "text-rose-700 font-semibold" : "text-galla-ink font-semibold"}>
-                                  {formatRupee(p.amount)}
-                                </strong> via{" "}
-                                <span className="uppercase font-medium text-galla-ink">{p.mode}</span>
-                                {p.recordedBy ? ` (${p.recordedBy})` : ""}
+                                {isRefund ? formatRupee(-Math.abs(p.amount)) : formatRupee(p.amount)}
                               </span>
                             </div>
-                            <span className="tabular-nums text-[11px] text-galla-ink-soft/75">
-                              {formatDateTime(p.recordedAt)}
-                            </span>
+
+                            {(p.recordedBy || p.recordedAt) && (
+                              <div className="flex items-center justify-between gap-2 text-galla-ink-soft">
+                                <span>
+                                  {p.recordedBy ? (
+                                    <span className="capitalize">By {p.recordedBy}</span>
+                                  ) : null}
+                                </span>
+                                <span className="tabular-nums shrink-0">
+                                  {formatDateTime(p.recordedAt)}
+                                </span>
+                              </div>
+                            )}
+
+                            {p.notes && (
+                              <div className="pt-1 border-t border-galla-line/50 text-galla-ink-soft whitespace-pre-wrap break-words">
+                                {formatNoteDisplay(p.notes)}
+                              </div>
+                            )}
                           </div>
-                          {p.notes && (
-                            <div className="px-3 pb-2 pt-0.5 text-[11px] text-galla-ink-soft/80 bg-galla-paper/50 whitespace-pre-wrap break-words">
-                              {formatNoteDisplay(p.notes)}
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               );
             })()}
@@ -1399,12 +1428,12 @@ export function OrderDetailsModal({
           {/* Sidebar Footer Actions */}
           <div className="p-4 border-t border-galla-line/60 bg-galla-surface space-y-2.5 shrink-0">
             {/* Status notice */}
-            <div className="text-[11.5px] text-galla-ink-soft">
+            <div className="text-[13px] text-galla-ink-soft">
               {isDue ? (
                 <span className="text-amber-800 font-medium">
                   Customer has {formatRupee(dueAmount)} remaining due
                   {!isScheduledDateArrived && order.scheduledFor && (
-                    <span className="text-[11px] text-galla-ink-soft/80 block font-normal">
+                    <span className="text-[13px] text-galla-ink-soft/80 block font-normal">
                       Settle available on {isDue && !hasPendingDelivery ? "due date" : order.type === "Product sale" ? "pickup day" : "appointment day"} ({formatBookingDate(order.scheduledFor)})
                     </span>
                   )}
@@ -1425,7 +1454,7 @@ export function OrderDetailsModal({
                 onClick={() => {
                   onOpenSettle(order);
                 }}
-                className="w-full py-3 rounded-[5px] bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-[14px] shadow-sm transition-all cursor-pointer flex items-center justify-center gap-2"
+                className="w-full py-3 rounded-[5px] bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-[13px] shadow-sm transition-all cursor-pointer flex items-center justify-center gap-2"
               >
                 <CheckCircle2 className="h-4 w-4" />
                 <span>Settle Due ({formatRupee(dueAmount)})</span>
@@ -1438,7 +1467,7 @@ export function OrderDetailsModal({
                 onClick={() => {
                   onOpenSettle(order);
                 }}
-                className="w-full py-3 rounded-[5px] bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-[14px] shadow-sm transition-all cursor-pointer flex items-center justify-center gap-2"
+                className="w-full py-3 rounded-[5px] bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-[13px] shadow-sm transition-all cursor-pointer flex items-center justify-center gap-2"
               >
                 <CheckCircle2 className="h-4 w-4" />
                 <span>Deliver &amp; Complete Order</span>
@@ -1494,38 +1523,37 @@ export function OrderDetailsModal({
 
             {/* 24-Hour Edit & Delete Controls */}
             {(() => {
-              const createdTime = order.createdAt ? new Date(order.createdAt).getTime() : 0;
-              const isWithin24h = createdTime > 0 && Date.now() - createdTime <= 24 * 60 * 60 * 1000;
-              const isDeleted = Boolean(order.isDeleted);
-              if (!isWithin24h || isDeleted) return null;
+              const canEdit = Boolean(onOpenEdit && canOrderBeModified24h(order).allowed);
+              const canDel = Boolean(onOpenDelete && canOrderBeDeleted24h(order).allowed);
+              if (!canEdit && !canDel) return null;
 
               return (
                 <div className="flex items-center gap-2 pt-2 border-t border-galla-line/60">
-                  {onOpenEdit && (
+                  {canEdit && onOpenEdit && (
                     <button
                       type="button"
                       onClick={() => {
                         onClose();
                         onOpenEdit(order);
                       }}
-                      className="flex-1 py-2 px-2.5 rounded-[5px] border border-galla-line bg-galla-paper/50 hover:bg-galla-paper text-galla-ink font-sans font-medium text-[12.5px] transition-colors flex items-center justify-center gap-1.5 cursor-pointer shadow-2xs"
+                      className="flex-1 py-2 px-2.5 rounded-[5px] border border-galla-line bg-galla-paper/50 hover:bg-galla-paper text-galla-ink font-sans font-medium text-[13px] transition-colors flex items-center justify-center gap-1.5 cursor-pointer shadow-2xs"
                     >
                       <Pencil className="h-3.5 w-3.5 text-galla-teal" />
                       <span>Edit Order (24h)</span>
                     </button>
                   )}
-                  {onOpenDelete && (
+                  {canDel && onOpenDelete && (
                     <button
                       type="button"
                       onClick={() => {
                         onClose();
                         onOpenDelete(order);
                       }}
-                      className="py-2 px-3 rounded-[5px] border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 font-sans font-medium text-[12.5px] transition-colors flex items-center justify-center gap-1.5 cursor-pointer shadow-2xs"
+                      className={`${canEdit ? "" : "flex-1 "}py-2 px-3 rounded-[5px] border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 font-sans font-medium text-[13px] transition-colors flex items-center justify-center gap-1.5 cursor-pointer shadow-2xs`}
                       title="Void / Delete Order"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
-                      <span>Delete</span>
+                      <span>{canEdit ? "Delete" : "Delete Order (24h)"}</span>
                     </button>
                   )}
                 </div>
