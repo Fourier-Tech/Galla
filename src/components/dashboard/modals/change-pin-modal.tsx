@@ -131,7 +131,7 @@ export function ChangePinModal({ isOpen, onClose }: ChangePinModalProps) {
           <button
             type="button"
             onClick={onClose}
-            className="p-1 rounded-[4px] hover:bg-galla-paper text-galla-ink-soft hover:text-galla-ink transition-colors cursor-pointer"
+            className="h-9 w-9 rounded-[6px] bg-galla-surface border border-galla-line hover:bg-galla-paper flex items-center justify-center text-galla-ink shadow-2xs transition-all cursor-pointer shrink-0"
           >
             <X className="h-4 w-4" />
           </button>

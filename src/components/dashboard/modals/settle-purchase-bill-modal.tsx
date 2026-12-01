@@ -172,7 +172,7 @@ function SettlePurchaseBillModalContent({
     >
       <div className="w-full max-w-[460px] bg-galla-surface border border-galla-line rounded-[8px] p-5 shadow-xl animate-in fade-in zoom-in-95 duration-150">
         {/* Header */}
-        <div className="flex items-center justify-between mb-4">
+        <div className="flex items-center justify-between gap-3 mb-4">
           <div className="flex items-center gap-2.5">
             <div className="p-2 rounded-[6px] bg-galla-teal/10 text-galla-teal border border-galla-teal/20">
               {isZeroDue ? <PackageCheck className="h-4 w-4" /> : <CreditCard className="h-4 w-4" />}
@@ -191,7 +191,7 @@ function SettlePurchaseBillModalContent({
             onClick={onClose}
             type="button"
             disabled={isSubmitting}
-            className="text-galla-ink-soft hover:text-galla-ink p-1 rounded transition-colors disabled:opacity-50 cursor-pointer"
+            className="h-9 w-9 rounded-[6px] bg-galla-surface border border-galla-line hover:bg-galla-paper flex items-center justify-center text-galla-ink shadow-2xs transition-all cursor-pointer shrink-0 disabled:opacity-50"
           >
             <X className="h-4 w-4" />
           </button>

@@ -142,7 +142,7 @@ export function CustomerModal({
             type="button"
             onClick={onClose}
             disabled={isSubmitting}
-            className="p-1.5 text-galla-ink-soft hover:text-galla-ink rounded-[4px] transition-colors cursor-pointer disabled:opacity-50"
+            className="h-9 w-9 rounded-[6px] bg-galla-surface border border-galla-line hover:bg-galla-paper flex items-center justify-center text-galla-ink shadow-2xs transition-all cursor-pointer shrink-0 disabled:opacity-50"
           >
             <X className="h-4 w-4" />
           </button>

@@ -1920,10 +1920,10 @@ export function NewOrderModal({
                 <button
                   type="button"
                   onClick={() => setIsMobileBillOpen(false)}
-                  className="p-1 -mr-1 rounded-[6px] text-galla-ink-soft hover:text-galla-ink hover:bg-galla-paper transition-colors cursor-pointer lg:hidden"
+                  className="h-9 w-9 rounded-[6px] bg-galla-surface border border-galla-line hover:bg-galla-paper flex items-center justify-center text-galla-ink shadow-2xs transition-all cursor-pointer shrink-0 lg:hidden"
                   title="Close bill and add more items"
                 >
-                  <X className="h-5 w-5" />
+                  <X className="h-4 w-4" />
                 </button>
               )}
             </div>
@@ -3313,7 +3313,7 @@ export function NewOrderModal({
               <button
                 type="button"
                 onClick={() => setViewingPackage(null)}
-                className="text-galla-ink-soft hover:text-galla-ink p-1 rounded-[4px] transition-colors cursor-pointer"
+                className="h-9 w-9 rounded-[6px] bg-galla-surface border border-galla-line hover:bg-galla-paper flex items-center justify-center text-galla-ink shadow-2xs transition-all cursor-pointer shrink-0"
                 title="Close"
               >
                 <X className="h-4 w-4" />

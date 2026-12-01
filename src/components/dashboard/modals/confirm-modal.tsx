@@ -63,7 +63,7 @@ export function ConfirmModal({
             type="button"
             onClick={onClose}
             disabled={isLoading}
-            className="p-1 text-galla-ink-soft hover:text-galla-ink rounded transition-colors cursor-pointer disabled:opacity-40"
+            className="h-9 w-9 rounded-[6px] bg-galla-surface border border-galla-line hover:bg-galla-paper flex items-center justify-center text-galla-ink shadow-2xs transition-all cursor-pointer shrink-0 disabled:opacity-40"
             title="Close"
           >
             <X className="h-4 w-4" />

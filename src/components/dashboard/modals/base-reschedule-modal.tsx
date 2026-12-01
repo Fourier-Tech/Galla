@@ -183,7 +183,7 @@ function BaseRescheduleModalContent({
     >
       <div className="bg-galla-surface border border-galla-line rounded-[8px] shadow-xl w-full max-w-md overflow-hidden animate-in zoom-in-95 duration-150">
         {/* Header */}
-        <div className="flex items-center justify-between px-5 py-4 border-b border-galla-line bg-galla-paper/40">
+        <div className="flex items-center justify-between gap-3 px-5 py-4 border-b border-galla-line bg-galla-paper/40">
           <div>
             <h3 className="text-[15px] font-bold text-galla-ink">{title}</h3>
             <p className="font-sans text-[12px] text-galla-ink-soft mt-0.5">
@@ -199,7 +199,7 @@ function BaseRescheduleModalContent({
             type="button"
             onClick={onClose}
             disabled={isSubmitting}
-            className="text-galla-ink-soft hover:text-galla-ink p-1 rounded hover:bg-galla-line/50 transition-colors cursor-pointer"
+            className="h-9 w-9 rounded-[6px] bg-galla-surface border border-galla-line hover:bg-galla-paper flex items-center justify-center text-galla-ink shadow-2xs transition-all cursor-pointer shrink-0 disabled:opacity-50"
           >
             <X className="h-4 w-4" />
           </button>
