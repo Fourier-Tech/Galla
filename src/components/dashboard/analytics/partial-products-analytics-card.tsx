@@ -10,7 +10,9 @@ interface PartialProductsAnalyticsCardProps {
   products?: DashboardProduct[];
 }
 
-export function PartialProductsAnalyticsCard({ products: initialProducts = [] }: PartialProductsAnalyticsCardProps) {
+const EMPTY_PRODUCTS: DashboardProduct[] = [];
+
+export function PartialProductsAnalyticsCard({ products: initialProducts = EMPTY_PRODUCTS }: PartialProductsAnalyticsCardProps) {
   const [products, setProducts] = useState<DashboardProduct[]>(initialProducts);
   const [selectedProductId, setSelectedProductId] = useState<string>("");
   const [isLoading, setIsLoading] = useState<boolean>(false);
@@ -20,25 +22,27 @@ export function PartialProductsAnalyticsCard({ products: initialProducts = [] }:
     avgMarginPerUnit: number;
     totalRevenue: number;
     totalPurchaseCost: number;
-    totalOneTimeCost: number;
     totalMargin: number;
   } | null>(null);
 
   // Load products if not provided
   useEffect(() => {
+    let isCancelled = false;
     if (initialProducts && initialProducts.length > 0) {
       setProducts(initialProducts);
-      if (!selectedProductId) {
-        setSelectedProductId(String(initialProducts[0].id));
-      }
+      setSelectedProductId((prev) => prev || String(initialProducts[0].id));
     } else {
       getLiveProductsAction().then((res) => {
+        if (isCancelled) return;
         if (res.success && res.products && res.products.length > 0) {
           setProducts(res.products);
-          setSelectedProductId(String(res.products[0].id));
+          setSelectedProductId((prev) => prev || String(res.products![0].id));
         }
       });
     }
+    return () => {
+      isCancelled = true;
+    };
   }, [initialProducts]);
 
   // Fetch unit analytics when selectedProductId changes
@@ -58,7 +62,6 @@ export function PartialProductsAnalyticsCard({ products: initialProducts = [] }:
             avgMarginPerUnit: res.avgMarginPerUnit ?? 0,
             totalRevenue: res.totalRevenue ?? 0,
             totalPurchaseCost: res.totalPurchaseCost ?? 0,
-            totalOneTimeCost: res.totalOneTimeCost ?? 0,
             totalMargin: res.totalMargin ?? 0,
           });
         }
@@ -181,13 +184,13 @@ export function PartialProductsAnalyticsCard({ products: initialProducts = [] }:
                 </span>
               </div>
               <p className="text-[11px] text-galla-ink-soft">
-                Net profit per unit after deducting purchase price and one-time service supplies.
+                Net product margin per unit after deducting unit purchase price.
               </p>
             </div>
           </div>
 
           {/* Detailed Financial Breakdown Footer */}
-          <div className="p-3.5 bg-galla-paper/60 border border-galla-line/80 rounded-[6px] grid grid-cols-2 sm:grid-cols-4 gap-3 text-[12px]">
+          <div className="p-3.5 bg-galla-paper/60 border border-galla-line/80 rounded-[6px] grid grid-cols-1 sm:grid-cols-3 gap-3 text-[12px]">
             <div>
               <span className="text-galla-ink-soft block text-[11px]">Total Service Revenue</span>
               <span className="font-semibold text-galla-ink tabular-nums text-[13px]">
@@ -198,12 +201,6 @@ export function PartialProductsAnalyticsCard({ products: initialProducts = [] }:
               <span className="text-galla-ink-soft block text-[11px]">Units Purchase Cost</span>
               <span className="font-semibold text-rose-700 tabular-nums text-[13px]">
                 &minus; {formatRupee(analyticsData.totalPurchaseCost)}
-              </span>
-            </div>
-            <div>
-              <span className="text-galla-ink-soft block text-[11px]">One-Time Supplies Cost</span>
-              <span className="font-semibold text-rose-700 tabular-nums text-[13px]">
-                &minus; {formatRupee(analyticsData.totalOneTimeCost)}
               </span>
             </div>
             <div>

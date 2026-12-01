@@ -3552,7 +3552,6 @@ export async function getProductUnitAnalyticsAction(input: {
   avgMarginPerUnit?: number;
   totalRevenue?: number;
   totalPurchaseCost?: number;
-  totalOneTimeCost?: number;
   totalMargin?: number;
   error?: string;
 }> {
@@ -3590,7 +3589,6 @@ export async function getProductUnitAnalyticsAction(input: {
         avgMarginPerUnit: 0,
         totalRevenue: 0,
         totalPurchaseCost: 0,
-        totalOneTimeCost: 0,
         totalMargin: 0,
       };
     }
@@ -3599,8 +3597,7 @@ export async function getProductUnitAnalyticsAction(input: {
     const totalCustomers = finishedUnits.reduce((acc, u) => acc + (u.customerCount || 0), 0);
     const totalRevenue = finishedUnits.reduce((acc, u) => acc + (u.attributedRevenue || 0), 0);
     const totalPurchaseCost = finishedUnits.reduce((acc, u) => acc + (u.purchaseCost || 0), 0);
-    const totalOneTimeCost = finishedUnits.reduce((acc, u) => acc + (u.attributedOneTimeCost || 0), 0);
-    const totalMargin = totalRevenue - totalPurchaseCost - totalOneTimeCost;
+    const totalMargin = totalRevenue - totalPurchaseCost;
     const avgCustomersPerUnit = Math.round((totalCustomers / count) * 10) / 10;
     const avgMarginPerUnit = Math.round((totalMargin / count) * 100) / 100;
 
@@ -3611,7 +3608,6 @@ export async function getProductUnitAnalyticsAction(input: {
       avgMarginPerUnit,
       totalRevenue: Math.round(totalRevenue * 100) / 100,
       totalPurchaseCost: Math.round(totalPurchaseCost * 100) / 100,
-      totalOneTimeCost: Math.round(totalOneTimeCost * 100) / 100,
       totalMargin: Math.round(totalMargin * 100) / 100,
     };
   } catch (error: any) {
