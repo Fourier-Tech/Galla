@@ -153,6 +153,12 @@ export interface IOrder extends Document {
   payments: IOrderPayment[];
   returns?: IOrderItemReturn[];
   refundDetails?: IOrderRefund;
+  clearedDues?: {
+    orderId: Types.ObjectId;
+    orderNumber: string;
+    amount: number;
+    previousStatus?: string;
+  }[];
   conversionDetails?: IOrderConversion;
   notes?: string;
   orderDate?: Date;
@@ -561,6 +567,18 @@ const OrderSchema = new Schema<IOrder>(
     deleteReason: {
       type: String,
       trim: true,
+    },
+    clearedDues: {
+      type: [
+        {
+          orderId: { type: Schema.Types.ObjectId, ref: "Order" },
+          orderNumber: { type: String },
+          amount: { type: Number },
+          previousStatus: { type: String },
+        },
+      ],
+      default: [],
+      _id: false,
     },
     editHistory: {
       type: [

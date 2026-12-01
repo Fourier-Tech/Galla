@@ -1,5 +1,44 @@
 import { z } from "zod";
 
+const orderSelectedUnitSchema = z.object({
+  productId: z.string(),
+  productName: z.string().optional(),
+  unitNumber: z.number(),
+  unitId: z.string().optional(),
+  staffName: z.string().optional(),
+  serviceId: z.string().optional(),
+  serviceName: z.string().optional(),
+});
+
+const orderLineItemInputSchema = z.object({
+  itemId: z.string(),
+  itemType: z.enum(["service", "package", "product"]),
+  name: z.string(),
+  originalUnitPrice: z.number().optional(),
+  unitPrice: z.number(),
+  quantity: z.number().default(1),
+  discount: z.number().optional(),
+  finalPrice: z.number(),
+  staffName: z.string().optional(),
+  packageDetails: z
+    .object({
+      templateId: z.string().optional(),
+      isCustomized: z.boolean().optional(),
+      components: z
+        .array(
+          z.object({
+            serviceId: z.string().optional(),
+            name: z.string(),
+            componentPrice: z.number().optional(),
+            staffName: z.string().optional(),
+          })
+        )
+        .optional(),
+    })
+    .optional(),
+  selectedUnits: z.array(orderSelectedUnitSchema).optional(),
+});
+
 export const createOrderSchema = z.object({
   customerName: z.string().min(1, "Customer name is required").trim(),
   customerPhone: z.string().optional(),
@@ -22,31 +61,7 @@ export const createOrderSchema = z.object({
   paymentMode: z.enum(["cash", "upi", "card"]).default("cash"),
   bookingDate: z.string().optional(),
   bookingTime: z.string().optional(),
-  lineItems: z
-    .array(
-      z.object({
-        itemId: z.string(),
-        itemType: z.enum(["service", "package", "product"]),
-        name: z.string(),
-        originalUnitPrice: z.number().optional(),
-        unitPrice: z.number(),
-        quantity: z.number().default(1),
-        discount: z.number().optional(),
-        finalPrice: z.number(),
-        staffName: z.string().optional(),
-        selectedUnits: z
-          .array(
-            z.object({
-              productId: z.string(),
-              unitNumber: z.number(),
-              unitId: z.string().optional(),
-              staffName: z.string().optional(),
-            })
-          )
-          .optional(),
-      })
-    )
-    .optional(),
+  lineItems: z.array(orderLineItemInputSchema).optional(),
   clearedDueOrderIds: z.array(z.string()).optional(),
   clearedDueAmount: z.number().optional(),
   allowSellStockUsage: z.boolean().optional(),
@@ -66,6 +81,16 @@ export const completeOrderSchema = z.object({
   settlementType: z.enum(["complete", "pending_due"]).optional(),
   dueDate: z.string().optional(),
   completionDateTime: z.string().optional(),
+  lineItemFulfillments: z
+    .array(
+      z.object({
+        lineItemIndex: z.number().int().min(0),
+        staffName: z.string().optional(),
+        packageStaffAssignments: z.record(z.string(), z.string()).optional(),
+        selectedUnits: z.array(orderSelectedUnitSchema).optional(),
+      })
+    )
+    .optional(),
 });
 
 export type CompleteOrderInput = z.infer<typeof completeOrderSchema>;
@@ -102,6 +127,7 @@ export const editOrderSchema = z.object({
   orderDate: z.string().optional(),
   totalAmount: z.number().min(0, "Total amount cannot be negative"),
   paidAmount: z.number().min(0, "Paid amount cannot be negative"),
+  status: z.enum(["completed", "created", "advance_paid"]).optional(),
   paymentMode: z.enum(["cash", "upi", "card"]).default("cash"),
   subtotal: z.number().optional(),
   discountType: z.enum(["flat", "percentage"]).optional(),
@@ -113,29 +139,9 @@ export const editOrderSchema = z.object({
   editReason: z.string().optional(),
   clearedDueOrderIds: z.array(z.string()).optional(),
   clearedDueAmount: z.number().optional(),
+  allowSellStockUsage: z.boolean().optional(),
   lineItems: z
-    .array(
-      z.object({
-        itemId: z.string(),
-        itemType: z.enum(["service", "package", "product"]),
-        name: z.string(),
-        unitPrice: z.number(),
-        quantity: z.number().default(1),
-        discount: z.number().optional(),
-        finalPrice: z.number(),
-        staffName: z.string().optional(),
-        selectedUnits: z
-          .array(
-            z.object({
-              productId: z.string(),
-              unitNumber: z.number(),
-              unitId: z.string().optional(),
-              staffName: z.string().optional(),
-            })
-          )
-          .optional(),
-      })
-    )
+    .array(orderLineItemInputSchema)
     .min(1, "Order must have at least one line item"),
 });
 
