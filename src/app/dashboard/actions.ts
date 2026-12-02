@@ -46,6 +46,7 @@ import {
   updatePackageSchema,
   createSupplierSchema,
   updateSupplierSchema,
+  createCustomerSchema,
   updateCustomerSchema,
   openProductUnitSchema,
   markProductUnitEmptySchema,
@@ -7794,6 +7795,127 @@ export async function updateSupplierAction(rawInput: unknown): Promise<{
   }
 }
 
+function mapCustomerToDashboard(customer: any): DashboardCustomer {
+  return {
+    id: customer._id.toString(),
+    phone: formatPhoneNumber(customer.phone),
+    name: customer.name,
+    email: customer.email || undefined,
+    gender: customer.gender || undefined,
+    address: customer.address || undefined,
+    notes: customer.notes || undefined,
+    visits: customer.stats?.totalVisits ?? 0,
+    lastVisit: customer.stats?.lastVisitAt
+      ? new Date(customer.stats.lastVisitAt).toLocaleDateString("en-IN", {
+          day: "numeric",
+          month: "short",
+        })
+      : "Never",
+    lastVisitRaw: customer.stats?.lastVisitAt
+      ? new Date(customer.stats.lastVisitAt).toISOString()
+      : customer.updatedAt
+        ? new Date(customer.updatedAt).toISOString()
+        : undefined,
+    totalSpent:
+      typeof customer.stats?.totalSpend === "number"
+        ? customer.stats.totalSpend
+        : 0,
+    outstandingDue:
+      typeof customer.stats?.outstandingBalance === "number"
+        ? customer.stats.outstandingBalance
+        : 0,
+    createdAt: customer.createdAt
+      ? new Date(customer.createdAt).toISOString()
+      : undefined,
+  };
+}
+
+export async function createCustomerAction(rawInput: unknown): Promise<{
+  success: boolean;
+  customer?: DashboardCustomer;
+  error?: string;
+}> {
+  try {
+    const session = await auth();
+    if (!session?.user) {
+      return { success: false, error: "Unauthorized session" };
+    }
+
+    const parseResult = createCustomerSchema.safeParse(rawInput);
+    if (!parseResult.success) {
+      return { success: false, error: parseResult.error.issues[0].message };
+    }
+
+    const input = parseResult.data;
+    const normalizedPhone = formatPhoneNumber(input.phone);
+    const rawDigits = normalizedPhone.replace(/\D/g, "").slice(-10);
+    if (rawDigits.length < 10) {
+      return {
+        success: false,
+        error: "Please enter a valid 10-digit mobile number.",
+      };
+    }
+
+    await connectToDatabase();
+
+    const tenantId = await resolveTenantId(session);
+    if (!tenantId) {
+      return { success: false, error: "Tenant not found for current session" };
+    }
+
+    const tenantObjectId = new Types.ObjectId(tenantId);
+    const existingCustomer = await Customer.findOne({
+      tenantId: tenantObjectId,
+      $or: [
+        { phone: normalizedPhone },
+        { phone: rawDigits },
+        { phone: `+91${rawDigits}` },
+        { phone: `0${rawDigits}` },
+      ],
+    });
+
+    if (existingCustomer) {
+      return {
+        success: false,
+        error: `A customer with phone ${normalizedPhone} (${existingCustomer.name}) already exists.`,
+      };
+    }
+
+    const customer = await Customer.create({
+      tenantId: tenantObjectId,
+      name: formatCustomerName(input.name),
+      phone: normalizedPhone,
+      email: input.email?.trim() || undefined,
+      gender: input.gender || undefined,
+      address: input.address?.trim() || undefined,
+      notes: input.notes?.trim() || undefined,
+      isActive: true,
+      stats: {
+        totalVisits: 0,
+        totalSpend: 0,
+        outstandingBalance: 0,
+      },
+    });
+
+    revalidatePath("/dashboard");
+    broadcastUpdate(tenantId, "customer_updated");
+
+    return {
+      success: true,
+      customer: mapCustomerToDashboard(customer),
+    };
+  } catch (error: any) {
+    if (error?.code === 11000) {
+      return {
+        success: false,
+        error: "A customer with this phone number already exists.",
+      };
+    }
+    console.error("Failed to create customer:", error);
+    return { success: false, error: "Failed to create customer" };
+  }
+}
+
 export async function updateCustomerAction(rawInput: unknown): Promise<{
   success: boolean;
   customer?: DashboardCustomer;
@@ -7899,42 +8021,9 @@ export async function updateCustomerAction(rawInput: unknown): Promise<{
     revalidatePath("/dashboard");
     broadcastUpdate(tenantId, "customer_updated");
 
-    const mappedCustomer: DashboardCustomer = {
-      id: customer._id.toString(),
-      phone: formatPhoneNumber(customer.phone),
-      name: customer.name,
-      email: customer.email || undefined,
-      gender: customer.gender || undefined,
-      address: customer.address || undefined,
-      notes: customer.notes || undefined,
-      visits: customer.stats?.totalVisits ?? 0,
-      lastVisit: customer.stats?.lastVisitAt
-        ? new Date(customer.stats.lastVisitAt).toLocaleDateString("en-IN", {
-          day: "numeric",
-          month: "short",
-        })
-        : "Never",
-      lastVisitRaw: customer.stats?.lastVisitAt
-        ? new Date(customer.stats.lastVisitAt).toISOString()
-        : customer.updatedAt
-          ? new Date(customer.updatedAt).toISOString()
-          : undefined,
-      totalSpent:
-        typeof customer.stats?.totalSpend === "number"
-          ? customer.stats.totalSpend
-          : 0,
-      outstandingDue:
-        typeof customer.stats?.outstandingBalance === "number"
-          ? customer.stats.outstandingBalance
-          : 0,
-      createdAt: customer.createdAt
-        ? new Date(customer.createdAt).toISOString()
-        : undefined,
-    };
-
     return {
       success: true,
-      customer: mappedCustomer,
+      customer: mapCustomerToDashboard(customer),
     };
   } catch (error) {
     console.error("Failed to update customer:", error);

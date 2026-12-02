@@ -376,15 +376,20 @@ export const updateSupplierSchema = z.object({
 export type UpdateSupplierInput = z.infer<typeof updateSupplierSchema>;
 
 
-export const updateCustomerSchema = z.object({
-  id: z.string().optional(),
-  originalPhone: z.string().optional(),
+export const createCustomerSchema = z.object({
   name: z.string().trim().min(1, "Customer name is required"),
   phone: z.string().trim().min(1, "Phone number is required"),
   email: z.string().email("Invalid email address").optional().or(z.literal("")),
   gender: z.enum(["female", "male", "other"]).optional(),
   address: z.string().optional(),
   notes: z.string().optional(),
+});
+
+export type CreateCustomerInput = z.infer<typeof createCustomerSchema>;
+
+export const updateCustomerSchema = createCustomerSchema.extend({
+  id: z.string().optional(),
+  originalPhone: z.string().optional(),
 });
 
 export type UpdateCustomerInput = z.infer<typeof updateCustomerSchema>;

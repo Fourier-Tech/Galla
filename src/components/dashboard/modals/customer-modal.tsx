@@ -3,14 +3,17 @@
 import React, { useState, useEffect } from "react";
 import { X, User, AlertCircle, Loader2 } from "lucide-react";
 import { DashboardCustomer } from "@/types/dashboard";
-import { updateCustomerAction } from "@/app/dashboard/actions";
+import {
+  createCustomerAction,
+  updateCustomerAction,
+} from "@/app/dashboard/actions";
 import { formatPhoneNumber, formatCustomerName } from "@/lib/utils";
 
 interface CustomerModalProps {
   isOpen: boolean;
   onClose: () => void;
   onSaveCustomer: (customer: DashboardCustomer) => void;
-  customerToEdit: DashboardCustomer | null;
+  customerToEdit?: DashboardCustomer | null;
 }
 
 export function CustomerModal({
@@ -72,7 +75,9 @@ export function CustomerModal({
     };
   }, [isOpen]);
 
-  if (!isOpen || !customerToEdit) return null;
+  if (!isOpen) return null;
+
+  const isEditMode = Boolean(customerToEdit);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -92,22 +97,32 @@ export function CustomerModal({
 
     if (isSubmittingRef.current) return; isSubmittingRef.current = true; setIsSubmitting(true);
     try {
-      const res = await updateCustomerAction({
-        id: customerToEdit.id,
-        originalPhone: customerToEdit.phone,
+      const payload = {
         name: trimmedName,
         phone: formatPhoneNumber(phone),
         email: email.trim() || undefined,
         gender: gender ? gender : undefined,
         address: address.trim() || undefined,
         notes: notes.trim() || undefined,
-      });
+      };
+      const res = customerToEdit
+        ? await updateCustomerAction({
+            id: customerToEdit.id,
+            originalPhone: customerToEdit.phone,
+            ...payload,
+          })
+        : await createCustomerAction(payload);
 
       if (res.success && res.customer) {
         onSaveCustomer(res.customer);
         onClose();
       } else {
-        setErrorMsg(res.error || "Failed to update customer profile.");
+        setErrorMsg(
+          res.error ||
+            (customerToEdit
+              ? "Failed to update customer profile."
+              : "Failed to add customer profile.")
+        );
       }
     } catch {
       setErrorMsg("A network error occurred. Please try again.");
@@ -131,10 +146,12 @@ export function CustomerModal({
             </div>
             <div>
               <h3 className="text-[15px] font-bold text-galla-ink">
-                Edit Client Details
+                {isEditMode ? "Edit Client Details" : "Add New Client"}
               </h3>
               <p className="font-sans text-[12px] text-galla-ink-soft">
-                Update name, contact info, gender &amp; internal client preferences
+                {isEditMode
+                  ? "Update name, contact info, gender & internal client preferences"
+                  : "Enter client contact info, gender & internal preferences"}
               </p>
             </div>
           </div>
@@ -267,7 +284,13 @@ export function CustomerModal({
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-[5px] bg-galla-teal hover:opacity-95 text-white font-sans text-[13px] font-medium shadow-sm transition-all cursor-pointer disabled:opacity-50"
             >
               {isSubmitting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-              <span>{isSubmitting ? "Saving..." : "Save Changes"}</span>
+              <span>
+                {isSubmitting
+                  ? "Saving..."
+                  : isEditMode
+                    ? "Save Changes"
+                    : "Add Client"}
+              </span>
             </button>
           </div>
         </form>
