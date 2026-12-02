@@ -49,6 +49,7 @@ interface SupplierDetailsViewProps {
   initialBills?: DashboardPurchaseOrder[];
   onBack: () => void;
   onOpenEditSupplier?: (supplier: DashboardSupplier) => void;
+  onOpenCompleteAdvance?: (po: DashboardPurchaseOrder) => void;
   onSupplierUpdated?: (updatedSupplier: DashboardSupplier) => void;
   salonName?: string;
 }
@@ -58,6 +59,7 @@ export function SupplierDetailsView({
   initialBills,
   onBack,
   onOpenEditSupplier,
+  onOpenCompleteAdvance,
   onSupplierUpdated,
   salonName,
 }: SupplierDetailsViewProps) {
@@ -129,6 +131,37 @@ export function SupplierDetailsView({
       ignore = true;
     };
   }, [supplier.id, supplier.phone, supplier.name]);
+
+  // Sync changes when parent purchaseOrders updates (e.g. completing an advance PO in StockInModal)
+  useEffect(() => {
+    if (!initialBills) return;
+    setBills((prev) => {
+      const initialMap = new Map(initialBills.map((b) => [b.id, b]));
+      let changed = false;
+      const merged = prev.map((b) => {
+        const fresh = initialMap.get(b.id);
+        if (
+          fresh &&
+          fresh !== b &&
+          (fresh.updatedAt !== b.updatedAt ||
+            fresh.stockAllocated !== b.stockAllocated ||
+            fresh.totalAmount !== b.totalAmount ||
+            fresh.amountPaid !== b.amountPaid ||
+            fresh.amountPending !== b.amountPending)
+        ) {
+          changed = true;
+          return fresh;
+        }
+        return b;
+      });
+      const prevIds = new Set(prev.map((b) => b.id));
+      const added = initialBills.filter((b) => !prevIds.has(b.id));
+      if (added.length > 0) {
+        return [...added, ...merged];
+      }
+      return changed ? merged : prev;
+    });
+  }, [initialBills]);
 
   // Keep bills synchronized whenever supplier contact info (phone, name, company) updates
   useEffect(() => {
@@ -274,6 +307,10 @@ export function SupplierDetailsView({
   }, [supplier.phone]);
 
   const handleOpenPayNow = (bill: DashboardPurchaseOrder) => {
+    if (getBillStatus(bill).statusKey === "advance" && onOpenCompleteAdvance) {
+      onOpenCompleteAdvance(bill);
+      return;
+    }
     setSelectedPOForPayment(bill);
   };
 
@@ -755,13 +792,6 @@ export function SupplierDetailsView({
                               Inv: #{bill.dealerInvoiceNumber}
                             </span>
                           )}
-                          {bill.gstBreakdown && bill.gstBreakdown.totalGstAmount > 0 && (
-                            <span className="text-[10.5px] tabular-nums px-1.5 py-0.2 rounded bg-amber-50 text-amber-900 border border-amber-200 font-medium">
-                              {bill.gstBreakdown.supplyType === "inter_state"
-                                ? `IGST ${formatRupee(bill.gstBreakdown.totalIgstAmount)}`
-                                : `CGST+${bill.gstBreakdown.usesUtgst ? "UTGST" : "SGST"} ${formatRupee(bill.gstBreakdown.totalGstAmount)}`}
-                            </span>
-                          )}
                           <span className="text-[11.5px] font-sans text-galla-ink-soft">
                             Stock Order &bull; {formatOrderTime(bill.invoiceDate || bill.createdAt)}
                           </span>
@@ -879,21 +909,29 @@ export function SupplierDetailsView({
                     <div className="flex items-center justify-between sm:justify-end gap-3.5 shrink-0">
                       <div className="text-right">
                         <div className="font-semibold text-[15px] text-galla-ink tabular-nums">
-                          {formatRupee(
-                            Math.max(
-                              0,
-                              bill.totalAmount -
-                                (Array.isArray(bill.returns)
-                                  ? bill.returns.reduce(
-                                      (sum, r) => sum + (r.amountDeductedFromDue || 0),
-                                      0
-                                    )
-                                  : 0)
+                          {billStatus.statusKey === "advance" && bill.totalAmount === 0 ? (
+                            <span className="text-galla-brass font-semibold">Price TBD</span>
+                          ) : (
+                            formatRupee(
+                              Math.max(
+                                0,
+                                bill.totalAmount -
+                                  (Array.isArray(bill.returns)
+                                    ? bill.returns.reduce(
+                                        (sum, r) => sum + (r.amountDeductedFromDue || 0),
+                                        0
+                                      )
+                                    : 0)
+                              )
                             )
                           )}
                         </div>
                         <div className="text-[11px] font-sans text-galla-ink-soft">
-                          {isPaidFull ? (
+                          {billStatus.statusKey === "advance" && isPaidFull ? (
+                            <span className="text-amber-800 font-medium">
+                              {formatRupee(bill.amountPaid)} adv. &bull; Delivery pending
+                            </span>
+                          ) : isPaidFull ? (
                             <span className="text-galla-ink-soft/80 font-medium">
                               Settled
                               {bill.paymentMode && ` • ${bill.paymentMode.toUpperCase()}`}
@@ -907,11 +945,11 @@ export function SupplierDetailsView({
                       </div>
 
                       <StatusPill
-                        status={getBillStatus(bill).pillStatus}
-                        customLabel={getBillStatus(bill).label}
+                        status={billStatus.pillStatus}
+                        customLabel={billStatus.label}
                       />
 
-                      {!isPaidFull && (
+                      {!isBillCompleted && (
                         <button
                           type="button"
                           onClick={(e) => {
@@ -921,7 +959,7 @@ export function SupplierDetailsView({
                           className="inline-flex items-center gap-1 px-2.5 py-1 text-[12px] font-sans font-medium rounded-[4px] bg-galla-teal hover:opacity-95 text-white transition-all cursor-pointer shadow-2xs"
                         >
                           <CreditCard className="h-3.5 w-3.5" />
-                          <span>Pay Now</span>
+                          <span>{billStatus.statusKey === "advance" ? "Complete Order" : "Pay Now"}</span>
                         </button>
                       )}
                     </div>

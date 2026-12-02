@@ -1152,10 +1152,19 @@ export function DashboardClient({
   ) => {
     setProducts((prev) => {
       const map = new Map(updatedBatch.map((p) => [p.id, p]));
-      return prev.map((p) => (map.has(p.id) ? map.get(p.id)! : p));
+      const updatedExisting = prev.map((p) => (map.has(p.id) ? map.get(p.id)! : p));
+      const existingIds = new Set(prev.map((p) => p.id));
+      const newlyAdded = updatedBatch.filter((p) => !existingIds.has(p.id));
+      return newlyAdded.length > 0
+        ? [...newlyAdded, ...updatedExisting]
+        : updatedExisting;
     });
     if (newPO) {
-      setPurchaseOrders((prev) => [newPO, ...prev]);
+      setPurchaseOrders((prev) =>
+        prev.some((po) => po.id === newPO.id)
+          ? prev.map((po) => (po.id === newPO.id ? newPO : po))
+          : [newPO, ...prev]
+      );
     }
     if (newExpense) {
       setExpenses((prev) => [newExpense, ...prev]);
@@ -1172,7 +1181,9 @@ export function DashboardClient({
     }
     if (updatedSupplier) {
       setSuppliers((prev) =>
-        prev.map((s) => (s.id === updatedSupplier.id ? updatedSupplier : s))
+        prev.some((s) => s.id === updatedSupplier.id)
+          ? prev.map((s) => (s.id === updatedSupplier.id ? updatedSupplier : s))
+          : [updatedSupplier, ...prev]
       );
       const supplierPhoneDigits = updatedSupplier.phone ? getPhoneDigits(updatedSupplier.phone) : "";
       setPurchaseOrders((prev) =>
