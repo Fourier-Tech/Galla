@@ -31,6 +31,7 @@ import {
   computeInventoryValuation,
 } from "@/lib/utils";
 import { ProductDetailsView } from "@/components/dashboard/product-details-view";
+import { TableRowSkeleton, MobileCardSkeleton } from "@/components/ui/skeleton";
 import { StockInModal } from "@/components/dashboard/modals/stock-in-modal";
 import { ProductModal } from "@/components/dashboard/modals/product-modal";
 import { ConfirmModal } from "@/components/dashboard/modals/confirm-modal";
@@ -435,7 +436,9 @@ export function InventoryTab({
         setPage(targetPage);
         setDisplayedProducts(inMem.slice((targetPage - 1) * pageSize, targetPage * pageSize));
       } finally {
-        setIsFetching(false);
+        if (abortControllerRef.current === controller) {
+          setIsFetching(false);
+        }
       }
     },
     [pageSize, filterInMemory]
@@ -746,13 +749,39 @@ export function InventoryTab({
             </thead>
 
             <tbody className="divide-y divide-galla-line">
-              {displayedProducts.length === 0 ? (
+              {isFetching ? (
+                <TableRowSkeleton rows={6} cols={7} />
+              ) : displayedProducts.length === 0 ? (
                 <tr>
                   <td
-                    colSpan={8}
+                    colSpan={7}
                     className="py-16 text-center text-galla-ink-soft text-[14px] font-sans"
                   >
-                    No products found matching your search or category filter.
+                    <div className="space-y-2">
+                      <p>
+                        {filterLowStockOnly
+                          ? "No low-stock products found."
+                          : searchQuery.trim()
+                          ? `No products matching "${searchQuery}".`
+                          : selectedCategory !== "all"
+                          ? `No products found in "${selectedCategory}" category.`
+                          : "No products added to inventory yet."}
+                      </p>
+                      {(searchQuery || selectedCategory !== "all" || filterLowStockOnly) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSearchQuery("");
+                            setDebouncedSearch("");
+                            setSelectedCategory("all");
+                            setFilterLowStockOnly(false);
+                          }}
+                          className="text-galla-teal hover:underline text-[12.5px] font-medium cursor-pointer"
+                        >
+                          Reset all filters
+                        </button>
+                      )}
+                    </div>
                   </td>
                 </tr>
               ) : (
@@ -999,10 +1028,34 @@ export function InventoryTab({
         </div>
 
         {/* Mobile Product Cards (Visible on phones only) */}
-        <div className={`block md:hidden space-y-3 p-1 pb-8 ${isFetching ? "opacity-60 transition-opacity" : "transition-opacity"}`}>
-          {displayedProducts.length === 0 ? (
-            <div className="py-12 text-center text-galla-ink-soft text-[13px] font-sans">
-              No products found matching your search or category filter.
+        <div className="block md:hidden space-y-3 p-1 pb-8">
+          {isFetching ? (
+            <MobileCardSkeleton cards={4} />
+          ) : displayedProducts.length === 0 ? (
+            <div className="py-12 text-center text-galla-ink-soft text-[13px] font-sans space-y-2">
+              <p>
+                {filterLowStockOnly
+                  ? "No low-stock products found."
+                  : searchQuery.trim()
+                  ? `No products matching "${searchQuery}".`
+                  : selectedCategory !== "all"
+                  ? `No products found in "${selectedCategory}" category.`
+                  : "No products added to inventory yet."}
+              </p>
+              {(searchQuery || selectedCategory !== "all" || filterLowStockOnly) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchQuery("");
+                    setDebouncedSearch("");
+                    setSelectedCategory("all");
+                    setFilterLowStockOnly(false);
+                  }}
+                  className="text-galla-teal hover:underline text-[12.5px] font-medium cursor-pointer"
+                >
+                  Reset all filters
+                </button>
+              )}
             </div>
           ) : (
             displayedProducts.map((product) => {

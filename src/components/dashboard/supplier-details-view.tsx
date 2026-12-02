@@ -15,7 +15,6 @@ import {
   TrendingUp,
   CreditCard,
   Pencil,
-  Loader2,
   Calendar,
   Clock,
 } from "lucide-react";
@@ -42,6 +41,7 @@ import { PurchaseBillDetailsModal } from "@/components/dashboard/modals/purchase
 import { ReschedulePurchaseOrderModal } from "@/components/dashboard/modals/reschedule-purchase-order-modal";
 import { SettlePurchaseBillModal } from "@/components/dashboard/modals/settle-purchase-bill-modal";
 import { StatusPill } from "@/components/dashboard/status-pill";
+import { ListRowSkeleton } from "@/components/ui/skeleton";
 
 
 interface SupplierDetailsViewProps {
@@ -640,10 +640,7 @@ export function SupplierDetailsView({
         {/* Bills Table / List */}
         <div className="md:bg-galla-surface md:border md:border-galla-line md:rounded-[8px] md:overflow-hidden md:shadow-2xs bg-transparent border-0 rounded-none shadow-none">
           {isLoading ? (
-            <div className="p-12 text-center font-sans text-[13px] text-galla-ink-soft">
-              <Loader2 className="h-5 w-5 animate-spin mx-auto mb-2 text-galla-teal" />
-              <span>Loading purchase bills...</span>
-            </div>
+            <ListRowSkeleton rows={5} />
           ) : filteredBills.length > 0 ? (
             <div className="md:divide-y md:divide-galla-line space-y-3 md:space-y-0">
               {filteredBills.map((bill) => {
@@ -930,10 +927,26 @@ export function SupplierDetailsView({
               })}
             </div>
           ) : (
-            <div className="p-12 text-center font-sans text-[13px] text-galla-ink-soft">
-              {search || statusFilter !== "all"
-                ? "No purchase bills match your search criteria."
-                : "No purchase bills found for this supplier."}
+            <div className="p-12 text-center font-sans text-[13px] text-galla-ink-soft space-y-2">
+              <p>
+                {search.trim()
+                  ? `No purchase bills matching "${search}" for this supplier.`
+                  : statusFilter !== "all"
+                  ? `No ${statusFilter} purchase bills found for this supplier.`
+                  : "No purchase bills found for this supplier."}
+              </p>
+              {(search || statusFilter !== "all") && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearch("");
+                    setStatusFilter("all");
+                  }}
+                  className="text-galla-teal hover:underline text-[12.5px] font-medium cursor-pointer"
+                >
+                  Reset filters
+                </button>
+              )}
             </div>
           )}
         </div>

@@ -28,6 +28,8 @@ import {
 } from "@/app/hq/actions";
 import { ProvisionSalonModal } from "@/components/hq/modals/provision-salon-modal";
 import { ManagePlanModal } from "@/components/hq/modals/manage-plan-modal";
+import HqSalonsLoading from "./loading";
+import { TableRowSkeleton } from "@/components/ui/skeleton";
 
 type Salon = {
   _id: string;
@@ -445,14 +447,7 @@ function HqSalonsContent() {
           </thead>
           <tbody className="divide-y divide-galla-line text-[13px] text-galla-ink">
             {loading ? (
-              <tr>
-                <td colSpan={6} className="px-5 py-12 text-center text-galla-ink-soft text-[13px]">
-                  <div className="flex items-center justify-center gap-2">
-                    <RefreshCw className="h-4 w-4 animate-spin text-galla-teal" />
-                    <span>Loading salons…</span>
-                  </div>
-                </td>
-              </tr>
+              <TableRowSkeleton rows={6} cols={6} />
             ) : visibleSalons.length === 0 ? (
               <tr>
                 <td colSpan={6} className="px-5 py-12 text-center text-galla-ink-soft text-[13px]">
@@ -696,13 +691,7 @@ function HqSalonsContent() {
 
 export default function HqSalonsPage() {
   return (
-    <React.Suspense
-      fallback={
-        <div className="p-8 flex items-center justify-center min-h-[300px]">
-          <RefreshCw className="h-6 w-6 animate-spin text-galla-teal" />
-        </div>
-      }
-    >
+    <React.Suspense fallback={<HqSalonsLoading />}>
       <HqSalonsContent />
     </React.Suspense>
   );

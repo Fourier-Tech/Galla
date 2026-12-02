@@ -24,6 +24,7 @@ import { DashboardCustomer, DashboardOrder } from "@/types/dashboard";
 import { getCustomerOrdersAction } from "@/app/dashboard/actions";
 import { formatRupee, formatDisplayNumber, formatNoteDisplay, calculatePendingAmount, getBookingUrgency, canOrderBeRefunded } from "@/lib/utils";
 import { StatusPill } from "@/components/dashboard/status-pill";
+import { ListRowSkeleton } from "@/components/ui/skeleton";
 import { OrderDetailsModal } from "@/components/dashboard/modals/order-details-modal";
 import { RescheduleOrderModal } from "@/components/dashboard/modals/reschedule-order-modal";
 import { formatOrderTime } from "@/lib/utils";
@@ -603,9 +604,7 @@ export function CustomerDetailsView({
         {/* Orders Table */}
         <div className="md:bg-galla-surface md:border md:border-galla-line md:rounded-[8px] md:overflow-hidden md:shadow-2xs bg-transparent border-0 rounded-none shadow-none">
           {isLoading ? (
-            <div className="p-12 text-center font-sans text-[13px] text-galla-ink-soft">
-              Loading order history...
-            </div>
+            <ListRowSkeleton rows={5} />
           ) : filteredOrders.length > 0 ? (
             <div className="md:divide-y md:divide-galla-line space-y-3 md:space-y-0">
               {filteredOrders.map((order) => {
@@ -754,10 +753,26 @@ export function CustomerDetailsView({
               })}
             </div>
           ) : (
-            <div className="p-12 text-center font-sans text-[13px] text-galla-ink-soft">
-              {search || typeFilter !== "all"
-                ? "No customer orders match your search criteria."
-                : "No orders found for this customer."}
+            <div className="p-12 text-center font-sans text-[13px] text-galla-ink-soft space-y-2">
+              <p>
+                {search.trim()
+                  ? `No orders matching "${search}" for this customer.`
+                  : typeFilter !== "all"
+                  ? `No ${typeFilter} orders found for this customer.`
+                  : "No orders found for this customer."}
+              </p>
+              {(search || typeFilter !== "all") && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearch("");
+                    setTypeFilter("all");
+                  }}
+                  className="text-galla-teal hover:underline text-[12.5px] font-medium cursor-pointer"
+                >
+                  Reset filters
+                </button>
+              )}
             </div>
           )}
         </div>
