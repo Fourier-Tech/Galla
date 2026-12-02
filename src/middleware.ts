@@ -6,8 +6,8 @@ export function middleware(request: NextRequest) {
   // CANONICAL DOMAIN ENFORCEMENT
   // ==========================================
   // Permanently 301-redirect any legacy vercel.app URLs to galla.fouriertech.in
-  const host = request.headers.get("host") || "";
-  if (host.includes("vercel.app")) {
+  const host = (request.headers.get("host") || "").split(":")[0].toLowerCase();
+  if (host.endsWith(".vercel.app")) {
     const canonicalHost = (
       process.env.NEXT_PUBLIC_APP_URL || "https://galla.fouriertech.in"
     ).replace(/^https?:\/\//, "");

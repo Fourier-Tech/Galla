@@ -1,4 +1,4 @@
-import { renderBaseLayout } from "./base-layout";
+import { escapeHtml, renderBaseLayout } from "./base-layout";
 import { OrderReceiptItem } from "../types";
 
 export interface OrderReceiptTemplateOptions {
@@ -29,6 +29,9 @@ export function renderOrderReceiptEmail(options: OrderReceiptTemplateOptions): {
     paymentMode = "Cash",
     date = new Date(),
   } = options;
+  const safeCustomerName = escapeHtml(customerName);
+  const safeSalonName = escapeHtml(salonName);
+  const safeOrderNumber = escapeHtml(orderNumber);
 
   const formattedDate = new Date(date).toLocaleDateString("en-IN", {
     day: "numeric",
@@ -43,10 +46,10 @@ export function renderOrderReceiptEmail(options: OrderReceiptTemplateOptions): {
       (item) => `
       <tr style="border-bottom: 1px solid #f0efe9;">
         <td style="padding: 10px 0; vertical-align: top;">
-          <div style="font-weight: 600; color: #1c1917; font-size: 13.5px;">${item.name}</div>
+          <div style="font-weight: 600; color: #1c1917; font-size: 13.5px;">${escapeHtml(item.name)}</div>
           ${
             item.type
-              ? `<div style="font-size: 11px; color: #78716c; text-transform: capitalize;">${item.type}</div>`
+              ? `<div style="font-size: 11px; color: #78716c; text-transform: capitalize;">${escapeHtml(item.type)}</div>`
               : ""
           }
         </td>
@@ -68,17 +71,17 @@ export function renderOrderReceiptEmail(options: OrderReceiptTemplateOptions): {
             Order Receipt
           </span>
           <h2 style="margin: 8px 0 4px 0; font-size: 18px; font-weight: 700; color: #1c1917;">
-            ${orderNumber}
+            ${safeOrderNumber}
           </h2>
           <p style="margin: 0 0 16px 0; font-size: 12.5px; color: #78716c;">
-            ${formattedDate} &bull; ${salonName}
+            ${escapeHtml(formattedDate)} &bull; ${safeSalonName}
           </p>
         </td>
       </tr>
     </table>
 
     <p style="margin: 0 0 18px 0; font-size: 14px; line-height: 1.5; color: #44403c;">
-      Hello <strong>${customerName}</strong>, thank you for visiting <strong>${salonName}</strong>. Here is the receipt for your order:
+      Hello <strong>${safeCustomerName}</strong>, thank you for visiting <strong>${safeSalonName}</strong>. Here is the receipt for your order:
     </p>
 
     <!-- Itemized List -->

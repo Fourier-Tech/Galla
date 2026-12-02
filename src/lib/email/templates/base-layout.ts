@@ -3,6 +3,23 @@
  * Responsive, table-based HTML email shell adhering to Galla luxury design tokens.
  */
 
+export function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+export function sanitizeEmailUrl(url: string): string {
+  const trimmed = url.trim();
+  if (/^https?:\/\//i.test(trimmed) || trimmed.startsWith("/")) {
+    return escapeHtml(trimmed);
+  }
+  return "https://galla.fouriertech.in";
+}
+
 export interface BaseEmailLayoutOptions {
   title: string;
   previewText?: string;
@@ -21,6 +38,9 @@ export function renderBaseLayout(options: BaseEmailLayoutOptions): string {
     supportEmail = process.env.EMAIL_REPLY_TO_ADDRESS || "contact@fouriertech.in",
     year = new Date().getFullYear(),
   } = options;
+  const safeTitle = escapeHtml(title);
+  const safePreviewText = previewText ? escapeHtml(previewText) : "";
+  const safeSalonName = salonName ? escapeHtml(salonName) : "";
 
   return `<!DOCTYPE html>
 <html lang="en" xmlns="http://www.w3.org/1999/xhtml">
@@ -28,7 +48,7 @@ export function renderBaseLayout(options: BaseEmailLayoutOptions): string {
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta http-equiv="X-UA-Compatible" content="IE=edge">
-  <title>${title}</title>
+  <title>${safeTitle}</title>
   <style type="text/css">
     body, table, td, a { -webkit-text-size-adjust: 100%; -ms-text-size-adjust: 100%; }
     table, td { mso-table-lspace: 0pt; mso-table-rspace: 0pt; }
@@ -43,9 +63,9 @@ export function renderBaseLayout(options: BaseEmailLayoutOptions): string {
 </head>
 <body style="margin: 0; padding: 24px 0; background-color: #fafaf7; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; -webkit-font-smoothing: antialiased;">
   ${
-    previewText
+    safePreviewText
       ? `<div style="display: none; font-size: 1px; line-height: 1px; max-height: 0px; max-width: 0px; opacity: 0; overflow: hidden; mso-hide: all;">
-          ${previewText}&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;
+          ${safePreviewText}&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;
         </div>`
       : ""
   }
@@ -64,7 +84,7 @@ export function renderBaseLayout(options: BaseEmailLayoutOptions): string {
                   <td style="vertical-align: middle;">
                     <span style="font-size: 20px; font-weight: 800; color: #8B4A5E; letter-spacing: -0.5px;">Galla</span>
                     <span style="font-size: 11px; color: #78716c; margin-left: 8px; font-weight: 500;">
-                      ${salonName ? `&bull;&nbsp; ${salonName}` : "Salon Management Platform"}
+                      ${safeSalonName ? `&bull;&nbsp; ${safeSalonName}` : "Salon Management Platform"}
                     </span>
                   </td>
                   <td align="right" style="vertical-align: middle;">
