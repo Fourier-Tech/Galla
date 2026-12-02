@@ -738,7 +738,7 @@ export function SupplierDetailsView({
                       </div>
                       <div className="min-w-0">
                         <div className="flex items-center gap-2 flex-wrap">
-                          <span className="tabular-nums text-[13px] font-semibold text-galla-ink group-hover:text-galla-teal transition-colors">
+                          <span className="tabular-nums text-[13px] font-normal text-galla-ink-soft">
                             {formatDisplayNumber(bill.purchaseOrderNumber)}
                           </span>
                           {bill.dealerInvoiceNumber && (

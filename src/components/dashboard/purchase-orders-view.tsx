@@ -753,8 +753,8 @@ export function PurchaseOrdersView({
                       </div>
 
                       <div className="font-sans text-[12px] text-galla-ink-soft mt-1 flex items-center gap-1.5 flex-wrap">
-                        <span className="tabular-nums font-semibold text-galla-teal">
-                          #{formatDisplayNumber(po.purchaseOrderNumber)}
+                        <span className="tabular-nums text-[13px] font-normal text-galla-ink-soft">
+                          {formatDisplayNumber(po.purchaseOrderNumber)}
                         </span>
                         <span>&bull;</span>
                         <span className="text-galla-ink font-medium">
@@ -931,7 +931,7 @@ export function PurchaseOrdersView({
                     >
                       {/* Column 1: Order / Bill */}
                       <div className="space-y-0.5">
-                        <span className="tabular-nums text-[13px] font-semibold text-galla-ink group-hover:text-galla-teal transition-colors block">
+                        <span className="tabular-nums text-[13px] font-normal text-galla-ink-soft block">
                           {formatDisplayNumber(po.purchaseOrderNumber)}
                         </span>
                         {po.dealerInvoiceNumber && (
