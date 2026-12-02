@@ -640,7 +640,7 @@ export function CustomerDetailsView({
                       </div>
                       <div className="min-w-0">
                         <div className="flex items-center gap-2 flex-wrap">
-                          <span className="tabular-nums text-[13px] font-semibold text-galla-ink">
+                          <span className="tabular-nums text-[13px] font-normal text-galla-ink-soft">
                             {formatDisplayNumber(order.id)}
                           </span>
                           <span className="text-[11px] font-sans px-1.5 py-0.2 rounded bg-galla-paper text-galla-ink-soft border border-galla-line">

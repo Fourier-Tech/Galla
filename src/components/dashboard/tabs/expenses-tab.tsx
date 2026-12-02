@@ -43,6 +43,14 @@ interface ExpensesTabProps {
   salonName?: string;
 }
 
+const CATEGORY_BADGE_CLASSES: Record<DashboardExpense["category"], string> = {
+  Refund: "bg-red-50 text-red-800 border-red-200",
+  "Inventory purchase": "bg-blue-50 text-blue-800 border-blue-200",
+  Salary: "bg-purple-50 text-purple-800 border-purple-200",
+  Rent: "bg-indigo-50 text-indigo-800 border-indigo-200",
+  "Day-to-day": "bg-galla-paper text-galla-ink-soft border-galla-line",
+};
+
 const FILTER_OPTIONS: {
   id: "all" | DashboardExpense["category"];
   label: string;
@@ -564,14 +572,111 @@ export function ExpensesTab({
       )}
 
       {/* Expenses List */}
-      <div className="md:bg-galla-surface md:border md:border-galla-line md:rounded-[5px] overflow-hidden bg-transparent border-0 rounded-none shadow-none">
-        <div className={`md:divide-y md:divide-galla-line space-y-2.5 md:space-y-0 ${isFetching ? "opacity-60 transition-opacity" : "transition-opacity"}`}>
+      <div className="md:bg-galla-surface md:border md:border-galla-line md:rounded-[6px] md:overflow-hidden md:shadow-2xs bg-transparent border-0 rounded-none overflow-visible shadow-none">
+        <div className="overflow-x-auto">
+          {/* Desktop Table View (Hidden on mobile) */}
+          <div className="hidden md:block min-w-[920px]">
+            {/* Table Header */}
+            <div className="grid grid-cols-[115px_minmax(260px,1fr)_150px_155px_135px] gap-x-5 items-center px-[21px] py-[12px] bg-galla-paper/60 border-b border-galla-line text-[12px] font-medium text-galla-ink-soft">
+              <span>Expense</span>
+              <span>Description</span>
+              <span>Category</span>
+              <span>Date &amp; Time</span>
+              <span className="text-right">Amount</span>
+            </div>
+
+            <div className={`divide-y divide-galla-line ${isFetching ? "opacity-60 transition-opacity" : "transition-opacity"}`}>
+              {displayedExpenses.map((expense) => {
+                const isLoading = loadingDetailsId === expense.id;
+                const badgeClass = CATEGORY_BADGE_CLASSES[expense.category] || CATEGORY_BADGE_CLASSES["Day-to-day"];
+
+                return (
+                  <div
+                    key={expense.id || expense.desc + expense.time + expense.amount}
+                    onClick={() => handleExpenseClick(expense)}
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        handleExpenseClick(expense);
+                      }
+                    }}
+                    className="grid grid-cols-[115px_minmax(260px,1fr)_150px_155px_135px] gap-x-5 items-center px-[21px] py-[16px] hover:bg-galla-paper/50 transition-colors cursor-pointer group select-none"
+                    title="Click to view details"
+                  >
+                    {/* Column 1: Expense No */}
+                    <span className="tabular-nums text-[13px] font-normal text-galla-ink-soft">
+                      {expense.expenseNumber ? formatDisplayNumber(expense.expenseNumber) : "—"}
+                    </span>
+
+                    {/* Column 2: Description & Note */}
+                    <div className="min-w-0 pr-2">
+                      <div className="flex items-center gap-2">
+                        <span className="font-sans font-semibold text-[15px] text-galla-ink group-hover:text-galla-teal transition-colors leading-snug truncate">
+                          {expense.desc}
+                        </span>
+                        {isLoading && (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin text-galla-teal shrink-0" />
+                        )}
+                      </div>
+                      {expense.notes && (
+                        <div
+                          className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-[4px] bg-amber-50/90 border border-amber-200 text-amber-950 font-sans text-[11.5px] mt-1 max-w-full shadow-2xs"
+                          title={`Note: ${formatNoteDisplay(expense.notes)}`}
+                        >
+                          <span className="font-semibold not-italic text-[10px] bg-amber-200 text-amber-950 px-1.5 py-0.5 rounded shrink-0">
+                            Note
+                          </span>
+                          <span className="truncate font-medium">{formatNoteDisplay(expense.notes)}</span>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Column 3: Category */}
+                    <div>
+                      <span
+                        className={`inline-block px-2 py-0.5 rounded-[3px] border text-[11.5px] font-medium ${badgeClass}`}
+                      >
+                        {expense.category}
+                      </span>
+                    </div>
+
+                    {/* Column 4: Date & Time */}
+                    <span className="font-sans text-[12.5px] text-galla-ink-soft truncate">
+                      {expense.time}
+                    </span>
+
+                    {/* Column 5: Amount */}
+                    <div className="flex items-center justify-end gap-2.5">
+                      <div className="text-right">
+                        <div className="font-semibold text-[15px] text-galla-brick tabular-nums">
+                          &minus;{formatRupee(expense.amount)}
+                        </div>
+                        {expense.paymentMode && (
+                          <div className="font-sans text-[11px] text-galla-ink-soft mt-0.5 capitalize">
+                            {expense.paymentMode === "upi" ? "UPI" : expense.paymentMode.replace(/_/g, " ")}
+                          </div>
+                        )}
+                      </div>
+                      <ChevronRight className="h-4 w-4 text-galla-ink-soft/40 group-hover:text-galla-teal group-hover:translate-x-0.5 transition-all shrink-0" />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+
+        {/* Mobile Card View (Hidden on desktop) */}
+        <div className={`md:hidden space-y-2.5 ${isFetching ? "opacity-60 transition-opacity" : "transition-opacity"}`}>
           {displayedExpenses.map((expense) => {
             const isLoading = loadingDetailsId === expense.id;
+            const badgeClass = CATEGORY_BADGE_CLASSES[expense.category] || CATEGORY_BADGE_CLASSES["Day-to-day"];
 
             return (
-               <div
-                key={expense.id || expense.desc + expense.time + expense.amount}
+              <div
+                key={`m-${expense.id || expense.desc + expense.time + expense.amount}`}
                 onClick={() => handleExpenseClick(expense)}
                 role="button"
                 tabIndex={0}
@@ -581,10 +686,10 @@ export function ExpensesTab({
                     handleExpenseClick(expense);
                   }
                 }}
-                className="flex items-center justify-between px-[20px] py-[15px] hover:bg-galla-paper/60 transition-colors cursor-pointer group select-none bg-galla-surface md:bg-transparent border border-galla-line/80 md:border-0 rounded-[10px] md:rounded-none shadow-xs md:shadow-none"
+                className="flex items-center justify-between px-[16px] py-[14px] hover:bg-galla-paper/60 transition-colors cursor-pointer group select-none bg-galla-surface border border-galla-line/80 rounded-[10px] shadow-xs"
                 title="Click to view details"
               >
-                <div className="min-w-0 flex-1 pr-4">
+                <div className="min-w-0 flex-1 pr-3">
                   <div className="flex items-center gap-2">
                     <span className="font-sans font-semibold text-[15px] text-galla-ink group-hover:text-galla-teal transition-colors">
                       {expense.desc}
@@ -595,22 +700,12 @@ export function ExpensesTab({
                   </div>
                   <div className="font-sans text-[12px] text-galla-ink-soft mt-0.5 flex items-center gap-1.5 flex-wrap">
                     {expense.expenseNumber && (
-                      <span className="tabular-nums text-[12px] font-semibold text-galla-brick mr-1">
+                      <span className="tabular-nums text-[13px] font-normal text-galla-ink-soft mr-1">
                         {formatDisplayNumber(expense.expenseNumber)}
                       </span>
                     )}
                     <span
-                      className={`inline-block px-2 py-0.5 rounded-[3px] border mr-2 text-[11.5px] font-medium ${
-                        expense.category === "Refund"
-                          ? "bg-red-50 text-red-800 border-red-200"
-                          : expense.category === "Inventory purchase"
-                          ? "bg-blue-50 text-blue-800 border-blue-200"
-                          : expense.category === "Salary"
-                          ? "bg-purple-50 text-purple-800 border-purple-200"
-                          : expense.category === "Rent"
-                          ? "bg-indigo-50 text-indigo-800 border-indigo-200"
-                          : "bg-galla-paper text-galla-ink-soft border-galla-line"
-                      }`}
+                      className={`inline-block px-2 py-0.5 rounded-[3px] border mr-1 text-[11.5px] font-medium ${badgeClass}`}
                     >
                       {expense.category}
                     </span>
@@ -629,7 +724,7 @@ export function ExpensesTab({
                   )}
                 </div>
 
-                <div className="flex items-center gap-3 shrink-0">
+                <div className="flex items-center gap-2.5 shrink-0">
                   <div className="font-semibold text-[15px] text-galla-brick tabular-nums">
                     &minus;{formatRupee(expense.amount)}
                   </div>
@@ -638,8 +733,9 @@ export function ExpensesTab({
               </div>
             );
           })}
+        </div>
 
-          {displayedExpenses.length === 0 && (
+        {displayedExpenses.length === 0 && (
             <div className="p-12 text-center font-sans text-[13px] text-galla-ink-soft space-y-2">
               <p>
                 {startDate && endDate
@@ -674,7 +770,6 @@ export function ExpensesTab({
               )}
             </div>
           )}
-        </div>
 
         {/* Standard Pagination Footer */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-[21px] py-3 bg-galla-paper/30 border-t border-galla-line">
