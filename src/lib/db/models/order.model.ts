@@ -1,5 +1,5 @@
 import mongoose, { Document, Model, Schema, Types } from "mongoose";
-import { formatCustomerName } from "@/lib/utils";
+import { formatCustomerName, formatPhoneNumber } from "@/lib/utils";
 
 export type OrderStatus =
   | "created"
@@ -429,7 +429,11 @@ const OrderSchema = new Schema<IOrder>(
         trim: true,
         set: (val: string) => formatCustomerName(val),
       },
-      phone: { type: String, trim: true },
+      phone: {
+        type: String,
+        trim: true,
+        set: (val?: string) => (val?.trim() ? formatPhoneNumber(val) || val.trim() : ""),
+      },
       address: { type: String, trim: true },
     },
     orderType: {

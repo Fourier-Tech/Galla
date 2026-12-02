@@ -23,7 +23,6 @@ import {
 import { DashboardPurchaseOrder, DashboardSupplier, DashboardExpense, DashboardProduct, DashboardPurchaseOrderReturn } from "@/types/dashboard";
 import {
   formatRupee,
-  formatPhoneNumber,
   formatBookingDate,
   formatAppointmentTime,
   formatOrderTime,
@@ -164,7 +163,7 @@ export function PurchaseOrdersView({
           return {
             ...o,
             supplierName: s.name || o.supplierName,
-            supplierPhone: s.phone ? formatPhoneNumber(s.phone) : o.supplierPhone,
+            supplierPhone: s.phone || o.supplierPhone,
             supplierCompany: s.companyName !== undefined ? s.companyName : o.supplierCompany,
           };
         }
@@ -980,7 +979,7 @@ export function PurchaseOrdersView({
                               title={`Call ${po.supplierName}: ${po.supplierPhone}`}
                             >
                               <Phone className="h-3 w-3 shrink-0" />
-                              <span>{formatPhoneNumber(po.supplierPhone)}</span>
+                              <span>{po.supplierPhone}</span>
                             </a>
                           </div>
                         )}
@@ -1454,7 +1453,7 @@ export function PurchaseOrdersView({
                   ? {
                       ...base,
                       supplierName: sup.name || base.supplierName,
-                      supplierPhone: sup.phone ? formatPhoneNumber(sup.phone) : base.supplierPhone,
+                      supplierPhone: sup.phone || base.supplierPhone,
                       supplierCompany: sup.companyName !== undefined ? sup.companyName : base.supplierCompany,
                     }
                   : base;
@@ -1479,7 +1478,7 @@ export function PurchaseOrdersView({
                   ? {
                       ...base,
                       supplierName: sup.name || base.supplierName,
-                      supplierPhone: sup.phone ? formatPhoneNumber(sup.phone) : base.supplierPhone,
+                      supplierPhone: sup.phone || base.supplierPhone,
                       supplierCompany: sup.companyName !== undefined ? sup.companyName : base.supplierCompany,
                     }
                   : base;

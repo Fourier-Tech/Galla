@@ -4,7 +4,11 @@ import React, { useState, useEffect } from "react";
 import { X, User, AlertCircle, Loader2 } from "lucide-react";
 import { DashboardCustomer } from "@/types/dashboard";
 import { updateCustomerAction } from "@/app/dashboard/actions";
-import { formatPhoneNumber, formatCustomerName } from "@/lib/utils";
+import {
+  formatPhoneNumber,
+  formatPhoneInput,
+  formatCustomerName,
+} from "@/lib/utils";
 
 interface CustomerModalProps {
   isOpen: boolean;
@@ -183,10 +187,17 @@ export function CustomerModal({
             </label>
             <input
               type="tel"
+              autoComplete="off"
+              maxLength={15}
               required
               value={phone}
-              onChange={(e) => setPhone(e.target.value)}
-              placeholder="98765 43210"
+              onChange={(e) => setPhone(formatPhoneInput(e.target.value))}
+              onBlur={() => {
+                if (phone.trim()) {
+                  setPhone(formatPhoneInput(phone));
+                }
+              }}
+              placeholder="+91 98765 43210"
               className="w-full px-3 py-2 rounded-[5px] bg-galla-surface border border-galla-line text-[13.5px] font-sans tabular-nums text-galla-ink focus:border-galla-teal focus:ring-1 focus:ring-galla-teal outline-none"
             />
           </div>

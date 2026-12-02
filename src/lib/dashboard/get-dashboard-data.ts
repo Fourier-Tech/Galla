@@ -14,7 +14,6 @@ import { CustomerReplacement } from "@/lib/db/models/customer-replacement.model"
 import { connectToDatabase } from "@/lib/db/mongodb";
 import { getOrSyncTodayRollup } from "@/lib/analytics/rollup-service";
 import {
-  formatPhoneNumber,
   checkIsToday,
   checkIsLast24Hours,
   formatOrderTime,
@@ -527,7 +526,7 @@ export async function getDashboardInitialData(
 
     return {
       id: c._id.toString(),
-      phone: formatPhoneNumber(c.phone),
+      phone: c.phone || "",
       name: c.name,
       email: c.email || undefined,
       gender: c.gender || undefined,
@@ -550,7 +549,7 @@ export async function getDashboardInitialData(
     id: s._id.toString(),
     name: s.name,
     companyName: s.companyName,
-    phone: formatPhoneNumber(s.phone || ""),
+    phone: s.phone || "",
     email: s.email,
     address: s.address,
     gstin: s.gstin,
@@ -567,7 +566,7 @@ export async function getDashboardInitialData(
     purchaseOrderNumber: po.purchaseOrderNumber,
     supplierId: po.supplierId?.toString() || "",
     supplierName: po.supplierSnapshot?.name || "Supplier",
-    supplierPhone: po.supplierSnapshot?.phone ? formatPhoneNumber(po.supplierSnapshot.phone) : undefined,
+    supplierPhone: po.supplierSnapshot?.phone || undefined,
     supplierCompany: po.supplierSnapshot?.companyName,
     itemsCount: po.items?.length || 0,
     items: resolvePurchaseOrderItems(po.items, po.returns),

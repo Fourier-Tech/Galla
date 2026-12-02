@@ -22,7 +22,7 @@ import {
   DashboardPurchaseOrder,
   DashboardExpense,
 } from "@/types/dashboard";
-import { formatRupee, formatPhoneNumber, BillStatusKey } from "@/lib/utils";
+import { formatRupee, BillStatusKey } from "@/lib/utils";
 import { PurchaseOrdersView } from "@/components/dashboard/purchase-orders-view";
 import { StockInModal } from "@/components/dashboard/modals/stock-in-modal";
 import { SupplierModal } from "@/components/dashboard/modals/supplier-modal";
@@ -380,7 +380,7 @@ export function SuppliersTab({
                             title="Call supplier"
                           >
                             <Phone className="h-3 w-3" />
-                            <span>{formatPhoneNumber(supplier.phone)}</span>
+                            <span>{supplier.phone}</span>
                           </a>
                         )}
                         {supplier.email && (

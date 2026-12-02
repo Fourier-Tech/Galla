@@ -30,7 +30,6 @@ import {
   formatRupee,
   formatBookingDate,
   formatAppointmentTime,
-  formatPhoneNumber,
   getWhatsAppReminderUrl,
   getBookingUrgency,
   formatDisplayNumber,
@@ -450,7 +449,7 @@ export function OrderDetailsModal({
                   {order.customerPhone ? (
                     <div className="tabular-nums text-[13px] text-galla-ink-soft mt-0.5 flex items-center gap-1.5">
                       <Phone className="h-3.5 w-3.5 text-galla-teal" />
-                      <span>{formatPhoneNumber(order.customerPhone)}</span>
+                      <span>{order.customerPhone}</span>
                     </div>
                   ) : (
                     <div className="text-[13px] text-galla-ink-soft/70 italic mt-0.5">

@@ -1,4 +1,5 @@
 import mongoose, { Document, Model, Schema, Types } from "mongoose";
+import { formatPhoneNumber } from "@/lib/utils";
 
 export interface ISupplier extends Document {
   tenantId: Types.ObjectId;
@@ -40,6 +41,7 @@ const SupplierSchema = new Schema<ISupplier>(
       type: String,
       trim: true,
       default: "",
+      set: (val?: string) => (val?.trim() ? formatPhoneNumber(val) || val.trim() : ""),
     },
     email: {
       type: String,

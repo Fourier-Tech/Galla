@@ -27,7 +27,6 @@ import {
 import { StatusPill } from "@/components/dashboard/status-pill";
 import {
   formatRupee,
-  formatPhoneNumber,
   formatBookingDate,
   formatAppointmentTime,
   getBookingUrgency,
@@ -592,7 +591,7 @@ export function PurchaseBillDetailsModal({
                   {bill.supplierPhone ? (
                     <div className="tabular-nums text-[13px] text-galla-ink-soft mt-0.5 flex items-center gap-1.5">
                       <Phone className="h-3.5 w-3.5 text-galla-teal" />
-                      <span>{formatPhoneNumber(bill.supplierPhone)}</span>
+                      <span>{bill.supplierPhone}</span>
                     </div>
                   ) : (
                     <div className="text-[12px] text-galla-ink-soft/70 italic mt-0.5">

@@ -1,4 +1,5 @@
 import mongoose, { Document, Model, Schema, Types } from "mongoose";
+import { formatPhoneNumber } from "@/lib/utils";
 
 export interface IPurchaseOrderItem {
   productId: Types.ObjectId;
@@ -235,7 +236,11 @@ const PurchaseOrderSchema = new Schema<IPurchaseOrder>(
     },
     supplierSnapshot: {
       name: { type: String, required: true },
-      phone: { type: String, required: true },
+      phone: {
+        type: String,
+        required: true,
+        set: (val?: string) => (val?.trim() ? formatPhoneNumber(val) || val.trim() : ""),
+      },
       companyName: { type: String },
     },
     items: {

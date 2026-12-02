@@ -34,6 +34,7 @@ import {
 } from "@/app/dashboard/actions";
 import {
   formatPhoneNumber,
+  formatPhoneInput,
   formatCustomerName,
   formatRupee,
   getLocalDateString,
@@ -2620,7 +2621,7 @@ export function NewOrderModal({
                       );
                       if (matched) {
                         if (matched.phone && !phone.trim()) {
-                          setPhone(formatPhoneNumber(matched.phone));
+                          setPhone(matched.phone);
                         }
                       }
                       const resolved = resolveCustomerAddress(
@@ -2649,7 +2650,7 @@ export function NewOrderModal({
                             type="button"
                             onClick={() => {
                               setCustomer(c.name);
-                              if (c.phone) setPhone(formatPhoneNumber(c.phone));
+                              if (c.phone) setPhone(c.phone);
                               setAddress(itemAddr);
                               setShowSuggestions(false);
                             }}
@@ -2666,7 +2667,7 @@ export function NewOrderModal({
                               )}
                             </div>
                             <span className="text-galla-ink-soft font-mono text-[11px] shrink-0">
-                              {c.phone ? formatPhoneNumber(c.phone) : "No phone"}
+                              {c.phone || "No phone"}
                             </span>
                           </button>
                         );
@@ -2687,24 +2688,9 @@ export function NewOrderModal({
                   maxLength={15}
                   value={phone}
                   onChange={(e) => {
-                    const raw = e.target.value;
-                    if (!raw.trim()) {
-                      setPhone("");
-                      return;
-                    }
-                    let s = raw.trim();
-                    if (s.startsWith("+91") || s.startsWith("+ 91")) {
-                      s = s.replace(/^\+\s*91[\s-]*/, "");
-                    }
-                    const rawDigits = s.replace(/\D/g, "");
-                    if (!rawDigits) {
-                      setPhone("");
-                      return;
-                    }
-                    // Limit strictly to 10 digits
-                    const digits = rawDigits.slice(0, 10);
-                    const formatted = formatPhoneNumber(digits);
+                    const formatted = formatPhoneInput(e.target.value);
                     setPhone(formatted);
+                    const digits = getPhoneDigits(formatted);
                     if (digits.length === 10) {
                       const matched = customers.find(
                         (c) => getPhoneDigits(c.phone) === digits,
@@ -2726,8 +2712,7 @@ export function NewOrderModal({
                   }}
                   onBlur={() => {
                     if (phone.trim()) {
-                      const digits = getPhoneDigits(phone).slice(0, 10);
-                      setPhone(digits ? formatPhoneNumber(digits) : "");
+                      setPhone(formatPhoneInput(phone));
                     }
                   }}
                   placeholder="+91 98765 43210"
@@ -3369,7 +3354,7 @@ export function NewOrderModal({
                   {" "}
                   (
                   <strong className="font-mono">
-                    {formatPhoneNumber(phone)}
+                    {phone}
                   </strong>
                   )
                 </>

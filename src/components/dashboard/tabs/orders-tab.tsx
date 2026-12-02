@@ -29,7 +29,6 @@ import {
   formatAppointmentTime,
   getBookingUrgency,
   getWhatsAppReminderUrl,
-  formatPhoneNumber,
   formatDisplayNumber,
   formatNoteDisplay,
   canOrderBeRefunded,

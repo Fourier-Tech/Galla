@@ -1,5 +1,6 @@
 import mongoose, { Document, Model, Schema } from "mongoose";
 import bcrypt from "bcryptjs";
+import { formatPhoneNumber } from "@/lib/utils";
 
 export interface ITenantSettings {
   allowBackorders: boolean;
@@ -85,6 +86,8 @@ const TenantSchema = new Schema<ITenant>(
       type: String,
       trim: true,
       default: null,
+      set: (val?: string | null) =>
+        val?.trim() ? formatPhoneNumber(val) || val.trim() : null,
     },
     address: {
       type: String,

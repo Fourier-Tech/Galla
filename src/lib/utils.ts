@@ -114,6 +114,29 @@ export function formatPhoneNumber(phone?: string | null): string {
 }
 
 /**
+ * Formats a phone input string live as the user types or pastes into `+91 00000 00000`,
+ * capping at 10 mobile digits and stripping leading +91 / 91 / 0 prefixes cleanly.
+ */
+export function formatPhoneInput(raw?: string | null): string {
+  if (!raw || !raw.trim()) return "";
+  let s = raw.trim();
+  if (s.startsWith("+91") || s.startsWith("+ 91")) {
+    s = s.replace(/^\+\s*91[\s-]*/, "");
+  } else if (/^\+\s*9\s+/.test(s)) {
+    s = s.replace(/^\+\s*9\s+/, "");
+  }
+  const rawDigits = s.replace(/\D/g, "");
+  if (!rawDigits) return "";
+  const digits =
+    rawDigits.length === 12 && rawDigits.startsWith("91")
+      ? rawDigits.slice(2, 12)
+      : rawDigits.length === 11 && rawDigits.startsWith("0")
+        ? rawDigits.slice(1, 11)
+        : rawDigits.slice(0, 10);
+  return formatPhoneNumber(digits);
+}
+
+/**
  * Formats a customer name in Title Case where the first letter of each word
  * is capitalized and all other letters are lowercase (e.g. "ANSh GaJera" -> "Ansh Gajera").
  */

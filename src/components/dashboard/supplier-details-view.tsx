@@ -26,7 +26,6 @@ import {
 } from "@/app/dashboard/actions";
 import {
   formatRupee,
-  formatPhoneNumber,
   formatBookingDate,
   formatAppointmentTime,
   formatOrderTime,
@@ -136,7 +135,7 @@ export function SupplierDetailsView({
       prev.map((b) => ({
         ...b,
         supplierName: supplier.name || b.supplierName,
-        supplierPhone: supplier.phone ? formatPhoneNumber(supplier.phone) : b.supplierPhone,
+        supplierPhone: supplier.phone || b.supplierPhone,
         supplierCompany: supplier.companyName !== undefined ? supplier.companyName : b.supplierCompany,
       }))
     );
@@ -323,7 +322,7 @@ export function SupplierDetailsView({
               </h2>
               {supplier.phone && (
                 <span className="text-[13px] tabular-nums font-normal px-2 py-0.5 rounded-[4px] bg-galla-paper border border-galla-line text-galla-ink-soft">
-                  {formatPhoneNumber(supplier.phone)}
+                  {supplier.phone}
                 </span>
               )}
               {supplier.companyName && (
@@ -930,7 +929,7 @@ export function SupplierDetailsView({
             ? {
               ...selectedBill,
               supplierName: supplier.name || selectedBill.supplierName,
-              supplierPhone: supplier.phone ? formatPhoneNumber(supplier.phone) : selectedBill.supplierPhone,
+              supplierPhone: supplier.phone || selectedBill.supplierPhone,
               supplierCompany: supplier.companyName !== undefined ? supplier.companyName : selectedBill.supplierCompany,
             }
             : null
@@ -954,7 +953,7 @@ export function SupplierDetailsView({
             ? {
               ...selectedPOForPayment,
               supplierName: supplier.name || selectedPOForPayment.supplierName,
-              supplierPhone: supplier.phone ? formatPhoneNumber(supplier.phone) : selectedPOForPayment.supplierPhone,
+              supplierPhone: supplier.phone || selectedPOForPayment.supplierPhone,
               supplierCompany: supplier.companyName !== undefined ? supplier.companyName : selectedPOForPayment.supplierCompany,
             }
             : null
