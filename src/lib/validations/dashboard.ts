@@ -80,6 +80,7 @@ export const completeOrderSchema = z.object({
   notes: z.string().optional(),
   settlementType: z.enum(["complete", "pending_due"]).optional(),
   dueDate: z.string().optional(),
+  dueTime: z.string().optional(),
   completionDateTime: z.string().optional(),
   lineItemFulfillments: z
     .array(

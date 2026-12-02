@@ -1769,7 +1769,7 @@ export async function completeOrderAction(rawInput: unknown): Promise<{
       return { success: false, error: parseResult.error.issues[0].message };
     }
 
-    const { orderId, remainingAmount, paymentMode, notes, allowSellStockUsage, allowUseStockUsage, settlementType, dueDate, completionDateTime, lineItemFulfillments } = parseResult.data;
+    const { orderId, remainingAmount, paymentMode, notes, allowSellStockUsage, allowUseStockUsage, settlementType, dueDate, dueTime, completionDateTime, lineItemFulfillments } = parseResult.data;
     await connectToDatabase();
 
     const tenantId = await resolveTenantId(session);
@@ -1908,7 +1908,7 @@ export async function completeOrderAction(rawInput: unknown): Promise<{
             const parsedDueDate = new Date(dueDate);
             if (!isNaN(parsedDueDate.getTime())) {
               order.scheduledFor = parsedDueDate;
-              order.scheduledTime = undefined;
+              order.scheduledTime = dueTime?.trim() || undefined;
             }
           }
         } else {
