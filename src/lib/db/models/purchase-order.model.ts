@@ -8,6 +8,9 @@ export interface IPurchaseOrderItem {
   quantityForSell: number;
   quantityForUse: number;
   purchaseCost: number;
+  basePurchaseCost?: number;
+  gstPercent?: number;
+  gstIncluded?: boolean;
   expectedSellPrice: number;
   itemTotalCost: number;
   returnedQuantity?: number;
@@ -41,6 +44,7 @@ export interface IPurchaseOrder extends Document {
     name: string;
     phone: string;
     companyName?: string;
+    gstin?: string;
   };
   items: IPurchaseOrderItem[];
   payments?: IPurchaseOrderPayment[];
@@ -128,6 +132,20 @@ const PurchaseOrderItemSchema = new Schema<IPurchaseOrderItem>(
       type: Number,
       required: true,
       min: 0,
+    },
+    basePurchaseCost: {
+      type: Number,
+      min: 0,
+    },
+    gstPercent: {
+      type: Number,
+      min: 0,
+      max: 100,
+      default: 0,
+    },
+    gstIncluded: {
+      type: Boolean,
+      default: false,
     },
     expectedSellPrice: {
       type: Number,
@@ -242,6 +260,7 @@ const PurchaseOrderSchema = new Schema<IPurchaseOrder>(
         set: (val?: string) => (val?.trim() ? formatPhoneNumber(val) || val.trim() : ""),
       },
       companyName: { type: String },
+      gstin: { type: String, trim: true },
     },
     items: {
       type: [PurchaseOrderItemSchema],

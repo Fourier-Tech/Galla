@@ -84,6 +84,7 @@ import {
   computeOrderTodayPaid,
   serializeClearedDues,
   resolveProductStock,
+  computeGstPurchasePricing,
 } from "@/lib/utils";
 
 interface SessionLike {
@@ -4977,6 +4978,19 @@ export async function createPurchaseOrderAction(rawInput: unknown): Promise<{
         }
 
         let targetProduct = product;
+        const gstPricing =
+          item.basePurchaseCost !== undefined
+            ? {
+                baseUnitCost: Math.round(item.basePurchaseCost * 100) / 100,
+                gstPercent: item.gstPercent || 0,
+                effectivePurchaseCost: Math.round(item.purchaseCost * 100) / 100,
+              }
+            : computeGstPurchasePricing(
+                item.purchaseCost,
+                item.gstPercent || 0,
+                item.gstIncluded === true,
+              );
+        const effectivePurchaseCost = gstPricing.effectivePurchaseCost;
 
         if (!product) {
           // Create new product on the fly (stock deferred to 0 if advance)
@@ -4992,7 +5006,7 @@ export async function createPurchaseOrderAction(rawInput: unknown): Promise<{
                 category: item.category?.trim() || "General Supplies",
                 unit: "pieces",
                 stock: initialStock,
-                purchaseCost: item.purchaseCost,
+                purchaseCost: effectivePurchaseCost,
                 expectedSellPrice: item.expectedSellPrice,
                 lowStockThreshold: 5,
                 isActive: !shouldDeferStock,
@@ -5022,12 +5036,12 @@ export async function createPurchaseOrderAction(rawInput: unknown): Promise<{
             : (item.quantityForSell || 0) + (item.quantityForUse || 0);
           const isReplacement = Boolean(
             (item as any).isReplacement ||
-            (item.purchaseCost === 0 && (product ? (product.defectiveStock || 0) > 0 : false))
+            (effectivePurchaseCost === 0 && (product ? (product.defectiveStock || 0) > 0 : false))
           );
           const priceChanged =
             !isReplacement &&
             (product.expectedSellPrice !== item.expectedSellPrice ||
-              product.purchaseCost !== item.purchaseCost);
+              product.purchaseCost !== effectivePurchaseCost);
 
           if (!priceChanged) {
             targetProduct = product;
@@ -5097,7 +5111,7 @@ export async function createPurchaseOrderAction(rawInput: unknown): Promise<{
             const matchingSibling = activeSiblings.find(
               (p) =>
                 p.expectedSellPrice === item.expectedSellPrice &&
-                p.purchaseCost === item.purchaseCost,
+                p.purchaseCost === effectivePurchaseCost,
             );
 
             if (matchingSibling) {
@@ -5125,7 +5139,7 @@ export async function createPurchaseOrderAction(rawInput: unknown): Promise<{
                       name: `${baseName} (New)`,
                       category: product.category,
                       unit: "pieces",
-                      purchaseCost: item.purchaseCost,
+                      purchaseCost: effectivePurchaseCost,
                       expectedSellPrice: item.expectedSellPrice,
                       stock: shouldDeferStock ? 0 : itemQty,
                       lowStockThreshold: product.lowStockThreshold,
@@ -5164,7 +5178,7 @@ export async function createPurchaseOrderAction(rawInput: unknown): Promise<{
                       name: newTag,
                       category: product.category,
                       unit: "pieces",
-                      purchaseCost: item.purchaseCost,
+                      purchaseCost: effectivePurchaseCost,
                       expectedSellPrice: item.expectedSellPrice,
                       stock: shouldDeferStock ? 0 : itemQty,
                       lowStockThreshold: product.lowStockThreshold,
@@ -5225,14 +5239,17 @@ export async function createPurchaseOrderAction(rawInput: unknown): Promise<{
           const itemQty = typeof item.quantity === "number" && item.quantity > 0
             ? item.quantity
             : (item.quantityForSell || 0) + (item.quantityForUse || 0);
-          const itemTotal = itemQty * item.purchaseCost;
+          const itemTotal = Math.round(itemQty * effectivePurchaseCost * 100) / 100;
           poItems.push({
             productId: targetProduct._id,
             productName: targetProduct.name,
             quantity: itemQty,
             quantityForSell: itemQty,
             quantityForUse: 0,
-            purchaseCost: item.purchaseCost,
+            purchaseCost: effectivePurchaseCost,
+            basePurchaseCost: gstPricing.baseUnitCost,
+            gstPercent: gstPricing.gstPercent,
+            gstIncluded: item.gstIncluded === true,
             expectedSellPrice: item.expectedSellPrice,
             itemTotalCost: itemTotal,
           });
@@ -5347,6 +5364,8 @@ export async function createPurchaseOrderAction(rawInput: unknown): Promise<{
         }).session(dbSession);
       }
 
+      const normalizedSupplierGstin = input.supplierGstin?.trim().toUpperCase() || undefined;
+
       if (!supplier) {
         const [createdSupplier] = await Supplier.create(
           [
@@ -5355,6 +5374,7 @@ export async function createPurchaseOrderAction(rawInput: unknown): Promise<{
               name: input.supplierName.trim(),
               phone: normalizedSupplierPhone,
               companyName: input.supplierCompany?.trim() || undefined,
+              gstin: normalizedSupplierGstin,
               totalPurchases: totalAmount,
               totalPaid: finalAmountPaid + oldDuesPaid,
               totalPending: amountPending,
@@ -5382,6 +5402,9 @@ export async function createPurchaseOrderAction(rawInput: unknown): Promise<{
         }
         if (input.supplierCompany?.trim()) {
           supplier.companyName = input.supplierCompany.trim();
+        }
+        if (normalizedSupplierGstin) {
+          supplier.gstin = normalizedSupplierGstin;
         }
         supplier.totalPurchases = (supplier.totalPurchases || 0) + totalAmount;
         supplier.totalPaid = (supplier.totalPaid || 0) + finalAmountPaid + oldDuesPaid;
@@ -5443,6 +5466,7 @@ export async function createPurchaseOrderAction(rawInput: unknown): Promise<{
                 "",
               companyName:
                 supplier.companyName || input.supplierCompany || undefined,
+              gstin: supplier.gstin || normalizedSupplierGstin || undefined,
             },
             items: poItems,
             payments: [
@@ -5627,6 +5651,7 @@ export async function createPurchaseOrderAction(rawInput: unknown): Promise<{
       supplierName: supp.name,
       supplierPhone: supp.phone || undefined,
       supplierCompany: supp.companyName || undefined,
+      supplierGstin: po.supplierSnapshot?.gstin || supp.gstin || undefined,
       itemsCount: (po.items || []).length,
       items: (po.items || []).map((it: any) => ({
         productId: it.productId?.toString() || "",
@@ -5634,6 +5659,9 @@ export async function createPurchaseOrderAction(rawInput: unknown): Promise<{
         quantityForSell: it.quantityForSell || 0,
         quantityForUse: it.quantityForUse || 0,
         purchaseCost: it.purchaseCost || 0,
+        basePurchaseCost: it.basePurchaseCost,
+        gstPercent: it.gstPercent,
+        gstIncluded: it.gstIncluded,
         expectedSellPrice: it.expectedSellPrice || 0,
         itemTotalCost: it.itemTotalCost || 0,
       })),

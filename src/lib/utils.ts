@@ -995,12 +995,66 @@ export function resolvePurchaseOrderItems(items: any[], returns?: any[]) {
       quantityForSell: it.quantityForSell || 0,
       quantityForUse: it.quantityForUse || 0,
       purchaseCost: it.purchaseCost || 0,
+      basePurchaseCost: it.basePurchaseCost,
+      gstPercent: it.gstPercent,
+      gstIncluded: it.gstIncluded,
       expectedSellPrice: it.expectedSellPrice || 0,
       itemTotalCost: it.itemTotalCost || 0,
       returnedQuantity,
       replacedQuantity,
     };
   });
+}
+
+/**
+ * Normalizes unit purchase cost with optional GST %.
+ * - `gstIncluded === true`: `enteredCost` equals `100% + gstPercent%` (e.g. ₹600 at 5% -> base ₹571.43, gst ₹28.57, effective ₹600).
+ * - `gstIncluded === false`: `enteredCost` is pre-GST base (e.g. ₹571.43 at 5% -> gst ₹28.57, effective ₹600).
+ * Both yield identical normalized `baseUnitCost` + `gstPercent` + `effectivePurchaseCost`.
+ */
+export function computeGstPurchasePricing(
+  enteredCost: number,
+  gstPercent: number = 0,
+  gstIncluded: boolean = false,
+): {
+  baseUnitCost: number;
+  gstPercent: number;
+  gstAmountPerUnit: number;
+  effectivePurchaseCost: number;
+} {
+  const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
+  const cleanCost = Math.max(0, isNaN(enteredCost) ? 0 : enteredCost);
+  const cleanRate = Math.max(0, Math.min(100, isNaN(gstPercent) ? 0 : gstPercent));
+
+  if (cleanRate <= 0) {
+    const rounded = round2(cleanCost);
+    return {
+      baseUnitCost: rounded,
+      gstPercent: 0,
+      gstAmountPerUnit: 0,
+      effectivePurchaseCost: rounded,
+    };
+  }
+
+  if (gstIncluded) {
+    const effective = round2(cleanCost);
+    const base = round2(cleanCost / (1 + cleanRate / 100));
+    return {
+      baseUnitCost: base,
+      gstPercent: round2(cleanRate),
+      gstAmountPerUnit: round2(effective - base),
+      effectivePurchaseCost: effective,
+    };
+  }
+
+  const base = round2(cleanCost);
+  const effective = round2(cleanCost * (1 + cleanRate / 100));
+  return {
+    baseUnitCost: base,
+    gstPercent: round2(cleanRate),
+    gstAmountPerUnit: round2(effective - base),
+    effectivePurchaseCost: effective,
+  };
 }
 
 export function canOrderBeRefunded(order: {

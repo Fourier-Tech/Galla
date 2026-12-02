@@ -568,6 +568,7 @@ export async function getDashboardInitialData(
     supplierName: po.supplierSnapshot?.name || "Supplier",
     supplierPhone: po.supplierSnapshot?.phone || undefined,
     supplierCompany: po.supplierSnapshot?.companyName,
+    supplierGstin: po.supplierSnapshot?.gstin || undefined,
     itemsCount: po.items?.length || 0,
     items: resolvePurchaseOrderItems(po.items, po.returns),
     payments: (po.payments || []).map((p: any) => ({

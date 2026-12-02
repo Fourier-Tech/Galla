@@ -280,6 +280,9 @@ export interface DashboardPurchaseOrderItem {
   quantityForSell: number;
   quantityForUse: number;
   purchaseCost: number;
+  basePurchaseCost?: number;
+  gstPercent?: number;
+  gstIncluded?: boolean;
   expectedSellPrice: number;
   itemTotalCost: number;
   returnedQuantity?: number;
@@ -355,6 +358,7 @@ export interface DashboardPurchaseOrder {
   supplierName: string;
   supplierPhone?: string;
   supplierCompany?: string;
+  supplierGstin?: string;
   itemsCount: number;
   items?: DashboardPurchaseOrderItem[];
   payments?: DashboardPurchaseOrderPayment[];
