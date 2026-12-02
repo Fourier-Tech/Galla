@@ -1,9 +1,8 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
-import { Sparkles, Users, TrendingUp, TrendingDown, IndianRupee, AlertCircle, Loader2 } from "lucide-react";
+import { Sparkles, Users, AlertCircle } from "lucide-react";
 import { DashboardProduct } from "@/types/dashboard";
-import { formatRupee } from "@/lib/utils";
 import { getProductUnitAnalyticsAction, getLiveProductsAction } from "@/app/dashboard/actions";
 
 interface PartialProductsAnalyticsCardProps {
@@ -19,10 +18,6 @@ export function PartialProductsAnalyticsCard({ products: initialProducts = EMPTY
   const [analyticsData, setAnalyticsData] = useState<{
     count: number;
     avgCustomersPerUnit: number;
-    avgMarginPerUnit: number;
-    totalRevenue: number;
-    totalPurchaseCost: number;
-    totalMargin: number;
   } | null>(null);
 
   // Load products if not provided
@@ -59,10 +54,6 @@ export function PartialProductsAnalyticsCard({ products: initialProducts = EMPTY
           setAnalyticsData({
             count: res.count ?? 0,
             avgCustomersPerUnit: res.avgCustomersPerUnit ?? 0,
-            avgMarginPerUnit: res.avgMarginPerUnit ?? 0,
-            totalRevenue: res.totalRevenue ?? 0,
-            totalPurchaseCost: res.totalPurchaseCost ?? 0,
-            totalMargin: res.totalMargin ?? 0,
           });
         }
       })
@@ -93,7 +84,7 @@ export function PartialProductsAnalyticsCard({ products: initialProducts = EMPTY
               Partially Used Products Analytics
             </h3>
             <p className="text-[12px] text-galla-ink-soft">
-              Averages calculated across the last 10 finished units
+              Average clients served across up to the last 10 finished units
             </p>
           </div>
         </div>
@@ -116,9 +107,16 @@ export function PartialProductsAnalyticsCard({ products: initialProducts = EMPTY
 
       {/* Analytics Content */}
       {isLoading ? (
-        <div className="py-12 flex flex-col items-center justify-center gap-2 text-galla-ink-soft text-[13px]">
-          <Loader2 className="h-5 w-5 animate-spin text-galla-teal" />
-          <span>Calculating averages across finished units...</span>
+        <div className="space-y-4 animate-pulse" aria-hidden="true">
+          <div className="flex items-center justify-between">
+            <div className="h-3.5 w-44 bg-galla-line/65 rounded" />
+            <div className="h-5 w-32 bg-galla-line/55 rounded-full" />
+          </div>
+          <div className="p-4 rounded-[6px] bg-galla-paper/40 border border-galla-line space-y-2.5">
+            <div className="h-3.5 w-36 bg-galla-line/65 rounded" />
+            <div className="h-7 w-28 bg-galla-line/65 rounded" />
+            <div className="h-3 w-72 max-w-full bg-galla-line/50 rounded" />
+          </div>
         </div>
       ) : !analyticsData || analyticsData.count === 0 ? (
         <div className="py-10 text-center border border-dashed border-galla-line rounded-[6px] bg-galla-paper/30 space-y-2 p-4">
@@ -129,7 +127,7 @@ export function PartialProductsAnalyticsCard({ products: initialProducts = EMPTY
             No finished units recorded yet
           </p>
           <p className="text-[12px] text-galla-ink-soft max-w-sm mx-auto">
-            Once units of {selectedProduct?.name || "this product"} are opened and marked empty after salon services, average customer count and margin per unit will be displayed here.
+            Once units of {selectedProduct?.name || "this product"} are opened and marked empty after salon services, the average client count per unit will be displayed here.
           </p>
         </div>
       ) : (
@@ -144,75 +142,21 @@ export function PartialProductsAnalyticsCard({ products: initialProducts = EMPTY
             </span>
           </div>
 
-          {/* Primary Two Average Cards */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            {/* Avg Customers / Unit */}
-            <div className="p-4 rounded-[6px] bg-galla-paper/40 border border-galla-line space-y-1">
-              <div className="flex items-center justify-between text-galla-ink-soft text-[12px]">
-                <span>Average Customers / Unit</span>
-                <Users className="h-4 w-4 text-purple-600" />
-              </div>
-              <div className="text-[22px] font-bold text-galla-ink tabular-nums">
-                {analyticsData.avgCustomersPerUnit}{" "}
-                <span className="text-[13px] font-medium text-galla-ink-soft">
-                  clients / unit
-                </span>
-              </div>
-              <p className="text-[11px] text-galla-ink-soft">
-                Average number of salon clients served by one unit before it was marked empty.
-              </p>
+          {/* Average Customers / Unit */}
+          <div className="p-4 rounded-[6px] bg-galla-paper/40 border border-galla-line space-y-1">
+            <div className="flex items-center justify-between text-galla-ink-soft text-[12px]">
+              <span>Average Customers / Unit</span>
+              <Users className="h-4 w-4 text-purple-600" />
             </div>
-
-            {/* Avg Margin / Unit */}
-            <div className="p-4 rounded-[6px] bg-galla-paper/40 border border-galla-line space-y-1">
-              <div className="flex items-center justify-between text-galla-ink-soft text-[12px]">
-                <span>Average Margin / Unit</span>
-                {analyticsData.avgMarginPerUnit >= 0 ? (
-                  <TrendingUp className="h-4 w-4 text-emerald-600" />
-                ) : (
-                  <TrendingDown className="h-4 w-4 text-rose-600" />
-                )}
-              </div>
-              <div
-                className={`text-[22px] font-bold tabular-nums ${
-                  analyticsData.avgMarginPerUnit >= 0 ? "text-emerald-700" : "text-rose-700"
-                }`}
-              >
-                {formatRupee(analyticsData.avgMarginPerUnit)}{" "}
-                <span className="text-[13px] font-medium text-galla-ink-soft">
-                  / unit
-                </span>
-              </div>
-              <p className="text-[11px] text-galla-ink-soft">
-                Net product margin per unit after deducting unit purchase price.
-              </p>
-            </div>
-          </div>
-
-          {/* Detailed Financial Breakdown Footer */}
-          <div className="p-3.5 bg-galla-paper/60 border border-galla-line/80 rounded-[6px] grid grid-cols-1 sm:grid-cols-3 gap-3 text-[12px]">
-            <div>
-              <span className="text-galla-ink-soft block text-[11px]">Total Service Revenue</span>
-              <span className="font-semibold text-galla-ink tabular-nums text-[13px]">
-                {formatRupee(analyticsData.totalRevenue)}
+            <div className="text-[22px] font-bold text-galla-ink tabular-nums">
+              {analyticsData.avgCustomersPerUnit}{" "}
+              <span className="text-[13px] font-medium text-galla-ink-soft">
+                clients / unit
               </span>
             </div>
-            <div>
-              <span className="text-galla-ink-soft block text-[11px]">Units Purchase Cost</span>
-              <span className="font-semibold text-rose-700 tabular-nums text-[13px]">
-                &minus; {formatRupee(analyticsData.totalPurchaseCost)}
-              </span>
-            </div>
-            <div>
-              <span className="text-galla-ink-soft block text-[11px]">Total Net Margin</span>
-              <span
-                className={`font-bold tabular-nums text-[13px] ${
-                  analyticsData.totalMargin >= 0 ? "text-emerald-700" : "text-rose-700"
-                }`}
-              >
-                {formatRupee(analyticsData.totalMargin)}
-              </span>
-            </div>
+            <p className="text-[11px] text-galla-ink-soft">
+              Average number of salon clients served per container across the last {analyticsData.count} finished {analyticsData.count === 1 ? "unit" : "units"}.
+            </p>
           </div>
         </div>
       )}
