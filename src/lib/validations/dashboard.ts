@@ -180,6 +180,7 @@ export const purchaseOrderItemInputSchema = z.object({
   isNewProduct: z.boolean().optional(),
   productName: z.string().min(1, "Product name is required").trim(),
   category: z.string().optional(),
+  hsnCode: z.string().trim().max(12, "HSN code cannot exceed 12 characters").optional(),
   quantity: z.number().int().min(0, "Quantity cannot be negative").default(0).optional(),
   quantityForSell: z.number().int().min(0, "Quantity for sell cannot be negative").default(0),
   quantityForUse: z.number().int().min(0, "Quantity for use cannot be negative").default(0),
@@ -246,6 +247,7 @@ export const createProductSchema = z.object({
   useStock: z.number().int("Use stock must be an integer").min(0, "Use stock cannot be negative").default(0).optional(),
   lowStockThreshold: z.number().int().min(0).default(0),
   barcode: z.string().optional(),
+  hsnCode: z.string().trim().max(12, "HSN code cannot exceed 12 characters").optional(),
   description: z.string().optional(),
   expiryDate: z.string().optional().nullable(),
 });
@@ -260,6 +262,7 @@ export const updateProductSchema = z.object({
   purchaseCost: z.number().min(0, "Purchase cost cannot be negative").default(0),
   lowStockThreshold: z.number().int().min(0).default(0),
   barcode: z.string().optional(),
+  hsnCode: z.string().trim().max(12, "HSN code cannot exceed 12 characters").optional(),
   description: z.string().optional(),
   expiryDate: z.string().optional().nullable(),
 });
@@ -278,6 +281,8 @@ export const updateSalonProfileSchema = z.object({
   email: z.string().email().optional(),
   phone: z.string().optional(),
   address: z.string().optional(),
+  gstin: z.string().trim().max(15, "GSTIN cannot exceed 15 characters").optional(),
+  stateCode: z.string().trim().max(2).optional(),
   profileImageUrl: z.string().optional(),
   ownerName: z.string().optional(),
 });

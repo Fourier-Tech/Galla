@@ -166,6 +166,7 @@ export interface DashboardProduct {
   lowStockThreshold?: number;
   description?: string;
   barcode?: string;
+  hsnCode?: string;
   expiryDate?: string;
   expiryNotifiedAt?: string;
   isActive?: boolean;
@@ -212,6 +213,8 @@ export interface DashboardSalonProfile {
   email: string;
   phone: string;
   address: string;
+  gstin?: string;
+  stateCode?: string;
   profileImageUrl?: string;
   profileImagePublicId?: string;
   status: string;
@@ -277,12 +280,22 @@ export type UserRole = "owner" | "staff" | "admin";
 export interface DashboardPurchaseOrderItem {
   productId: string;
   productName: string;
+  hsnCode?: string;
   quantityForSell: number;
   quantityForUse: number;
   purchaseCost: number;
   basePurchaseCost?: number;
   gstPercent?: number;
   gstIncluded?: boolean;
+  taxableAmount?: number;
+  gstAmount?: number;
+  cgstPercent?: number;
+  cgstAmount?: number;
+  sgstPercent?: number;
+  sgstAmount?: number;
+  igstPercent?: number;
+  igstAmount?: number;
+  gstTaxType?: "cgst_sgst" | "igst" | "none";
   expectedSellPrice: number;
   itemTotalCost: number;
   returnedQuantity?: number;
@@ -351,6 +364,23 @@ export interface DashboardCustomerReplacement {
   updatedAt: string;
 }
 
+export interface DashboardPurchaseOrderGstBreakdown {
+  supplyType: "intra_state" | "inter_state";
+  usesUtgst?: boolean;
+  salonGstin?: string;
+  salonStateCode?: string;
+  salonStateName?: string;
+  supplierGstin?: string;
+  supplierStateCode?: string;
+  supplierStateName?: string;
+  determinationReason?: string;
+  totalTaxableAmount: number;
+  totalCgstAmount: number;
+  totalSgstAmount: number;
+  totalIgstAmount: number;
+  totalGstAmount: number;
+}
+
 export interface DashboardPurchaseOrder {
   id: string;
   purchaseOrderNumber: string;
@@ -363,6 +393,7 @@ export interface DashboardPurchaseOrder {
   items?: DashboardPurchaseOrderItem[];
   payments?: DashboardPurchaseOrderPayment[];
   returns?: DashboardPurchaseOrderReturn[];
+  gstBreakdown?: DashboardPurchaseOrderGstBreakdown;
   totalAmount: number;
   amountPaid: number;
   ledgerAdjustment?: number;

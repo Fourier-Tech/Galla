@@ -79,12 +79,18 @@ import {
   getBillLastUpdatedTime,
   resolveOrderLineItems,
   resolvePurchaseOrderItems,
+  resolvePurchaseOrderGstBreakdown,
   canOrderBeModified24h,
   canOrderBeDeleted24h,
   computeOrderTodayPaid,
   serializeClearedDues,
   resolveProductStock,
   computeGstPurchasePricing,
+  extractGstStateCode,
+  getGstStateInfo,
+  resolveGstSupplyContext,
+  computeGstItemBreakdown,
+  round2,
 } from "@/lib/utils";
 
 interface SessionLike {
@@ -4300,6 +4306,7 @@ export async function createProductAction(rawInput: unknown): Promise<{
       inactiveExisting.inUseUnitsCount = 0;
       inactiveExisting.lowStockThreshold = input.lowStockThreshold;
       inactiveExisting.barcode = input.barcode?.trim() || undefined;
+      inactiveExisting.hsnCode = input.hsnCode?.trim().toUpperCase() || undefined;
       inactiveExisting.description = input.description?.trim() || undefined;
       if (input.expiryDate) {
         inactiveExisting.expiryDate = new Date(input.expiryDate);
@@ -4321,6 +4328,7 @@ export async function createProductAction(rawInput: unknown): Promise<{
         inUseUnitsCount: 0,
         lowStockThreshold: input.lowStockThreshold,
         barcode: input.barcode?.trim() || undefined,
+        hsnCode: input.hsnCode?.trim().toUpperCase() || undefined,
         description: input.description?.trim() || undefined,
         expiryDate: input.expiryDate ? new Date(input.expiryDate) : undefined,
         isActive: true,
@@ -4347,6 +4355,7 @@ export async function createProductAction(rawInput: unknown): Promise<{
         lowStockThreshold: newDoc.lowStockThreshold,
         description: newDoc.description,
         barcode: newDoc.barcode,
+        hsnCode: newDoc.hsnCode || undefined,
         expiryDate: newDoc.expiryDate ? new Date(newDoc.expiryDate).toISOString() : undefined,
         expiryNotifiedAt: newDoc.expiryNotifiedAt ? new Date(newDoc.expiryNotifiedAt).toISOString() : undefined,
         isActive: newDoc.isActive,
@@ -4429,6 +4438,14 @@ export async function updateProductAction(rawInput: unknown): Promise<{
         product.set("barcode", undefined);
       }
     }
+    if (input.hsnCode !== undefined) {
+      const trimmedHsn = input.hsnCode.trim().toUpperCase();
+      if (trimmedHsn) {
+        product.hsnCode = trimmedHsn;
+      } else {
+        product.set("hsnCode", undefined);
+      }
+    }
     if (input.description !== undefined) {
       const trimmedDesc = input.description.trim();
       if (trimmedDesc) {
@@ -4496,6 +4513,7 @@ export async function updateProductAction(rawInput: unknown): Promise<{
         lowStockThreshold: product.lowStockThreshold,
         description: product.description,
         barcode: product.barcode,
+        hsnCode: product.hsnCode || undefined,
         expiryDate: product.expiryDate ? new Date(product.expiryDate).toISOString() : undefined,
         expiryNotifiedAt: product.expiryNotifiedAt ? new Date(product.expiryNotifiedAt).toISOString() : undefined,
         isActive: product.isActive,
@@ -4714,18 +4732,10 @@ export async function returnInventoryToSupplierAction(
           supplierName: updatedSupplier?.name || supplierDocForSnapshot?.name || poDoc.supplierSnapshot?.name || "Unknown Supplier",
           supplierPhone: updatedSupplier?.phone || supplierDocForSnapshot?.phone || poDoc.supplierSnapshot?.phone,
           supplierCompany: updatedSupplier?.companyName || supplierDocForSnapshot?.companyName || poDoc.supplierSnapshot?.companyName,
+          supplierGstin: poDoc.supplierSnapshot?.gstin || updatedSupplier?.gstin || supplierDocForSnapshot?.gstin || undefined,
           itemsCount: poDoc.items?.length || 0,
-          items: (poDoc.items || []).map((it: any) => ({
-            productId: it.productId?.toString() || "",
-            productName: it.productName || "Product",
-            quantityForSell: it.quantityForSell || 0,
-            quantityForUse: it.quantityForUse || 0,
-            purchaseCost: it.purchaseCost || 0,
-            expectedSellPrice: it.expectedSellPrice || 0,
-            itemTotalCost: it.itemTotalCost || 0,
-            returnedQuantity: it.returnedQuantity || 0,
-            replacedQuantity: it.replacedQuantity || 0,
-          })),
+          items: resolvePurchaseOrderItems(poDoc.items, poDoc.returns),
+          gstBreakdown: resolvePurchaseOrderGstBreakdown(poDoc.gstBreakdown),
           payments: (poDoc.payments || []).map((p: any) => ({
             amount: p.amount,
             paymentMode: p.paymentMode,
@@ -4991,6 +5001,7 @@ export async function createPurchaseOrderAction(rawInput: unknown): Promise<{
                 item.gstIncluded === true,
               );
         const effectivePurchaseCost = gstPricing.effectivePurchaseCost;
+        const normalizedHsn = item.hsnCode?.trim().toUpperCase() || undefined;
 
         if (!product) {
           // Create new product on the fly (stock deferred to 0 if advance)
@@ -5009,6 +5020,7 @@ export async function createPurchaseOrderAction(rawInput: unknown): Promise<{
                 purchaseCost: effectivePurchaseCost,
                 expectedSellPrice: item.expectedSellPrice,
                 lowStockThreshold: 5,
+                hsnCode: normalizedHsn,
                 isActive: !shouldDeferStock,
               },
             ],
@@ -5028,6 +5040,7 @@ export async function createPurchaseOrderAction(rawInput: unknown): Promise<{
             lowStockThreshold: createdProduct.lowStockThreshold,
             description: createdProduct.description,
             barcode: createdProduct.barcode,
+            hsnCode: createdProduct.hsnCode || undefined,
             isActive: createdProduct.isActive,
           });
         } else {
@@ -5068,6 +5081,9 @@ export async function createPurchaseOrderAction(rawInput: unknown): Promise<{
             ) {
               product.category = item.category.trim();
             }
+            if (normalizedHsn) {
+              product.hsnCode = normalizedHsn;
+            }
             if (product.isActive === false && !shouldDeferStock) {
               product.isActive = true;
             }
@@ -5087,6 +5103,7 @@ export async function createPurchaseOrderAction(rawInput: unknown): Promise<{
                 lowStockThreshold: product.lowStockThreshold,
                 description: product.description,
                 barcode: product.barcode,
+                hsnCode: product.hsnCode || undefined,
                 isActive: product.isActive,
               });
             }
@@ -5119,6 +5136,9 @@ export async function createPurchaseOrderAction(rawInput: unknown): Promise<{
                 const prevStock = typeof matchingSibling.stock === "number" ? matchingSibling.stock : 0;
                 matchingSibling.stock = prevStock + itemQty;
               }
+              if (normalizedHsn) {
+                matchingSibling.hsnCode = normalizedHsn;
+              }
               await matchingSibling.save({ session: dbSession });
               targetProduct = matchingSibling;
             } else {
@@ -5144,6 +5164,7 @@ export async function createPurchaseOrderAction(rawInput: unknown): Promise<{
                       stock: shouldDeferStock ? 0 : itemQty,
                       lowStockThreshold: product.lowStockThreshold,
                       description: product.description,
+                      hsnCode: normalizedHsn || product.hsnCode,
                       isActive: !shouldDeferStock,
                     },
                   ],
@@ -5183,6 +5204,7 @@ export async function createPurchaseOrderAction(rawInput: unknown): Promise<{
                       stock: shouldDeferStock ? 0 : itemQty,
                       lowStockThreshold: product.lowStockThreshold,
                       description: product.description,
+                      hsnCode: normalizedHsn || product.hsnCode,
                       isActive: !shouldDeferStock,
                     },
                   ],
@@ -5208,6 +5230,7 @@ export async function createPurchaseOrderAction(rawInput: unknown): Promise<{
                   lowStockThreshold: s.lowStockThreshold,
                   description: s.description,
                   barcode: s.barcode,
+                  hsnCode: s.hsnCode || undefined,
                   isActive: s.isActive,
                 });
               }
@@ -5228,6 +5251,7 @@ export async function createPurchaseOrderAction(rawInput: unknown): Promise<{
                   lowStockThreshold: targetProduct.lowStockThreshold,
                   description: targetProduct.description,
                   barcode: targetProduct.barcode,
+                  hsnCode: targetProduct.hsnCode || undefined,
                   isActive: targetProduct.isActive,
                 });
               }
@@ -5243,6 +5267,7 @@ export async function createPurchaseOrderAction(rawInput: unknown): Promise<{
           poItems.push({
             productId: targetProduct._id,
             productName: targetProduct.name,
+            hsnCode: normalizedHsn || targetProduct.hsnCode || undefined,
             quantity: itemQty,
             quantityForSell: itemQty,
             quantityForUse: 0,
@@ -5452,6 +5477,68 @@ export async function createPurchaseOrderAction(rawInput: unknown): Promise<{
         }
       }
 
+      const tenantDoc = await Tenant.findById(tenantObjectId)
+        .select("gstin stateCode")
+        .session(dbSession)
+        .lean();
+
+      const resolvedSupplierGstin =
+        supplier.gstin || normalizedSupplierGstin || undefined;
+      const gstSupplyContext = resolveGstSupplyContext({
+        supplierGstin: resolvedSupplierGstin,
+        salonGstin: tenantDoc?.gstin,
+        salonStateCode: tenantDoc?.stateCode,
+      });
+
+      const enrichedPoItems = poItems.map((poIt) => {
+        const bd = computeGstItemBreakdown({
+          baseUnitCost: poIt.basePurchaseCost ?? poIt.purchaseCost,
+          gstPercent: poIt.gstPercent ?? 0,
+          effectivePurchaseCost: poIt.purchaseCost,
+          quantity: poIt.quantity ?? 0,
+          supplyType: gstSupplyContext.supplyType,
+        });
+        return {
+          ...poIt,
+          taxableAmount: bd.taxableAmount,
+          gstAmount: bd.gstAmount,
+          cgstPercent: bd.cgstPercent,
+          cgstAmount: bd.cgstAmount,
+          sgstPercent: bd.sgstPercent,
+          sgstAmount: bd.sgstAmount,
+          igstPercent: bd.igstPercent,
+          igstAmount: bd.igstAmount,
+          gstTaxType: bd.gstTaxType,
+        };
+      });
+
+      const poGstBreakdown = {
+        supplyType: gstSupplyContext.supplyType,
+        usesUtgst: gstSupplyContext.usesUtgst,
+        salonGstin: gstSupplyContext.salonGstin,
+        salonStateCode: gstSupplyContext.salonStateCode,
+        salonStateName: gstSupplyContext.salonStateName,
+        supplierGstin: gstSupplyContext.supplierGstin,
+        supplierStateCode: gstSupplyContext.supplierStateCode,
+        supplierStateName: gstSupplyContext.supplierStateName,
+        determinationReason: gstSupplyContext.determinationReason,
+        totalTaxableAmount: round2(
+          enrichedPoItems.reduce((sum, it) => sum + (it.taxableAmount || 0), 0),
+        ),
+        totalCgstAmount: round2(
+          enrichedPoItems.reduce((sum, it) => sum + (it.cgstAmount || 0), 0),
+        ),
+        totalSgstAmount: round2(
+          enrichedPoItems.reduce((sum, it) => sum + (it.sgstAmount || 0), 0),
+        ),
+        totalIgstAmount: round2(
+          enrichedPoItems.reduce((sum, it) => sum + (it.igstAmount || 0), 0),
+        ),
+        totalGstAmount: round2(
+          enrichedPoItems.reduce((sum, it) => sum + (it.gstAmount || 0), 0),
+        ),
+      };
+
       const [createdPO] = await PurchaseOrder.create(
         [
           {
@@ -5468,7 +5555,8 @@ export async function createPurchaseOrderAction(rawInput: unknown): Promise<{
                 supplier.companyName || input.supplierCompany || undefined,
               gstin: supplier.gstin || normalizedSupplierGstin || undefined,
             },
-            items: poItems,
+            items: enrichedPoItems,
+            gstBreakdown: poGstBreakdown,
             payments: [
               ...(creditUsed > 0
                 ? [
@@ -5653,18 +5741,8 @@ export async function createPurchaseOrderAction(rawInput: unknown): Promise<{
       supplierCompany: supp.companyName || undefined,
       supplierGstin: po.supplierSnapshot?.gstin || supp.gstin || undefined,
       itemsCount: (po.items || []).length,
-      items: (po.items || []).map((it: any) => ({
-        productId: it.productId?.toString() || "",
-        productName: it.productName || "Product",
-        quantityForSell: it.quantityForSell || 0,
-        quantityForUse: it.quantityForUse || 0,
-        purchaseCost: it.purchaseCost || 0,
-        basePurchaseCost: it.basePurchaseCost,
-        gstPercent: it.gstPercent,
-        gstIncluded: it.gstIncluded,
-        expectedSellPrice: it.expectedSellPrice || 0,
-        itemTotalCost: it.itemTotalCost || 0,
-      })),
+      items: resolvePurchaseOrderItems(po.items, po.returns),
+      gstBreakdown: resolvePurchaseOrderGstBreakdown(po.gstBreakdown),
       payments: (po.payments || []).map((p: any) => ({
         amount: p.amount,
         paymentMode: p.paymentMode,
@@ -6032,8 +6110,10 @@ export async function recordPurchaseOrderPaymentAction(
         supplierName: result.po.supplierSnapshot?.name || "Supplier",
         supplierPhone: result.po.supplierSnapshot?.phone || undefined,
         supplierCompany: result.po.supplierSnapshot?.companyName || undefined,
+        supplierGstin: result.po.supplierSnapshot?.gstin || undefined,
         itemsCount: result.po.items?.length || 0,
         items: resolvePurchaseOrderItems(result.po.items, result.po.returns),
+        gstBreakdown: resolvePurchaseOrderGstBreakdown(result.po.gstBreakdown),
         payments: (result.po.payments || []).map((p: any) => ({
           amount: p.amount,
           paymentMode: p.paymentMode,
@@ -6359,17 +6439,10 @@ export async function getPurchaseOrdersAction(options?: {
         supplierName,
         supplierPhone: supplierPhone || undefined,
         supplierCompany,
+        supplierGstin: po.supplierSnapshot?.gstin || liveSupplier?.gstin || undefined,
         itemsCount: po.items?.length || 0,
-        items: (po.items || []).map((it: any) => ({
-          productId: it.productId?.toString() || "",
-          productName: it.productName || "Product",
-          quantityForSell: it.quantityForSell || 0,
-          quantityForUse: it.quantityForUse || 0,
-          purchaseCost: it.purchaseCost || 0,
-          expectedSellPrice: it.expectedSellPrice || 0,
-          itemTotalCost: it.itemTotalCost || 0,
-          returnedQuantity: it.returnedQuantity || 0,
-        })),
+        items: resolvePurchaseOrderItems(po.items, po.returns),
+        gstBreakdown: resolvePurchaseOrderGstBreakdown(po.gstBreakdown),
         payments,
         returns: (() => {
           const mappedReturns: DashboardPurchaseOrderReturn[] = (
@@ -6580,6 +6653,12 @@ export async function updateSalonProfileAction(rawInput: unknown): Promise<{
       return { success: false, error: "Tenant not found for current session" };
     }
 
+    const normalizedGstin = input.gstin?.trim().toUpperCase() || null;
+    const derivedStateCode =
+      extractGstStateCode(normalizedGstin) ||
+      getGstStateInfo(input.stateCode)?.code ||
+      null;
+
     const updatedTenant = await Tenant.findByIdAndUpdate(
       tenantId,
       {
@@ -6589,6 +6668,8 @@ export async function updateSalonProfileAction(rawInput: unknown): Promise<{
             ? formatPhoneNumber(input.phone) || input.phone.trim()
             : null,
           address: input.address || null,
+          gstin: normalizedGstin,
+          stateCode: derivedStateCode,
           profileImageUrl: input.profileImageUrl || null,
         },
       },
@@ -6599,11 +6680,17 @@ export async function updateSalonProfileAction(rawInput: unknown): Promise<{
       return { success: false, error: "Failed to find tenant to update" };
     }
 
+    let resolvedEmail = input.email || "";
     if (input.email) {
       await User.findOneAndUpdate(
         { tenantId },
         { $set: { ownerEmail: input.email.trim().toLowerCase() } },
       );
+    } else {
+      const existingOwner = await User.findOne({ tenantId })
+        .select("ownerEmail")
+        .lean();
+      resolvedEmail = existingOwner?.ownerEmail || "";
     }
 
     revalidatePath("/dashboard");
@@ -6613,11 +6700,14 @@ export async function updateSalonProfileAction(rawInput: unknown): Promise<{
       success: true,
       profile: {
         id: updatedTenant._id.toString(),
+        tenantCode: updatedTenant.tenantCode || "",
         name: updatedTenant.name,
         slug: updatedTenant.slug,
-        email: input.email || "",
+        email: resolvedEmail,
         phone: updatedTenant.phone || "",
         address: updatedTenant.address || "",
+        gstin: updatedTenant.gstin || "",
+        stateCode: updatedTenant.stateCode || "",
         profileImageUrl: updatedTenant.profileImageUrl || "",
         profileImagePublicId: updatedTenant.profileImagePublicId || "",
         status: updatedTenant.status,
@@ -8112,17 +8202,10 @@ export async function getPurchaseOrderByIdAction(idOrNumber: string): Promise<{
         supplierName: po.supplierSnapshot?.name || "Supplier",
         supplierPhone: po.supplierSnapshot?.phone || undefined,
         supplierCompany: po.supplierSnapshot?.companyName,
+        supplierGstin: po.supplierSnapshot?.gstin || undefined,
         itemsCount: po.items?.length || 0,
-        items: (po.items || []).map((it: any) => ({
-          productId: it.productId?.toString() || "",
-          productName: it.productName || "Product",
-          quantityForSell: it.quantityForSell || 0,
-          quantityForUse: it.quantityForUse || 0,
-          purchaseCost: it.purchaseCost || 0,
-          expectedSellPrice: it.expectedSellPrice || 0,
-          itemTotalCost: it.itemTotalCost || 0,
-          returnedQuantity: it.returnedQuantity || 0,
-        })),
+        items: resolvePurchaseOrderItems(po.items, po.returns),
+        gstBreakdown: resolvePurchaseOrderGstBreakdown(po.gstBreakdown),
         payments: (po.payments || []).map((p: any) => ({
           amount: p.amount,
           paymentMode: p.paymentMode,
@@ -9819,18 +9902,10 @@ export async function settleSupplierReplacementAction(
           supplierName: updatedSupplier?.name || po.supplierSnapshot?.name || "Unknown Supplier",
           supplierPhone: updatedSupplier?.phone || po.supplierSnapshot?.phone,
           supplierCompany: updatedSupplier?.companyName || po.supplierSnapshot?.companyName,
+          supplierGstin: po.supplierSnapshot?.gstin || updatedSupplier?.gstin || undefined,
           itemsCount: po.items?.length || 0,
-          items: (po.items || []).map((it: any) => ({
-            productId: it.productId?.toString() || "",
-            productName: it.productName || "Product",
-            quantityForSell: it.quantityForSell || 0,
-            quantityForUse: it.quantityForUse || 0,
-            purchaseCost: it.purchaseCost || 0,
-            expectedSellPrice: it.expectedSellPrice || 0,
-            itemTotalCost: it.itemTotalCost || 0,
-            returnedQuantity: it.returnedQuantity || 0,
-            replacedQuantity: it.replacedQuantity || 0,
-          })),
+          items: resolvePurchaseOrderItems(po.items, po.returns),
+          gstBreakdown: resolvePurchaseOrderGstBreakdown(po.gstBreakdown),
           payments: (po.payments || []).map((p: any) => ({
             amount: p.amount,
             paymentMode: p.paymentMode,
@@ -10169,6 +10244,7 @@ export async function getProductByIdAction(productId: string): Promise<{
         lowStockThreshold: p.lowStockThreshold,
         description: p.description,
         barcode: p.barcode,
+        hsnCode: p.hsnCode || undefined,
         expiryDate: p.expiryDate ? new Date(p.expiryDate).toISOString() : undefined,
         expiryNotifiedAt: p.expiryNotifiedAt ? new Date(p.expiryNotifiedAt).toISOString() : undefined,
         isActive: p.isActive,

@@ -992,12 +992,22 @@ export function resolvePurchaseOrderItems(items: any[], returns?: any[]) {
     return {
       productId: it.productId ? it.productId.toString() : "",
       productName: it.productName || "Product",
+      hsnCode: it.hsnCode || undefined,
       quantityForSell: it.quantityForSell || 0,
       quantityForUse: it.quantityForUse || 0,
       purchaseCost: it.purchaseCost || 0,
       basePurchaseCost: it.basePurchaseCost,
       gstPercent: it.gstPercent,
       gstIncluded: it.gstIncluded,
+      taxableAmount: it.taxableAmount,
+      gstAmount: it.gstAmount,
+      cgstPercent: it.cgstPercent,
+      cgstAmount: it.cgstAmount,
+      sgstPercent: it.sgstPercent,
+      sgstAmount: it.sgstAmount,
+      igstPercent: it.igstPercent,
+      igstAmount: it.igstAmount,
+      gstTaxType: it.gstTaxType,
       expectedSellPrice: it.expectedSellPrice || 0,
       itemTotalCost: it.itemTotalCost || 0,
       returnedQuantity,
@@ -1006,12 +1016,36 @@ export function resolvePurchaseOrderItems(items: any[], returns?: any[]) {
   });
 }
 
+export function resolvePurchaseOrderGstBreakdown(gstBreakdown: any) {
+  if (!gstBreakdown || !gstBreakdown.supplyType) return undefined;
+  return {
+    supplyType: gstBreakdown.supplyType as "intra_state" | "inter_state",
+    usesUtgst: gstBreakdown.usesUtgst,
+    salonGstin: gstBreakdown.salonGstin,
+    salonStateCode: gstBreakdown.salonStateCode,
+    salonStateName: gstBreakdown.salonStateName,
+    supplierGstin: gstBreakdown.supplierGstin,
+    supplierStateCode: gstBreakdown.supplierStateCode,
+    supplierStateName: gstBreakdown.supplierStateName,
+    determinationReason: gstBreakdown.determinationReason,
+    totalTaxableAmount: gstBreakdown.totalTaxableAmount ?? 0,
+    totalCgstAmount: gstBreakdown.totalCgstAmount ?? 0,
+    totalSgstAmount: gstBreakdown.totalSgstAmount ?? 0,
+    totalIgstAmount: gstBreakdown.totalIgstAmount ?? 0,
+    totalGstAmount: gstBreakdown.totalGstAmount ?? 0,
+  };
+}
+
 /**
  * Normalizes unit purchase cost with optional GST %.
  * - `gstIncluded === true`: `enteredCost` equals `100% + gstPercent%` (e.g. ₹600 at 5% -> base ₹571.43, gst ₹28.57, effective ₹600).
  * - `gstIncluded === false`: `enteredCost` is pre-GST base (e.g. ₹571.43 at 5% -> gst ₹28.57, effective ₹600).
  * Both yield identical normalized `baseUnitCost` + `gstPercent` + `effectivePurchaseCost`.
  */
+export function round2(n: number): number {
+  return Math.round((n + Number.EPSILON) * 100) / 100;
+}
+
 export function computeGstPurchasePricing(
   enteredCost: number,
   gstPercent: number = 0,
@@ -1022,7 +1056,6 @@ export function computeGstPurchasePricing(
   gstAmountPerUnit: number;
   effectivePurchaseCost: number;
 } {
-  const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
   const cleanCost = Math.max(0, isNaN(enteredCost) ? 0 : enteredCost);
   const cleanRate = Math.max(0, Math.min(100, isNaN(gstPercent) ? 0 : gstPercent));
 
@@ -1054,6 +1087,246 @@ export function computeGstPurchasePricing(
     gstPercent: round2(cleanRate),
     gstAmountPerUnit: round2(effective - base),
     effectivePurchaseCost: effective,
+  };
+}
+
+export interface IndianGstStateInfo {
+  code: string;
+  name: string;
+  isUtWithoutLegislature?: boolean;
+}
+
+export const INDIAN_GST_STATES: readonly IndianGstStateInfo[] = [
+  { code: "01", name: "Jammu & Kashmir" },
+  { code: "02", name: "Himachal Pradesh" },
+  { code: "03", name: "Punjab" },
+  { code: "04", name: "Chandigarh", isUtWithoutLegislature: true },
+  { code: "05", name: "Uttarakhand" },
+  { code: "06", name: "Haryana" },
+  { code: "07", name: "Delhi" },
+  { code: "08", name: "Rajasthan" },
+  { code: "09", name: "Uttar Pradesh" },
+  { code: "10", name: "Bihar" },
+  { code: "11", name: "Sikkim" },
+  { code: "12", name: "Arunachal Pradesh" },
+  { code: "13", name: "Nagaland" },
+  { code: "14", name: "Manipur" },
+  { code: "15", name: "Mizoram" },
+  { code: "16", name: "Tripura" },
+  { code: "17", name: "Meghalaya" },
+  { code: "18", name: "Assam" },
+  { code: "19", name: "West Bengal" },
+  { code: "20", name: "Jharkhand" },
+  { code: "21", name: "Odisha" },
+  { code: "22", name: "Chhattisgarh" },
+  { code: "23", name: "Madhya Pradesh" },
+  { code: "24", name: "Gujarat" },
+  { code: "26", name: "Dadra & Nagar Haveli and Daman & Diu", isUtWithoutLegislature: true },
+  { code: "27", name: "Maharashtra" },
+  { code: "29", name: "Karnataka" },
+  { code: "30", name: "Goa" },
+  { code: "31", name: "Lakshadweep", isUtWithoutLegislature: true },
+  { code: "32", name: "Kerala" },
+  { code: "33", name: "Tamil Nadu" },
+  { code: "34", name: "Puducherry" },
+  { code: "35", name: "Andaman & Nicobar Islands", isUtWithoutLegislature: true },
+  { code: "36", name: "Telangana" },
+  { code: "37", name: "Andhra Pradesh" },
+  { code: "38", name: "Ladakh", isUtWithoutLegislature: true },
+  { code: "97", name: "Other Territory", isUtWithoutLegislature: true },
+] as const;
+
+const LEGACY_GST_STATE_ALIASES: Record<string, IndianGstStateInfo> = {
+  "25": { code: "25", name: "Daman & Diu", isUtWithoutLegislature: true },
+  "28": { code: "28", name: "Andhra Pradesh (Undivided)" },
+};
+
+export function getGstStateInfo(stateCode?: string | null): IndianGstStateInfo | null {
+  const normalized = stateCode?.trim();
+  if (!normalized) return null;
+  return (
+    INDIAN_GST_STATES.find((s) => s.code === normalized) ||
+    LEGACY_GST_STATE_ALIASES[normalized] ||
+    null
+  );
+}
+
+export function extractGstStateCode(gstin?: string | null): string | null {
+  const cleaned = gstin?.trim().toUpperCase();
+  if (!cleaned || cleaned.length < 2) return null;
+  const prefix = cleaned.slice(0, 2);
+  return getGstStateInfo(prefix) ? prefix : null;
+}
+
+export interface ResolvedGstSupplyContext {
+  supplyType: "intra_state" | "inter_state";
+  usesUtgst: boolean;
+  salonGstin?: string;
+  salonStateCode?: string;
+  salonStateName?: string;
+  supplierGstin?: string;
+  supplierStateCode?: string;
+  supplierStateName?: string;
+  determinationReason: string;
+}
+
+/**
+ * Determines Intra-state (CGST + SGST/UTGST) vs Inter-state (IGST) supply context.
+ * Missing GSTIN/state ("no data") defaults to Intra-state (same state) per shop accounting rule.
+ */
+export function resolveGstSupplyContext({
+  supplierGstin,
+  salonGstin,
+  salonStateCode,
+}: {
+  supplierGstin?: string | null;
+  salonGstin?: string | null;
+  salonStateCode?: string | null;
+}): ResolvedGstSupplyContext {
+  const cleanSupplierGstin = supplierGstin?.trim().toUpperCase() || undefined;
+  const cleanSalonGstin = salonGstin?.trim().toUpperCase() || undefined;
+
+  const supplierCode = extractGstStateCode(cleanSupplierGstin);
+  const salonCode =
+    extractGstStateCode(cleanSalonGstin) ||
+    getGstStateInfo(salonStateCode)?.code ||
+    null;
+
+  const supplierState = getGstStateInfo(supplierCode);
+  const salonState = getGstStateInfo(salonCode);
+
+  if (supplierState && salonState) {
+    if (supplierState.code !== salonState.code) {
+      return {
+        supplyType: "inter_state",
+        usesUtgst: false,
+        salonGstin: cleanSalonGstin,
+        salonStateCode: salonState.code,
+        salonStateName: salonState.name,
+        supplierGstin: cleanSupplierGstin,
+        supplierStateCode: supplierState.code,
+        supplierStateName: supplierState.name,
+        determinationReason: `Inter-state (${supplierState.name} ${supplierState.code} → ${salonState.name} ${salonState.code}): 100% IGST`,
+      };
+    }
+
+    const usesUtgst = Boolean(salonState.isUtWithoutLegislature);
+    const localTaxLabel = usesUtgst ? "UTGST" : "SGST";
+    return {
+      supplyType: "intra_state",
+      usesUtgst,
+      salonGstin: cleanSalonGstin,
+      salonStateCode: salonState.code,
+      salonStateName: salonState.name,
+      supplierGstin: cleanSupplierGstin,
+      supplierStateCode: supplierState.code,
+      supplierStateName: supplierState.name,
+      determinationReason: `Same state (${salonState.name} ${salonState.code}): split 50/50 into CGST + ${localTaxLabel}`,
+    };
+  }
+
+  const effectiveFallbackState = salonState || supplierState;
+  const usesUtgst = Boolean(effectiveFallbackState?.isUtWithoutLegislature);
+  const localTaxLabel = usesUtgst ? "UTGST" : "SGST";
+
+  let determinationReason = `No state/GSTIN data — treated as same state (50/50 CGST + ${localTaxLabel})`;
+  if (!supplierState && salonState) {
+    determinationReason = `No supplier GSTIN — treated as same state (${salonState.name}: CGST + ${localTaxLabel})`;
+  } else if (supplierState && !salonState) {
+    determinationReason = `Salon state/GSTIN not set — treated as same state (${supplierState.name}: CGST + ${localTaxLabel})`;
+  }
+
+  return {
+    supplyType: "intra_state",
+    usesUtgst,
+    salonGstin: cleanSalonGstin,
+    salonStateCode: salonState?.code,
+    salonStateName: salonState?.name,
+    supplierGstin: cleanSupplierGstin,
+    supplierStateCode: supplierState?.code,
+    supplierStateName: supplierState?.name,
+    determinationReason,
+  };
+}
+
+export interface GstItemBreakdownResult {
+  taxableAmount: number;
+  gstAmount: number;
+  cgstPercent: number;
+  cgstAmount: number;
+  sgstPercent: number;
+  sgstAmount: number;
+  igstPercent: number;
+  igstAmount: number;
+  gstTaxType: "cgst_sgst" | "igst" | "none";
+}
+
+/**
+ * Splits a single line item's GST into CGST+SGST (intra-state) or IGST (inter-state).
+ * Free/₹0 lines or 0% GST rates always yield ₹0 across all tax components.
+ */
+export function computeGstItemBreakdown({
+  baseUnitCost,
+  gstPercent,
+  effectivePurchaseCost,
+  quantity,
+  supplyType,
+}: {
+  baseUnitCost: number;
+  gstPercent: number;
+  effectivePurchaseCost: number;
+  quantity: number;
+  supplyType: "intra_state" | "inter_state";
+}): GstItemBreakdownResult {
+  const cleanQty = Math.max(0, quantity || 0);
+  const cleanRate = Math.max(0, Math.min(100, gstPercent || 0));
+  const lineTotal = round2(Math.max(0, effectivePurchaseCost || 0) * cleanQty);
+  const taxableAmount = round2(Math.max(0, baseUnitCost || 0) * cleanQty);
+
+  if (cleanQty <= 0 || lineTotal <= 0 || cleanRate <= 0) {
+    return {
+      taxableAmount,
+      gstAmount: 0,
+      cgstPercent: 0,
+      cgstAmount: 0,
+      sgstPercent: 0,
+      sgstAmount: 0,
+      igstPercent: 0,
+      igstAmount: 0,
+      gstTaxType: "none",
+    };
+  }
+
+  const gstAmount = round2(Math.max(0, lineTotal - taxableAmount));
+
+  if (supplyType === "inter_state") {
+    return {
+      taxableAmount,
+      gstAmount,
+      cgstPercent: 0,
+      cgstAmount: 0,
+      sgstPercent: 0,
+      sgstAmount: 0,
+      igstPercent: round2(cleanRate),
+      igstAmount: gstAmount,
+      gstTaxType: "igst",
+    };
+  }
+
+  const halfRate = round2(cleanRate / 2);
+  const cgstAmount = round2(gstAmount / 2);
+  const sgstAmount = round2(gstAmount - cgstAmount);
+
+  return {
+    taxableAmount,
+    gstAmount,
+    cgstPercent: halfRate,
+    cgstAmount,
+    sgstPercent: round2(cleanRate - halfRate),
+    sgstAmount,
+    igstPercent: 0,
+    igstAmount: 0,
+    gstTaxType: "cgst_sgst",
   };
 }
 
@@ -1570,5 +1843,54 @@ export function resolveProductStock(p: any): { stock: number; inUse: number } {
       ? p.inUseUnitsCount
       : p.useStock || 0;
   return { stock, inUse };
+}
+
+export interface InventoryValuationSummary {
+  activeSkuCount: number;
+  totalSealedUnits: number;
+  totalPurchaseValue: number;
+  totalRetailValue: number;
+  potentialMarginValue: number;
+}
+
+/**
+ * Computes live inventory valuation using each product's effective landed purchaseCost
+ * across sealed stock (working capital tied up in owned products).
+ */
+export function computeInventoryValuation(products: any[]): InventoryValuationSummary {
+  let activeSkuCount = 0;
+  let totalSealedUnits = 0;
+  let purchaseSum = 0;
+  let retailSum = 0;
+
+  for (const p of products || []) {
+    if (!p || p.isActive === false) continue;
+    activeSkuCount += 1;
+
+    const sealed =
+      typeof p.stock === "number"
+        ? p.stock
+        : typeof p.sell === "number"
+          ? p.sell
+          : resolveProductStock(p).stock;
+    const cleanSealed = Math.max(0, Number(sealed) || 0);
+    const purchaseCost = Math.max(0, Number(p.purchaseCost) || 0);
+    const sellPrice = Math.max(0, Number(p.expectedSellPrice ?? p.price) || 0);
+
+    totalSealedUnits += cleanSealed;
+    purchaseSum += cleanSealed * purchaseCost;
+    retailSum += cleanSealed * sellPrice;
+  }
+
+  const totalPurchaseValue = round2(purchaseSum);
+  const totalRetailValue = round2(retailSum);
+
+  return {
+    activeSkuCount,
+    totalSealedUnits,
+    totalPurchaseValue,
+    totalRetailValue,
+    potentialMarginValue: round2(Math.max(0, totalRetailValue - totalPurchaseValue)),
+  };
 }
 

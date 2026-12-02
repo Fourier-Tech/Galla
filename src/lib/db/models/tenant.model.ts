@@ -21,6 +21,8 @@ export interface ITenant extends Document {
   staffPinHash?: string | null;
   phone?: string | null;
   address?: string | null;
+  gstin?: string | null;
+  stateCode?: string | null;
   profileImageUrl?: string | null;
   profileImagePublicId?: string | null;
   settings: ITenantSettings;
@@ -90,6 +92,17 @@ const TenantSchema = new Schema<ITenant>(
         val?.trim() ? formatPhoneNumber(val) || val.trim() : null,
     },
     address: {
+      type: String,
+      trim: true,
+      default: null,
+    },
+    gstin: {
+      type: String,
+      trim: true,
+      uppercase: true,
+      default: null,
+    },
+    stateCode: {
       type: String,
       trim: true,
       default: null,
