@@ -45,9 +45,15 @@ import {
   getLocalDateString,
   formatDisplayNumber,
   computeGstPurchasePricing,
+  extractGstStateCode,
+  getGstStateInfo,
+  resolveGstSupplyContext,
+  computeGstItemBreakdown,
+  round2,
 } from "@/lib/utils";
 import { ConfirmModal } from "./confirm-modal";
 import { PaymentModeSelect } from "../payment-mode-select";
+import { GstBreakdownCard } from "../gst-breakdown-card";
 
 const SETTLEMENT_MODE_OPTIONS = [
   {
@@ -214,6 +220,8 @@ interface StockInModalProps {
   onClose: () => void;
   products: DashboardProduct[];
   suppliers?: DashboardSupplier[];
+  salonGstin?: string;
+  salonStateCode?: string;
   onStockInSuccess: (
     updatedProducts: DashboardProduct[],
     createdPO?: DashboardPurchaseOrder,
@@ -228,6 +236,7 @@ interface StockInItemDraft {
   isNewProduct: boolean;
   category: string;
   customCategory: string;
+  hsnCode: string;
   quantity: string;
   purchaseCost: string;
   gstPercent: string;
@@ -242,6 +251,8 @@ export function StockInModal({
   onClose,
   products,
   suppliers = [],
+  salonGstin,
+  salonStateCode,
   onStockInSuccess,
 }: StockInModalProps) {
   const [supplierName, setSupplierName] = useState("");
@@ -257,6 +268,7 @@ export function StockInModal({
   const dropdownRef = useRef<HTMLDivElement | null>(null);
   const supplierInputRef = useRef<HTMLInputElement | null>(null);
   const [dealerInvoiceNumber, setDealerInvoiceNumber] = useState("");
+  const [billDate, setBillDate] = useState(() => getLocalDateString());
 
   // Settlement Mode & Payment states
   const [settlementMode, setSettlementMode] = useState<
@@ -369,6 +381,7 @@ export function StockInModal({
           isNewProduct: false,
           category: p.category || (availableCategories[0] ?? "General"),
           customCategory: "",
+          hsnCode: p.hsnCode || "",
           quantity: "0",
           purchaseCost:
             p.purchaseCost !== undefined && p.purchaseCost !== null
@@ -385,6 +398,7 @@ export function StockInModal({
         isNewProduct: true,
         category: availableCategories[0] ?? "General",
         customCategory: "",
+        hsnCode: "",
         quantity: "0",
         purchaseCost: "0",
         gstPercent: "0",
@@ -501,6 +515,7 @@ export function StockInModal({
         isNewProduct: !matched,
         category: matched?.category || (availableCategories[0] ?? "General"),
         customCategory: "",
+        hsnCode: matched?.hsnCode || "",
         quantity: String(rep.quantity),
         purchaseCost: "0",
         gstPercent: "0",
@@ -527,6 +542,7 @@ export function StockInModal({
       setSelectedSupplierId(null);
       setPendingDealerReplacements([]);
       setDealerInvoiceNumber("");
+      setBillDate(getLocalDateString());
       setSettlementMode("completed");
       setPayLaterPaid("");
       setAdvance("");
@@ -565,6 +581,7 @@ export function StockInModal({
                 isNewProduct: true,
                 category: availableCategories[0] ?? "General",
                 customCategory: "",
+                hsnCode: "",
                 expectedSellPrice: "0",
                 purchaseCost: "0",
                 gstPercent: "0",
@@ -603,6 +620,7 @@ export function StockInModal({
               category:
                 matched.category || (availableCategories[0] ?? "General"),
               customCategory: "",
+              hsnCode: matched.hsnCode || "",
               expectedSellPrice: matched.price ? String(matched.price) : "0",
               purchaseCost:
                 matched.purchaseCost !== undefined &&
@@ -651,6 +669,7 @@ export function StockInModal({
           category:
             unselectedProd.category || (availableCategories[0] ?? "General"),
           customCategory: "",
+          hsnCode: unselectedProd.hsnCode || "",
           quantity: "0",
           purchaseCost:
             unselectedProd.purchaseCost !== undefined &&
@@ -673,6 +692,7 @@ export function StockInModal({
           isNewProduct: true,
           category: availableCategories[0] ?? "General",
           customCategory: "",
+          hsnCode: "",
           quantity: "0",
           purchaseCost: "0",
           gstPercent: "0",
@@ -696,7 +716,6 @@ export function StockInModal({
   }, [items]);
 
   const { totalBaseCost, totalGstAmount, totalCalculatedCost } = useMemo(() => {
-    const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
     let baseSum = 0;
     let totalSum = 0;
     for (const it of items) {
@@ -735,6 +754,43 @@ export function StockInModal({
       ) || null
     );
   }, [supplierName, supplierPhone, allSuppliers]);
+
+  const gstSummaryBreakdown = useMemo(() => {
+    const context = resolveGstSupplyContext({
+      supplierGstin: supplierGstin.trim() || matchedSupplier?.gstin,
+      salonGstin,
+      salonStateCode,
+    });
+
+    let cgstTotal = 0;
+    let sgstTotal = 0;
+    let igstTotal = 0;
+    for (const it of items) {
+      const q = Number(it.quantity) || 0;
+      const pricing = computeGstPurchasePricing(
+        Number(it.purchaseCost) || 0,
+        Number(it.gstPercent) || 0,
+        it.gstIncluded,
+      );
+      const bd = computeGstItemBreakdown({
+        baseUnitCost: pricing.baseUnitCost,
+        gstPercent: pricing.gstPercent,
+        effectivePurchaseCost: pricing.effectivePurchaseCost,
+        quantity: q,
+        supplyType: context.supplyType,
+      });
+      cgstTotal += bd.cgstAmount;
+      sgstTotal += bd.sgstAmount;
+      igstTotal += bd.igstAmount;
+    }
+
+    return {
+      context,
+      totalCgstAmount: round2(cgstTotal),
+      totalSgstAmount: round2(sgstTotal),
+      totalIgstAmount: round2(igstTotal),
+    };
+  }, [items, supplierGstin, matchedSupplier?.gstin, salonGstin, salonStateCode]);
 
   const supplierDues = Math.max(0, matchedSupplier?.totalPending || 0);
   const supplierCredit = Math.max(
@@ -973,6 +1029,7 @@ export function StockInModal({
                 ? it.customCategory.trim()
                 : it.category.trim()) || "General"
             : it.category,
+          hsnCode: it.hsnCode.trim().toUpperCase() || undefined,
           quantity: Number(it.quantity),
           quantityForSell: Number(it.quantity),
           quantityForUse: 0,
@@ -996,6 +1053,10 @@ export function StockInModal({
           : undefined,
         supplierGstin: supplierGstin.trim().toUpperCase() || undefined,
         dealerInvoiceNumber: dealerInvoiceNumber.trim() || undefined,
+        invoiceDate:
+          billDate && billDate !== getLocalDateString()
+            ? `${billDate}T12:00:00+05:30`
+            : new Date().toISOString(),
         items: parsedItems,
         settlementMode,
         dueDate: settlementMode === "pending" && dueDate ? dueDate : undefined,
@@ -1113,7 +1174,7 @@ export function StockInModal({
             </h2>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5">
             {/* Supplier Name with Autocomplete */}
             <div className="relative">
               <label className="block text-[12px] font-medium text-galla-ink mb-1.5">
@@ -1254,6 +1315,13 @@ export function StockInModal({
                 placeholder="e.g. 24AABCU9603R1ZM"
                 className="w-full bg-galla-surface border border-galla-line rounded-[5px] px-3 py-2 text-[13px] font-medium text-galla-ink placeholder:text-galla-ink-soft/60 focus:outline-none focus:border-galla-teal transition-all shadow-2xs font-mono uppercase"
               />
+              {extractGstStateCode(supplierGstin) && (
+                <p className="text-[11px] text-galla-teal font-sans mt-1">
+                  State detected:{" "}
+                  {getGstStateInfo(extractGstStateCode(supplierGstin))?.name} (
+                  {extractGstStateCode(supplierGstin)})
+                </p>
+              )}
             </div>
 
             {/* Invoice / Bill Number */}
@@ -1267,6 +1335,20 @@ export function StockInModal({
                 onChange={(e) => setDealerInvoiceNumber(e.target.value)}
                 placeholder="e.g. INV-2026-89"
                 className="w-full bg-galla-surface border border-galla-line rounded-[5px] px-3 py-2 text-[13px] font-medium text-galla-ink placeholder:text-galla-ink-soft/60 focus:outline-none focus:border-galla-teal transition-all shadow-2xs font-mono"
+              />
+            </div>
+
+            {/* Date of Bill */}
+            <div>
+              <label className="block text-[12px] font-medium text-galla-ink mb-1.5">
+                Date of Bill
+              </label>
+              <input
+                type="date"
+                value={billDate}
+                max={getLocalDateString()}
+                onChange={(e) => setBillDate(e.target.value)}
+                className="w-full bg-galla-surface border border-galla-line rounded-[5px] px-3 py-2 text-[13px] font-medium text-galla-ink focus:outline-none focus:border-galla-teal transition-all cursor-pointer shadow-2xs"
               />
             </div>
           </div>
@@ -1366,10 +1448,10 @@ export function StockInModal({
                   <th className="py-2.5 px-2 w-10 text-center">#</th>
                   <th className="py-2.5 px-3 w-auto">Product / Particulars</th>
                   <th className="py-2.5 px-2 w-[84px] whitespace-nowrap">Qty *</th>
-                  <th className="py-2.5 px-2 w-[134px] whitespace-nowrap">Purchase Price (₹)</th>
+                  <th className="py-2.5 px-2 w-[125px] whitespace-nowrap">Purchase Price</th>
                   <th className="py-2.5 px-2 w-[78px] whitespace-nowrap">GST %</th>
-                  <th className="py-2.5 px-2 w-[124px] whitespace-nowrap">Eff. Cost</th>
-                  <th className="py-2.5 px-2 w-[106px] whitespace-nowrap">Sell Price (₹)</th>
+                  <th className="py-2.5 px-2 w-[110px] whitespace-nowrap">Eff. Cost</th>
+                  <th className="py-2.5 px-2 w-[95px] whitespace-nowrap">Sell Price</th>
                   <th className="py-2.5 px-2.5 w-[104px] text-right whitespace-nowrap">Amount</th>
                 </tr>
               </thead>
@@ -1489,6 +1571,28 @@ export function StockInModal({
                           </div>
                         )}
 
+                        {!item.isNewProduct && (
+                          <div className="flex items-center gap-2">
+                            <span className="text-[11px] font-medium text-galla-ink-soft shrink-0">
+                              HSN:
+                            </span>
+                            <input
+                              type="text"
+                              maxLength={12}
+                              value={item.hsnCode}
+                              onChange={(e) =>
+                                handleItemFieldChange(
+                                  idx,
+                                  "hsnCode",
+                                  e.target.value.toUpperCase(),
+                                )
+                              }
+                              placeholder="Optional (e.g. 3305)"
+                              className="w-36 bg-galla-surface border border-galla-line rounded-[4px] px-2 py-1 text-[11.5px] font-mono uppercase text-galla-ink placeholder:text-galla-ink-soft/50 focus:outline-none focus:border-galla-teal"
+                            />
+                          </div>
+                        )}
+
                         {item.isNewProduct && (
                           <div className="p-2.5 bg-galla-teal-soft/20 border border-galla-teal/30 rounded-[5px] space-y-2">
                             <div className="flex flex-col sm:flex-row sm:items-start gap-2">
@@ -1552,22 +1656,42 @@ export function StockInModal({
                               </select>
                             </div>
 
-                            {item.category === "custom" && (
+                            <div className="flex flex-col sm:flex-row gap-2">
+                              {item.category === "custom" && (
+                                <input
+                                  type="text"
+                                  autoFocus
+                                  value={item.customCategory}
+                                  onChange={(e) =>
+                                    handleItemFieldChange(
+                                      idx,
+                                      "customCategory",
+                                      e.target.value,
+                                    )
+                                  }
+                                  placeholder="Enter new category name *"
+                                  className="flex-1 min-w-0 bg-galla-surface border border-galla-line rounded-[5px] px-2.5 py-1.5 text-[12.5px] text-galla-ink focus:outline-none focus:border-galla-teal"
+                                />
+                              )}
                               <input
                                 type="text"
-                                autoFocus
-                                value={item.customCategory}
+                                maxLength={12}
+                                value={item.hsnCode}
                                 onChange={(e) =>
                                   handleItemFieldChange(
                                     idx,
-                                    "customCategory",
-                                    e.target.value,
+                                    "hsnCode",
+                                    e.target.value.toUpperCase(),
                                   )
                                 }
-                                placeholder="Enter new category name *"
-                                className="w-full bg-galla-surface border border-galla-line rounded-[5px] px-2.5 py-1.5 text-[12.5px] text-galla-ink focus:outline-none focus:border-galla-teal"
+                                placeholder="HSN code (optional, e.g. 3305)"
+                                className={`${
+                                  item.category === "custom"
+                                    ? "w-full sm:w-[168px] shrink-0"
+                                    : "w-full sm:w-52"
+                                } bg-galla-surface border border-galla-line rounded-[5px] px-2.5 py-1.5 text-[12px] font-mono uppercase text-galla-ink placeholder:text-galla-ink-soft/60 focus:outline-none focus:border-galla-teal`}
                               />
-                            )}
+                            </div>
                           </div>
                         )}
 
@@ -2153,20 +2277,17 @@ export function StockInModal({
             {/* Calculations Breakdown */}
             <div className="space-y-1 text-[12.5px]">
               {totalGstAmount > 0 && (
-                <>
-                  <div className="flex justify-between text-galla-ink-soft">
-                    <span>Base Cost (Excl. GST)</span>
-                    <span className="tabular-nums font-medium text-galla-ink">
-                      {formatRupee(totalBaseCost)}
-                    </span>
-                  </div>
-                  <div className="flex justify-between text-amber-800">
-                    <span>GST Amount</span>
-                    <span className="tabular-nums font-medium">
-                      +{formatRupee(totalGstAmount)}
-                    </span>
-                  </div>
-                </>
+                <GstBreakdownCard
+                  supplyType={gstSummaryBreakdown.context.supplyType}
+                  usesUtgst={gstSummaryBreakdown.context.usesUtgst}
+                  totalTaxableAmount={totalBaseCost}
+                  totalCgstAmount={gstSummaryBreakdown.totalCgstAmount}
+                  totalSgstAmount={gstSummaryBreakdown.totalSgstAmount}
+                  totalIgstAmount={gstSummaryBreakdown.totalIgstAmount}
+                  determinationReason={gstSummaryBreakdown.context.determinationReason}
+                  showMissingSalonStateHint={!gstSummaryBreakdown.context.salonStateCode}
+                  className="mb-2"
+                />
               )}
               <div className="flex justify-between text-galla-ink-soft">
                 <span>Products Subtotal</span>
@@ -2373,6 +2494,18 @@ export function StockInModal({
               <strong className="font-semibold text-galla-ink">
                 {formatRupee(effectivePayable)}
               </strong>{" "}
+              {totalGstAmount > 0
+                ? `(incl. ${
+                    gstSummaryBreakdown.context.supplyType === "inter_state"
+                      ? `IGST ${formatRupee(gstSummaryBreakdown.totalIgstAmount)}`
+                      : `CGST ${formatRupee(gstSummaryBreakdown.totalCgstAmount)} + ${
+                          gstSummaryBreakdown.context.usesUtgst ? "UTGST" : "SGST"
+                        } ${formatRupee(gstSummaryBreakdown.totalSgstAmount)}`
+                  }) `
+                : ""}
+              {billDate && billDate !== getLocalDateString()
+                ? `dated ${formatBookingDate(billDate)} `
+                : ""}
               with{" "}
               {enteredPayLaterPaid > 0 ? (
                 <>
@@ -2430,6 +2563,18 @@ export function StockInModal({
               <strong className="font-semibold text-galla-ink">
                 {formatRupee(effectivePayable)}
               </strong>{" "}
+              {totalGstAmount > 0
+                ? `(incl. ${
+                    gstSummaryBreakdown.context.supplyType === "inter_state"
+                      ? `IGST ${formatRupee(gstSummaryBreakdown.totalIgstAmount)}`
+                      : `CGST ${formatRupee(gstSummaryBreakdown.totalCgstAmount)} + ${
+                          gstSummaryBreakdown.context.usesUtgst ? "UTGST" : "SGST"
+                        } ${formatRupee(gstSummaryBreakdown.totalSgstAmount)}`
+                  }) `
+                : ""}
+              {billDate && billDate !== getLocalDateString()
+                ? `dated ${formatBookingDate(billDate)} `
+                : ""}
               {creditUsed > 0 && (
                 <>
                   using{" "}

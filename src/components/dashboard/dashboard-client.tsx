@@ -1607,6 +1607,8 @@ export function DashboardClient({
               products={products}
               suppliers={suppliers}
               purchaseOrders={purchaseOrders}
+              salonGstin={salonProfile?.gstin}
+              salonStateCode={salonProfile?.stateCode}
               onNavigateToDeliveries={() => handleNavigateToStockDeliveries("advance")}
               onStockInSuccess={handleStockInSuccess}
               onAddProduct={handleAddProduct}
@@ -1622,6 +1624,8 @@ export function DashboardClient({
               products={products}
               purchaseOrders={purchaseOrders}
               salonName={salonProfile?.name || salonName}
+              salonGstin={salonProfile?.gstin}
+              salonStateCode={salonProfile?.stateCode}
               initialFilter={billsFilter}
               onAddSupplier={handleAddSupplier}
               onUpdateSupplier={handleUpdateSupplier}

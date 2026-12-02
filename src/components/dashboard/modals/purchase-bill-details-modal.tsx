@@ -25,6 +25,7 @@ import {
   DashboardPurchaseOrderReturn,
 } from "@/types/dashboard";
 import { StatusPill } from "@/components/dashboard/status-pill";
+import { GstBreakdownCard } from "@/components/dashboard/gst-breakdown-card";
 import {
   formatRupee,
   formatBookingDate,
@@ -34,6 +35,8 @@ import {
   formatDisplayNumber,
   formatNoteDisplay,
   getBillStatus,
+  extractGstStateCode,
+  getGstStateInfo,
 } from "@/lib/utils";
 
 function formatDateTime(dateStr?: string | Date | null): string | null {
@@ -587,6 +590,15 @@ export function PurchaseBillDetailsModal({
                         <span>{bill.supplierCompany}</span>
                       </span>
                     )}
+                    {bill.supplierGstin && (
+                      <span className="inline-flex items-center text-[11px] font-mono px-2 py-0.5 rounded-[4px] bg-galla-teal-soft text-galla-teal border border-galla-teal/20">
+                        GSTIN: {bill.supplierGstin}
+                        {(() => {
+                          const st = getGstStateInfo(extractGstStateCode(bill.supplierGstin));
+                          return st ? ` (${st.name})` : "";
+                        })()}
+                      </span>
+                    )}
                   </div>
                   {bill.supplierPhone ? (
                     <div className="tabular-nums text-[13px] text-galla-ink-soft mt-0.5 flex items-center gap-1.5">
@@ -650,17 +662,23 @@ export function PurchaseBillDetailsModal({
 
             {/* 3 Status/Timeline Blocks */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              {/* Block 1: Stock In Date */}
+              {/* Block 1: Bill Date & Recording Info */}
               <div className="p-3.5 bg-galla-paper/40 border border-galla-line/70 rounded-[6px] space-y-1">
                 <span className="text-[11.5px] font-medium text-galla-ink-soft flex items-center gap-1">
                   <Calendar className="h-3.5 w-3.5 text-galla-teal" />
-                  <span>Stock In Date &amp; Time</span>
+                  <span>Bill Date</span>
                 </span>
                 <div className="text-[13px] font-bold text-galla-ink">
-                  {formatDateTime(bill.createdAt || bill.invoiceDate) || "Recorded"}
+                  {formatDateTime(bill.invoiceDate || bill.createdAt) || "Recorded"}
                 </div>
                 <div className="text-[11px] text-galla-ink-soft">
-                  {bill.recordedBy ? `Recorded by ${bill.recordedBy}` : "Recorded in system"}
+                  {bill.createdAt &&
+                  bill.invoiceDate &&
+                  formatBookingDate(bill.invoiceDate) !== formatBookingDate(bill.createdAt)
+                    ? `Logged: ${formatBookingDate(bill.createdAt)}`
+                    : bill.recordedBy
+                      ? `Recorded by ${bill.recordedBy}`
+                      : "Recorded in system"}
                 </div>
               </div>
 
@@ -872,9 +890,25 @@ export function PurchaseBillDetailsModal({
                             <strong className="tabular-nums text-galla-ink">{purchasedQty} pcs</strong>
                           </span>
 
+                          {item.hsnCode && (
+                            <span className="inline-flex items-center gap-1 bg-galla-paper px-2 py-0.5 rounded-[4px] border border-galla-line/70 text-galla-ink font-mono text-[11px]">
+                              HSN: {item.hsnCode}
+                            </span>
+                          )}
+
                           {item.quantityForSell > 0 && item.quantityForUse > 0 && (
                             <span className="text-[11.5px] text-galla-ink-soft">
                               ({item.quantityForSell} retail + {item.quantityForUse} salon)
+                            </span>
+                          )}
+
+                          {Boolean(item.gstPercent && item.gstPercent > 0 && (item.gstAmount ?? 0) > 0) && (
+                            <span className="inline-flex items-center gap-1 bg-amber-50/80 px-2 py-0.5 rounded-[4px] border border-amber-200/80 text-amber-900 text-[11px] font-medium tabular-nums">
+                              {item.gstTaxType === "igst"
+                                ? `IGST ${item.igstPercent ?? item.gstPercent}% (${formatRupee(item.igstAmount || item.gstAmount || 0)})`
+                                : item.gstTaxType === "cgst_sgst"
+                                  ? `CGST ${item.cgstPercent ?? item.gstPercent! / 2}% + ${bill.gstBreakdown?.usesUtgst ? "UTGST" : "SGST"} ${item.sgstPercent ?? item.gstPercent! / 2}% (${formatRupee(item.gstAmount || 0)})`
+                                  : `GST ${item.gstPercent}%${item.gstIncluded ? " (incl.)" : ""}`}
                             </span>
                           )}
                         </div>
@@ -1099,6 +1133,20 @@ export function PurchaseBillDetailsModal({
             </div>
 
             <div className="space-y-2.5 text-[13px] pt-1">
+              {/* GST Tax Breakdown (when GST applies) */}
+              {bill.gstBreakdown && bill.gstBreakdown.totalGstAmount > 0 && (
+                <GstBreakdownCard
+                  supplyType={bill.gstBreakdown.supplyType}
+                  usesUtgst={bill.gstBreakdown.usesUtgst}
+                  totalTaxableAmount={bill.gstBreakdown.totalTaxableAmount}
+                  totalCgstAmount={bill.gstBreakdown.totalCgstAmount}
+                  totalSgstAmount={bill.gstBreakdown.totalSgstAmount}
+                  totalIgstAmount={bill.gstBreakdown.totalIgstAmount}
+                  determinationReason={bill.gstBreakdown.determinationReason}
+                  className="mb-1"
+                />
+              )}
+
               {/* 1. Products Subtotal */}
               <div className="flex justify-between text-galla-ink-soft">
                 <span>Products Subtotal:</span>

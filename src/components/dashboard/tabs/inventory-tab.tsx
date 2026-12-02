@@ -20,10 +20,16 @@ import {
   Truck,
   ShoppingBag,
   Scissors,
-  Sparkles,
+  Wallet,
 } from "lucide-react";
 import { DashboardProduct, DashboardExpense, DashboardSupplier, DashboardPurchaseOrder } from "@/types/dashboard";
-import { formatRupee, formatBookingDate, formatDisplayNumber, getBillStatus } from "@/lib/utils";
+import {
+  formatRupee,
+  formatBookingDate,
+  formatDisplayNumber,
+  getBillStatus,
+  computeInventoryValuation,
+} from "@/lib/utils";
 import { ProductDetailsView } from "@/components/dashboard/product-details-view";
 import { StockInModal } from "@/components/dashboard/modals/stock-in-modal";
 import { ProductModal } from "@/components/dashboard/modals/product-modal";
@@ -37,6 +43,8 @@ interface InventoryTabProps {
   products: DashboardProduct[];
   suppliers?: DashboardSupplier[];
   purchaseOrders?: DashboardPurchaseOrder[];
+  salonGstin?: string;
+  salonStateCode?: string;
   onNavigateToDeliveries?: () => void;
   onStockInSuccess?: (
     updatedProducts: DashboardProduct[],
@@ -58,6 +66,8 @@ export function InventoryTab({
   products,
   suppliers = [],
   purchaseOrders = [],
+  salonGstin,
+  salonStateCode,
   onNavigateToDeliveries,
   onStockInSuccess,
   onAddProduct,
@@ -459,6 +469,24 @@ export function InventoryTab({
   };
 
 
+  const inventoryValuation = useMemo(
+    () => computeInventoryValuation(products),
+    [products],
+  );
+
+  const filteredProducts = useMemo(
+    () => filterInMemory(selectedCategory, searchQuery, filterLowStockOnly),
+    [filterInMemory, selectedCategory, searchQuery, filterLowStockOnly],
+  );
+
+  const isFilteredView = Boolean(
+    searchQuery.trim() || selectedCategory !== "all" || filterLowStockOnly,
+  );
+  const filteredValuation = useMemo(
+    () => (isFilteredView ? computeInventoryValuation(filteredProducts) : inventoryValuation),
+    [isFilteredView, filteredProducts, inventoryValuation],
+  );
+
   const handleResetFilters = () => {
     setSelectedCategory("all");
     setSearchQuery("");
@@ -589,6 +617,50 @@ export function InventoryTab({
             <PackagePlus className="h-4 w-4 text-galla-teal" />
             <span>Stock In (PO)</span>
           </button>
+        </div>
+      </div>
+
+      {/* Live Inventory Valuation Strip */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-px bg-galla-line border border-galla-line rounded-[6px] overflow-hidden shadow-2xs">
+        <div className="bg-galla-surface p-4 flex flex-col justify-between">
+          <div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-sans text-[12px] font-medium text-galla-ink-soft">
+                Current Inventory Value (At Cost)
+              </span>
+              <Wallet className="h-3.5 w-3.5 text-galla-teal shrink-0" />
+            </div>
+            <div className="mt-1 font-bold text-[22px] tracking-tight text-galla-teal tabular-nums">
+              {formatRupee(inventoryValuation.totalPurchaseValue)}
+            </div>
+          </div>
+          <div className="mt-2 pt-2 border-t border-galla-line/70 flex flex-wrap items-center justify-between gap-1 font-sans text-[11px] text-galla-ink-soft tabular-nums">
+            <span>
+              {inventoryValuation.totalSealedUnits} sealed pcs across {inventoryValuation.activeSkuCount} products
+            </span>
+            {isFilteredView && (
+              <span className="font-semibold text-galla-ink">
+                Filtered: {formatRupee(filteredValuation.totalPurchaseValue)} ({filteredValuation.totalSealedUnits} pcs)
+              </span>
+            )}
+          </div>
+        </div>
+
+        <div className="bg-galla-surface p-4 flex flex-col justify-between">
+          <div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-sans text-[12px] font-medium text-galla-ink-soft">
+                Expected Retail Value
+              </span>
+              <TrendingUp className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
+            </div>
+            <div className="mt-1 font-bold text-[22px] tracking-tight text-galla-ink tabular-nums">
+              {formatRupee(inventoryValuation.totalRetailValue)}
+            </div>
+          </div>
+          <div className="mt-2 pt-2 border-t border-galla-line/70 font-sans text-[11px] text-emerald-700 font-medium tabular-nums">
+            Potential retail margin: +{formatRupee(inventoryValuation.potentialMarginValue)}
+          </div>
         </div>
       </div>
 
@@ -740,6 +812,11 @@ export function InventoryTab({
                         )}
 
                         <div className="mt-1 flex items-center gap-2 flex-wrap">
+                          {product.hsnCode && (
+                            <span className="inline-flex items-center text-[10.5px] font-mono text-galla-teal bg-galla-teal-soft/70 border border-galla-teal/20 px-1.5 py-0.5 rounded-[3px]">
+                              HSN: {product.hsnCode}
+                            </span>
+                          )}
                           {product.expiryDate && (
                             <span className="inline-flex items-center gap-1 text-[10.5px] font-sans text-amber-800 bg-amber-50/90 border border-amber-200/80 px-1.5 py-0.5 rounded-[3px]">
                               <Calendar className="h-3 w-3 text-amber-600 shrink-0" />
@@ -995,10 +1072,19 @@ export function InventoryTab({
                         </div>
                       )}
 
-                      {product.category && (
-                        <div className="flex items-center gap-1 text-[11px] font-sans text-galla-ink-soft mt-1">
-                          <Tag className="h-3 w-3 text-galla-ink-soft shrink-0" />
-                          <span>{product.category}</span>
+                      {(product.category || product.hsnCode) && (
+                        <div className="flex items-center gap-2 flex-wrap text-[11px] font-sans text-galla-ink-soft mt-1">
+                          {product.category && (
+                            <span className="inline-flex items-center gap-1">
+                              <Tag className="h-3 w-3 text-galla-ink-soft shrink-0" />
+                              <span>{product.category}</span>
+                            </span>
+                          )}
+                          {product.hsnCode && (
+                            <span className="inline-flex items-center text-[10.5px] font-mono text-galla-teal bg-galla-teal-soft/70 border border-galla-teal/20 px-1.5 py-0.2 rounded-[3px]">
+                              HSN: {product.hsnCode}
+                            </span>
+                          )}
                         </div>
                       )}
                     </div>
@@ -1259,6 +1345,8 @@ export function InventoryTab({
         onClose={() => setIsStockInModalOpen(false)}
         products={products}
         suppliers={suppliers}
+        salonGstin={salonGstin}
+        salonStateCode={salonStateCode}
         onStockInSuccess={(updatedBatch, newPO, newExpense, updatedSupplier) => {
           onStockInSuccess?.(updatedBatch, newPO, newExpense, updatedSupplier);
         }}
