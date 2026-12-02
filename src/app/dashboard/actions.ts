@@ -34,6 +34,7 @@ import {
   transferStockSchema,
   consumeUseStockSchema,
   createPurchaseOrderSchema,
+  completeAdvancePurchaseOrderSchema,
   recordPurchaseOrderPaymentSchema,
   reschedulePurchaseOrderSchema,
   createProductSchema,
@@ -4890,6 +4891,526 @@ export async function deleteProductAction(rawInput: unknown): Promise<{
   }
 }
 
+function mapStockProductToDashboard(p: any): DashboardProduct {
+  return {
+    id: p._id.toString(),
+    name: p.name,
+    category: p.category,
+    stock: p.stock,
+    sell: p.stock,
+    use: p.inUseUnitsCount || 0,
+    defectiveStock: p.defectiveStock || 0,
+    price: p.expectedSellPrice,
+    purchaseCost: p.purchaseCost,
+    lowStockThreshold: p.lowStockThreshold,
+    description: p.description,
+    barcode: p.barcode,
+    hsnCode: p.hsnCode || undefined,
+    isActive: p.isActive,
+  };
+}
+
+async function processStockInItemsAndProducts({
+  items,
+  tenantId,
+  shouldDeferStock,
+  dbSession,
+}: {
+  items: Array<any>;
+  tenantId: string;
+  shouldDeferStock: boolean;
+  dbSession: any;
+}) {
+  const updatedProductsList: DashboardProduct[] = [];
+  const poItems: Array<Record<string, any>> = [];
+  const replacementItemProductIds: Types.ObjectId[] = [];
+  const seenItemKeys = new Set<string>();
+
+  for (const item of items) {
+    const itemKey =
+      item.productId && item.productId !== "__new__"
+        ? `id:${item.productId}`
+        : `name:${item.productName.trim().toLowerCase()}`;
+    if (seenItemKeys.has(itemKey)) {
+      throw new Error(
+        `Duplicate product "${item.productName}": A purchase order cannot contain the same product multiple times. Please combine the quantities into one entry.`,
+      );
+    }
+    seenItemKeys.add(itemKey);
+  }
+
+  for (const item of items) {
+    let product = null;
+    if (
+      item.productId &&
+      item.productId !== "__new__" &&
+      Types.ObjectId.isValid(item.productId)
+    ) {
+      product = await Product.findOne({
+        _id: new Types.ObjectId(item.productId),
+        tenantId,
+      }).session(dbSession);
+    }
+
+    if (!product) {
+      const escapedName = item.productName
+        .trim()
+        .replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      product = await Product.findOne({
+        tenantId: new Types.ObjectId(tenantId),
+        name: { $regex: new RegExp(`^${escapedName}$`, "i") },
+      }).session(dbSession);
+    }
+
+    let targetProduct = product;
+    const gstPricing =
+      item.basePurchaseCost !== undefined
+        ? {
+            baseUnitCost: round2(item.basePurchaseCost),
+            gstPercent: item.gstPercent || 0,
+            effectivePurchaseCost: round2(item.purchaseCost),
+          }
+        : computeGstPurchasePricing(
+            item.purchaseCost,
+            item.gstPercent || 0,
+            item.gstIncluded === true,
+          );
+    const effectivePurchaseCost = gstPricing.effectivePurchaseCost;
+    const normalizedHsn = item.hsnCode?.trim().toUpperCase() || undefined;
+    const itemQty =
+      typeof item.quantity === "number" && item.quantity > 0
+        ? item.quantity
+        : (item.quantityForSell || 0) + (item.quantityForUse || 0);
+
+    if (!product) {
+      const initialStock = shouldDeferStock ? 0 : itemQty;
+      const [createdProduct] = await Product.create(
+        [
+          {
+            tenantId: new Types.ObjectId(tenantId),
+            name: item.productName.trim(),
+            category: item.category?.trim() || "General Supplies",
+            unit: "pieces",
+            stock: initialStock,
+            purchaseCost: effectivePurchaseCost,
+            expectedSellPrice: item.expectedSellPrice,
+            lowStockThreshold: 5,
+            hsnCode: normalizedHsn,
+            isActive: !shouldDeferStock,
+          },
+        ],
+        { session: dbSession },
+      );
+      targetProduct = createdProduct;
+      updatedProductsList.push(mapStockProductToDashboard(createdProduct));
+    } else if (shouldDeferStock) {
+      // Advance PO deferral: do not alter stock or split/rename existing catalog batches until delivery arrives
+      targetProduct = product;
+    } else if (product.isActive === false && (product.stock || 0) === 0) {
+      // Unreceived placeholder product created on initial advance booking -> activate cleanly in-place on delivery
+      product.purchaseCost = effectivePurchaseCost;
+      product.expectedSellPrice = item.expectedSellPrice;
+      product.stock = itemQty;
+      product.isActive = true;
+      if (item.category?.trim()) {
+        product.category = item.category.trim();
+      }
+      if (normalizedHsn) {
+        product.hsnCode = normalizedHsn;
+      }
+      await product.save({ session: dbSession });
+      targetProduct = product;
+      updatedProductsList.push(mapStockProductToDashboard(product));
+    } else {
+      const isReplacement = Boolean(
+        item.isReplacement ||
+          (effectivePurchaseCost === 0 && (product.defectiveStock || 0) > 0),
+      );
+      const priceChanged =
+        !isReplacement &&
+        (product.expectedSellPrice !== item.expectedSellPrice ||
+          product.purchaseCost !== effectivePurchaseCost);
+
+      if (!priceChanged) {
+        targetProduct = product;
+        if (isReplacement) {
+          const defDeduct = Math.min(product.defectiveStock || 0, itemQty);
+          product.defectiveStock = Math.max(
+            0,
+            (product.defectiveStock || 0) - defDeduct,
+          );
+          replacementItemProductIds.push(product._id);
+        }
+        const prevStock = typeof product.stock === "number" ? product.stock : 0;
+        product.stock = prevStock + itemQty;
+        if (
+          item.category?.trim() &&
+          (!product.category ||
+            product.category === "General Supplies" ||
+            product.category === "General")
+        ) {
+          product.category = item.category.trim();
+        }
+        if (normalizedHsn) {
+          product.hsnCode = normalizedHsn;
+        }
+        if (product.isActive === false) {
+          product.isActive = true;
+        }
+        await product.save({ session: dbSession });
+        updatedProductsList.push(mapStockProductToDashboard(product));
+      } else {
+        const baseName = product.name
+          .replace(/\s*\((Old|New|Batch[^\)]*)\)$/i, "")
+          .trim();
+        const escapedBase = baseName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+        const activeSiblings = await Product.find({
+          tenantId,
+          isActive: true,
+          name: new RegExp(
+            `^${escapedBase}(\\s*\\((Old|New|Batch[^\)]*)\\))?$`,
+            "i",
+          ),
+        }).session(dbSession);
+
+        const matchingSibling = activeSiblings.find(
+          (p) =>
+            p.expectedSellPrice === item.expectedSellPrice &&
+            p.purchaseCost === effectivePurchaseCost,
+        );
+
+        if (matchingSibling) {
+          const prevStock =
+            typeof matchingSibling.stock === "number" ? matchingSibling.stock : 0;
+          matchingSibling.stock = prevStock + itemQty;
+          if (normalizedHsn) {
+            matchingSibling.hsnCode = normalizedHsn;
+          }
+          await matchingSibling.save({ session: dbSession });
+          targetProduct = matchingSibling;
+        } else {
+          const totalBatches = activeSiblings.length + 1;
+
+          if (totalBatches === 2) {
+            const existing = activeSiblings[0];
+            if (!existing.name.endsWith("(Old)")) {
+              existing.name = `${baseName} (Old)`;
+              await existing.save({ session: dbSession });
+            }
+
+            const [createdNew] = await Product.create(
+              [
+                {
+                  tenantId,
+                  name: `${baseName} (New)`,
+                  category: product.category,
+                  unit: "pieces",
+                  purchaseCost: effectivePurchaseCost,
+                  expectedSellPrice: item.expectedSellPrice,
+                  stock: itemQty,
+                  lowStockThreshold: product.lowStockThreshold,
+                  description: product.description,
+                  hsnCode: normalizedHsn || product.hsnCode,
+                  isActive: true,
+                },
+              ],
+              { session: dbSession },
+            );
+            targetProduct = createdNew;
+          } else {
+            for (const sib of activeSiblings) {
+              const tag = `${baseName} (Batch ₹${sib.expectedSellPrice})`;
+              if (sib.name !== tag) {
+                const conflict = activeSiblings.some(
+                  (o) => !o._id.equals(sib._id) && o.name === tag,
+                );
+                if (!conflict) {
+                  sib.name = tag;
+                  await sib.save({ session: dbSession });
+                }
+              }
+            }
+
+            let newTag = `${baseName} (Batch ₹${item.expectedSellPrice})`;
+            if (activeSiblings.some((s) => s.name === newTag)) {
+              newTag = `${baseName} (Batch ₹${item.expectedSellPrice} - New)`;
+            }
+
+            const [createdNew] = await Product.create(
+              [
+                {
+                  tenantId,
+                  name: newTag,
+                  category: product.category,
+                  unit: "pieces",
+                  purchaseCost: effectivePurchaseCost,
+                  expectedSellPrice: item.expectedSellPrice,
+                  stock: itemQty,
+                  lowStockThreshold: product.lowStockThreshold,
+                  description: product.description,
+                  hsnCode: normalizedHsn || product.hsnCode,
+                  isActive: true,
+                },
+              ],
+              { session: dbSession },
+            );
+            targetProduct = createdNew;
+          }
+        }
+
+        for (const s of activeSiblings) {
+          updatedProductsList.push(mapStockProductToDashboard(s));
+        }
+        if (
+          targetProduct &&
+          !activeSiblings.some((s) => s._id.equals(targetProduct!._id))
+        ) {
+          updatedProductsList.push(mapStockProductToDashboard(targetProduct));
+        }
+      }
+    }
+
+    if (targetProduct) {
+      const itemTotal = round2(itemQty * effectivePurchaseCost);
+      poItems.push({
+        productId: targetProduct._id,
+        productName: targetProduct.name,
+        hsnCode: normalizedHsn || targetProduct.hsnCode || undefined,
+        quantity: itemQty,
+        quantityForSell: itemQty,
+        quantityForUse: 0,
+        purchaseCost: effectivePurchaseCost,
+        basePurchaseCost: gstPricing.baseUnitCost,
+        gstPercent: gstPricing.gstPercent,
+        gstIncluded: item.gstIncluded === true,
+        expectedSellPrice: item.expectedSellPrice,
+        itemTotalCost: itemTotal,
+      });
+    }
+  }
+
+  return { poItems, updatedProductsList, replacementItemProductIds };
+}
+
+async function computeEnrichedPoGst({
+  poItems,
+  tenantObjectId,
+  resolvedSupplierGstin,
+  dbSession,
+}: {
+  poItems: Array<Record<string, any>>;
+  tenantObjectId: Types.ObjectId;
+  resolvedSupplierGstin?: string;
+  dbSession: any;
+}) {
+  const tenantDoc = await Tenant.findById(tenantObjectId)
+    .select("gstin stateCode")
+    .session(dbSession)
+    .lean();
+
+  const gstSupplyContext = resolveGstSupplyContext({
+    supplierGstin: resolvedSupplierGstin,
+    salonGstin: tenantDoc?.gstin,
+    salonStateCode: tenantDoc?.stateCode,
+  });
+
+  const enrichedPoItems = poItems.map((poIt) => {
+    const bd = computeGstItemBreakdown({
+      baseUnitCost: poIt.basePurchaseCost ?? poIt.purchaseCost,
+      gstPercent: poIt.gstPercent ?? 0,
+      effectivePurchaseCost: poIt.purchaseCost,
+      quantity: poIt.quantity ?? 0,
+      supplyType: gstSupplyContext.supplyType,
+    });
+    return {
+      ...poIt,
+      taxableAmount: bd.taxableAmount,
+      gstAmount: bd.gstAmount,
+      cgstPercent: bd.cgstPercent,
+      cgstAmount: bd.cgstAmount,
+      sgstPercent: bd.sgstPercent,
+      sgstAmount: bd.sgstAmount,
+      igstPercent: bd.igstPercent,
+      igstAmount: bd.igstAmount,
+      gstTaxType: bd.gstTaxType,
+    };
+  });
+
+  const poGstBreakdown = {
+    supplyType: gstSupplyContext.supplyType,
+    usesUtgst: gstSupplyContext.usesUtgst,
+    salonGstin: gstSupplyContext.salonGstin,
+    salonStateCode: gstSupplyContext.salonStateCode,
+    salonStateName: gstSupplyContext.salonStateName,
+    supplierGstin: gstSupplyContext.supplierGstin,
+    supplierStateCode: gstSupplyContext.supplierStateCode,
+    supplierStateName: gstSupplyContext.supplierStateName,
+    determinationReason: gstSupplyContext.determinationReason,
+    totalTaxableAmount: round2(
+      enrichedPoItems.reduce((sum, it) => sum + (it.taxableAmount || 0), 0),
+    ),
+    totalCgstAmount: round2(
+      enrichedPoItems.reduce((sum, it) => sum + (it.cgstAmount || 0), 0),
+    ),
+    totalSgstAmount: round2(
+      enrichedPoItems.reduce((sum, it) => sum + (it.sgstAmount || 0), 0),
+    ),
+    totalIgstAmount: round2(
+      enrichedPoItems.reduce((sum, it) => sum + (it.igstAmount || 0), 0),
+    ),
+    totalGstAmount: round2(
+      enrichedPoItems.reduce((sum, it) => sum + (it.gstAmount || 0), 0),
+    ),
+  };
+
+  return { enrichedPoItems, poGstBreakdown };
+}
+
+async function syncReplacementLinksForReceivedStock({
+  replacementItemProductIds,
+  tenantObjectId,
+  supplierId,
+  dbSession,
+}: {
+  replacementItemProductIds: Types.ObjectId[];
+  tenantObjectId: Types.ObjectId;
+  supplierId?: Types.ObjectId;
+  dbSession: any;
+}) {
+  if (replacementItemProductIds.length === 0) return false;
+  if (supplierId) {
+    const poWithReturns = await PurchaseOrder.find({
+      tenantId: tenantObjectId,
+      supplierId,
+      "returns.productId": { $in: replacementItemProductIds },
+      "returns.refundMode": "replacement_pending",
+      "returns.replacementStatus": "pending",
+    }).session(dbSession);
+
+    for (const rPo of poWithReturns) {
+      if (rPo.returns) {
+        let changed = false;
+        for (const ret of rPo.returns) {
+          if (
+            replacementItemProductIds.some((pId) => pId.equals(ret.productId)) &&
+            ret.refundMode === "replacement_pending" &&
+            ret.replacementStatus !== "fulfilled"
+          ) {
+            ret.replacementStatus = "fulfilled";
+            changed = true;
+          }
+        }
+        if (changed) {
+          rPo.markModified("returns");
+          await rPo.save({ session: dbSession });
+        }
+      }
+    }
+  }
+
+  const matchingCRs = await CustomerReplacement.find({
+    tenantId: tenantObjectId,
+    productId: { $in: replacementItemProductIds },
+    status: "pending_dealer",
+  }).session(dbSession);
+
+  for (const cr of matchingCRs) {
+    cr.status = "arrived_call_client";
+    const arriveNote = `[Stock Arrived from Dealer] Replaced items received on ${new Date().toLocaleDateString("en-IN")}. Call client to collect.`;
+    cr.notes = cr.notes ? `${cr.notes}\n${arriveNote}` : arriveNote;
+    await cr.save({ session: dbSession });
+  }
+  return true;
+}
+
+function serializeStockInResult(
+  po: any,
+  supp: any,
+  exp: any,
+): {
+  purchaseOrder: DashboardPurchaseOrder;
+  updatedSupplier: DashboardSupplier;
+  newExpense?: DashboardExpense;
+} {
+  return {
+    purchaseOrder: {
+      id: po._id.toString(),
+      purchaseOrderNumber: po.purchaseOrderNumber,
+      supplierId: supp._id.toString(),
+      supplierName: supp.name,
+      supplierPhone: supp.phone || undefined,
+      supplierCompany: supp.companyName || undefined,
+      supplierGstin: po.supplierSnapshot?.gstin || supp.gstin || undefined,
+      itemsCount: (po.items || []).length,
+      items: resolvePurchaseOrderItems(po.items, po.returns),
+      gstBreakdown: resolvePurchaseOrderGstBreakdown(po.gstBreakdown),
+      payments: (po.payments || []).map((p: any) => ({
+        amount: p.amount,
+        paymentMode: p.paymentMode,
+        recordedAt: p.recordedAt
+          ? new Date(p.recordedAt).toISOString()
+          : new Date().toISOString(),
+        notes: p.notes,
+        type: p.type,
+        recordedBy: p.recordedBy,
+      })),
+      totalAmount: po.totalAmount,
+      amountPaid: po.amountPaid,
+      ledgerAdjustment: po.ledgerAdjustment,
+      amountPending: po.amountPending,
+      paymentMode: po.paymentMode,
+      paymentStatus: po.paymentStatus,
+      settlementMode: po.settlementMode,
+      stockAllocated: po.stockAllocated,
+      dueDate: po.dueDate ? new Date(po.dueDate).toISOString() : undefined,
+      expectedDeliveryDate: po.expectedDeliveryDate
+        ? new Date(po.expectedDeliveryDate).toISOString()
+        : undefined,
+      deliveryTime: po.deliveryTime,
+      invoiceDate: po.invoiceDate
+        ? new Date(po.invoiceDate).toISOString()
+        : new Date().toISOString(),
+      dealerInvoiceNumber: po.dealerInvoiceNumber,
+      notes: po.notes,
+      recordedBy: po.recordedBy,
+      createdAt: po.createdAt
+        ? new Date(po.createdAt).toISOString()
+        : new Date().toISOString(),
+    },
+    updatedSupplier: {
+      id: supp._id.toString(),
+      name: supp.name,
+      companyName: supp.companyName,
+      phone: supp.phone || "",
+      email: supp.email,
+      address: supp.address,
+      gstin: supp.gstin,
+      notes: supp.notes,
+      totalPurchases: supp.totalPurchases ?? 0,
+      totalPaid: supp.totalPaid ?? 0,
+      totalPending: supp.totalPending ?? 0,
+      totalCredit: supp.totalCredit ?? 0,
+      isActive: supp.isActive !== false,
+    },
+    newExpense: exp
+      ? {
+          id: exp._id.toString(),
+          expenseNumber: exp.expenseNumber,
+          desc: exp.title,
+          amount: exp.amount,
+          category: "Inventory purchase",
+          time: "Today, Just now",
+          isToday: true,
+          createdAt: new Date().toISOString(),
+          paymentMode: exp.paymentMode,
+          recordedBy: exp.recordedBy,
+          linkedPurchaseOrderId: po._id.toString(),
+        }
+      : undefined,
+  };
+}
+
 export async function createPurchaseOrderAction(rawInput: unknown): Promise<{
   success: boolean;
   purchaseOrderNumber?: string;
@@ -4928,353 +5449,22 @@ export async function createPurchaseOrderAction(rawInput: unknown): Promise<{
       });
 
       const shouldDeferStock = input.settlementMode === "advance";
-      const updatedProductsList: DashboardProduct[] = [];
-      const poItems = [];
-      const replacementItemProductIds: Types.ObjectId[] = [];
+      const { poItems, updatedProductsList, replacementItemProductIds } =
+        await processStockInItemsAndProducts({
+          items: input.items,
+          tenantId: String(tenantId),
+          shouldDeferStock,
+          dbSession,
+        });
 
-      // Guard: Ensure no duplicate products are passed in a single PO
-      const seenItemKeys = new Set<string>();
-      for (const item of input.items) {
-        const itemKey =
-          item.productId && item.productId !== "__new__"
-            ? `id:${item.productId}`
-            : `name:${item.productName.trim().toLowerCase()}`;
-        if (seenItemKeys.has(itemKey)) {
-          throw new Error(
-            `Duplicate product "${item.productName}": A purchase order cannot contain the same product multiple times. Please combine the quantities into one entry.`,
-          );
-        }
-        seenItemKeys.add(itemKey);
-      }
-
-      for (const item of input.items) {
-        let product = null;
-        if (
-          item.productId &&
-          item.productId !== "__new__" &&
-          Types.ObjectId.isValid(item.productId)
-        ) {
-          product = await Product.findOne({
-            _id: new Types.ObjectId(item.productId),
-            tenantId,
-          }).session(dbSession);
-        }
-
-        // If not found by ID or if adding a new product, check if a product with the same name exists
-        if (!product) {
-          const escapedName = item.productName
-            .trim()
-            .replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-          product = await Product.findOne({
-            tenantId: new Types.ObjectId(tenantId),
-            name: { $regex: new RegExp(`^${escapedName}$`, "i") },
-          }).session(dbSession);
-        }
-
-        let targetProduct = product;
-        const gstPricing =
-          item.basePurchaseCost !== undefined
-            ? {
-                baseUnitCost: Math.round(item.basePurchaseCost * 100) / 100,
-                gstPercent: item.gstPercent || 0,
-                effectivePurchaseCost: Math.round(item.purchaseCost * 100) / 100,
-              }
-            : computeGstPurchasePricing(
-                item.purchaseCost,
-                item.gstPercent || 0,
-                item.gstIncluded === true,
-              );
-        const effectivePurchaseCost = gstPricing.effectivePurchaseCost;
-        const normalizedHsn = item.hsnCode?.trim().toUpperCase() || undefined;
-
-        if (!product) {
-          // Create new product on the fly (stock deferred to 0 if advance)
-          const itemQty = typeof item.quantity === "number" && item.quantity > 0
-            ? item.quantity
-            : (item.quantityForSell || 0) + (item.quantityForUse || 0);
-          const initialStock = shouldDeferStock ? 0 : itemQty;
-          const [createdProduct] = await Product.create(
-            [
-              {
-                tenantId: new Types.ObjectId(tenantId),
-                name: item.productName.trim(),
-                category: item.category?.trim() || "General Supplies",
-                unit: "pieces",
-                stock: initialStock,
-                purchaseCost: effectivePurchaseCost,
-                expectedSellPrice: item.expectedSellPrice,
-                lowStockThreshold: 5,
-                hsnCode: normalizedHsn,
-                isActive: !shouldDeferStock,
-              },
-            ],
-            { session: dbSession },
-          );
-          targetProduct = createdProduct;
-          updatedProductsList.push({
-            id: createdProduct._id.toString(),
-            name: createdProduct.name,
-            category: createdProduct.category,
-            stock: createdProduct.stock,
-            sell: createdProduct.stock,
-            use: 0,
-            defectiveStock: createdProduct.defectiveStock || 0,
-            price: createdProduct.expectedSellPrice,
-            purchaseCost: createdProduct.purchaseCost,
-            lowStockThreshold: createdProduct.lowStockThreshold,
-            description: createdProduct.description,
-            barcode: createdProduct.barcode,
-            hsnCode: createdProduct.hsnCode || undefined,
-            isActive: createdProduct.isActive,
-          });
-        } else {
-          const itemQty = typeof item.quantity === "number" && item.quantity > 0
-            ? item.quantity
-            : (item.quantityForSell || 0) + (item.quantityForUse || 0);
-          const isReplacement = Boolean(
-            (item as any).isReplacement ||
-            (effectivePurchaseCost === 0 && (product ? (product.defectiveStock || 0) > 0 : false))
-          );
-          const priceChanged =
-            !isReplacement &&
-            (product.expectedSellPrice !== item.expectedSellPrice ||
-              product.purchaseCost !== effectivePurchaseCost);
-
-          if (!priceChanged) {
-            targetProduct = product;
-            if (isReplacement) {
-              const defDeduct = Math.min(
-                product.defectiveStock || 0,
-                itemQty,
-              );
-              product.defectiveStock = Math.max(
-                0,
-                (product.defectiveStock || 0) - defDeduct,
-              );
-              replacementItemProductIds.push(product._id);
-            }
-            if (!shouldDeferStock) {
-              const prevStock = typeof product.stock === "number" ? product.stock : 0;
-              product.stock = prevStock + itemQty;
-            }
-            if (
-              item.category?.trim() &&
-              (!product.category ||
-                product.category === "General Supplies" ||
-                product.category === "General")
-            ) {
-              product.category = item.category.trim();
-            }
-            if (normalizedHsn) {
-              product.hsnCode = normalizedHsn;
-            }
-            if (product.isActive === false && !shouldDeferStock) {
-              product.isActive = true;
-            }
-            await product.save({ session: dbSession });
-
-            if (!shouldDeferStock) {
-              updatedProductsList.push({
-                id: product._id.toString(),
-                name: product.name,
-                category: product.category,
-                stock: product.stock,
-                sell: product.stock,
-                use: product.inUseUnitsCount || 0,
-                defectiveStock: product.defectiveStock || 0,
-                price: product.expectedSellPrice,
-                purchaseCost: product.purchaseCost,
-                lowStockThreshold: product.lowStockThreshold,
-                description: product.description,
-                barcode: product.barcode,
-                hsnCode: product.hsnCode || undefined,
-                isActive: product.isActive,
-              });
-            }
-          } else {
-            // New price detected: automatic batch separation (supporting 2 or more price points)
-            const baseName = product.name
-              .replace(/\s*\((Old|New|Batch[^\)]*)\)$/i, "")
-              .trim();
-            const escapedBase = baseName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-
-            // Find all active products in this product family
-            const activeSiblings = await Product.find({
-              tenantId,
-              isActive: true,
-              name: new RegExp(
-                `^${escapedBase}(\\s*\\((Old|New|Batch[^\)]*)\\))?$`,
-                "i",
-              ),
-            }).session(dbSession);
-
-            // 1. If an active sibling already has this exact price, add stock to it
-            const matchingSibling = activeSiblings.find(
-              (p) =>
-                p.expectedSellPrice === item.expectedSellPrice &&
-                p.purchaseCost === effectivePurchaseCost,
-            );
-
-            if (matchingSibling) {
-              if (!shouldDeferStock) {
-                const prevStock = typeof matchingSibling.stock === "number" ? matchingSibling.stock : 0;
-                matchingSibling.stock = prevStock + itemQty;
-              }
-              if (normalizedHsn) {
-                matchingSibling.hsnCode = normalizedHsn;
-              }
-              await matchingSibling.save({ session: dbSession });
-              targetProduct = matchingSibling;
-            } else {
-              const totalBatches = activeSiblings.length + 1;
-
-              if (totalBatches === 2) {
-                // 2 prices: label older as (Old) and incoming as (New)
-                const existing = activeSiblings[0];
-                if (!existing.name.endsWith("(Old)")) {
-                  existing.name = `${baseName} (Old)`;
-                  await existing.save({ session: dbSession });
-                }
-
-                const [createdNew] = await Product.create(
-                  [
-                    {
-                      tenantId,
-                      name: `${baseName} (New)`,
-                      category: product.category,
-                      unit: "pieces",
-                      purchaseCost: effectivePurchaseCost,
-                      expectedSellPrice: item.expectedSellPrice,
-                      stock: shouldDeferStock ? 0 : itemQty,
-                      lowStockThreshold: product.lowStockThreshold,
-                      description: product.description,
-                      hsnCode: normalizedHsn || product.hsnCode,
-                      isActive: !shouldDeferStock,
-                    },
-                  ],
-                  { session: dbSession },
-                );
-                targetProduct = createdNew;
-              } else {
-                // More than 2 prices: label each batch with its price tag (Batch ₹...) so owner can distinguish any number of prices
-                for (const sib of activeSiblings) {
-                  const tag = `${baseName} (Batch ₹${sib.expectedSellPrice})`;
-                  if (sib.name !== tag) {
-                    const conflict = activeSiblings.some(
-                      (o) => !o._id.equals(sib._id) && o.name === tag,
-                    );
-                    if (!conflict) {
-                      sib.name = tag;
-                      await sib.save({ session: dbSession });
-                    }
-                  }
-                }
-
-                let newTag = `${baseName} (Batch ₹${item.expectedSellPrice})`;
-                const exists = activeSiblings.some((s) => s.name === newTag);
-                if (exists) {
-                  newTag = `${baseName} (Batch ₹${item.expectedSellPrice} - New)`;
-                }
-
-                const [createdNew] = await Product.create(
-                  [
-                    {
-                      tenantId,
-                      name: newTag,
-                      category: product.category,
-                      unit: "pieces",
-                      purchaseCost: effectivePurchaseCost,
-                      expectedSellPrice: item.expectedSellPrice,
-                      stock: shouldDeferStock ? 0 : itemQty,
-                      lowStockThreshold: product.lowStockThreshold,
-                      description: product.description,
-                      hsnCode: normalizedHsn || product.hsnCode,
-                      isActive: !shouldDeferStock,
-                    },
-                  ],
-                  { session: dbSession },
-                );
-                targetProduct = createdNew;
-              }
-            }
-
-            if (!shouldDeferStock) {
-              // Push all active siblings and targetProduct to updatedProductsList
-              for (const s of activeSiblings) {
-                updatedProductsList.push({
-                  id: s._id.toString(),
-                  name: s.name,
-                  category: s.category,
-                  stock: s.stock,
-                  sell: s.stock,
-                  use: s.inUseUnitsCount || 0,
-                  defectiveStock: s.defectiveStock || 0,
-                  price: s.expectedSellPrice,
-                  purchaseCost: s.purchaseCost,
-                  lowStockThreshold: s.lowStockThreshold,
-                  description: s.description,
-                  barcode: s.barcode,
-                  hsnCode: s.hsnCode || undefined,
-                  isActive: s.isActive,
-                });
-              }
-              if (
-                targetProduct &&
-                !activeSiblings.some((s) => s._id.equals(targetProduct!._id))
-              ) {
-                updatedProductsList.push({
-                  id: targetProduct._id.toString(),
-                  name: targetProduct.name,
-                  category: targetProduct.category,
-                  stock: targetProduct.stock,
-                  sell: targetProduct.stock,
-                  use: targetProduct.inUseUnitsCount || 0,
-                  defectiveStock: targetProduct.defectiveStock || 0,
-                  price: targetProduct.expectedSellPrice,
-                  purchaseCost: targetProduct.purchaseCost,
-                  lowStockThreshold: targetProduct.lowStockThreshold,
-                  description: targetProduct.description,
-                  barcode: targetProduct.barcode,
-                  hsnCode: targetProduct.hsnCode || undefined,
-                  isActive: targetProduct.isActive,
-                });
-              }
-            }
-          }
-        }
-
-        if (targetProduct) {
-          const itemQty = typeof item.quantity === "number" && item.quantity > 0
-            ? item.quantity
-            : (item.quantityForSell || 0) + (item.quantityForUse || 0);
-          const itemTotal = Math.round(itemQty * effectivePurchaseCost * 100) / 100;
-          poItems.push({
-            productId: targetProduct._id,
-            productName: targetProduct.name,
-            hsnCode: normalizedHsn || targetProduct.hsnCode || undefined,
-            quantity: itemQty,
-            quantityForSell: itemQty,
-            quantityForUse: 0,
-            purchaseCost: effectivePurchaseCost,
-            basePurchaseCost: gstPricing.baseUnitCost,
-            gstPercent: gstPricing.gstPercent,
-            gstIncluded: item.gstIncluded === true,
-            expectedSellPrice: item.expectedSellPrice,
-            itemTotalCost: itemTotal,
-          });
-        }
-      }
-
-      const computedTotalAmount = poItems.reduce(
-        (sum, it) => sum + it.itemTotalCost,
-        0,
+      const computedTotalAmount = round2(
+        poItems.reduce((sum, it) => sum + it.itemTotalCost, 0),
       );
       const totalAmount =
         input.customTotalAmount !== undefined && input.customTotalAmount !== null
-          ? input.customTotalAmount
+          ? round2(input.customTotalAmount)
           : computedTotalAmount;
 
-      // Rule 1: settlementMode, paymentMode and amountPaid calculation
       let finalAmountPaid: number;
       if (input.settlementMode === "completed") {
         finalAmountPaid =
@@ -5303,13 +5493,15 @@ export async function createPurchaseOrderAction(rawInput: unknown): Promise<{
 
       const creditUsed = Math.max(
         0,
-        input.creditUsed ?? (input.ledgerAdjustment && input.ledgerAdjustment > 0 ? input.ledgerAdjustment : 0),
+        input.creditUsed ??
+          (input.ledgerAdjustment && input.ledgerAdjustment > 0
+            ? input.ledgerAdjustment
+            : 0),
       );
       const oldDuesPaid = Math.max(0, input.oldDuesPaid ?? 0);
       const ledgerAdj = creditUsed;
       const totalEffectivePayment = finalAmountPaid + ledgerAdj;
 
-      // Auto-calculate paymentStatus — do NOT let it be set manually:
       let paymentStatus: "paid" | "partial" | "unpaid";
       if (totalEffectivePayment >= totalAmount) {
         paymentStatus = "paid";
@@ -5319,8 +5511,7 @@ export async function createPurchaseOrderAction(rawInput: unknown): Promise<{
         paymentStatus = "partial";
       }
 
-      // Auto-calculate amountPending = totalAmount - amountPaid - ledgerAdj
-      const amountPending = Math.max(0, totalAmount - totalEffectivePayment);
+      const amountPending = Math.max(0, round2(totalAmount - totalEffectivePayment));
       const effectivePaymentMode =
         finalAmountPaid <= 0
           ? "credit"
@@ -5328,7 +5519,6 @@ export async function createPurchaseOrderAction(rawInput: unknown): Promise<{
             ? "cash"
             : input.paymentMode;
 
-      // Find or create Supplier in the same transaction
       const tenantObjectId = new Types.ObjectId(tenantId);
       const normalizedSupplierPhone = input.supplierPhone?.trim()
         ? formatPhoneNumber(input.supplierPhone)
@@ -5353,10 +5543,10 @@ export async function createPurchaseOrderAction(rawInput: unknown): Promise<{
             { phone: input.supplierPhone?.trim() },
             ...(rawSupplierDigits.length === 10
               ? [
-                { phone: rawSupplierDigits },
-                { phone: `+91${rawSupplierDigits}` },
-                { phone: `0${rawSupplierDigits}` },
-              ]
+                  { phone: rawSupplierDigits },
+                  { phone: `+91${rawSupplierDigits}` },
+                  { phone: `0${rawSupplierDigits}` },
+                ]
               : []),
           ],
         }).session(dbSession);
@@ -5426,7 +5616,6 @@ export async function createPurchaseOrderAction(rawInput: unknown): Promise<{
         );
         await supplier.save({ session: dbSession });
 
-        // If supplier name was changed permanently, sync all previous purchase orders for this supplier!
         if (supplierNameChanged && newSupplierName) {
           await PurchaseOrder.updateMany(
             {
@@ -5436,13 +5625,13 @@ export async function createPurchaseOrderAction(rawInput: unknown): Promise<{
                 { "supplierSnapshot.phone": normalizedSupplierPhone },
                 ...(rawSupplierDigits.length === 10
                   ? [
-                    { "supplierSnapshot.phone": rawSupplierDigits },
-                    { "supplierSnapshot.phone": `+91${rawSupplierDigits}` },
-                    {
-                      "supplierSnapshot.phone": `+91 ${rawSupplierDigits.slice(0, 5)} ${rawSupplierDigits.slice(5)}`,
-                    },
-                    { "supplierSnapshot.phone": `0${rawSupplierDigits}` },
-                  ]
+                      { "supplierSnapshot.phone": rawSupplierDigits },
+                      { "supplierSnapshot.phone": `+91${rawSupplierDigits}` },
+                      {
+                        "supplierSnapshot.phone": `+91 ${rawSupplierDigits.slice(0, 5)} ${rawSupplierDigits.slice(5)}`,
+                      },
+                      { "supplierSnapshot.phone": `0${rawSupplierDigits}` },
+                    ]
                   : []),
               ],
             },
@@ -5461,67 +5650,14 @@ export async function createPurchaseOrderAction(rawInput: unknown): Promise<{
         }
       }
 
-      const tenantDoc = await Tenant.findById(tenantObjectId)
-        .select("gstin stateCode")
-        .session(dbSession)
-        .lean();
-
       const resolvedSupplierGstin =
         supplier.gstin || normalizedSupplierGstin || undefined;
-      const gstSupplyContext = resolveGstSupplyContext({
-        supplierGstin: resolvedSupplierGstin,
-        salonGstin: tenantDoc?.gstin,
-        salonStateCode: tenantDoc?.stateCode,
+      const { enrichedPoItems, poGstBreakdown } = await computeEnrichedPoGst({
+        poItems,
+        tenantObjectId,
+        resolvedSupplierGstin,
+        dbSession,
       });
-
-      const enrichedPoItems = poItems.map((poIt) => {
-        const bd = computeGstItemBreakdown({
-          baseUnitCost: poIt.basePurchaseCost ?? poIt.purchaseCost,
-          gstPercent: poIt.gstPercent ?? 0,
-          effectivePurchaseCost: poIt.purchaseCost,
-          quantity: poIt.quantity ?? 0,
-          supplyType: gstSupplyContext.supplyType,
-        });
-        return {
-          ...poIt,
-          taxableAmount: bd.taxableAmount,
-          gstAmount: bd.gstAmount,
-          cgstPercent: bd.cgstPercent,
-          cgstAmount: bd.cgstAmount,
-          sgstPercent: bd.sgstPercent,
-          sgstAmount: bd.sgstAmount,
-          igstPercent: bd.igstPercent,
-          igstAmount: bd.igstAmount,
-          gstTaxType: bd.gstTaxType,
-        };
-      });
-
-      const poGstBreakdown = {
-        supplyType: gstSupplyContext.supplyType,
-        usesUtgst: gstSupplyContext.usesUtgst,
-        salonGstin: gstSupplyContext.salonGstin,
-        salonStateCode: gstSupplyContext.salonStateCode,
-        salonStateName: gstSupplyContext.salonStateName,
-        supplierGstin: gstSupplyContext.supplierGstin,
-        supplierStateCode: gstSupplyContext.supplierStateCode,
-        supplierStateName: gstSupplyContext.supplierStateName,
-        determinationReason: gstSupplyContext.determinationReason,
-        totalTaxableAmount: round2(
-          enrichedPoItems.reduce((sum, it) => sum + (it.taxableAmount || 0), 0),
-        ),
-        totalCgstAmount: round2(
-          enrichedPoItems.reduce((sum, it) => sum + (it.cgstAmount || 0), 0),
-        ),
-        totalSgstAmount: round2(
-          enrichedPoItems.reduce((sum, it) => sum + (it.sgstAmount || 0), 0),
-        ),
-        totalIgstAmount: round2(
-          enrichedPoItems.reduce((sum, it) => sum + (it.igstAmount || 0), 0),
-        ),
-        totalGstAmount: round2(
-          enrichedPoItems.reduce((sum, it) => sum + (it.gstAmount || 0), 0),
-        ),
-      };
 
       const [createdPO] = await PurchaseOrder.create(
         [
@@ -5537,39 +5673,39 @@ export async function createPurchaseOrderAction(rawInput: unknown): Promise<{
                 "",
               companyName:
                 supplier.companyName || input.supplierCompany || undefined,
-              gstin: supplier.gstin || normalizedSupplierGstin || undefined,
+              gstin: resolvedSupplierGstin,
             },
             items: enrichedPoItems,
             gstBreakdown: poGstBreakdown,
             payments: [
               ...(creditUsed > 0
                 ? [
-                  {
-                    amount: creditUsed,
-                    paymentMode: "credit" as any,
-                    notes: `[Supplier Credit Applied] ₹${creditUsed} used from supplier credit balance`,
-                    recordedBy: (userRole === "staff" ? "staff" : "owner") as "owner" | "staff",
-                    type: "supplier_credit_applied",
-                  },
-                ]
+                    {
+                      amount: creditUsed,
+                      paymentMode: "credit" as any,
+                      notes: `[Supplier Credit Applied] ₹${creditUsed} used from supplier credit balance`,
+                      recordedBy: (userRole === "staff" ? "staff" : "owner") as "owner" | "staff",
+                      type: "supplier_credit_applied",
+                    },
+                  ]
                 : []),
               ...(finalAmountPaid > 0
                 ? [
-                  {
-                    amount: finalAmountPaid,
-                    paymentMode:
-                      effectivePaymentMode === "credit"
-                        ? "cash"
-                        : effectivePaymentMode,
-                    notes: input.notes || undefined,
-                    recordedBy:
-                      (userRole === "staff" ? "staff" : "owner") as "owner" | "staff",
-                    type:
-                      finalAmountPaid + creditUsed >= totalAmount
-                        ? "full_payment"
-                        : "initial",
-                  },
-                ]
+                    {
+                      amount: finalAmountPaid,
+                      paymentMode:
+                        effectivePaymentMode === "credit"
+                          ? "cash"
+                          : effectivePaymentMode,
+                      notes: input.notes || undefined,
+                      recordedBy:
+                        (userRole === "staff" ? "staff" : "owner") as "owner" | "staff",
+                      type:
+                        finalAmountPaid + creditUsed >= totalAmount
+                          ? "full_payment"
+                          : "initial",
+                    },
+                  ]
                 : []),
             ],
             totalAmount,
@@ -5596,7 +5732,6 @@ export async function createPurchaseOrderAction(rawInput: unknown): Promise<{
         { session: dbSession },
       );
 
-      // Record corresponding Expense if amount paid > 0 (including any past dues paid)
       const totalCashPaid = finalAmountPaid + oldDuesPaid;
       let createdExpenseDoc: any = null;
       if (totalCashPaid > 0) {
@@ -5618,9 +5753,9 @@ export async function createPurchaseOrderAction(rawInput: unknown): Promise<{
               amount: totalCashPaid,
               paymentMode:
                 effectivePaymentMode === "cash" ||
-                  effectivePaymentMode === "upi" ||
-                  effectivePaymentMode === "card" ||
-                  effectivePaymentMode === "bank_transfer"
+                effectivePaymentMode === "upi" ||
+                effectivePaymentMode === "card" ||
+                effectivePaymentMode === "bank_transfer"
                   ? effectivePaymentMode
                   : "cash",
               linkedPurchaseOrderId: createdPO._id,
@@ -5635,54 +5770,12 @@ export async function createPurchaseOrderAction(rawInput: unknown): Promise<{
         createdExpenseDoc = createdExp;
       }
 
-      let hasReplacements = false;
-      if (replacementItemProductIds.length > 0) {
-        hasReplacements = true;
-        // 1. Mark PO returns as fulfilled
-        if (supplier) {
-          const poWithReturns = await PurchaseOrder.find({
-            tenantId: tenantObjectId,
-            supplierId: supplier._id,
-            "returns.productId": { $in: replacementItemProductIds },
-            "returns.refundMode": "replacement_pending",
-            "returns.replacementStatus": "pending",
-          }).session(dbSession);
-
-          for (const rPo of poWithReturns) {
-            if (rPo.returns) {
-              let changed = false;
-              for (const ret of rPo.returns) {
-                if (
-                  replacementItemProductIds.some((pId) => pId.equals(ret.productId)) &&
-                  ret.refundMode === "replacement_pending" &&
-                  ret.replacementStatus !== "fulfilled"
-                ) {
-                  ret.replacementStatus = "fulfilled";
-                  changed = true;
-                }
-              }
-              if (changed) {
-                rPo.markModified("returns");
-                await rPo.save({ session: dbSession });
-              }
-            }
-          }
-        }
-
-        // 2. Transition matching CustomerReplacements to arrived_call_client
-        const matchingCRs = await CustomerReplacement.find({
-          tenantId: tenantObjectId,
-          productId: { $in: replacementItemProductIds },
-          status: "pending_dealer",
-        }).session(dbSession);
-
-        for (const cr of matchingCRs) {
-          cr.status = "arrived_call_client";
-          const arriveNote = `[Stock Arrived from Dealer] Replaced items received on ${new Date().toLocaleDateString("en-IN")}. Call client to collect.`;
-          cr.notes = cr.notes ? `${cr.notes}\n${arriveNote}` : arriveNote;
-          await cr.save({ session: dbSession });
-        }
-      }
+      const hasReplacements = await syncReplacementLinksForReceivedStock({
+        replacementItemProductIds,
+        tenantObjectId,
+        supplierId: supplier._id,
+        dbSession,
+      });
 
       return {
         poNumber,
@@ -5690,11 +5783,6 @@ export async function createPurchaseOrderAction(rawInput: unknown): Promise<{
         createdPO,
         supplierDoc: supplier,
         createdExpenseDoc,
-        purchaseOrderId: createdPO._id.toString(),
-        totalAmount,
-        amountPaid: finalAmountPaid,
-        amountPending,
-        paymentStatus,
         hasReplacements,
       };
     });
@@ -5712,97 +5800,363 @@ export async function createPurchaseOrderAction(rawInput: unknown): Promise<{
       triggerLiveRollupSync(tenantId);
     }
 
-    const po = result.createdPO;
-    const supp = result.supplierDoc;
-    const exp = result.createdExpenseDoc;
-
-    const mappedPO: DashboardPurchaseOrder = {
-      id: po._id.toString(),
-      purchaseOrderNumber: result.poNumber,
-      supplierId: supp._id.toString(),
-      supplierName: supp.name,
-      supplierPhone: supp.phone || undefined,
-      supplierCompany: supp.companyName || undefined,
-      supplierGstin: po.supplierSnapshot?.gstin || supp.gstin || undefined,
-      itemsCount: (po.items || []).length,
-      items: resolvePurchaseOrderItems(po.items, po.returns),
-      gstBreakdown: resolvePurchaseOrderGstBreakdown(po.gstBreakdown),
-      payments: (po.payments || []).map((p: any) => ({
-        amount: p.amount,
-        paymentMode: p.paymentMode,
-        recordedAt: p.recordedAt
-          ? new Date(p.recordedAt).toISOString()
-          : new Date().toISOString(),
-        notes: p.notes,
-        type: p.type,
-        recordedBy: p.recordedBy,
-      })),
-      totalAmount: po.totalAmount,
-      amountPaid: po.amountPaid,
-      amountPending: po.amountPending,
-      paymentMode: po.paymentMode,
-      paymentStatus: po.paymentStatus,
-      settlementMode: po.settlementMode,
-      stockAllocated: po.stockAllocated,
-      dueDate: po.dueDate ? new Date(po.dueDate).toISOString() : undefined,
-      expectedDeliveryDate: po.expectedDeliveryDate
-        ? new Date(po.expectedDeliveryDate).toISOString()
-        : undefined,
-      deliveryTime: po.deliveryTime,
-      invoiceDate: po.invoiceDate
-        ? new Date(po.invoiceDate).toISOString()
-        : new Date().toISOString(),
-      dealerInvoiceNumber: po.dealerInvoiceNumber,
-      notes: po.notes,
-      createdAt: po.createdAt
-        ? new Date(po.createdAt).toISOString()
-        : new Date().toISOString(),
-    };
-
-    const mappedSupplier: DashboardSupplier = {
-      id: supp._id.toString(),
-      name: supp.name,
-      companyName: supp.companyName,
-      phone: supp.phone || "",
-      email: supp.email,
-      address: supp.address,
-      gstin: supp.gstin,
-      notes: supp.notes,
-      totalPurchases: supp.totalPurchases ?? 0,
-      totalPaid: supp.totalPaid ?? 0,
-      totalPending: supp.totalPending ?? 0,
-      totalCredit: supp.totalCredit ?? 0,
-      isActive: supp.isActive !== false,
-    };
-
-    const mappedExpense: DashboardExpense | undefined = exp
-      ? {
-        id: exp._id.toString(),
-        expenseNumber: exp.expenseNumber,
-        desc: exp.title,
-        amount: exp.amount,
-        category: "Inventory purchase",
-        time: "Today, Just now",
-        isToday: true,
-        createdAt: new Date().toISOString(),
-        paymentMode: exp.paymentMode,
-        recordedBy: exp.recordedBy,
-        linkedPurchaseOrderId: po._id.toString(),
-      }
-      : undefined;
+    const serialized = serializeStockInResult(
+      result.createdPO,
+      result.supplierDoc,
+      result.createdExpenseDoc,
+    );
 
     return {
       success: true,
       purchaseOrderNumber: result.poNumber,
       updatedProducts: result.updatedProductsList,
-      purchaseOrder: mappedPO,
-      newExpense: mappedExpense,
-      updatedSupplier: mappedSupplier,
+      purchaseOrder: serialized.purchaseOrder,
+      newExpense: serialized.newExpense,
+      updatedSupplier: serialized.updatedSupplier,
     };
   } catch (error) {
     const errorMsg =
-      "Failed to create purchase order";
+      error instanceof Error && error.message
+        ? error.message
+        : "Failed to create purchase order";
     return { success: false, error: errorMsg };
+  }
+}
+
+export async function completeAdvancePurchaseOrderAction(
+  rawInput: unknown,
+): Promise<{
+  success: boolean;
+  purchaseOrder?: DashboardPurchaseOrder;
+  updatedProducts?: DashboardProduct[];
+  updatedSupplier?: DashboardSupplier;
+  newExpense?: DashboardExpense;
+  overpaidCreditAdded?: number;
+  error?: string;
+}> {
+  try {
+    const session = await auth();
+    const roleSession = await getRoleSession();
+    const userRole = roleSession.role;
+    if (!session?.user) {
+      return { success: false, error: "Unauthorized session" };
+    }
+
+    const parseResult = completeAdvancePurchaseOrderSchema.safeParse(rawInput);
+    if (!parseResult.success) {
+      return { success: false, error: parseResult.error.issues[0].message };
+    }
+
+    const input = parseResult.data;
+    await connectToDatabase();
+
+    const tenantId = await resolveTenantId(session);
+    if (!tenantId) {
+      return { success: false, error: "Tenant not found for current session" };
+    }
+
+    const tenantObjectId = new Types.ObjectId(tenantId);
+
+    const result = await withTransaction(async (dbSession) => {
+      const poQuery = Types.ObjectId.isValid(input.purchaseOrderId)
+        ? {
+            tenantId: tenantObjectId,
+            $or: [
+              { _id: new Types.ObjectId(input.purchaseOrderId) },
+              { purchaseOrderNumber: input.purchaseOrderId },
+            ],
+          }
+        : {
+            tenantId: tenantObjectId,
+            purchaseOrderNumber: input.purchaseOrderId,
+          };
+
+      const po = await PurchaseOrder.findOne(poQuery).session(dbSession);
+      if (!po) {
+        throw new Error("Advance purchase order not found");
+      }
+      if (po.stockAllocated) {
+        throw new Error("This purchase order has already been received into inventory");
+      }
+
+      const supplier = await Supplier.findOne({
+        _id: po.supplierId,
+        tenantId: tenantObjectId,
+      }).session(dbSession);
+      if (!supplier) {
+        throw new Error("Linked supplier record not found");
+      }
+
+      const { poItems, updatedProductsList, replacementItemProductIds } =
+        await processStockInItemsAndProducts({
+          items: input.items,
+          tenantId: String(tenantId),
+          shouldDeferStock: false,
+          dbSession,
+        });
+
+      const computedTotalAmount = round2(
+        poItems.reduce((sum, it) => sum + it.itemTotalCost, 0),
+      );
+      const finalTotalAmount =
+        input.customTotalAmount !== undefined && input.customTotalAmount !== null
+          ? round2(input.customTotalAmount)
+          : computedTotalAmount;
+
+      const priorTotalAmount = po.totalAmount || 0;
+      const priorPaid = po.amountPaid || 0;
+      const priorCreditUsed = po.ledgerAdjustment || 0;
+      const priorPending = po.amountPending || 0;
+      const alreadyCovered = round2(priorPaid + priorCreditUsed);
+
+      const remainingAfterAdvance = Math.max(0, round2(finalTotalAmount - alreadyCovered));
+      const overpaidCreditAdded = Math.max(0, round2(alreadyCovered - finalTotalAmount));
+
+      const requestedCreditNow = Math.max(0, input.creditUsed ?? 0);
+      if (requestedCreditNow > (supplier.totalCredit || 0)) {
+        throw new Error(
+          `Requested credit (₹${requestedCreditNow}) exceeds available supplier credit (₹${supplier.totalCredit || 0})`,
+        );
+      }
+      const creditUsedNow = Math.min(requestedCreditNow, remainingAfterAdvance);
+      const afterCreditBalance = Math.max(
+        0,
+        round2(remainingAfterAdvance - creditUsedNow),
+      );
+
+      let paidNow = 0;
+      if (input.settlementMode === "completed") {
+        paidNow =
+          input.amountPaid !== undefined && input.amountPaid !== null
+            ? Math.min(afterCreditBalance, Math.max(0, input.amountPaid))
+            : afterCreditBalance;
+      } else {
+        paidNow =
+          input.amountPaid !== undefined && input.amountPaid !== null
+            ? Math.min(afterCreditBalance, Math.max(0, input.amountPaid))
+            : 0;
+      }
+
+      const oldDuesPaid =
+        input.settlementMode === "completed" ? Math.max(0, input.oldDuesPaid ?? 0) : 0;
+
+      const newAmountPaid = round2(priorPaid + paidNow);
+      const newLedgerAdjustment = round2(priorCreditUsed + creditUsedNow);
+      const newEffectiveCovered = round2(newAmountPaid + newLedgerAdjustment);
+      const newAmountPending = Math.max(
+        0,
+        round2(finalTotalAmount - newEffectiveCovered),
+      );
+
+      let paymentStatus: "paid" | "partial" | "unpaid";
+      if (newEffectiveCovered >= finalTotalAmount || newAmountPending <= 0) {
+        paymentStatus = "paid";
+      } else if (newEffectiveCovered <= 0) {
+        paymentStatus = "unpaid";
+      } else {
+        paymentStatus = "partial";
+      }
+
+      const normalizedSupplierPhone = input.supplierPhone?.trim()
+        ? formatPhoneNumber(input.supplierPhone)
+        : supplier.phone || "";
+      const normalizedSupplierGstin = input.supplierGstin?.trim().toUpperCase() || undefined;
+      if (normalizedSupplierPhone) supplier.phone = normalizedSupplierPhone;
+      if (input.supplierCompany?.trim()) {
+        supplier.companyName = input.supplierCompany.trim();
+      }
+      if (normalizedSupplierGstin) {
+        supplier.gstin = normalizedSupplierGstin;
+      }
+
+      supplier.totalPurchases = Math.max(
+        0,
+        round2((supplier.totalPurchases || 0) + (finalTotalAmount - priorTotalAmount)),
+      );
+      supplier.totalPaid = round2((supplier.totalPaid || 0) + paidNow + oldDuesPaid);
+      supplier.totalCredit = Math.max(
+        0,
+        round2((supplier.totalCredit || 0) - creditUsedNow + overpaidCreditAdded),
+      );
+      supplier.totalPending = Math.max(
+        0,
+        round2(
+          (supplier.totalPending || 0) - priorPending - oldDuesPaid + newAmountPending,
+        ),
+      );
+      await supplier.save({ session: dbSession });
+
+      const resolvedSupplierGstin =
+        normalizedSupplierGstin || supplier.gstin || undefined;
+      const { enrichedPoItems, poGstBreakdown } = await computeEnrichedPoGst({
+        poItems,
+        tenantObjectId,
+        resolvedSupplierGstin,
+        dbSession,
+      });
+
+      if (!po.payments) po.payments = [];
+      if (po.payments.length === 0 && priorPaid > 0) {
+        po.payments.push({
+          amount: priorPaid,
+          paymentMode: po.paymentMode !== "credit" ? (po.paymentMode as any) : "cash",
+          notes: po.notes || "Advance deposit",
+          recordedBy: po.recordedBy || "owner",
+          type: "initial",
+          recordedAt: (po as any).createdAt || new Date(),
+        });
+      }
+      if (creditUsedNow > 0) {
+        po.payments.push({
+          amount: creditUsedNow,
+          paymentMode: "credit" as any,
+          notes: `[Supplier Credit Applied] ₹${creditUsedNow} used upon delivery`,
+          recordedBy: userRole === "staff" ? "staff" : "owner",
+          type: "supplier_credit_applied",
+          recordedAt: new Date(),
+        });
+      }
+      if (paidNow > 0) {
+        po.payments.push({
+          amount: paidNow,
+          paymentMode:
+            input.paymentMode === "credit" ? "cash" : input.paymentMode,
+          notes: input.notes?.trim() || "Delivery settlement",
+          recordedBy: userRole === "staff" ? "staff" : "owner",
+          type: "settlement",
+          recordedAt: new Date(),
+        });
+      }
+
+      po.supplierSnapshot = {
+        name: supplier.name,
+        phone: normalizedSupplierPhone || "",
+        companyName: supplier.companyName || input.supplierCompany || undefined,
+        gstin: resolvedSupplierGstin,
+      };
+      po.items = enrichedPoItems as any;
+      po.gstBreakdown = poGstBreakdown as any;
+      po.totalAmount = finalTotalAmount;
+      po.amountPaid = newAmountPaid;
+      po.ledgerAdjustment = newLedgerAdjustment !== 0 ? newLedgerAdjustment : undefined;
+      po.amountPending = newAmountPending;
+      po.paymentMode =
+        paidNow > 0
+          ? input.paymentMode === "credit"
+            ? "cash"
+            : input.paymentMode
+          : po.paymentMode;
+      po.paymentStatus = paymentStatus;
+      po.settlementMode = input.settlementMode;
+      po.stockAllocated = true;
+      po.dueDate =
+        input.settlementMode === "pending" && input.dueDate
+          ? new Date(input.dueDate)
+          : undefined;
+      po.invoiceDate = input.invoiceDate ? new Date(input.invoiceDate) : new Date();
+      po.dealerInvoiceNumber =
+        input.dealerInvoiceNumber?.trim() || po.dealerInvoiceNumber || undefined;
+      if (overpaidCreditAdded > 0) {
+        const creditNote = `[Advance Credit] ₹${overpaidCreditAdded} excess advance added to supplier credit balance`;
+        const baseNotes = input.notes?.trim();
+        po.notes = baseNotes ? `${baseNotes}\n${creditNote}` : creditNote;
+      } else if (input.notes !== undefined) {
+        po.notes = input.notes.trim() || undefined;
+      }
+
+      await po.save({ session: dbSession });
+
+      const totalCashPaid = paidNow + oldDuesPaid;
+      let createdExpenseDoc: any = null;
+      if (totalCashPaid > 0) {
+        const { fullNumber: expenseNumber } = await Counter.getNextSequence({
+          tenantId: tenantObjectId,
+          type: "expense",
+          session: dbSession,
+        });
+        const expMode =
+          input.paymentMode === "cash" ||
+          input.paymentMode === "upi" ||
+          input.paymentMode === "card" ||
+          input.paymentMode === "bank_transfer"
+            ? input.paymentMode
+            : "cash";
+        const [createdExp] = await Expense.create(
+          [
+            {
+              tenantId: tenantObjectId,
+              expenseNumber,
+              title:
+                oldDuesPaid > 0
+                  ? `Delivery Settled (${formatDisplayNumber(po.purchaseOrderNumber)}) & Past Dues (₹${oldDuesPaid.toLocaleString("en-IN")}) — ${supplier.name}`
+                  : `Delivery Settled (${formatDisplayNumber(po.purchaseOrderNumber)}) — ${supplier.name}`,
+              category: "inventory_purchase",
+              amount: totalCashPaid,
+              paymentMode: expMode,
+              linkedPurchaseOrderId: po._id,
+              expenseDate: input.invoiceDate ? new Date(input.invoiceDate) : new Date(),
+              recordedBy: userRole === "staff" ? "staff" : "owner",
+            },
+          ],
+          { session: dbSession },
+        );
+        createdExpenseDoc = createdExp;
+      }
+
+      const hasReplacements = await syncReplacementLinksForReceivedStock({
+        replacementItemProductIds,
+        tenantObjectId,
+        supplierId: supplier._id,
+        dbSession,
+      });
+
+      return {
+        po,
+        supplier,
+        createdExpenseDoc,
+        updatedProductsList,
+        overpaidCreditAdded,
+        hasReplacements,
+      };
+    });
+
+    revalidatePath("/dashboard");
+    broadcastUpdate(tenantId, "purchase_order_updated");
+    broadcastUpdate(tenantId, "supplier_updated");
+    if (result.updatedProductsList.length > 0) {
+      broadcastUpdate(tenantId, "stock_in_created");
+      broadcastUpdate(tenantId, "inventory_updated");
+    }
+    if (result.hasReplacements) {
+      broadcastUpdate(tenantId, "customer_replacement_updated");
+    }
+    if (result.createdExpenseDoc) {
+      triggerLiveRollupSync(tenantId);
+    }
+
+    const serialized = serializeStockInResult(
+      result.po,
+      result.supplier,
+      result.createdExpenseDoc,
+    );
+
+    return {
+      success: true,
+      purchaseOrder: serialized.purchaseOrder,
+      updatedProducts: result.updatedProductsList,
+      updatedSupplier: serialized.updatedSupplier,
+      newExpense: serialized.newExpense,
+      overpaidCreditAdded: result.overpaidCreditAdded,
+    };
+  } catch (error) {
+    console.error("Failed to complete advance purchase order:", error);
+    return {
+      success: false,
+      error:
+        error instanceof Error
+          ? error.message
+          : "Failed to complete advance purchase order",
+    };
   }
 }
 

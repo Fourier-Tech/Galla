@@ -10,7 +10,6 @@ interface GstBreakdownCardProps {
   totalCgstAmount: number;
   totalSgstAmount: number;
   totalIgstAmount: number;
-  determinationReason?: string;
   showMissingSalonStateHint?: boolean;
   className?: string;
 }
@@ -22,7 +21,6 @@ export function GstBreakdownCard({
   totalCgstAmount,
   totalSgstAmount,
   totalIgstAmount,
-  determinationReason,
   showMissingSalonStateHint,
   className = "",
 }: GstBreakdownCardProps) {
@@ -34,11 +32,6 @@ export function GstBreakdownCard({
       <div className="flex items-center justify-between gap-2 pb-1 border-b border-galla-line/60">
         <span className="text-[11px] font-bold uppercase tracking-wider text-galla-ink-soft">
           GST Breakdown
-        </span>
-        <span className="text-[10.5px] font-semibold px-1.5 py-0.5 rounded-[3px] bg-galla-teal-soft text-galla-teal">
-          {supplyType === "inter_state"
-            ? "Inter-State • IGST"
-            : `Same State • CGST + ${localLabel}`}
         </span>
       </div>
       <div className="flex justify-between text-galla-ink-soft pt-0.5">
@@ -69,11 +62,6 @@ export function GstBreakdownCard({
             </span>
           </div>
         </>
-      )}
-      {determinationReason && (
-        <p className="text-[10.5px] leading-snug text-galla-ink-soft/90 pt-1">
-          {determinationReason}
-        </p>
       )}
       {showMissingSalonStateHint && (
         <p className="text-[10.5px] leading-snug text-amber-800 bg-amber-50 border border-amber-200/80 rounded-[4px] px-2 py-1 mt-1">

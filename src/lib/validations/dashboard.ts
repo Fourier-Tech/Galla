@@ -217,6 +217,16 @@ export const createPurchaseOrderSchema = z.object({
 
 export type CreatePurchaseOrderInput = z.infer<typeof createPurchaseOrderSchema>;
 
+export const completeAdvancePurchaseOrderSchema = createPurchaseOrderSchema.extend({
+  purchaseOrderId: z.string().min(1, "Purchase order ID is required"),
+  supplierName: z.string().trim().optional(),
+  settlementMode: z.enum(["completed", "pending"]).default("completed"),
+});
+
+export type CompleteAdvancePurchaseOrderInput = z.infer<
+  typeof completeAdvancePurchaseOrderSchema
+>;
+
 export const recordPurchaseOrderPaymentSchema = z.object({
   purchaseOrderId: z.string().min(1, "Purchase order ID is required"),
   amount: z.number().min(0, "Payment amount cannot be negative"),

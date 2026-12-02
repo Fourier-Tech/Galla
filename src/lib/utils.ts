@@ -1486,6 +1486,7 @@ export interface BillBreakdownRow {
   tone: BillRowTone;
   bold?: boolean;
   dividerBefore?: boolean;
+  badge?: string;
 }
 
 export interface BillBreakdownResult {
@@ -1722,6 +1723,286 @@ export function buildOrderBillBreakdown(input: BillBreakdownInput): BillBreakdow
       tone: "default",
     },
     statusNote: { text: "Settled in full", tone: "emerald" },
+  };
+}
+
+export interface PurchaseBillBreakdownInput {
+  itemsTotalCost: number;
+  totalAmount: number;
+  initialAmountPaid: number;
+  initialPaymentMode?: string;
+  settlementPayments: Array<{ amount: number; paymentMode?: string }>;
+  creditApplied: number;
+  oldDuesPaid: number;
+  dueDeductions: number;
+  dueAmount: number;
+  isAdvancePendingDelivery: boolean;
+  amountPaidTotal: number;
+}
+
+/**
+ * Builds deduplicated accounting rows and a single primary highlighted outcome
+ * for PurchaseBillDetailsModal, mirroring buildOrderBillBreakdown.
+ */
+export function buildPurchaseBillBreakdown(
+  input: PurchaseBillBreakdownInput,
+): BillBreakdownResult {
+  const {
+    itemsTotalCost,
+    totalAmount,
+    initialAmountPaid,
+    initialPaymentMode,
+    settlementPayments,
+    creditApplied,
+    oldDuesPaid,
+    dueDeductions,
+    dueAmount,
+    isAdvancePendingDelivery,
+    amountPaidTotal,
+  } = input;
+
+  const rows: BillBreakdownRow[] = [];
+  const netBillAmount = Math.max(0, round2(totalAmount - dueDeductions));
+  const priceDiff = round2(totalAmount - itemsTotalCost);
+  const discountAmount = priceDiff < -0.009 ? Math.abs(priceDiff) : 0;
+  const extraChargeAmount = priceDiff > 0.009 ? priceDiff : 0;
+  const hasBaseAdjustments = discountAmount > 0 || extraChargeAmount > 0;
+  const hasPostAdjustments = dueDeductions > 0;
+
+  const pushBaseRows = (includeTotalBill: boolean) => {
+    if (hasBaseAdjustments) {
+      rows.push({
+        label: "Products Subtotal",
+        value: formatRupee(itemsTotalCost),
+        tone: "muted",
+      });
+      if (discountAmount > 0) {
+        rows.push({
+          label: "Discount",
+          value: `- ${formatRupee(discountAmount)}`,
+          tone: "emerald",
+        });
+      }
+      if (extraChargeAmount > 0) {
+        rows.push({
+          label: "Extra Charge",
+          value: `+${formatRupee(extraChargeAmount)}`,
+          tone: "amber",
+        });
+      }
+      if (includeTotalBill) {
+        rows.push({
+          label: hasPostAdjustments ? "Original Bill" : "Total Bill",
+          value: formatRupee(totalAmount),
+          tone: "default",
+          bold: true,
+          dividerBefore: true,
+        });
+      }
+    } else if (includeTotalBill) {
+      rows.push({
+        label: hasPostAdjustments ? "Original Bill" : "Total Bill",
+        value: formatRupee(totalAmount),
+        tone: "muted",
+      });
+    }
+  };
+
+  const pushPostDeductions = () => {
+    if (dueDeductions > 0) {
+      rows.push({
+        label: "Returns (Due Deducted)",
+        value: `- ${formatRupee(dueDeductions)}`,
+        tone: "rose",
+      });
+    }
+  };
+
+  const cleanModeBadge = (mode?: string) =>
+    mode && mode !== "credit" && mode !== "reduce_due"
+      ? mode.toUpperCase()
+      : undefined;
+
+  if (isAdvancePendingDelivery) {
+    if (totalAmount <= 0) {
+      if (amountPaidTotal > 0) {
+        rows.push({
+          label: "Advance Paid",
+          value: formatRupee(amountPaidTotal),
+          badge: cleanModeBadge(initialPaymentMode),
+          tone: "emerald",
+        });
+      }
+      if (creditApplied > 0) {
+        rows.push({
+          label: "Supplier Credit Applied",
+          value: formatRupee(creditApplied),
+          tone: "emerald",
+        });
+      }
+      return {
+        rows,
+        highlight: {
+          label: "Order Total",
+          value: "Price TBD",
+          tone: "amber",
+        },
+        statusNote: {
+          text: "Awaiting delivery — final pricing entered on arrival",
+          tone: "muted",
+        },
+      };
+    }
+
+    pushBaseRows(true);
+    if (initialAmountPaid > 0) {
+      rows.push({
+        label: "Advance Paid",
+        value: `- ${formatRupee(initialAmountPaid)}`,
+        badge: cleanModeBadge(initialPaymentMode),
+        tone: "emerald",
+      });
+    }
+    if (creditApplied > 0) {
+      rows.push({
+        label: "Supplier Credit Applied",
+        value: `- ${formatRupee(creditApplied)}`,
+        tone: "emerald",
+      });
+    }
+    return {
+      rows,
+      highlight: {
+        label: "Balance on Delivery",
+        value: formatRupee(dueAmount),
+        tone: dueAmount > 0 ? "amber" : "emerald",
+      },
+      statusNote: {
+        text:
+          dueAmount <= 0
+            ? "Advance covers estimate — finalize on delivery"
+            : "Awaiting stock delivery",
+        tone: "muted",
+      },
+    };
+  }
+
+  if (dueAmount > 0) {
+    const hasPaymentDeduction =
+      initialAmountPaid > 0 || creditApplied > 0 || settlementPayments.length > 0;
+    pushBaseRows(hasPostAdjustments || hasPaymentDeduction);
+    pushPostDeductions();
+    if (hasPostAdjustments && hasPaymentDeduction) {
+      rows.push({
+        label: "Net Bill",
+        value: formatRupee(netBillAmount),
+        tone: "default",
+        bold: true,
+        dividerBefore: true,
+      });
+    }
+    if (initialAmountPaid > 0) {
+      rows.push({
+        label:
+          settlementPayments.length > 0 ? "Advance / Initial Paid" : "Amount Paid",
+        value: `- ${formatRupee(initialAmountPaid)}`,
+        badge: cleanModeBadge(initialPaymentMode),
+        tone: "emerald",
+      });
+    }
+    if (creditApplied > 0) {
+      rows.push({
+        label: "Supplier Credit Applied",
+        value: `- ${formatRupee(creditApplied)}`,
+        tone: "emerald",
+      });
+    }
+    for (const sp of settlementPayments) {
+      rows.push({
+        label: "Settlement Paid",
+        value: `- ${formatRupee(sp.amount)}`,
+        badge: cleanModeBadge(sp.paymentMode),
+        tone: "emerald",
+      });
+    }
+    return {
+      rows,
+      highlight: {
+        label: "Balance Due",
+        value: formatRupee(dueAmount),
+        tone: "rose",
+      },
+      statusNote: hasPaymentDeduction
+        ? undefined
+        : { text: "No payment recorded yet", tone: "muted" },
+    };
+  }
+
+  // Fully settled
+  pushBaseRows(hasPostAdjustments);
+  pushPostDeductions();
+
+  const hasSplitSettlement = settlementPayments.length > 0 || creditApplied > 0;
+  if (hasSplitSettlement) {
+    if (initialAmountPaid > 0) {
+      rows.push({
+        label:
+          settlementPayments.length > 0 ? "Advance / Initial Paid" : "Amount Paid",
+        value: formatRupee(initialAmountPaid),
+        badge: cleanModeBadge(initialPaymentMode),
+        tone: "emerald",
+      });
+    }
+    if (creditApplied > 0) {
+      rows.push({
+        label: "Supplier Credit Applied",
+        value: formatRupee(creditApplied),
+        tone: "emerald",
+      });
+    }
+    for (const sp of settlementPayments) {
+      rows.push({
+        label: "Settlement Paid",
+        value: formatRupee(sp.amount),
+        badge: cleanModeBadge(sp.paymentMode),
+        tone: "emerald",
+      });
+    }
+  }
+
+  const overpaidCredit = Math.max(
+    0,
+    round2(amountPaidTotal + creditApplied - netBillAmount),
+  );
+  if (overpaidCredit >= 0.01) {
+    rows.push({
+      label: "Excess Advance -> Supplier Credit",
+      value: `+${formatRupee(overpaidCredit)}`,
+      tone: "emerald",
+    });
+  }
+  if (oldDuesPaid > 0) {
+    rows.push({
+      label: "Past Dues Paid Alongside",
+      value: `+${formatRupee(oldDuesPaid)}`,
+      tone: "amber",
+    });
+  }
+
+  const singleMode =
+    !hasSplitSettlement ? cleanModeBadge(initialPaymentMode) : undefined;
+
+  return {
+    rows,
+    highlight: {
+      label: hasPostAdjustments ? "Net Bill" : "Total Bill",
+      value: formatRupee(netBillAmount),
+      tone: "default",
+    },
+    statusNote: {
+      text: singleMode ? `Settled in full (${singleMode})` : "Settled in full",
+      tone: "emerald",
+    },
   };
 }
 
