@@ -1,11 +1,10 @@
 "use client";
 
-import React from "react";
+import React, { useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { signOut } from "next-auth/react";
-import { lockRoleSessionAction } from "@/app/actions/auth-actions";
+import { performShopSignOut } from "@/lib/utils";
 import {
   Home,
   Receipt,
@@ -21,6 +20,7 @@ import {
   Lock,
   KeyRound,
   X,
+  Loader2,
 } from "lucide-react";
 import { TabId, UserRole } from "@/types/dashboard";
 
@@ -113,17 +113,12 @@ export function Sidebar({
     return pathname.startsWith(`/dashboard/${id}`);
   };
 
-  const handleSignOut = async () => {
-    if (typeof window !== "undefined") {
-      sessionStorage.removeItem("galla_role_session");
-      try {
-        const bc = new BroadcastChannel("galla_role_channel");
-        bc.postMessage({ type: "ROLE_LOGOUT" });
-        bc.close();
-      } catch {}
-    }
-    await lockRoleSessionAction();
-    await signOut({ callbackUrl: "/login" });
+  const [isSigningOut, setIsSigningOut] = useState(false);
+
+  const handleSignOut = () => {
+    if (isSigningOut) return;
+    setIsSigningOut(true);
+    performShopSignOut();
   };
 
   const renderNavContent = (isMobile = false) => (
@@ -266,14 +261,19 @@ export function Sidebar({
 
         <button
           type="button"
+          disabled={isSigningOut}
           onClick={() => {
-            if (isMobile && onCloseMobile) onCloseMobile();
+            if (isSigningOut) return;
             handleSignOut();
           }}
-          className="w-full flex items-center gap-2 px-[11px] py-[6px] rounded-[5px] text-[12.5px] font-sans font-medium text-galla-ink-soft hover:text-red-700 hover:bg-red-50/60 transition-colors cursor-pointer"
+          className="w-full flex items-center gap-2 px-[11px] py-[6px] rounded-[5px] text-[12.5px] font-sans font-medium text-galla-ink-soft hover:text-red-700 hover:bg-red-50/60 transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
         >
-          <LogOut className="h-3.5 w-3.5" />
-          <span>Sign Out</span>
+          {isSigningOut ? (
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          ) : (
+            <LogOut className="h-3.5 w-3.5" />
+          )}
+          <span>{isSigningOut ? "Signing Out..." : "Sign Out"}</span>
         </button>
       </div>
     </div>
