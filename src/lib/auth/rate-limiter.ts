@@ -3,20 +3,59 @@ interface RateLimitRecord {
   resetAt: number;
 }
 
-// Tier 1: Email + Password (5 attempts per 15 minutes)
+// Tier 1: Email + Password (5 attempts per 15 minutes, per shop account)
 const EMAIL_MAX_ATTEMPTS = 5;
 const EMAIL_WINDOW_MS = 15 * 60 * 1000;
-const emailAttempts = new Map<string, RateLimitRecord>();
 
-// Tier 2: Role Code / PIN (5 attempts per 10 minutes)
+// Tier 2: Role Code / PIN (5 attempts per 10 minutes, per tenant + IP)
 const PIN_MAX_ATTEMPTS = 5;
 const PIN_WINDOW_MS = 10 * 60 * 1000;
-const pinAttempts = new Map<string, RateLimitRecord>();
 
 // Tier 3: Admin / HQ Login (Strict: 3 attempts per 15 minutes)
 const HQ_MAX_ATTEMPTS = 3;
 const HQ_WINDOW_MS = 15 * 60 * 1000;
-const hqAttempts = new Map<string, RateLimitRecord>();
+
+// Tier 4: HQ Provisioning Email OTP Verification (5 attempts per 15 minutes)
+const PROVISION_OTP_MAX_ATTEMPTS = 5;
+const PROVISION_OTP_WINDOW_MS = 15 * 60 * 1000;
+
+// Tier 5: Main Password Reset Email OTP (5 attempts per 15 minutes)
+const PASSWORD_RESET_MAX_ATTEMPTS = 5;
+const PASSWORD_RESET_WINDOW_MS = 15 * 60 * 1000;
+
+interface RateLimitStoreSet {
+  emailAttempts: Map<string, RateLimitRecord>;
+  pinAttempts: Map<string, RateLimitRecord>;
+  hqAttempts: Map<string, RateLimitRecord>;
+  provisionOtpAttempts: Map<string, RateLimitRecord>;
+  passwordResetAttempts: Map<string, RateLimitRecord>;
+}
+
+const globalForRateLimit = globalThis as unknown as {
+  __gallaRateLimitV3?: RateLimitStoreSet;
+};
+
+const stores: RateLimitStoreSet =
+  globalForRateLimit.__gallaRateLimitV3 ??
+  (globalForRateLimit.__gallaRateLimitV3 = {
+    emailAttempts: new Map<string, RateLimitRecord>(),
+    pinAttempts: new Map<string, RateLimitRecord>(),
+    hqAttempts: new Map<string, RateLimitRecord>(),
+    provisionOtpAttempts: new Map<string, RateLimitRecord>(),
+    passwordResetAttempts: new Map<string, RateLimitRecord>(),
+  });
+
+const {
+  emailAttempts,
+  pinAttempts,
+  hqAttempts,
+  provisionOtpAttempts,
+  passwordResetAttempts,
+} = stores;
+
+function normalizeAccountKey(identifier: string): string {
+  return identifier.trim().toLowerCase();
+}
 
 // Generic helper
 function checkStore(
@@ -81,19 +120,28 @@ function recordFailInStore(
 }
 
 /* =========================================================================
-   Tier 1: Email + Password Rate Limiting
+   Tier 1: Email + Password Rate Limiting (Account-Scoped)
    ========================================================================= */
 
-export function checkEmailLoginRateLimit(identifier: string) {
-  return checkStore(emailAttempts, identifier, EMAIL_MAX_ATTEMPTS);
+export function checkEmailLoginRateLimit(accountEmail: string) {
+  return checkStore(emailAttempts, normalizeAccountKey(accountEmail), EMAIL_MAX_ATTEMPTS);
 }
 
-export function recordFailedEmailLogin(identifier: string) {
-  return recordFailInStore(emailAttempts, identifier, EMAIL_MAX_ATTEMPTS, EMAIL_WINDOW_MS);
+export function recordFailedEmailLogin(accountEmail: string) {
+  return recordFailInStore(
+    emailAttempts,
+    normalizeAccountKey(accountEmail),
+    EMAIL_MAX_ATTEMPTS,
+    EMAIL_WINDOW_MS
+  );
 }
 
-export function resetEmailLoginRateLimit(identifier: string): void {
-  emailAttempts.delete(identifier);
+export function resetEmailLoginRateLimit(accountEmail: string): void {
+  emailAttempts.delete(normalizeAccountKey(accountEmail));
+}
+
+export function resetAllEmailLoginRateLimits(): void {
+  emailAttempts.clear();
 }
 
 /* =========================================================================
@@ -126,6 +174,56 @@ export function recordFailedHqLogin(identifier: string) {
 
 export function resetHqLoginRateLimit(identifier: string): void {
   hqAttempts.delete(identifier);
+}
+
+/* =========================================================================
+   Tier 4: HQ Provisioning Email OTP Verification
+   ========================================================================= */
+
+export function checkProvisionOtpRateLimit(identifier: string) {
+  return checkStore(
+    provisionOtpAttempts,
+    identifier,
+    PROVISION_OTP_MAX_ATTEMPTS,
+  );
+}
+
+export function recordFailedProvisionOtp(identifier: string) {
+  return recordFailInStore(
+    provisionOtpAttempts,
+    identifier,
+    PROVISION_OTP_MAX_ATTEMPTS,
+    PROVISION_OTP_WINDOW_MS,
+  );
+}
+
+export function resetProvisionOtpRateLimit(identifier: string): void {
+  provisionOtpAttempts.delete(identifier);
+}
+
+/* =========================================================================
+   Tier 5: Main Shop Password Reset OTP Rate Limiting (Account-Scoped)
+   ========================================================================= */
+
+export function checkPasswordResetRateLimit(accountEmail: string) {
+  return checkStore(
+    passwordResetAttempts,
+    normalizeAccountKey(accountEmail),
+    PASSWORD_RESET_MAX_ATTEMPTS,
+  );
+}
+
+export function recordFailedPasswordReset(accountEmail: string) {
+  return recordFailInStore(
+    passwordResetAttempts,
+    normalizeAccountKey(accountEmail),
+    PASSWORD_RESET_MAX_ATTEMPTS,
+    PASSWORD_RESET_WINDOW_MS,
+  );
+}
+
+export function resetPasswordResetRateLimit(accountEmail: string): void {
+  passwordResetAttempts.delete(normalizeAccountKey(accountEmail));
 }
 
 // Backward compatibility aliases

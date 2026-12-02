@@ -15,6 +15,8 @@ import {
   SendEmailOptions,
   SendEmailResult,
   SendForgotPinOtpOptions,
+  SendProvisionOtpOptions,
+  SendMainPasswordResetOtpOptions,
   SendWelcomeOptions,
   SendPasswordResetOptions,
   SendOrderReceiptOptions,
@@ -65,6 +67,74 @@ export async function sendForgotPinOtpEmail(options: SendForgotPinOtpOptions): P
 
   console.log(`[Email] OTP email successfully sent to ${to} (Message-ID: ${result.messageId || "n/a"})`);
   return true;
+}
+
+/**
+ * Dispatches a 6-digit email verification OTP before provisioning a new salon tenant.
+ * Reply-To routes to Galla Support (galla.support@fouriertech.in).
+ */
+export async function sendProvisionOtpEmail(
+  options: SendProvisionOtpOptions,
+): Promise<SendEmailResult> {
+  const { to, salonName, otp, expiresInMinutes = 15 } = options;
+
+  console.log(`[Email] Dispatching salon provisioning OTP to ${to} (${salonName})...`);
+
+  const { html, text } = renderOtpEmail({
+    salonName,
+    otp,
+    expiresInMinutes,
+    purpose: "Salon Account Email Verification",
+  });
+
+  const result = await sendViaBrevo({
+    to,
+    subject: `Verify ${salonName} email — Your OTP is ${otp} — Galla`,
+    html,
+    text,
+    replyTo: GALLA_EMAIL_IDENTITIES.SUPPORT,
+    tags: ["otp", "provisioning-verification"],
+  });
+
+  if (!result.success) {
+    console.error(`[Email] Failed to dispatch provisioning OTP to ${to}:`, result.error);
+  }
+
+  return result;
+}
+
+/**
+ * Dispatches a 6-digit OTP to verify main shop account ownership before resetting main password.
+ * Reply-To routes to Galla Support (galla.support@fouriertech.in).
+ */
+export async function sendMainPasswordResetOtpEmail(
+  options: SendMainPasswordResetOtpOptions,
+): Promise<SendEmailResult> {
+  const { to, salonName, otp, expiresInMinutes = 15 } = options;
+
+  console.log(`[Email] Dispatching main password reset OTP to ${to} (${salonName})...`);
+
+  const { html, text } = renderOtpEmail({
+    salonName,
+    otp,
+    expiresInMinutes,
+    purpose: "Main Shop Password Reset",
+  });
+
+  const result = await sendViaBrevo({
+    to,
+    subject: `Your password reset OTP is ${otp} — Galla`,
+    html,
+    text,
+    replyTo: GALLA_EMAIL_IDENTITIES.SUPPORT,
+    tags: ["otp", "password-reset"],
+  });
+
+  if (!result.success) {
+    console.error(`[Email] Failed to dispatch password reset OTP to ${to}:`, result.error);
+  }
+
+  return result;
 }
 
 /**

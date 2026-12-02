@@ -72,11 +72,37 @@ CounterSchema.index({ tenantId: 1, name: 1 }, { unique: true });
 CounterSchema.statics.getNextTenantCode = async function (
   session?: ClientSession
 ): Promise<string> {
-  const counter = await this.findOneAndUpdate(
+  let existingMax = 0;
+  try {
+    const existingDocs = await this.db
+      .collection("tenants")
+      .find(
+        { tenantCode: { $regex: /^\d+$/ } },
+        { projection: { tenantCode: 1 }, session }
+      )
+      .toArray();
+    for (const doc of existingDocs as Array<{ tenantCode?: string }>) {
+      const n = parseInt(doc.tenantCode || "0", 10);
+      if (!Number.isNaN(n) && n > existingMax) existingMax = n;
+    }
+  } catch {
+    // Non-fatal if collection check unavailable before first tenant exists
+  }
+
+  let counter = await this.findOneAndUpdate(
     { tenantId: null, name: "tenant_code" },
     { $inc: { seq: 1 } },
     { upsert: true, new: true, setDefaultsOnInsert: true, session }
   );
+
+  if (counter.seq <= existingMax) {
+    counter =
+      (await this.findOneAndUpdate(
+        { tenantId: null, name: "tenant_code", seq: { $lt: existingMax + 1 } },
+        { $set: { seq: existingMax + 1 } },
+        { new: true, session }
+      )) || counter;
+  }
 
   return String(counter.seq).padStart(4, "0");
 };

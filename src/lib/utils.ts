@@ -2175,3 +2175,29 @@ export function computeInventoryValuation(products: any[]): InventoryValuationSu
   };
 }
 
+/**
+ * Formats remaining rate-limit cooldown seconds (e.g., "14m 59s" or "45s").
+ */
+export function formatCooldownTimer(seconds: number): string {
+  const safe = Math.max(0, Math.ceil(seconds));
+  const mins = Math.floor(safe / 60);
+  const secs = safe % 60;
+  if (mins <= 0) return `${secs}s`;
+  return `${mins}m ${secs.toString().padStart(2, "0")}s`;
+}
+
+/**
+ * Executes a clean shop logout by clearing local role state and navigating directly
+ * to the server logout endpoint so /dashboard never re-renders unauthenticated.
+ */
+export function performShopSignOut(): void {
+  if (typeof window === "undefined") return;
+  sessionStorage.removeItem("galla_role_session");
+  try {
+    const bc = new BroadcastChannel("galla_role_channel");
+    bc.postMessage({ type: "ROLE_LOGOUT" });
+    bc.close();
+  } catch {}
+  window.location.assign("/api/auth/logout");
+}
+

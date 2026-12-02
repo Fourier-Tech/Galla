@@ -55,6 +55,20 @@ export interface SendForgotPinOtpOptions {
   expiresInMinutes?: number;
 }
 
+export interface SendProvisionOtpOptions {
+  to: string;
+  salonName: string;
+  otp: string;
+  expiresInMinutes?: number;
+}
+
+export interface SendMainPasswordResetOtpOptions {
+  to: string;
+  salonName: string;
+  otp: string;
+  expiresInMinutes?: number;
+}
+
 export interface SendWelcomeOptions {
   to: string;
   salonName: string;
