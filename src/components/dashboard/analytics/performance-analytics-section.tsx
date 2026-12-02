@@ -273,6 +273,7 @@ export function PerformanceAnalyticsSection() {
           <InventoryIntelligenceCard
             topRetail={data.inventory.topRetailProducts}
             slowMoving={data.inventory.slowMovingStock}
+            valuation={data.inventory.valuation}
           />
         </div>
       )}

@@ -12,7 +12,7 @@ import { Supplier } from "@/lib/db/models/supplier.model";
 import { PurchaseOrder } from "@/lib/db/models/purchase-order.model";
 import { Expense } from "@/lib/db/models/expense.model";
 import { ensureDailyRollupsForRange } from "@/lib/analytics/rollup-service";
-import { resolveProductStock } from "@/lib/utils";
+import { resolveProductStock, computeInventoryValuation } from "@/lib/utils";
 import {
   AnalyticsRangePreset,
   AnalyticsResponseData,
@@ -690,7 +690,15 @@ export async function GET(request: Request) {
         ]),
         Product.find(
           { tenantId, isActive: true },
-          { name: 1, category: 1, stock: 1, sellStock: 1, purchaseCost: 1 }
+          {
+            name: 1,
+            category: 1,
+            stock: 1,
+            sellStock: 1,
+            purchaseCost: 1,
+            expectedSellPrice: 1,
+            isActive: 1,
+          }
         ).lean(),
       ]);
 
@@ -764,6 +772,8 @@ export async function GET(request: Request) {
         .sort((a: any, b: any) => b.lockedCapital - a.lockedCapital)
         .slice(0, 5);
 
+      const inventoryValuation = computeInventoryValuation(allActiveProducts || []);
+
       const performanceData: PerformanceAnalyticsData = {
         monthlyRange,
         startDate: startDate.toISOString(),
@@ -776,6 +786,13 @@ export async function GET(request: Request) {
         inventory: {
           topRetailProducts,
           slowMovingStock,
+          valuation: {
+            activeSkuCount: inventoryValuation.activeSkuCount,
+            totalSealedUnits: inventoryValuation.totalSealedUnits,
+            totalPurchaseValue: inventoryValuation.totalPurchaseValue,
+            totalRetailValue: inventoryValuation.totalRetailValue,
+            potentialMarginValue: inventoryValuation.potentialMarginValue,
+          },
         },
       };
 
