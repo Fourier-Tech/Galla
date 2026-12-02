@@ -191,30 +191,23 @@ export function DashboardClient({
       const rawStored = sessionStorage.getItem("galla_role_session");
       if (rawStored) {
         const parsed = JSON.parse(rawStored);
-        if (parsed?.role === "admin") {
-          setRole("admin");
-          roleRef.current = "admin";
-          setIsRoleLocked(false);
-          isRoleLockedRef.current = false;
-          return;
-        }
-        if (parsed?.role && parsed?.activeSessionId) {
-          // Keep window unlocked across in-place page refreshes
-          setRole(parsed.role);
-          roleRef.current = parsed.role;
-          setCurrentSessionId(parsed.activeSessionId);
-          currentSessionIdRef.current = parsed.activeSessionId;
+        if (parsed?.activeSessionId && parsed.activeSessionId === initialActiveSessionId) {
+          // Keep window unlocked using ONLY server-verified role (never trust client-stored role)
+          setRole(initialRole);
+          roleRef.current = initialRole;
+          setCurrentSessionId(initialActiveSessionId);
+          currentSessionIdRef.current = initialActiveSessionId;
           setIsRoleLocked(false);
           isRoleLockedRef.current = false;
           return;
         }
       }
 
-      // If sessionStorage has no role session, this window was closed & reopened -> lock counter
-      if (!rawStored) {
-        setIsRoleLocked(true);
-        isRoleLockedRef.current = true;
-      }
+      // If sessionStorage has no matching activeSessionId, this window was closed & reopened -> lock counter
+      sessionStorage.removeItem("galla_role_session");
+      setIsRoleLocked(true);
+      isRoleLockedRef.current = true;
+      lockRoleSessionAction().catch(() => {});
     } catch {
       // Fallback to server props
     }
@@ -292,6 +285,9 @@ export function DashboardClient({
     } catch {
       // Ignore broadcast errors
     }
+
+    // Hydrate full dashboard data from the server now that role cookie is verified
+    router.refresh();
   };
 
   // Instant in-memory tab state initialized directly from server props or URL path

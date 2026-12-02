@@ -1,18 +1,21 @@
 import { NextResponse } from "next/server";
-import { auth } from "@/auth";
 import { connectToDatabase } from "@/lib/db/mongodb";
 import { Tenant } from "@/lib/db/models/tenant.model";
+import { requireRoleSession } from "@/lib/auth/role-session";
 
 export async function GET() {
-  const session = await auth();
-
-  if (!session?.user?.tenantId) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  const guard = await requireRoleSession();
+  if (!guard.ok) {
+    return NextResponse.json({ error: guard.error }, { status: guard.status });
   }
 
   try {
     await connectToDatabase();
-    const tenant = await Tenant.findById(session.user.tenantId).select("-__v");
+    const tenant = await Tenant.findById(guard.tenantObjectId)
+      .select(
+        "tenantCode name slug status planType planExpiresAt phone address gstin stateCode profileImageUrl settings createdAt updatedAt"
+      )
+      .lean();
 
     if (!tenant) {
       return NextResponse.json({ error: "Tenant workspace not found" }, { status: 404 });

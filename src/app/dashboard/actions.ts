@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { ClientSession, Types } from "mongoose";
+import { z } from "zod";
 import { auth } from "@/auth";
 import { getRoleSession } from "@/lib/auth/role-session";
 import { connectToDatabase } from "@/lib/db/mongodb";
@@ -103,6 +104,28 @@ interface SessionLike {
   };
 }
 
+const objectIdStrSchema = z
+  .string()
+  .trim()
+  .refine((v) => Types.ObjectId.isValid(v), "Invalid ID format");
+
+const defectiveSealedSchema = z.object({
+  productId: objectIdStrSchema,
+  quantity: z.number().int().positive("Please enter a valid whole quantity"),
+  reason: z.string().trim().max(300).optional(),
+});
+
+const defectiveUnitSchema = z.object({
+  unitId: objectIdStrSchema,
+  reason: z.string().trim().max(300).optional(),
+});
+
+const replacementDateUpdateSchema = z.object({
+  replacementId: objectIdStrSchema,
+  newExpectedDate: z.string().trim().min(1).refine((v) => !isNaN(Date.parse(v)), "Invalid expected date"),
+  notes: z.string().trim().max(500).optional(),
+});
+
 async function broadcastUpdate(
   tenantId: Types.ObjectId | string,
   actionType: string,
@@ -121,6 +144,12 @@ async function broadcastUpdate(
 async function resolveTenantId(
   session: SessionLike,
 ): Promise<Types.ObjectId | null> {
+  // Enforce Tier-2 Role PIN lock across all 55 dashboard server actions
+  const roleSession = await getRoleSession().catch(() => null);
+  if (!roleSession?.role || roleSession.evicted) {
+    return null;
+  }
+
   let resolvedId: Types.ObjectId | null = null;
   const tenantIdStr = session?.user?.tenantId;
   if (tenantIdStr && Types.ObjectId.isValid(tenantIdStr)) {
@@ -139,16 +168,18 @@ async function resolveTenantId(
 
   if (!resolvedId) return null;
 
+  // Ensure role token tenant matches resolved tenant when present on roleSession
+  if (roleSession.tenantId && roleSession.tenantId !== resolvedId.toString()) {
+    return null;
+  }
+
   // Block all counter operations if salon account is suspended (HQ Admin impersonation is exempt)
   const tenant = await Tenant.findById(resolvedId).select("status").lean();
   if (!tenant) return null;
 
-  if (tenant.status === "suspended") {
-    const roleSession = await getRoleSession().catch(() => null);
-    if (roleSession?.role !== "admin") {
-      console.warn(`[Actions] Operation rejected: Tenant ${resolvedId} is suspended.`);
-      return null;
-    }
+  if (tenant.status === "suspended" && roleSession.role !== "admin") {
+    console.warn(`[Actions] Operation rejected: Tenant ${resolvedId} is suspended.`);
+    return null;
   }
 
   return resolvedId;
@@ -1006,7 +1037,7 @@ async function revertOrderEffects(params: {
       }
     }
     deletedExpenseIds.push(exp._id.toString());
-    await Expense.deleteOne({ _id: exp._id }, { session: dbSession });
+    await Expense.deleteOne({ _id: exp._id, tenantId }, { session: dbSession });
   }
 
   // Restore one-time product stock directly from fulfilled service/package items when no legacy internal_transfer expense exists
@@ -2892,7 +2923,7 @@ export async function deleteOrderAction(rawInput: unknown): Promise<{
       );
 
       // Permanently remove the order document so no ghost "cancelled_refunded" records leak anywhere
-      await Order.deleteOne({ _id: order._id }, { session: dbSession });
+      await Order.deleteOne({ _id: order._id, tenantId }, { session: dbSession });
 
       return {
         updatedProducts,
@@ -3980,10 +4011,11 @@ export async function markSealedProductDefectiveAction(input: {
     const tenantId = await resolveTenantId(session);
     if (!tenantId) return { success: false, error: "Tenant not found" };
 
-    const { productId, quantity } = input;
-    if (!quantity || quantity <= 0 || !Number.isInteger(quantity)) {
-      return { success: false, error: "Please enter a valid whole quantity" };
+    const parsedInput = defectiveSealedSchema.safeParse(input);
+    if (!parsedInput.success) {
+      return { success: false, error: parsedInput.error.issues[0]?.message || "Invalid input" };
     }
+    const { productId, quantity } = parsedInput.data;
 
     const result = await withTransaction(async (dbSession) => {
       const product = await Product.findOne({
@@ -4067,7 +4099,11 @@ export async function markProductUnitDefectiveAction(input: {
     const tenantId = await resolveTenantId(session);
     if (!tenantId) return { success: false, error: "Tenant not found" };
 
-    const { unitId, reason } = input;
+    const parsedInput = defectiveUnitSchema.safeParse(input);
+    if (!parsedInput.success) {
+      return { success: false, error: parsedInput.error.issues[0]?.message || "Invalid unit ID" };
+    }
+    const { unitId, reason } = parsedInput.data;
 
     const result = await withTransaction(async (dbSession) => {
       const unit = await ProductUnit.findOne({
@@ -7074,6 +7110,12 @@ export async function uploadSalonProfileImageAction(
     if (!session?.user) {
       return { success: false, error: "Unauthorized session" };
     }
+    if (userRole !== "owner" && userRole !== "admin") {
+      return {
+        success: false,
+        error: "Forbidden: Only owners can update salon profile image.",
+      };
+    }
 
     const file = formData.get("file") as File | null;
     if (!file || !(file instanceof File)) {
@@ -7347,8 +7389,13 @@ export async function toggleServiceStatusAction(serviceId: string): Promise<{
       return { success: false, error: "Tenant not found" };
     }
 
+    const parsedId = objectIdStrSchema.safeParse(serviceId);
+    if (!parsedId.success) {
+      return { success: false, error: "Invalid service ID" };
+    }
+
     const doc = await Service.findOne({
-      _id: new Types.ObjectId(serviceId),
+      _id: new Types.ObjectId(parsedId.data),
       tenantId: new Types.ObjectId(tenantId),
     });
     if (!doc) {
@@ -7392,9 +7439,14 @@ export async function deleteServiceAction(serviceId: string): Promise<{
       return { success: false, error: "Tenant not found" };
     }
 
+    const parsedId = objectIdStrSchema.safeParse(serviceId);
+    if (!parsedId.success) {
+      return { success: false, error: "Invalid service ID" };
+    }
+
     const hasActiveOrders = await Order.exists({
       tenantId: new Types.ObjectId(tenantId),
-      "lineItems.itemId": new Types.ObjectId(serviceId),
+      "lineItems.itemId": new Types.ObjectId(parsedId.data),
       status: { $in: ["created", "advance_paid"] },
     });
     if (hasActiveOrders) {
@@ -7405,7 +7457,7 @@ export async function deleteServiceAction(serviceId: string): Promise<{
     }
 
     const deleted = await Service.findOneAndDelete({
-      _id: new Types.ObjectId(serviceId),
+      _id: new Types.ObjectId(parsedId.data),
       tenantId: new Types.ObjectId(tenantId),
     });
     if (!deleted) {
@@ -7633,8 +7685,13 @@ export async function togglePackageStatusAction(packageId: string): Promise<{
       return { success: false, error: "Tenant not found" };
     }
 
+    const parsedId = objectIdStrSchema.safeParse(packageId);
+    if (!parsedId.success) {
+      return { success: false, error: "Invalid package ID" };
+    }
+
     const doc = await PackageTemplate.findOne({
-      _id: new Types.ObjectId(packageId),
+      _id: new Types.ObjectId(parsedId.data),
       tenantId: new Types.ObjectId(tenantId),
     });
     if (!doc) {
@@ -7678,9 +7735,14 @@ export async function deletePackageAction(packageId: string): Promise<{
       return { success: false, error: "Tenant not found" };
     }
 
+    const parsedId = objectIdStrSchema.safeParse(packageId);
+    if (!parsedId.success) {
+      return { success: false, error: "Invalid package ID" };
+    }
+
     const hasActiveOrders = await Order.exists({
       tenantId: new Types.ObjectId(tenantId),
-      "lineItems.itemId": new Types.ObjectId(packageId),
+      "lineItems.itemId": new Types.ObjectId(parsedId.data),
       status: { $in: ["created", "advance_paid"] },
     });
     if (hasActiveOrders) {
@@ -7691,7 +7753,7 @@ export async function deletePackageAction(packageId: string): Promise<{
     }
 
     const deleted = await PackageTemplate.findOneAndDelete({
-      _id: new Types.ObjectId(packageId),
+      _id: new Types.ObjectId(parsedId.data),
       tenantId: new Types.ObjectId(tenantId),
     });
     if (!deleted) {
@@ -10326,8 +10388,17 @@ export async function updateCustomerReplacementDateAction(
     const tenantId = await resolveTenantId(session);
     if (!tenantId) return { success: false, error: "Tenant not found" };
 
+    const parsedRep = replacementDateUpdateSchema.safeParse({
+      replacementId,
+      newExpectedDate,
+      notes,
+    });
+    if (!parsedRep.success) {
+      return { success: false, error: parsedRep.error.issues[0]?.message || "Invalid replacement update" };
+    }
+
     const cr = await CustomerReplacement.findOne({
-      _id: replacementId,
+      _id: parsedRep.data.replacementId,
       tenantId,
     });
     if (!cr) return { success: false, error: "Replacement record not found" };
@@ -10358,9 +10429,14 @@ export async function markCustomerReplacementCollectedAction(
     const tenantId = await resolveTenantId(session);
     if (!tenantId) return { success: false, error: "Tenant not found" };
 
+    const parsedId = objectIdStrSchema.safeParse(replacementId);
+    if (!parsedId.success) {
+      return { success: false, error: "Invalid replacement ID" };
+    }
+
     const result = await withTransaction(async (dbSession) => {
       const cr = await CustomerReplacement.findOne({
-        _id: replacementId,
+        _id: parsedId.data,
         tenantId,
       }).session(dbSession);
       if (!cr) throw new Error("Replacement record not found");

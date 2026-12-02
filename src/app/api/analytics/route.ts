@@ -1,10 +1,8 @@
 import { NextResponse } from "next/server";
 import { Types } from "mongoose";
-import { auth } from "@/auth";
-import { getRoleSession } from "@/lib/auth/role-session";
+import { z } from "zod";
+import { requireRoleSession } from "@/lib/auth/role-session";
 import { connectToDatabase } from "@/lib/db/mongodb";
-import { Tenant } from "@/lib/db/models/tenant.model";
-import { User } from "@/lib/db/models/user.model";
 import { Order } from "@/lib/db/models/order.model";
 import { Product } from "@/lib/db/models/product.model";
 import { Customer } from "@/lib/db/models/customer.model";
@@ -373,59 +371,37 @@ const EFFECTIVE_ORDER_PAID_EXPR = {
   ],
 };
 
+const analyticsSectionSchema = z.enum([
+  "main",
+  "traffic",
+  "weekday",
+  "consumption_details",
+  "performance",
+  "all",
+]).default("main");
+
 export async function GET(request: Request) {
   try {
-    const session = await auth();
-    if (!session?.user) {
+    const guard = await requireRoleSession({ allowedRoles: ["owner", "admin"] });
+    if (!guard.ok) {
       return NextResponse.json(
-        { success: false, error: "Unauthorized session" },
-        { status: 401 }
-      );
-    }
-
-    const roleSession = await getRoleSession();
-    if (!roleSession) {
-      return NextResponse.json(
-        { success: false, error: "Unauthorized role session" },
-        { status: 401 }
-      );
-    }
-
-    const { role } = roleSession;
-    if (role !== "owner" && role !== "admin") {
-      return NextResponse.json(
-        {
-          success: false,
-          error: "Forbidden: Executive business analytics are restricted to owners only",
-        },
-        { status: 403 }
+        { success: false, error: guard.error },
+        { status: guard.status }
       );
     }
 
     await connectToDatabase();
-
-    let tenantId: Types.ObjectId | null = null;
-    if (session.user.tenantId) {
-      tenantId = new Types.ObjectId(session.user.tenantId);
-    } else {
-      const user = await User.findById(session.user.id).select("tenantId").lean();
-      if (user?.tenantId) {
-        tenantId = user.tenantId as Types.ObjectId;
-      } else {
-        const tenant = await Tenant.findOne().select("_id").lean();
-        if (tenant) tenantId = tenant._id as Types.ObjectId;
-      }
-    }
-
-    if (!tenantId) {
-      return NextResponse.json(
-        { success: false, error: "Tenant context not found" },
-        { status: 404 }
-      );
-    }
+    const tenantId = guard.tenantObjectId;
 
     const { searchParams } = new URL(request.url);
-    const section = searchParams.get("section") || "main";
+    const parsedSection = analyticsSectionSchema.safeParse(searchParams.get("section") || "main");
+    if (!parsedSection.success) {
+      return NextResponse.json(
+        { success: false, error: "Invalid analytics section parameter" },
+        { status: 400 }
+      );
+    }
+    const section = parsedSection.data;
 
     // ==========================================
     // SECTION: TRAFFIC (Hourly Booking Density)
@@ -704,8 +680,20 @@ export async function GET(request: Request) {
                 {
                   $lookup: {
                     from: "services",
-                    localField: "lineItems.itemId",
-                    foreignField: "_id",
+                    let: { svcId: "$lineItems.itemId" },
+                    pipeline: [
+                      {
+                        $match: {
+                          $expr: {
+                            $and: [
+                              { $eq: ["$_id", "$$svcId"] },
+                              { $eq: ["$tenantId", tenantId] },
+                            ],
+                          },
+                        },
+                      },
+                      { $project: { category: 1 } },
+                    ],
                     as: "serviceDoc",
                   },
                 },
@@ -986,6 +974,7 @@ export async function GET(request: Request) {
                       $match: {
                         $expr: {
                           $and: [
+                            { $eq: ["$tenantId", tenantId] },
                             { $eq: ["$customerId", "$$custId"] },
                             { $lt: ["$createdAt", "$$firstWinDate"] },
                             { $not: { $in: ["$status", EXCLUDED_ORDER_STATUSES] } },

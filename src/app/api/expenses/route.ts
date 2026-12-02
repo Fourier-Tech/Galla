@@ -1,12 +1,21 @@
 import { NextResponse } from "next/server";
-import { Types } from "mongoose";
-import { auth } from "@/auth";
+import { z } from "zod";
 import { connectToDatabase } from "@/lib/db/mongodb";
-import { Tenant } from "@/lib/db/models/tenant.model";
-import { User } from "@/lib/db/models/user.model";
 import { Expense } from "@/lib/db/models/expense.model";
 import { DashboardExpense } from "@/types/dashboard";
-import { formatOrderTime, checkIsToday } from "@/lib/utils";
+import { requireRoleSession } from "@/lib/auth/role-session";
+import { formatOrderTime, checkIsToday, escapeRegex, getTodayISTBounds } from "@/lib/utils";
+
+const isoDateRegex = /^\d{4}-\d{2}-\d{2}$/;
+const expensesQuerySchema = z.object({
+  page: z.coerce.number().int().min(1).default(1),
+  pageSize: z.coerce.number().int().min(1).max(100).default(20),
+  category: z.string().trim().max(60).default("all"),
+  search: z.string().trim().max(120).default(""),
+  startDate: z.string().regex(isoDateRegex).or(z.literal("")).default(""),
+  endDate: z.string().regex(isoDateRegex).or(z.literal("")).default(""),
+  sortOrder: z.enum(["newest", "oldest"]).optional(),
+});
 
 function mapExpenseCategory(
   cat: string,
@@ -51,47 +60,36 @@ function getMongoCategoryFilter(categoryParam: string) {
 
 export async function GET(request: Request) {
   try {
-    const session = await auth();
-    if (!session?.user) {
+    const guard = await requireRoleSession();
+    if (!guard.ok) {
       return NextResponse.json(
-        { success: false, error: "Unauthorized session" },
-        { status: 401 }
+        { success: false, error: guard.error },
+        { status: guard.status }
       );
     }
 
     await connectToDatabase();
+    const tenantId = guard.tenantObjectId;
 
-    // Zero-tolerance multi-tenant scoping: resolve tenantId strictly server-side
-    let tenantId: Types.ObjectId | null = null;
-    const sessionTenantId = session.user.tenantId;
-
-    if (sessionTenantId && Types.ObjectId.isValid(sessionTenantId)) {
-      const exists = await Tenant.exists({ _id: new Types.ObjectId(sessionTenantId) });
-      if (exists) tenantId = new Types.ObjectId(sessionTenantId);
-    }
-
-    if (!tenantId && session.user.id && Types.ObjectId.isValid(session.user.id)) {
-      const dbUser = await User.findById(new Types.ObjectId(session.user.id));
-      if (dbUser && dbUser.tenantId) {
-        tenantId = dbUser.tenantId;
-      }
-    }
-
-    if (!tenantId) {
+    const { searchParams } = new URL(request.url);
+    const parsedQuery = expensesQuerySchema.safeParse({
+      page: searchParams.get("page") ?? undefined,
+      pageSize: searchParams.get("pageSize") ?? undefined,
+      category: searchParams.get("category") ?? undefined,
+      search: searchParams.get("search") ?? undefined,
+      startDate: searchParams.get("startDate") ?? undefined,
+      endDate: searchParams.get("endDate") ?? undefined,
+      sortOrder: searchParams.get("sortOrder") ?? undefined,
+    });
+    if (!parsedQuery.success) {
       return NextResponse.json(
-        { success: false, error: "Salon tenant not found" },
-        { status: 404 }
+        { success: false, error: parsedQuery.error.issues[0]?.message || "Invalid query parameters" },
+        { status: 400 }
       );
     }
 
-    const { searchParams } = new URL(request.url);
-    const page = Math.max(1, Number(searchParams.get("page")) || 1);
-    const pageSize = Math.max(1, Math.min(100, Number(searchParams.get("pageSize")) || 20));
-    const category = searchParams.get("category") || "all";
-    const search = (searchParams.get("search") || "").trim();
-    const startDate = searchParams.get("startDate") || "";
-    const endDate = searchParams.get("endDate") || "";
-    const sortOrder = searchParams.get("sortOrder") === "oldest" ? "oldest" : "newest";
+    const { page, pageSize, category, search, startDate, endDate } = parsedQuery.data;
+    const sortOrder = parsedQuery.data.sortOrder === "oldest" ? "oldest" : "newest";
 
     const query: Record<string, unknown> = {
       tenantId,
@@ -105,8 +103,11 @@ export async function GET(request: Request) {
       }
     }
 
-    // Date range filter (against expenseDate or createdAt)
-    if (startDate || endDate) {
+    // Privacy invariant: Staff can ONLY view Today's expenses (ignore historical date range)
+    if (guard.role === "staff") {
+      const { start, end } = getTodayISTBounds();
+      query.expenseDate = { $gte: start, $lte: end };
+    } else if (startDate || endDate) {
       const dateFilter: { $gte?: Date; $lte?: Date } = {};
       if (startDate && endDate) {
         const from = startDate <= endDate ? startDate : endDate;
@@ -123,7 +124,7 @@ export async function GET(request: Request) {
 
     // Search filter (expenseNumber, title, recipient, notes, or exact amount)
     if (search) {
-      const regex = new RegExp(search, "i");
+      const regex = new RegExp(escapeRegex(search), "i");
       const searchConditions: Record<string, unknown>[] = [
         { expenseNumber: regex },
         { title: regex },

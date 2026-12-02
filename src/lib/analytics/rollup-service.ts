@@ -446,6 +446,7 @@ export async function syncRollupForPeriod(
                       $match: {
                         $expr: {
                           $and: [
+                            { $eq: ["$tenantId", tenantId] },
                             { $eq: ["$customerId", "$$cId"] },
                             { $lt: ["$createdAt", startDate] },
                             {
