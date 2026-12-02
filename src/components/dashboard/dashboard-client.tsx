@@ -1395,6 +1395,15 @@ export function DashboardClient({
     );
   };
 
+  const handleAddCustomer = (newCustomer: DashboardCustomer) => {
+    setCustomers((prev) => {
+      if (prev.some((c) => c.id === newCustomer.id || c.phone === newCustomer.phone)) {
+        return prev;
+      }
+      return [newCustomer, ...prev];
+    });
+  };
+
   const handleUpdateCustomer = (updatedCustomer: DashboardCustomer) => {
     setCustomers((prev) =>
       prev.map((c) =>
@@ -1631,6 +1640,7 @@ export function DashboardClient({
               onOpenSettle={(order) => setSettleOrder(order)}
               onOpenRefund={(order) => setRefundOrder(order)}
               onOpenReschedule={handleRescheduleOrder}
+              onAddCustomer={handleAddCustomer}
               onUpdateCustomer={handleUpdateCustomer}
             />
           )}

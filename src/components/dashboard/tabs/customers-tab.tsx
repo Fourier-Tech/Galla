@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useMemo } from "react";
-import { Search, ChevronLeft, ChevronRight, AlertCircle, Phone, MessageSquare } from "lucide-react";
+import { Search, ChevronLeft, ChevronRight, AlertCircle, Phone, MessageSquare, Plus } from "lucide-react";
 import { DashboardCustomer, DashboardOrder } from "@/types/dashboard";
 import { formatPhoneNumber, formatRupee, formatNoteDisplay } from "@/lib/utils";
 import { CustomerDetailsView } from "@/components/dashboard/customer-details-view";
@@ -14,6 +14,7 @@ interface CustomersTabProps {
   onOpenSettle?: (order: DashboardOrder) => void;
   onOpenRefund?: (order: DashboardOrder) => void;
   onOpenReschedule?: (order: DashboardOrder) => void;
+  onAddCustomer?: (customer: DashboardCustomer) => void;
   onUpdateCustomer?: (customer: DashboardCustomer) => void;
 }
 
@@ -24,6 +25,7 @@ export function CustomersTab({
   onOpenSettle,
   onOpenRefund,
   onOpenReschedule,
+  onAddCustomer,
   onUpdateCustomer,
 }: CustomersTabProps) {
   const [selectedCustomer, setSelectedCustomer] = useState<DashboardCustomer | null>(null);
@@ -83,6 +85,25 @@ export function CustomersTab({
     return filteredCustomers.slice(start, start + pageSize);
   }, [filteredCustomers, currentPage, pageSize]);
 
+  const customerModal = (
+    <CustomerModal
+      isOpen={isEditModalOpen}
+      onClose={() => {
+        setIsEditModalOpen(false);
+        setCustomerToEdit(null);
+      }}
+      customerToEdit={customerToEdit}
+      onSaveCustomer={(saved) => {
+        if (customerToEdit) {
+          setSelectedCustomer(saved);
+          onUpdateCustomer?.(saved);
+        } else {
+          onAddCustomer?.(saved);
+        }
+      }}
+    />
+  );
+
   // Sub-view: Customer Detail View (same pattern as Orders & Bills in Inventory tab)
   if (selectedCustomer) {
     return (
@@ -101,25 +122,15 @@ export function CustomersTab({
           }}
         />
 
-        <CustomerModal
-          isOpen={isEditModalOpen}
-          onClose={() => {
-            setIsEditModalOpen(false);
-            setCustomerToEdit(null);
-          }}
-          customerToEdit={customerToEdit}
-          onSaveCustomer={(updated) => {
-            setSelectedCustomer(updated);
-            onUpdateCustomer?.(updated);
-          }}
-        />
+        {customerModal}
       </>
     );
   }
 
   return (
+    <>
     <div className="space-y-6 w-full animate-in fade-in duration-150">
-      {/* Header with Search */}
+      {/* Header with Search & Add */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2.5">
@@ -135,18 +146,32 @@ export function CustomersTab({
           </p>
         </div>
 
-        <div className="flex items-center gap-2 px-[13px] py-[8px] rounded-[5px] bg-galla-surface border border-galla-line w-full sm:w-64 focus-within:border-galla-teal focus-within:ring-1 focus-within:ring-galla-teal transition-all">
-          <Search className="h-4 w-4 text-galla-ink-soft shrink-0" />
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => {
-              setSearch(e.target.value);
-              setPage(1);
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 w-full sm:w-auto">
+          <div className="flex items-center gap-2 px-[13px] py-[8px] rounded-[5px] bg-galla-surface border border-galla-line w-full sm:w-64 focus-within:border-galla-teal focus-within:ring-1 focus-within:ring-galla-teal transition-all">
+            <Search className="h-4 w-4 text-galla-ink-soft shrink-0" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => {
+                setSearch(e.target.value);
+                setPage(1);
+              }}
+              placeholder="Search by phone or name"
+              className="w-full bg-transparent font-sans text-[13px] text-galla-ink placeholder:text-galla-ink-soft/50 outline-none"
+            />
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              setCustomerToEdit(null);
+              setIsEditModalOpen(true);
             }}
-            placeholder="Search by phone or name"
-            className="w-full bg-transparent font-sans text-[13px] text-galla-ink placeholder:text-galla-ink-soft/50 outline-none"
-          />
+            className="inline-flex items-center justify-center gap-1.5 bg-galla-teal hover:opacity-95 text-white font-sans text-[14px] font-medium px-[13px] py-[8px] rounded-[5px] shadow-sm transition-all cursor-pointer shrink-0"
+          >
+            <Plus className="h-4 w-4" />
+            <span>Add Customer</span>
+          </button>
         </div>
       </div>
 
@@ -389,6 +414,8 @@ export function CustomersTab({
         </div>
       </div>
     </div>
+    {customerModal}
+    </>
   );
 }
 
