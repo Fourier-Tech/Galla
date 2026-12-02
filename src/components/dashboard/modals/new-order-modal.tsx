@@ -2049,7 +2049,9 @@ export function NewOrderModal({
                                 className="text-[11.5px] font-medium text-galla-teal hover:underline cursor-pointer text-left"
                               >
                                 {hasMeta
-                                  ? `${summaryParts.join(" • ")} (Edit)`
+                                  ? settlementMode !== "advance" && hasPartialProducts && unitCount === 0
+                                    ? `${summaryParts.join(" • ")} • + Add Product Used`
+                                    : `${summaryParts.join(" • ")} (Edit)`
                                   : settlementMode === "advance"
                                     ? "+ Staff (Optional)"
                                     : hasPartialProducts
@@ -2073,6 +2075,16 @@ export function NewOrderModal({
                           const assignedCount = item.packageStaffAssignments
                             ? Object.values(item.packageStaffAssignments).filter(Boolean).length
                             : 0;
+                          const pkgHasPartial = Boolean(
+                            pkg?.services?.some((ps) => {
+                              const srv = services.find(
+                                (s) =>
+                                  s.id === ps.serviceId ||
+                                  s.name.toLowerCase() === ps.name.toLowerCase(),
+                              );
+                              return Boolean(srv?.products?.some((p) => p.usageType === "partial"));
+                            }),
+                          );
                           const hasMeta = Boolean(item.staffName) || assignedCount > 0 || unitCount > 0;
                           const summaryParts = [
                             item.staffName
@@ -2101,7 +2113,9 @@ export function NewOrderModal({
                                 className="text-[11.5px] font-medium text-galla-teal hover:underline cursor-pointer text-left"
                               >
                                 {hasMeta
-                                  ? `${summaryParts.join(" • ")} (Edit)`
+                                  ? settlementMode !== "advance" && pkgHasPartial && unitCount === 0
+                                    ? `${summaryParts.join(" • ")} • + Add Product Used`
+                                    : `${summaryParts.join(" • ")} (Edit)`
                                   : settlementMode === "advance"
                                     ? `+ Services & Staff${svcCount > 0 ? ` (${svcCount})` : ""}`
                                     : `+ Services, Staff & Units${svcCount > 0 ? ` (${svcCount})` : ""}`}

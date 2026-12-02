@@ -297,6 +297,17 @@ export function AdvanceBookingsModal({
     setSelectedDate(dateStr);
     setExpandedService(null);
     updateUrlParams(dateStr, null);
+
+    const match = /^(\d{4})-(\d{2})-\d{2}$/.exec(dateStr);
+    if (match) {
+      const y = Number(match[1]);
+      const m = Number(match[2]);
+      if (y !== currentYear || m !== currentMonth) {
+        setCurrentYear(y);
+        setCurrentMonth(m);
+        fetchMonthData(y, m, dateStr);
+      }
+    }
   };
 
   const handleToggleService = (serviceName: string) => {
