@@ -37,6 +37,7 @@ import {
   getBillStatus,
   extractGstStateCode,
   getGstStateInfo,
+  buildPurchaseBillBreakdown,
 } from "@/lib/utils";
 
 function formatDateTime(dateStr?: string | Date | null): string | null {
@@ -281,25 +282,10 @@ export function PurchaseBillDetailsModal({
     return sum + Math.max(0, total - due);
   }, 0);
 
-  // Settlement payments (cash / upi / card / bank_transfer payments made after order creation)
-  const settlementPayments = (resolvedPayments || []).filter(
-    (p) =>
-      p.type === "settlement" &&
-      p.amount > 0 &&
-      p.paymentMode !== "credit" &&
-      p.paymentMode !== "reduce_due",
-  );
-
-  const totalSettlementPaid = settlementPayments.reduce(
-    (sum, p) => sum + p.amount,
-    0,
-  );
-
   // Initial payment made at order creation (FIXED to order placement)
   const initialPayment =
-    (resolvedPayments || []).find(
-      (p) => p.type === "initial" || p.type === "full_payment",
-    ) ||
+    (resolvedPayments || []).find((p) => p.type === "initial") ||
+    (resolvedPayments || []).find((p) => p.type === "full_payment") ||
     (resolvedPayments || []).find(
       (p) =>
         p.type !== "settlement" &&
@@ -311,6 +297,21 @@ export function PurchaseBillDetailsModal({
         p.paymentMode !== "credit" &&
         p.amount > 0,
     );
+
+  // Settlement payments (cash / upi / card / bank_transfer payments made after order creation)
+  const settlementPayments = (resolvedPayments || []).filter(
+    (p) =>
+      (p.type === "settlement" ||
+        (p !== initialPayment && p.type === "full_payment")) &&
+      p.amount > 0 &&
+      p.paymentMode !== "credit" &&
+      p.paymentMode !== "reduce_due",
+  );
+
+  const totalSettlementPaid = settlementPayments.reduce(
+    (sum, p) => sum + p.amount,
+    0,
+  );
 
   const initialAmountPaid =
     initialPayment && typeof initialPayment.amount === "number"
@@ -326,15 +327,6 @@ export function PurchaseBillDetailsModal({
         return sum + item.purchaseCost * (qty > 0 ? qty : 1);
       }, 0)
       : bill.totalAmount;
-
-  const priceDiff = bill.totalAmount - itemsTotalCost;
-  const hasDiscount = priceDiff < 0;
-  const hasExtraCharge = priceDiff > 0;
-  const discountAmount = Math.abs(priceDiff);
-  const extraChargeAmount = priceDiff;
-
-  // Initial Pending Due when order was placed (FIXED to order placement)
-  const initialPendingDue = Math.max(0, bill.totalAmount - initialAmountPaid);
 
   // Total Credit Applied (from supplier credit)
   const paymentsCreditApplied = (resolvedPayments || [])
@@ -355,12 +347,10 @@ export function PurchaseBillDetailsModal({
       : 0;
 
   const totalCreditApplied = Math.max(paymentsCreditApplied, ledgerCreditApplied);
-
-  // Current Payable Amount
-  const payableAmount = Math.max(
-    0,
-    initialPendingDue - totalDueDeductions - totalCreditApplied - totalSettlementPaid,
-  );
+  const oldDuesPaid =
+    bill.ledgerAdjustment && Number(bill.ledgerAdjustment) < 0
+      ? Math.abs(Number(bill.ledgerAdjustment))
+      : 0;
 
   const initials = bill.supplierName
     ? bill.supplierName
@@ -707,18 +697,24 @@ export function PurchaseBillDetailsModal({
               </div>
 
               {/* Block 3: Payment Status */}
-              <div className={`p-3.5 rounded-[6px] border space-y-1 ${isPaid
-                  ? "bg-emerald-50/50 border-emerald-200/80"
-                  : isPartial
-                    ? "bg-amber-50/50 border-amber-200/80"
-                    : "bg-rose-50/50 border-rose-200/80"
+              <div className={`p-3.5 rounded-[6px] border space-y-1 ${isAdvance && bill.totalAmount === 0
+                  ? "bg-amber-50/50 border-amber-200/80"
+                  : isPaid
+                    ? "bg-emerald-50/50 border-emerald-200/80"
+                    : isPartial
+                      ? "bg-amber-50/50 border-amber-200/80"
+                      : "bg-rose-50/50 border-rose-200/80"
                 }`}>
                 <span className="text-[11.5px] font-medium text-galla-ink-soft flex items-center gap-1">
                   <Wallet className="h-3.5 w-3.5 text-galla-teal" />
                   <span>Payment Status</span>
                 </span>
                 <div className="text-[13px] font-bold">
-                  {isPaid ? (
+                  {isAdvance && bill.totalAmount === 0 ? (
+                    <span className="text-amber-800">
+                      Advance Paid ({formatRupee(bill.amountPaid)}) &bull; Price TBD
+                    </span>
+                  ) : isPaid ? (
                     <span className="text-emerald-800">Fully Settled</span>
                   ) : isPartial ? (
                     <span className="text-amber-800">Partially Paid ({formatRupee(dueAmount)} due)</span>
@@ -882,7 +878,11 @@ export function PurchaseBillDetailsModal({
                         <div className="flex items-center gap-2 text-[12px] text-galla-ink-soft flex-wrap pl-9">
                           <span className="inline-flex items-center gap-1 bg-galla-paper px-2 py-0.5 rounded-[4px] border border-galla-line/70 text-galla-ink font-medium">
                             <span className="text-galla-ink-soft text-[11px]">Price:</span>
-                            <strong className="tabular-nums text-galla-ink">{formatRupee(item.purchaseCost)}</strong>
+                            <strong className="tabular-nums text-galla-ink">
+                              {isAdvance && item.purchaseCost === 0 && !item.isReplacement
+                                ? "TBD"
+                                : formatRupee(item.purchaseCost)}
+                            </strong>
                           </span>
 
                           <span className="inline-flex items-center gap-1 bg-galla-paper px-2 py-0.5 rounded-[4px] border border-galla-line/70 text-galla-ink font-medium">
@@ -1132,7 +1132,7 @@ export function PurchaseBillDetailsModal({
               />
             </div>
 
-            <div className="space-y-2.5 text-[13px] pt-1">
+            <div className="space-y-2 text-[13px] pt-1">
               {/* GST Tax Breakdown (when GST applies) */}
               {bill.gstBreakdown && bill.gstBreakdown.totalGstAmount > 0 && (
                 <GstBreakdownCard
@@ -1142,138 +1142,118 @@ export function PurchaseBillDetailsModal({
                   totalCgstAmount={bill.gstBreakdown.totalCgstAmount}
                   totalSgstAmount={bill.gstBreakdown.totalSgstAmount}
                   totalIgstAmount={bill.gstBreakdown.totalIgstAmount}
-                  determinationReason={bill.gstBreakdown.determinationReason}
-                  className="mb-1"
+                  className="mb-2"
                 />
               )}
 
-              {/* 1. Products Subtotal */}
-              <div className="flex justify-between text-galla-ink-soft">
-                <span>Products Subtotal:</span>
-                <span className="tabular-nums font-semibold text-galla-ink">
-                  {formatRupee(itemsTotalCost)}
-                </span>
-              </div>
+              {(() => {
+                const purchaseBreakdown = buildPurchaseBillBreakdown({
+                  itemsTotalCost,
+                  totalAmount: bill.totalAmount,
+                  initialAmountPaid,
+                  initialPaymentMode,
+                  settlementPayments,
+                  creditApplied: totalCreditApplied,
+                  oldDuesPaid,
+                  dueDeductions: totalDueDeductions,
+                  dueAmount,
+                  isAdvancePendingDelivery: bill.stockAllocated === false,
+                  amountPaidTotal: bill.amountPaid || 0,
+                });
 
-              {/* 2. Extra Charge or Discount */}
-              {hasDiscount && (
-                <div className="flex justify-between text-emerald-700 font-medium">
-                  <span>Discount:</span>
-                  <span className="tabular-nums font-semibold">
-                    -{formatRupee(discountAmount)}
-                  </span>
-                </div>
-              )}
-              {hasExtraCharge && (
-                <div className="flex justify-between text-amber-700 font-medium">
-                  <span>Extra Charge:</span>
-                  <span className="tabular-nums font-semibold">
-                    +{formatRupee(extraChargeAmount)}
-                  </span>
-                </div>
-              )}
+                const h = purchaseBreakdown.highlight;
+                const highlightToneClass =
+                  h.tone === "emerald"
+                    ? "text-emerald-800"
+                    : h.tone === "amber"
+                      ? "text-amber-900"
+                      : h.tone === "rose"
+                        ? "text-rose-700"
+                        : "text-galla-ink";
+                const boxClass = h.boxed
+                  ? h.tone === "emerald"
+                    ? "bg-emerald-50/70 px-3 py-2 rounded-[6px] border border-emerald-200/80"
+                    : h.tone === "amber"
+                      ? "bg-amber-50/70 px-3 py-2 rounded-[6px] border border-amber-200/80"
+                      : "bg-galla-paper/60 px-3 py-2 rounded-[6px] border border-galla-line"
+                  : purchaseBreakdown.rows.length > 0
+                    ? "pt-2.5 mt-1 border-t border-galla-line"
+                    : "pt-1";
 
-              {Boolean(bill.ledgerAdjustment) && bill.ledgerAdjustment! < 0 && (
-                <div className="flex justify-between text-blue-700 font-medium">
-                  <span>Old Dues Paid:</span>
-                  <span className="tabular-nums font-semibold">
-                    +{formatRupee(Math.abs(bill.ledgerAdjustment!))}
-                  </span>
-                </div>
-              )}
+                return (
+                  <>
+                    {purchaseBreakdown.rows.map((row, idx) => {
+                      const labelToneClass =
+                        row.tone === "emerald"
+                          ? "text-emerald-700 font-medium"
+                          : row.tone === "amber"
+                            ? "text-amber-800 font-medium"
+                            : row.tone === "rose"
+                              ? "text-rose-700 font-medium"
+                              : row.tone === "muted"
+                                ? "text-galla-ink-soft"
+                                : "text-galla-ink";
+                      const valueToneClass =
+                        row.tone === "emerald"
+                          ? "text-emerald-700 font-semibold"
+                          : row.tone === "amber"
+                            ? "text-amber-800 font-semibold"
+                            : row.tone === "rose"
+                              ? "text-rose-700 font-semibold"
+                              : row.bold
+                                ? "text-galla-ink font-semibold"
+                                : "text-galla-ink font-medium";
 
-              {/* 3. Total Bill */}
-              <div className="pt-2 border-t border-galla-line flex justify-between items-center text-[15px] font-bold text-galla-ink">
-                <span>Total Bill:</span>
-                <span className="tabular-nums">
-                  {formatRupee(bill.totalAmount)}
-                </span>
-              </div>
+                      return (
+                        <div
+                          key={`${row.label}-${idx}`}
+                          className={`flex justify-between items-baseline gap-3 text-[13px] ${
+                            row.dividerBefore ? "pt-2 mt-1 border-t border-galla-line/70" : ""
+                          }`}
+                        >
+                          <span className={`inline-flex items-center gap-1.5 ${labelToneClass} ${row.bold ? "font-semibold" : ""}`}>
+                            <span>{row.label}</span>
+                            {row.badge && (
+                              <span className="text-[10.5px] font-medium px-1.5 py-0.2 rounded-[4px] bg-galla-paper text-galla-ink-soft border border-galla-line/60 uppercase">
+                                {row.badge}
+                              </span>
+                            )}
+                          </span>
+                          <span className={`tabular-nums shrink-0 ${valueToneClass}`}>
+                            {row.value}
+                          </span>
+                        </div>
+                      );
+                    })}
 
-              {/* 4. Amount Paid (at Order Creation) */}
-              <div className="flex justify-between items-center text-emerald-700 font-medium pt-0.5">
-                <span className="inline-flex items-center gap-1.5">
-                  <Wallet className="h-3.5 w-3.5" />
-                  <span>Amount Paid:</span>
-                  {initialPaymentMode && (
-                    <span className="text-[11px] font-medium px-1.5 py-0.5 rounded-[4px] bg-galla-paper text-galla-ink-soft border border-galla-line/60 uppercase">
-                      {initialPaymentMode}
-                    </span>
-                  )}
-                </span>
-                <span className="tabular-nums font-semibold">
-                  {formatRupee(initialAmountPaid)}
-                </span>
-              </div>
+                    <div
+                      className={`flex justify-between items-baseline gap-3 text-[15px] font-bold ${highlightToneClass} ${boxClass}`}
+                    >
+                      <span>{h.label}</span>
+                      <span className="tabular-nums shrink-0">{h.value}</span>
+                    </div>
 
-              {/* 5. Pending Due (at Order Creation) */}
-              <div className="flex justify-between items-center text-galla-ink-soft">
-                <span>Pending Due:</span>
-                <span className={`tabular-nums font-semibold ${initialPendingDue > 0 ? "text-galla-ink" : "text-emerald-700"}`}>
-                  {formatRupee(initialPendingDue)}
-                </span>
-              </div>
-
-              {/* Credit Applied (from Supplier Credit Balance) */}
-              {totalCreditApplied > 0 && (
-                <div className="flex justify-between items-center text-blue-700 font-medium">
-                  <span>Credit Applied:</span>
-                  <span className="tabular-nums font-semibold">
-                    -{formatRupee(totalCreditApplied)}
-                  </span>
-                </div>
-              )}
-
-              {/* 6. Returns (Due Deductions) */}
-              {totalDueDeductions > 0 && (
-                <div className="flex justify-between items-center text-purple-700 font-medium">
-                  <span>Returns (Due Deductions):</span>
-                  <span className="tabular-nums font-semibold">
-                    -{formatRupee(totalDueDeductions)}
-                  </span>
-                </div>
-              )}
-
-              {/* Settlement Paid */}
-              {settlementPayments.length > 0 ? (
-                settlementPayments.map((sp, idx) => (
-                  <div key={idx} className="flex justify-between items-center text-emerald-700 font-medium">
-                    <span className="inline-flex items-center gap-1.5">
-                      <span>Settlement Paid:</span>
-                      {sp.paymentMode && (
-                        <span className="text-[11px] font-medium px-1.5 py-0.5 rounded-[4px] bg-galla-paper text-galla-ink-soft border border-galla-line/60 uppercase">
-                          {sp.paymentMode}
-                        </span>
-                      )}
-                    </span>
-                    <span className="tabular-nums font-semibold">
-                      -{formatRupee(sp.amount)}
-                    </span>
-                  </div>
-                ))
-              ) : totalSettlementPaid > 0 ? (
-                <div className="flex justify-between items-center text-emerald-700 font-medium">
-                  <span className="inline-flex items-center gap-1.5">
-                    <span>Settlement Paid:</span>
-                    {bill.paymentMode && (
-                      <span className="text-[11px] font-medium px-1.5 py-0.5 rounded-[4px] bg-galla-paper text-galla-ink-soft border border-galla-line/60 uppercase">
-                        {bill.paymentMode}
-                      </span>
+                    {purchaseBreakdown.statusNote && (
+                      <div
+                        className={`flex items-center gap-1.5 text-[13px] pt-0.5 ${
+                          purchaseBreakdown.statusNote.tone === "emerald"
+                            ? "text-emerald-700 font-medium"
+                            : purchaseBreakdown.statusNote.tone === "amber"
+                              ? "text-amber-800 font-medium"
+                              : purchaseBreakdown.statusNote.tone === "rose"
+                                ? "text-rose-700 font-medium"
+                                : "text-galla-ink-soft"
+                        }`}
+                      >
+                        {purchaseBreakdown.statusNote.tone === "emerald" && (
+                          <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                        )}
+                        <span>{purchaseBreakdown.statusNote.text}</span>
+                      </div>
                     )}
-                  </span>
-                  <span className="tabular-nums font-semibold">
-                    -{formatRupee(totalSettlementPaid)}
-                  </span>
-                </div>
-              ) : null}
-
-              {/* 7. Payable */}
-              <div className={`pt-2 border-t border-galla-line flex justify-between items-center text-[15px] font-bold ${payableAmount > 0 ? "text-rose-700" : "text-emerald-800"}`}>
-                <span>Payable:</span>
-                <span className="tabular-nums">
-                  {payableAmount > 0 ? formatRupee(payableAmount) : "₹0 (Fully Cleared)"}
-                </span>
-              </div>
+                  </>
+                );
+              })()}
             </div>
           </section>
 
@@ -1374,13 +1354,13 @@ export function PurchaseBillDetailsModal({
           {/* Card 3: Action Buttons */}
           <section className="bg-galla-surface border border-galla-line rounded-[8px] p-5 shadow-xs space-y-3">
             <div className="text-[12px] text-galla-ink-soft pb-1">
-              {isDue ? (
+              {bill.stockAllocated === false ? (
+                <span className="text-amber-800 font-medium">
+                  Advance paid ({formatRupee(bill.amountPaid)}) &bull; Delivery awaiting completion
+                </span>
+              ) : isDue ? (
                 <span className="text-amber-800 font-medium">
                   Supplier has {formatRupee(dueAmount)} remaining due
-                </span>
-              ) : bill.stockAllocated === false ? (
-                <span className="text-amber-800 font-medium">
-                  Paid in full &bull; Delivery awaiting settlement
                 </span>
               ) : (
                 <span className="text-emerald-700 font-medium">
@@ -1401,7 +1381,11 @@ export function PurchaseBillDetailsModal({
               >
                 <CheckCircle2 className="h-4 w-4" />
                 <span>
-                  {isDue ? `Settle Bill (${formatRupee(dueAmount)})` : "Settle Bill"}
+                  {bill.stockAllocated === false
+                    ? "Complete Order & Receive Stock"
+                    : isDue
+                      ? `Settle Bill (${formatRupee(dueAmount)})`
+                      : "Settle Bill"}
                 </span>
               </button>
             )}

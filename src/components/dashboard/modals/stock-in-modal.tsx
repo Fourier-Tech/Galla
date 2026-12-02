@@ -33,6 +33,7 @@ import {
 } from "@/types/dashboard";
 import {
   createPurchaseOrderAction,
+  completeAdvancePurchaseOrderAction,
   getSuppliersAction,
   getSupplierPendingReplacementsAction,
 } from "@/app/dashboard/actions";
@@ -82,16 +83,22 @@ const SETTLEMENT_MODE_OPTIONS = [
 function SettlementModeSelect({
   value,
   onChange,
+  allowAdvance = true,
 }: {
   value: "completed" | "pending" | "advance";
   onChange: (val: "completed" | "pending" | "advance") => void;
+  allowAdvance?: boolean;
 }) {
   const [isOpen, setIsOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
 
+  const visibleOptions = allowAdvance
+    ? SETTLEMENT_MODE_OPTIONS
+    : SETTLEMENT_MODE_OPTIONS.filter((opt) => opt.value !== "advance");
+
   const selectedOption =
-    SETTLEMENT_MODE_OPTIONS.find((opt) => opt.value === value) ||
-    SETTLEMENT_MODE_OPTIONS[0];
+    visibleOptions.find((opt) => opt.value === value) ||
+    visibleOptions[0];
   const SelectedIcon = selectedOption.icon;
 
   useEffect(() => {
@@ -136,11 +143,11 @@ function SettlementModeSelect({
             <div className="h-6 w-6 rounded-[4px] bg-galla-teal-soft/80 border border-galla-teal/20 text-galla-teal flex items-center justify-center shrink-0">
               <SelectedIcon className="h-3.5 w-3.5" />
             </div>
-            <div className="flex items-center gap-2 truncate text-left">
-              <span className="font-semibold text-galla-ink text-[13px] truncate">
+            <div className="flex items-center gap-2 min-w-0 text-left">
+              <span className="font-semibold text-galla-ink text-[13px] shrink-0 whitespace-nowrap">
                 {selectedOption.label}
               </span>
-              <span className="text-[11.5px] text-galla-ink-soft hidden sm:inline truncate">
+              <span className="text-[11.5px] text-galla-ink-soft hidden sm:inline truncate min-w-0">
                 &bull; {selectedOption.sublabel}
               </span>
             </div>
@@ -155,7 +162,7 @@ function SettlementModeSelect({
         {isOpen && (
           <div className="absolute top-full left-0 right-0 mt-1 bg-galla-surface border border-galla-line rounded-[6px] shadow-xl z-30 overflow-hidden py-1 animate-in fade-in-50 zoom-in-95 duration-100">
             <div className="divide-y divide-galla-line/40">
-              {SETTLEMENT_MODE_OPTIONS.map((opt) => {
+              {visibleOptions.map((opt) => {
                 const Icon = opt.icon;
                 const isSelected = opt.value === value;
 
@@ -222,6 +229,7 @@ interface StockInModalProps {
   suppliers?: DashboardSupplier[];
   salonGstin?: string;
   salonStateCode?: string;
+  advancePO?: DashboardPurchaseOrder | null;
   onStockInSuccess: (
     updatedProducts: DashboardProduct[],
     createdPO?: DashboardPurchaseOrder,
@@ -253,8 +261,12 @@ export function StockInModal({
   suppliers = [],
   salonGstin,
   salonStateCode,
+  advancePO = null,
   onStockInSuccess,
 }: StockInModalProps) {
+  const isFulfillingAdvance = Boolean(advancePO && advancePO.stockAllocated === false);
+  const wasOpenRef = useRef(false);
+  const prevAdvancePoIdRef = useRef<string | null>(null);
   const [supplierName, setSupplierName] = useState("");
   const [supplierPhone, setSupplierPhone] = useState("");
   const [supplierGstin, setSupplierGstin] = useState("");
@@ -346,15 +358,6 @@ export function StockInModal({
     return Array.from(cats).sort();
   }, [products]);
 
-  // Alphabetically sorted products for dropdown selection
-  const sortedProducts = useMemo(() => {
-    return [...products].sort((a, b) =>
-      (a.name || "").localeCompare(b.name || "", undefined, {
-        sensitivity: "base",
-      }),
-    );
-  }, [products]);
-
   // Click outside listener for suggestions dropdown
   useEffect(() => {
     function handleClickOutside(event: MouseEvent) {
@@ -373,23 +376,24 @@ export function StockInModal({
 
   const createInitialDraftItem = useCallback(
     (prodList: DashboardProduct[]): StockInItemDraft => {
-      if (prodList.length > 0) {
-        const p = prodList[0];
+      const firstActive = prodList.find((p) => p.isActive !== false);
+      if (firstActive) {
         return {
-          productId: String(p.id),
-          productName: p.name || "",
+          productId: String(firstActive.id),
+          productName: firstActive.name || "",
           isNewProduct: false,
-          category: p.category || (availableCategories[0] ?? "General"),
+          category: firstActive.category || (availableCategories[0] ?? "General"),
           customCategory: "",
-          hsnCode: p.hsnCode || "",
+          hsnCode: firstActive.hsnCode || "",
           quantity: "0",
           purchaseCost:
-            p.purchaseCost !== undefined && p.purchaseCost !== null
-              ? String(p.purchaseCost)
+            firstActive.purchaseCost !== undefined &&
+            firstActive.purchaseCost !== null
+              ? String(firstActive.purchaseCost)
               : "0",
           gstPercent: "0",
           gstIncluded: false,
-          expectedSellPrice: p.price ? String(p.price) : "0",
+          expectedSellPrice: firstActive.price ? String(firstActive.price) : "0",
         };
       }
       return {
@@ -412,6 +416,18 @@ export function StockInModal({
   const [items, setItems] = useState<StockInItemDraft[]>([
     createInitialDraftItem(products),
   ]);
+
+  // Alphabetically sorted catalog products (exclude inactive placeholders unless selected in this PO)
+  const sortedProducts = useMemo(() => {
+    const selectedIds = new Set(items.map((it) => it.productId));
+    return products
+      .filter((p) => p.isActive !== false || selectedIds.has(String(p.id)))
+      .sort((a, b) =>
+        (a.name || "").localeCompare(b.name || "", undefined, {
+          sensitivity: "base",
+        }),
+      );
+  }, [products, items]);
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const isSubmittingRef = React.useRef(false);
@@ -533,31 +549,116 @@ export function StockInModal({
     }
   };
 
-  // Reset form with clean defaults when modal opens
+  // Reset or prefill form when modal opens (or advancePO changes)
   useEffect(() => {
-    if (isOpen) {
+    if (!isOpen) {
+      wasOpenRef.current = false;
+      prevAdvancePoIdRef.current = null;
+      return;
+    }
+
+    const currentAdvanceId = advancePO?.id || null;
+    if (wasOpenRef.current && prevAdvancePoIdRef.current === currentAdvanceId) {
+      return;
+    }
+    wasOpenRef.current = true;
+    prevAdvancePoIdRef.current = currentAdvanceId;
+
+    setPendingDealerReplacements([]);
+    setPayLaterPaid("");
+    setAdvance("");
+    setPaymentMode("cash");
+    setUseSupplierCredit(false);
+    setApplyOldDues(false);
+    setCustomPayable("");
+    setIsEditingPayable(false);
+    setErrorMsg(null);
+    setShowConfirm(false);
+
+    if (advancePO && advancePO.stockAllocated === false) {
+      const matchedSup = advancePO.supplierId
+        ? allSuppliers.find((s) => s.id === advancePO.supplierId)
+        : undefined;
+      setSupplierName(advancePO.supplierName || matchedSup?.name || "");
+      setSupplierPhone(advancePO.supplierPhone || matchedSup?.phone || "");
+      setSupplierGstin(advancePO.supplierGstin || matchedSup?.gstin || "");
+      setSelectedSupplierId(advancePO.supplierId || null);
+      setDealerInvoiceNumber(advancePO.dealerInvoiceNumber || "");
+      setBillDate(getLocalDateString());
+      setSettlementMode("completed");
+      setDueDate(
+        advancePO.dueDate ? String(advancePO.dueDate).slice(0, 10) : "",
+      );
+      setExpectedDeliveryDate(advancePO.expectedDeliveryDate || "");
+      setDeliveryTime(advancePO.deliveryTime || "");
+      setNotes(advancePO.notes || "");
+
+      const prefilledItems: StockInItemDraft[] = (advancePO.items || []).map(
+        (poItem) => {
+          const matchedProd = products.find(
+            (p) => String(p.id) === String(poItem.productId),
+          );
+          const qty =
+            (poItem.quantityForSell || 0) + (poItem.quantityForUse || 0);
+          const gstPct = poItem.gstPercent || 0;
+          const gstIncl = Boolean(poItem.gstIncluded);
+          const rawInputCost =
+            poItem.purchaseCost > 0
+              ? gstIncl || gstPct <= 0
+                ? poItem.purchaseCost
+                : poItem.basePurchaseCost && poItem.basePurchaseCost > 0
+                  ? poItem.basePurchaseCost
+                  : round2(poItem.purchaseCost / (1 + gstPct / 100))
+              : 0;
+
+          return {
+            productId: matchedProd ? String(matchedProd.id) : "__new__",
+            productName: matchedProd?.name || poItem.productName || "",
+            isNewProduct: !matchedProd,
+            category:
+              matchedProd?.category || (availableCategories[0] ?? "General"),
+            customCategory: "",
+            hsnCode: poItem.hsnCode || matchedProd?.hsnCode || "",
+            quantity: String(qty > 0 ? qty : 1),
+            purchaseCost: String(rawInputCost),
+            gstPercent: String(gstPct),
+            gstIncluded: gstIncl,
+            expectedSellPrice: matchedProd?.price
+              ? String(matchedProd.price)
+              : "0",
+            isReplacement: Boolean(poItem.isReplacement),
+            originalPoId: poItem.originalPoId,
+          };
+        },
+      );
+
+      setItems(
+        prefilledItems.length > 0
+          ? prefilledItems
+          : [createInitialDraftItem(products)],
+      );
+    } else {
       setSupplierName("");
       setSupplierPhone("");
       setSupplierGstin("");
       setSelectedSupplierId(null);
-      setPendingDealerReplacements([]);
       setDealerInvoiceNumber("");
       setBillDate(getLocalDateString());
       setSettlementMode("completed");
-      setPayLaterPaid("");
-      setAdvance("");
       setDueDate("");
       setExpectedDeliveryDate("");
       setDeliveryTime("");
-      setPaymentMode("cash");
       setNotes("");
-      setCustomPayable("");
-      setIsEditingPayable(false);
-      setErrorMsg(null);
-      setShowConfirm(false);
       setItems([createInitialDraftItem(products)]);
     }
-  }, [isOpen, products, createInitialDraftItem]);
+  }, [
+    isOpen,
+    advancePO,
+    products,
+    allSuppliers,
+    availableCategories,
+    createInitialDraftItem,
+  ]);
 
   useEffect(() => {
     function handleKeyDown(event: KeyboardEvent) {
@@ -657,7 +758,9 @@ export function StockInModal({
     const selectedIds = new Set(
       items.map((it) => it.productId).filter((id) => id && id !== "__new__"),
     );
-    const unselectedProd = products.find((p) => !selectedIds.has(String(p.id)));
+    const unselectedProd = products.find(
+      (p) => p.isActive !== false && !selectedIds.has(String(p.id)),
+    );
 
     if (unselectedProd) {
       setItems((prev) => [
@@ -740,7 +843,12 @@ export function StockInModal({
   const enteredPayLaterPaid = Number(payLaterPaid) || 0;
   const enteredAdvance = Number(advance) || 0;
 
+  const advanceSupplierId = advancePO?.supplierId;
   const matchedSupplier = useMemo(() => {
+    if (isFulfillingAdvance && advanceSupplierId) {
+      const byId = allSuppliers.find((s) => s.id === advanceSupplierId);
+      if (byId) return byId;
+    }
     const queryName = supplierName.trim().toLowerCase();
     const queryPhone = supplierPhone.trim();
     if (!queryName) return null;
@@ -753,7 +861,13 @@ export function StockInModal({
             s.phone === formatPhoneNumber(queryPhone)),
       ) || null
     );
-  }, [supplierName, supplierPhone, allSuppliers]);
+  }, [
+    isFulfillingAdvance,
+    advanceSupplierId,
+    supplierName,
+    supplierPhone,
+    allSuppliers,
+  ]);
 
   const gstSummaryBreakdown = useMemo(() => {
     const context = resolveGstSupplyContext({
@@ -814,34 +928,48 @@ export function StockInModal({
       ? Math.max(0, Number(customPayable))
       : defaultPayable;
 
-  // Credit applies to this order, reducing out-of-pocket payment
-  const creditUsed = effectiveUseCredit
-    ? Math.min(supplierCredit, effectivePayable)
+  // When completing an advance PO, deduct what was already paid/credited at advance booking
+  const advanceAlreadyCovered = isFulfillingAdvance
+    ? round2((advancePO?.amountPaid || 0) + (advancePO?.ledgerAdjustment || 0))
+    : 0;
+  const remainingAfterAdvance = isFulfillingAdvance
+    ? Math.max(0, round2(effectivePayable - advanceAlreadyCovered))
+    : effectivePayable;
+  const overpaidAdvanceCredit = isFulfillingAdvance
+    ? Math.max(0, round2(advanceAlreadyCovered - effectivePayable))
     : 0;
 
-  // Balance left to pay for this specific order after credit
-  const orderRemainingAfterCredit = Math.max(0, effectivePayable - creditUsed);
+  // Credit applies to remaining payable for this order, reducing out-of-pocket payment
+  const creditUsed = effectiveUseCredit
+    ? round2(Math.min(supplierCredit, remainingAfterAdvance))
+    : 0;
 
-  // Out-of-pocket cash paid for this order
+  // Balance left to pay for this specific order after advance covered + credit
+  const orderRemainingAfterCredit = Math.max(
+    0,
+    round2(remainingAfterAdvance - creditUsed),
+  );
+
+  // Out-of-pocket cash paid right now for this order
   const currentAmountPaid =
     settlementMode === "completed"
       ? orderRemainingAfterCredit
       : settlementMode === "pending"
         ? Math.min(orderRemainingAfterCredit, enteredPayLaterPaid)
         : settlementMode === "advance"
-          ? Math.min(orderRemainingAfterCredit, enteredAdvance)
+          ? enteredAdvance
           : 0;
 
   // Past dues to pay alongside this bill
   const oldDuesToPay = effectiveApplyOldDues ? supplierDues : 0;
 
   // Total cash/UPI to pay right now (this order cash + old dues cash)
-  const totalCashToPayNow = currentAmountPaid + oldDuesToPay;
+  const totalCashToPayNow = round2(currentAmountPaid + oldDuesToPay);
 
-  // The true pending amount on THIS bill: effectivePayable - currentAmountPaid - creditUsed
+  // Remaining pending amount on THIS bill after advance + credit + cash paid now
   const amountPending = Math.max(
     0,
-    effectivePayable - currentAmountPaid - creditUsed,
+    round2(remainingAfterAdvance - currentAmountPaid - creditUsed),
   );
 
   const handleSubmit = async (e?: React.FormEvent) => {
@@ -882,10 +1010,17 @@ export function StockInModal({
         seenProductKeys.set(key, displayName);
       }
 
-      // If new product has the same name as an existing catalog product that's also in the PO
-      if (it.isNewProduct && it.productName.trim()) {
+      // If new product has the same name as an existing active catalog product
+      if (it.isNewProduct) {
+        if (!it.productName.trim()) {
+          setErrorMsg(
+            `Item #${i + 1}: Please enter a product name or choose one from Catalog Products`,
+          );
+          return;
+        }
         const matchingExisting = products.find(
           (p) =>
+            p.isActive !== false &&
             p.name.trim().toLowerCase() === it.productName.trim().toLowerCase(),
         );
         if (matchingExisting) {
@@ -959,6 +1094,13 @@ export function StockInModal({
         return;
       }
 
+      if (isFulfillingAdvance && !it.isReplacement && cost <= 0) {
+        setErrorMsg(
+          `Item #${i + 1} (${it.productName || "Product"}): please enter the final purchase price before completing this advance order`,
+        );
+        return;
+      }
+
       if (isNaN(gstPct) || gstPct < 0 || gstPct > 100) {
         setErrorMsg(
           `Item #${i + 1} (${it.productName || "Product"}): GST % must be between 0 and 100`,
@@ -975,15 +1117,9 @@ export function StockInModal({
     }
 
     // Settlement validations
-    if (settlementMode === "advance") {
+    if (!isFulfillingAdvance && settlementMode === "advance") {
       if (enteredAdvance <= 0) {
         setErrorMsg("Please enter an advance deposit amount greater than 0");
-        return;
-      }
-      if (enteredAdvance >= effectivePayable) {
-        setErrorMsg(
-          "Advance amount cannot equal or exceed total payable amount. Use 'Completed' or 'Paid in Full' instead.",
-        );
         return;
       }
       if (!expectedDeliveryDate) {
@@ -996,10 +1132,10 @@ export function StockInModal({
 
     if (
       settlementMode === "pending" &&
-      enteredPayLaterPaid > effectivePayable
+      enteredPayLaterPaid > orderRemainingAfterCredit
     ) {
       setErrorMsg(
-        `Amount paid now cannot exceed total payable amount of ${formatRupee(effectivePayable)}`,
+        `Amount paid now cannot exceed remaining payable amount of ${formatRupee(orderRemainingAfterCredit)}`,
       );
       return;
     }
@@ -1043,45 +1179,76 @@ export function StockInModal({
         };
       });
 
-      const res = await createPurchaseOrderAction({
-        supplierId: phoneConflictSupplier
-          ? phoneConflictSupplier.id
-          : selectedSupplierId || undefined,
-        supplierName: trimmedSupplier,
-        supplierPhone: supplierPhone.trim()
-          ? formatPhoneNumber(supplierPhone)
-          : undefined,
-        supplierGstin: supplierGstin.trim().toUpperCase() || undefined,
-        dealerInvoiceNumber: dealerInvoiceNumber.trim() || undefined,
-        invoiceDate:
-          billDate && billDate !== getLocalDateString()
-            ? `${billDate}T12:00:00+05:30`
-            : new Date().toISOString(),
-        items: parsedItems,
-        settlementMode,
-        dueDate: settlementMode === "pending" && dueDate ? dueDate : undefined,
-        expectedDeliveryDate:
-          settlementMode === "advance" && expectedDeliveryDate
-            ? expectedDeliveryDate
-            : undefined,
-        deliveryTime:
-          settlementMode === "advance" && deliveryTime
-            ? deliveryTime
-            : undefined,
-        paymentMode:
-          totalCashToPayNow > 0
-            ? paymentMode
-            : creditUsed > 0
-              ? "cash"
-              : "credit",
-        amountPaid: currentAmountPaid,
-        creditUsed: creditUsed > 0 ? creditUsed : undefined,
-        oldDuesPaid: oldDuesToPay > 0 ? oldDuesToPay : undefined,
-        customTotalAmount:
-          customPayable.trim() !== "" ? effectivePayable : undefined,
-        ledgerAdjustment: creditUsed > 0 ? creditUsed : undefined,
-        notes: notes.trim() || undefined,
-      });
+      const invoiceDateIso =
+        billDate && billDate !== getLocalDateString()
+          ? `${billDate}T12:00:00+05:30`
+          : new Date().toISOString();
+
+      const res =
+        isFulfillingAdvance && advancePO
+          ? await completeAdvancePurchaseOrderAction({
+              purchaseOrderId: advancePO.id,
+              supplierPhone: supplierPhone.trim()
+                ? formatPhoneNumber(supplierPhone)
+                : undefined,
+              supplierGstin: supplierGstin.trim().toUpperCase() || undefined,
+              dealerInvoiceNumber: dealerInvoiceNumber.trim() || undefined,
+              invoiceDate: invoiceDateIso,
+              items: parsedItems,
+              settlementMode:
+                settlementMode === "pending" ? "pending" : "completed",
+              dueDate:
+                settlementMode === "pending" && dueDate ? dueDate : undefined,
+              paymentMode:
+                totalCashToPayNow > 0
+                  ? paymentMode
+                  : creditUsed > 0 || advanceAlreadyCovered > 0
+                    ? "cash"
+                    : "credit",
+              amountPaid: currentAmountPaid,
+              creditUsed: creditUsed > 0 ? creditUsed : undefined,
+              oldDuesPaid: oldDuesToPay > 0 ? oldDuesToPay : undefined,
+              customTotalAmount:
+                customPayable.trim() !== "" ? effectivePayable : undefined,
+              notes: notes.trim() || undefined,
+            })
+          : await createPurchaseOrderAction({
+              supplierId: phoneConflictSupplier
+                ? phoneConflictSupplier.id
+                : selectedSupplierId || undefined,
+              supplierName: trimmedSupplier,
+              supplierPhone: supplierPhone.trim()
+                ? formatPhoneNumber(supplierPhone)
+                : undefined,
+              supplierGstin: supplierGstin.trim().toUpperCase() || undefined,
+              dealerInvoiceNumber: dealerInvoiceNumber.trim() || undefined,
+              invoiceDate: invoiceDateIso,
+              items: parsedItems,
+              settlementMode,
+              dueDate:
+                settlementMode === "pending" && dueDate ? dueDate : undefined,
+              expectedDeliveryDate:
+                settlementMode === "advance" && expectedDeliveryDate
+                  ? expectedDeliveryDate
+                  : undefined,
+              deliveryTime:
+                settlementMode === "advance" && deliveryTime
+                  ? deliveryTime
+                  : undefined,
+              paymentMode:
+                totalCashToPayNow > 0
+                  ? paymentMode
+                  : creditUsed > 0
+                    ? "cash"
+                    : "credit",
+              amountPaid: currentAmountPaid,
+              creditUsed: creditUsed > 0 ? creditUsed : undefined,
+              oldDuesPaid: oldDuesToPay > 0 ? oldDuesToPay : undefined,
+              customTotalAmount:
+                customPayable.trim() !== "" ? effectivePayable : undefined,
+              ledgerAdjustment: creditUsed > 0 ? creditUsed : undefined,
+              notes: notes.trim() || undefined,
+            });
 
       if (res.success && res.updatedProducts) {
         onStockInSuccess(
@@ -1126,7 +1293,9 @@ export function StockInModal({
               <PackagePlus className="h-4 w-4" />
             </div>
             <h1 className="text-[16px] font-bold text-galla-ink">
-              Stock In (Purchase Order)
+              {isFulfillingAdvance && advancePO
+                ? `Complete Advance Order #${formatDisplayNumber(advancePO.purchaseOrderNumber)}`
+                : "Stock In (Purchase Order)"}
             </h1>
           </div>
         </div>
@@ -1163,6 +1332,66 @@ export function StockInModal({
 
       {/* Bill-Like Vertical Flow: Sections 1 & 2 Full Width, Section 3 + PO Summary Side-by-Side Below */}
       <div className="max-w-7xl w-full mx-auto p-4 sm:p-6 space-y-6 pb-20 flex-1">
+        {/* Expected Advance Order Banner (When Receiving Delivery) */}
+        {isFulfillingAdvance && advancePO && (
+          <div className="p-4 rounded-[8px] border border-galla-brass/40 bg-galla-brass-soft/40 space-y-2.5 shadow-2xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Calendar className="h-4 w-4 text-galla-brass shrink-0" />
+                <span className="font-bold text-[13.5px] text-galla-ink">
+                  Expected Advance Order #{formatDisplayNumber(advancePO.purchaseOrderNumber)}
+                </span>
+                <span className="text-[11px] font-semibold px-2 py-0.5 rounded-[4px] bg-galla-surface border border-galla-brass/30 text-galla-brass">
+                  Advance Paid: {formatRupee(advanceAlreadyCovered)}
+                </span>
+              </div>
+              <div className="text-[12px] text-galla-ink-soft flex flex-wrap items-center gap-2">
+                {advancePO.expectedDeliveryDate && (
+                  <span>
+                    Expected:{" "}
+                    <strong className="text-galla-ink">
+                      {formatBookingDate(advancePO.expectedDeliveryDate)}
+                      {advancePO.deliveryTime
+                        ? ` at ${formatAppointmentTime(advancePO.deliveryTime)}`
+                        : ""}
+                    </strong>
+                  </span>
+                )}
+              </div>
+            </div>
+
+            {advancePO.items && advancePO.items.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[11.5px] font-medium text-galla-ink-soft mr-1">
+                  Originally ordered:
+                </span>
+                {advancePO.items.map((orig, oIdx) => {
+                  const origQty =
+                    (orig.quantityForSell || 0) + (orig.quantityForUse || 0);
+                  return (
+                    <span
+                      key={oIdx}
+                      className="inline-flex items-center gap-1 text-[11.5px] px-2 py-0.5 rounded-[4px] bg-galla-surface border border-galla-line text-galla-ink"
+                    >
+                      <span className="font-semibold">{orig.productName}</span>
+                      <span className="text-galla-ink-soft tabular-nums">
+                        &times;{origQty}
+                      </span>
+                      <span className="text-[10.5px] text-galla-ink-soft tabular-nums">
+                        ({orig.purchaseCost > 0 ? `${formatRupee(orig.purchaseCost)}/pc` : "Price TBD"})
+                      </span>
+                    </span>
+                  );
+                })}
+              </div>
+            )}
+
+            <p className="text-[11.5px] text-galla-ink-soft leading-snug">
+              Review what arrived below — you can add/remove items, update quantities, and enter final invoice prices, GST, and bill number before confirming stock arrival.
+            </p>
+          </div>
+        )}
+
         {/* ====================================================== */}
         {/* SECTION 1 (FULL WIDTH): SUPPLIER & INVOICE DETAILS     */}
         {/* ====================================================== */}
@@ -1183,8 +1412,9 @@ export function StockInModal({
               <input
                 ref={supplierInputRef}
                 type="text"
-                autoFocus
+                autoFocus={!isFulfillingAdvance}
                 required
+                disabled={isFulfillingAdvance}
                 value={supplierName}
                 onChange={(e) => {
                   setSupplierName(e.target.value);
@@ -1192,16 +1422,21 @@ export function StockInModal({
                   setShowSuggestions(true);
                 }}
                 onFocus={() => {
-                  if (supplierName.trim().length > 0)
+                  if (!isFulfillingAdvance && supplierName.trim().length > 0)
                     setShowSuggestions(true);
                 }}
                 onKeyDown={(e) => {
                   if (e.key === "Escape") setShowSuggestions(false);
                 }}
                 placeholder="Type supplier or distributor..."
-                className="w-full bg-galla-surface border border-galla-line rounded-[5px] px-3 py-2 text-[13px] font-medium text-galla-ink placeholder:text-galla-ink-soft/60 focus:outline-none focus:border-galla-teal transition-all shadow-2xs"
+                className="w-full bg-galla-surface border border-galla-line rounded-[5px] px-3 py-2 text-[13px] font-medium text-galla-ink placeholder:text-galla-ink-soft/60 focus:outline-none focus:border-galla-teal transition-all shadow-2xs disabled:opacity-70 disabled:bg-galla-paper/60 disabled:cursor-not-allowed"
                 autoComplete="off"
               />
+              {isFulfillingAdvance && (
+                <p className="text-[10.5px] text-galla-ink-soft mt-1">
+                  Supplier locked to original advance order
+                </p>
+              )}
 
               {/* Suggestions Dropdown */}
               {showSuggestions && filteredSuppliers.length > 0 && (
@@ -1437,7 +1672,11 @@ export function StockInModal({
               </h2>
             </div>
             <span className="text-[12px] text-galla-ink-soft">
-              Enter purchase price &amp; optional GST % (toggle &ldquo;GST incl.&rdquo; if rate already includes GST)
+              {settlementMode === "advance"
+                ? "Pricing & GST are optional for advance orders — leave ₹0 if TBD until delivery arrives"
+                : isFulfillingAdvance
+                  ? "Confirm arrived items & fill mandatory final purchase prices before completing"
+                  : "Enter purchase price & optional GST % (toggle \"GST incl.\" if rate already includes GST)"}
             </span>
           </div>
 
@@ -1448,7 +1687,13 @@ export function StockInModal({
                   <th className="py-2.5 px-2 w-10 text-center">#</th>
                   <th className="py-2.5 px-3 w-auto">Product / Particulars</th>
                   <th className="py-2.5 px-2 w-[84px] whitespace-nowrap">Qty *</th>
-                  <th className="py-2.5 px-2 w-[125px] whitespace-nowrap">Purchase Price</th>
+                  <th className="py-2.5 px-2 w-[125px] whitespace-nowrap">
+                    {settlementMode === "advance"
+                      ? "Est. Price (Opt.)"
+                      : isFulfillingAdvance
+                        ? "Final Price *"
+                        : "Purchase Price"}
+                  </th>
                   <th className="py-2.5 px-2 w-[78px] whitespace-nowrap">GST %</th>
                   <th className="py-2.5 px-2 w-[110px] whitespace-nowrap">Eff. Cost</th>
                   <th className="py-2.5 px-2 w-[95px] whitespace-nowrap">Sell Price</th>
@@ -1490,11 +1735,14 @@ export function StockInModal({
                     (p) => String(p.id) === item.productId,
                   );
                   const isPriceChanged =
+                    settlementMode !== "advance" &&
                     !item.isReplacement &&
                     matched &&
+                    matched.isActive !== false &&
                     ((matched.price !== undefined &&
                       Number(item.expectedSellPrice) !== matched.price) ||
-                      (matched.purchaseCost !== undefined &&
+                      (Number(item.purchaseCost) > 0 &&
+                        matched.purchaseCost !== undefined &&
                         pricing.effectivePurchaseCost !== matched.purchaseCost));
 
                   return (
@@ -1909,22 +2157,23 @@ export function StockInModal({
               <SettlementModeSelect
                 value={settlementMode}
                 onChange={setSettlementMode}
+                allowAdvance={!isFulfillingAdvance}
               />
 
-              {(settlementMode !== "pending" || enteredPayLaterPaid > 0) && (
-                <PaymentModeSelect
-                  label={
-                    settlementMode === "pending"
+              <PaymentModeSelect
+                label={
+                  settlementMode === "pending"
+                    ? enteredPayLaterPaid > 0
                       ? `Mode of Upfront Payment (${formatRupee(enteredPayLaterPaid)})`
-                      : settlementMode === "advance"
-                        ? `Mode of Advance Payment (${formatRupee(enteredAdvance)})`
-                        : "Mode of Payment"
-                  }
-                  value={paymentMode}
-                  onChange={setPaymentMode}
-                  allowedModes={["cash", "upi", "card", "bank_transfer"]}
-                />
-              )}
+                      : "Mode of Upfront Payment"
+                    : settlementMode === "advance"
+                      ? `Mode of Advance Payment (${formatRupee(enteredAdvance)})`
+                      : "Mode of Payment"
+                }
+                value={paymentMode}
+                onChange={setPaymentMode}
+                allowedModes={["cash", "upi", "card", "bank_transfer"]}
+              />
             </div>
 
             {/* Pending / Pay Later Card */}
@@ -1952,7 +2201,7 @@ export function StockInModal({
                       onChange={(e) =>
                         setPayLaterPaid(e.target.value.replace(/\D/g, ""))
                       }
-                      placeholder={`0 (Full ${formatRupee(totalCalculatedCost)} due later)`}
+                      placeholder={`0 (Full ${formatRupee(orderRemainingAfterCredit)} due later)`}
                       className="w-full bg-galla-surface border border-galla-line rounded-[5px] px-3 py-2 text-[13px] font-medium tabular-nums text-galla-ink placeholder:text-galla-ink-soft/50 focus:outline-none focus:border-amber-500 transition-all shadow-2xs"
                     />
                   </div>
@@ -1984,15 +2233,6 @@ export function StockInModal({
                     />
                   </div>
                 </div>
-
-                <p className="text-[11.5px] text-galla-ink-soft leading-snug">
-                  ℹ️ Purchase order will be recorded with{" "}
-                  <strong className="text-amber-800 font-semibold">
-                    Payment Due
-                  </strong>
-                  . You can settle the remaining balance anytime in the
-                  Suppliers &amp; Purchase Bills register.
-                </p>
               </div>
             )}
 
@@ -2099,12 +2339,18 @@ export function StockInModal({
                   </span>
                   {settlementMode === "advance" ? (
                     advance.trim() !== "" && Number(advance) > 0 ? (
-                      <span>
-                        Remaining due:{" "}
-                        <strong className="text-rose-700 font-semibold">
-                          {formatRupee(amountPending)}
-                        </strong>
-                      </span>
+                      effectivePayable > 0 ? (
+                        <span>
+                          Est. remaining due:{" "}
+                          <strong className="text-rose-700 font-semibold">
+                            {formatRupee(amountPending)}
+                          </strong>
+                        </span>
+                      ) : (
+                        <span className="text-galla-ink-soft font-medium">
+                          Final prices &amp; GST will be entered on delivery
+                        </span>
+                      )
                     ) : null
                   ) : (
                     <span className="text-galla-teal font-semibold">
@@ -2231,16 +2477,16 @@ export function StockInModal({
                       <span className="text-emerald-700 font-bold tabular-nums">
                         -
                         {formatRupee(
-                          effectivePayable > 0
-                            ? Math.min(supplierCredit, effectivePayable)
-                            : supplierCredit,
+                          remainingAfterAdvance > 0
+                            ? Math.min(supplierCredit, remainingAfterAdvance)
+                            : 0,
                         )}
                       </span>
                     </div>
                     <p className="text-[11px] text-galla-ink-soft mt-0.5 leading-snug">
                       {formatRupee(supplierCredit)} available from past returns.
-                      {effectivePayable > 0 && effectivePayable < supplierCredit
-                        ? ` Applies ${formatRupee(effectivePayable)} to this bill (${formatRupee(supplierCredit - effectivePayable)} remains).`
+                      {remainingAfterAdvance > 0 && remainingAfterAdvance < supplierCredit
+                        ? ` Applies ${formatRupee(remainingAfterAdvance)} to this bill (${formatRupee(supplierCredit - remainingAfterAdvance)} remains).`
                         : " Deducts from order payment without changing bill price."}
                     </p>
                   </div>
@@ -2284,7 +2530,6 @@ export function StockInModal({
                   totalCgstAmount={gstSummaryBreakdown.totalCgstAmount}
                   totalSgstAmount={gstSummaryBreakdown.totalSgstAmount}
                   totalIgstAmount={gstSummaryBreakdown.totalIgstAmount}
-                  determinationReason={gstSummaryBreakdown.context.determinationReason}
                   showMissingSalonStateHint={!gstSummaryBreakdown.context.salonStateCode}
                   className="mb-2"
                 />
@@ -2386,9 +2631,29 @@ export function StockInModal({
                 </div>
               </div>
 
-              {(effectiveUseCredit || effectiveApplyOldDues) && (
+              {isFulfillingAdvance && advanceAlreadyCovered > 0 && (
+                <div className="flex justify-between text-teal-800 font-medium">
+                  <span>Advance Already Paid</span>
+                  <span className="tabular-nums font-semibold">
+                    -{formatRupee(advanceAlreadyCovered)}
+                  </span>
+                </div>
+              )}
+
+              {isFulfillingAdvance && overpaidAdvanceCredit > 0 && (
+                <div className="flex justify-between text-emerald-700 font-medium bg-emerald-50/70 px-2 py-1 rounded-[4px] border border-emerald-200/70">
+                  <span>Excess Advance &rarr; Supplier Credit</span>
+                  <span className="tabular-nums font-semibold">
+                    +{formatRupee(overpaidAdvanceCredit)}
+                  </span>
+                </div>
+              )}
+
+              {(effectiveUseCredit || effectiveApplyOldDues || isFulfillingAdvance) && (
                 <div className="flex justify-between items-center text-[12px] font-semibold text-galla-ink pt-1 border-t border-galla-line/60">
-                  <span>Out-of-Pocket Payment:</span>
+                  <span>
+                    {isFulfillingAdvance ? "Balance Payable Now:" : "Out-of-Pocket Payment:"}
+                  </span>
                   <span className="tabular-nums font-bold text-galla-teal text-[15px]">
                     {formatRupee(totalCashToPayNow)}
                   </span>
@@ -2399,7 +2664,7 @@ export function StockInModal({
               {settlementMode === "pending" && (
                 <div className="pt-1.5 text-[11.5px] space-y-0.5 border-t border-galla-line/40">
                   <div className="flex justify-between text-galla-ink font-medium">
-                    <span>Paid Upfront Now</span>
+                    <span>Paid Now</span>
                     <span className="tabular-nums">
                       {formatRupee(enteredPayLaterPaid)}
                     </span>
@@ -2424,14 +2689,16 @@ export function StockInModal({
                   <div className="flex justify-between text-rose-700 font-semibold">
                     <span>Balance Due Upon Delivery</span>
                     <span className="tabular-nums">
-                      {formatRupee(amountPending)}
+                      {effectivePayable > 0
+                        ? formatRupee(amountPending)
+                        : "TBD on delivery"}
                     </span>
                   </div>
                 </div>
               )}
             </div>
 
-            {/* Create PO CTA Button */}
+            {/* Create / Complete PO CTA Button */}
             <div className="pt-1">
               <button
                 type="button"
@@ -2444,17 +2711,29 @@ export function StockInModal({
                 {isSubmitting ? (
                   <span className="inline-flex items-center gap-2">
                     <Loader2 className="h-4 w-4 animate-spin" />
-                    <span>Recording Purchase...</span>
+                    <span>
+                      {isFulfillingAdvance
+                        ? "Completing Advance Order..."
+                        : "Recording Purchase..."}
+                    </span>
                   </span>
                 ) : (
                   <span>
-                    {settlementMode === "pending"
-                      ? enteredPayLaterPaid > 0
-                        ? `Confirm Stock In (Paid: ${formatRupee(enteredPayLaterPaid)}, Due: ${formatRupee(amountPending)})`
-                        : `Confirm Stock In (Due: ${formatRupee(amountPending)})`
-                      : settlementMode === "advance"
-                        ? `Confirm Stock In (Advance: ${formatRupee(enteredAdvance)}, Due: ${formatRupee(amountPending)})`
-                        : `Confirm Stock In (${formatRupee(totalCashToPayNow)})`}
+                    {isFulfillingAdvance
+                      ? settlementMode === "pending"
+                        ? enteredPayLaterPaid > 0
+                          ? `Complete Delivery (Paid: ${formatRupee(enteredPayLaterPaid)}, Due: ${formatRupee(amountPending)})`
+                          : `Complete Delivery (Due: ${formatRupee(amountPending)})`
+                        : `Complete Delivery & Receive Stock (${formatRupee(totalCashToPayNow)})`
+                      : settlementMode === "pending"
+                        ? enteredPayLaterPaid > 0
+                          ? `Confirm Stock In (Paid: ${formatRupee(enteredPayLaterPaid)}, Due: ${formatRupee(amountPending)})`
+                          : `Confirm Stock In (Due: ${formatRupee(amountPending)})`
+                        : settlementMode === "advance"
+                          ? effectivePayable > 0
+                            ? `Confirm Advance Order (Adv: ${formatRupee(enteredAdvance)}, Due: ${formatRupee(amountPending)})`
+                            : `Confirm Advance Order (Adv: ${formatRupee(enteredAdvance)})`
+                          : `Confirm Stock In (${formatRupee(totalCashToPayNow)})`}
                   </span>
                 )}
               </button>
@@ -2473,14 +2752,75 @@ export function StockInModal({
       <ConfirmModal
         isOpen={showConfirm}
         title={
-          settlementMode === "pending"
-            ? "Confirm Pay Later Stock In"
-            : settlementMode === "advance"
-              ? "Confirm Advance Stock In"
-              : "Confirm Stock In"
+          isFulfillingAdvance
+            ? "Confirm Advance Order Delivery"
+            : settlementMode === "pending"
+              ? "Confirm Pay Later Stock In"
+              : settlementMode === "advance"
+                ? "Confirm Advance Stock In"
+                : "Confirm Stock In"
         }
         description={
-          settlementMode === "pending" ? (
+          isFulfillingAdvance && advancePO ? (
+            <span>
+              Complete Advance Order{" "}
+              <strong className="font-semibold text-galla-ink">
+                #{formatDisplayNumber(advancePO.purchaseOrderNumber)}
+              </strong>{" "}
+              from{" "}
+              <strong className="font-semibold text-galla-ink">
+                &ldquo;{supplierName.trim()}&rdquo;
+              </strong>{" "}
+              for{" "}
+              <strong className="font-semibold text-galla-ink">
+                {items.length} item(s)
+              </strong>{" "}
+              totalling{" "}
+              <strong className="font-semibold text-galla-ink">
+                {formatRupee(effectivePayable)}
+              </strong>{" "}
+              (less{" "}
+              <strong className="font-semibold text-teal-800">
+                {formatRupee(advanceAlreadyCovered)}
+              </strong>{" "}
+              advance already paid
+              {creditUsed > 0 ? `, plus ${formatRupee(creditUsed)} credit` : ""})
+              {settlementMode === "pending" ? (
+                <>
+                  {" "}
+                  with {totalCashToPayNow > 0 ? `payment of ${formatRupee(totalCashToPayNow)} and ` : ""}
+                  remaining due{" "}
+                  <strong className="font-semibold text-rose-700">
+                    {formatRupee(amountPending)}
+                  </strong>
+                </>
+              ) : totalCashToPayNow > 0 ? (
+                <>
+                  {" "}
+                  paying balance{" "}
+                  <strong className="font-semibold text-galla-ink">
+                    {formatRupee(totalCashToPayNow)}
+                  </strong>{" "}
+                  via{" "}
+                  <strong className="font-semibold text-galla-ink">
+                    {paymentMode.toUpperCase().replace("_", " ")}
+                  </strong>
+                </>
+              ) : overpaidAdvanceCredit > 0 ? (
+                <>
+                  {" "}
+                  — adding excess{" "}
+                  <strong className="font-semibold text-emerald-700">
+                    {formatRupee(overpaidAdvanceCredit)}
+                  </strong>{" "}
+                  to supplier credit
+                </>
+              ) : (
+                " — fully covered"
+              )}
+              ? Inventory stock levels will be added atomically.
+            </span>
+          ) : settlementMode === "pending" ? (
             <span>
               Record purchase order from{" "}
               <strong className="font-semibold text-galla-ink">
@@ -2539,11 +2879,18 @@ export function StockInModal({
               via{" "}
               <strong className="font-semibold text-galla-ink">
                 {paymentMode.toUpperCase().replace("_", " ")}
-              </strong>{" "}
-              and pending balance of{" "}
-              <strong className="font-semibold text-rose-700">
-                {formatRupee(amountPending)}
               </strong>
+              {effectivePayable > 0 ? (
+                <>
+                  {" "}
+                  and pending balance of{" "}
+                  <strong className="font-semibold text-rose-700">
+                    {formatRupee(amountPending)}
+                  </strong>
+                </>
+              ) : (
+                " (final pricing to be entered upon delivery)"
+              )}
               {expectedDeliveryDate
                 ? ` (Expected arrival: ${formatBookingDate(expectedDeliveryDate)}${deliveryTime ? ` at ${formatAppointmentTime(deliveryTime)}` : ""})`
                 : ""}

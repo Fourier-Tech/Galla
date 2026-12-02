@@ -94,6 +94,7 @@ export function InventoryTab({
   const [selectedProductDetails, setSelectedProductDetails] = useState<DashboardProduct | null>(null);
   const [settleTargetProduct, setSettleTargetProduct] = useState<DashboardProduct | null>(null);
   const [isStockInModalOpen, setIsStockInModalOpen] = useState(false);
+  const [advancePOToComplete, setAdvancePOToComplete] = useState<DashboardPurchaseOrder | null>(null);
   const [isProductModalOpen, setIsProductModalOpen] = useState(false);
   const [productToEdit, setProductToEdit] = useState<DashboardProduct | null>(null);
   const [productToDelete, setProductToDelete] = useState<DashboardProduct | null>(null);
@@ -1339,14 +1340,18 @@ export function InventoryTab({
         }}
       />
 
-      {/* Stock In Modal (Pillar 1: Purchase Order Entry) */}
+      {/* Stock In Modal (Pillar 1: Purchase Order Entry & Advance Delivery Completion) */}
       <StockInModal
         isOpen={isStockInModalOpen}
-        onClose={() => setIsStockInModalOpen(false)}
+        onClose={() => {
+          setIsStockInModalOpen(false);
+          setAdvancePOToComplete(null);
+        }}
         products={products}
         suppliers={suppliers}
         salonGstin={salonGstin}
         salonStateCode={salonStateCode}
+        advancePO={advancePOToComplete}
         onStockInSuccess={(updatedBatch, newPO, newExpense, updatedSupplier) => {
           onStockInSuccess?.(updatedBatch, newPO, newExpense, updatedSupplier);
         }}
@@ -1437,6 +1442,13 @@ export function InventoryTab({
         bill={selectedIncomingPO}
         isOpen={Boolean(selectedIncomingPO)}
         onClose={() => setSelectedIncomingPO(null)}
+        onOpenPayNow={(bill) => {
+          if (bill.stockAllocated === false) {
+            setSelectedIncomingPO(null);
+            setAdvancePOToComplete(bill);
+            setIsStockInModalOpen(true);
+          }
+        }}
       />
     </div>
   );

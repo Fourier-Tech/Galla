@@ -78,6 +78,7 @@ export function SuppliersTab({
 
   // Modals
   const [isStockInModalOpen, setIsStockInModalOpen] = useState(false);
+  const [advancePOToComplete, setAdvancePOToComplete] = useState<DashboardPurchaseOrder | null>(null);
   const [isSupplierModalOpen, setIsSupplierModalOpen] = useState(false);
   const [supplierToEdit, setSupplierToEdit] = useState<DashboardSupplier | null>(null);
 
@@ -150,6 +151,29 @@ export function SuppliersTab({
     setIsSupplierModalOpen(true);
   };
 
+  const handleOpenCompleteAdvance = (po: DashboardPurchaseOrder) => {
+    setAdvancePOToComplete(po);
+    setIsStockInModalOpen(true);
+  };
+
+  const stockInModalNode = (
+    <StockInModal
+      isOpen={isStockInModalOpen}
+      onClose={() => {
+        setIsStockInModalOpen(false);
+        setAdvancePOToComplete(null);
+      }}
+      products={products}
+      suppliers={activeSuppliers}
+      salonGstin={salonGstin}
+      salonStateCode={salonStateCode}
+      advancePO={advancePOToComplete}
+      onStockInSuccess={(updatedBatch, newPO, newExpense, updatedSupplier) => {
+        onStockInSuccess?.(updatedBatch, newPO, newExpense, updatedSupplier);
+      }}
+    />
+  );
+
   // Sub-view: Supplier Detail View (same pattern as Customers tab)
   if (activeSelectedSupplier) {
     return (
@@ -165,11 +189,13 @@ export function SuppliersTab({
           onBack={() => setSelectedSupplier(null)}
           salonName={salonName}
           onOpenEditSupplier={handleOpenEditSupplier}
+          onOpenCompleteAdvance={handleOpenCompleteAdvance}
           onSupplierUpdated={(updatedSupplier) => {
             onUpdateSupplier(updatedSupplier);
             setSelectedSupplier(updatedSupplier);
           }}
         />
+        {stockInModalNode}
 
         {/* Supplier Modal (Create / Edit) */}
         <SupplierModal
@@ -308,7 +334,11 @@ export function SuppliersTab({
           <PurchaseOrdersView
             showHeader={false}
             searchQuery={searchQuery}
-            onOpenStockIn={() => setIsStockInModalOpen(true)}
+            onOpenStockIn={() => {
+              setAdvancePOToComplete(null);
+              setIsStockInModalOpen(true);
+            }}
+            onOpenCompleteAdvance={handleOpenCompleteAdvance}
             suppliers={suppliers}
             purchaseOrders={purchaseOrders}
             onPaymentRecorded={onPaymentRecorded}
@@ -528,18 +558,8 @@ export function SuppliersTab({
         </div>
       )}
 
-      {/* Stock In Modal (Accessible from Purchase Bills sub-view) */}
-      <StockInModal
-        isOpen={isStockInModalOpen}
-        onClose={() => setIsStockInModalOpen(false)}
-        products={products}
-        suppliers={activeSuppliers}
-        salonGstin={salonGstin}
-        salonStateCode={salonStateCode}
-        onStockInSuccess={(updatedBatch, newPO, newExpense, updatedSupplier) => {
-          onStockInSuccess?.(updatedBatch, newPO, newExpense, updatedSupplier);
-        }}
-      />
+      {/* Stock In Modal (Accessible from Purchase Bills & Supplier Detail views) */}
+      {stockInModalNode}
 
       {/* Supplier Modal (Create / Edit) */}
       <SupplierModal

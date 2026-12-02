@@ -300,6 +300,8 @@ export interface DashboardPurchaseOrderItem {
   itemTotalCost: number;
   returnedQuantity?: number;
   replacedQuantity?: number;
+  isReplacement?: boolean;
+  originalPoId?: string;
 }
 
 export interface DashboardPurchaseOrderPayment {

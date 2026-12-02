@@ -59,6 +59,7 @@ const BILL_FILTER_OPTIONS: { id: PurchaseBillFilterKey; label: string }[] = [
 interface PurchaseOrdersViewProps {
   onBack?: () => void;
   onOpenStockIn?: () => void;
+  onOpenCompleteAdvance?: (po: DashboardPurchaseOrder) => void;
   onPaymentRecorded?: (
     updatedPO: DashboardPurchaseOrder,
     supplier?: DashboardSupplier,
@@ -88,6 +89,7 @@ interface ReturnEntryItem {
 export function PurchaseOrdersView({
   onBack,
   onOpenStockIn,
+  onOpenCompleteAdvance,
   onPaymentRecorded,
   onStockDelivered: _onStockDelivered,
   onReschedulePurchaseOrder,
@@ -345,6 +347,10 @@ export function PurchaseOrdersView({
   }, [filteredReturnEntries, currentPage, pageSize]);
 
   const handleOpenPayNow = (po: DashboardPurchaseOrder) => {
+    if (getBillStatus(po).statusKey === "advance" && onOpenCompleteAdvance) {
+      onOpenCompleteAdvance(po);
+      return;
+    }
     setSelectedPOForPayment(po);
   };
 
@@ -943,18 +949,6 @@ export function PurchaseOrdersView({
                             </span>
                           </div>
                         )}
-                        {po.gstBreakdown && po.gstBreakdown.totalGstAmount > 0 && (
-                          <div className="mt-1">
-                            <span
-                              className="inline-flex items-center text-[10.5px] tabular-nums px-1.5 py-0.2 rounded bg-amber-50 text-amber-900 border border-amber-200 font-medium truncate max-w-full"
-                              title={po.gstBreakdown.determinationReason || "GST applied"}
-                            >
-                              {po.gstBreakdown.supplyType === "inter_state"
-                                ? `IGST ${formatRupee(po.gstBreakdown.totalIgstAmount)}`
-                                : `CGST+${po.gstBreakdown.usesUtgst ? "UTGST" : "SGST"} ${formatRupee(po.gstBreakdown.totalGstAmount)}`}
-                            </span>
-                          </div>
-                        )}
                         {po.returns && po.returns.length > 0 && (
                           <div className="mt-1">
                             <span
@@ -1149,9 +1143,13 @@ export function PurchaseOrdersView({
 
                         return (
                           <div className="text-right">
-                            {/* Final Order Total - NEVER changes */}
+                            {/* Final Order Total */}
                             <div className="font-semibold text-[15px] text-galla-ink tabular-nums">
-                              {formatRupee(po.totalAmount)}
+                              {billStatus.statusKey === "advance" && po.totalAmount === 0 ? (
+                                <span className="text-galla-brass font-semibold">Price TBD</span>
+                              ) : (
+                                formatRupee(po.totalAmount)
+                              )}
                             </div>
                             {po.amountPending > 0 ? (
                               <div className="space-y-0.5 mt-0.5">
@@ -1188,6 +1186,20 @@ export function PurchaseOrdersView({
                                   )}
                                 </div>
                               </div>
+                            ) : billStatus.statusKey === "advance" ? (
+                              <div className="space-y-0.5 mt-0.5">
+                                <div className="font-sans text-[12px] text-galla-teal font-medium flex items-center justify-end gap-1 tabular-nums">
+                                  <span>{formatRupee(po.amountPaid)} adv.</span>
+                                  {(initialAdvanceMode || po.paymentMode) && (
+                                    <span className="capitalize text-[11px] font-normal px-1.5 py-0.5 rounded bg-galla-paper text-galla-ink-soft border border-galla-line/60">
+                                      {initialAdvanceMode || po.paymentMode}
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="font-sans text-[11px] text-amber-800 font-medium">
+                                  Delivery pending
+                                </div>
+                              </div>
                             ) : (
                               <div className="font-sans text-[12px] text-galla-ink-soft/80 mt-0.5 flex items-center justify-end gap-1">
                                 <span>Settled</span>
@@ -1221,12 +1233,14 @@ export function PurchaseOrdersView({
                             }}
                             className="px-3.5 py-1.5 rounded-[4px] bg-galla-teal hover:opacity-95 text-white font-sans text-[12px] font-medium shadow-xs transition-all cursor-pointer text-center shrink-0"
                             title={
-                              po.amountPending > 0
-                                ? `Settle ${formatRupee(po.amountPending)} remaining balance`
-                                : "Settle purchase order and receive stock"
+                              billStatus.statusKey === "advance"
+                                ? "Confirm delivery, update items/prices, and receive stock"
+                                : po.amountPending > 0
+                                  ? `Settle ${formatRupee(po.amountPending)} remaining balance`
+                                  : "Settle purchase order and receive stock"
                             }
                           >
-                            Settle
+                            {billStatus.statusKey === "advance" ? "Complete Order" : "Settle"}
                           </button>
                         ) : (
                           <span className="inline-flex items-center gap-1 font-sans text-[12px] text-emerald-700 font-medium px-2 py-1 shrink-0">
@@ -1319,20 +1333,9 @@ export function PurchaseOrdersView({
                       <div className="font-semibold text-[15px] text-galla-ink leading-tight truncate">
                         {po.supplierName}
                       </div>
-                      {(po.dealerInvoiceNumber || (po.gstBreakdown && po.gstBreakdown.totalGstAmount > 0)) && (
-                        <div className="flex items-center gap-2 flex-wrap mt-0.5">
-                          {po.dealerInvoiceNumber && (
-                            <span className="font-sans text-[11.5px] text-galla-ink-soft truncate">
-                              Dealer Invoice #{po.dealerInvoiceNumber}
-                            </span>
-                          )}
-                          {po.gstBreakdown && po.gstBreakdown.totalGstAmount > 0 && (
-                            <span className="inline-flex items-center text-[10.5px] tabular-nums px-1.5 py-0.2 rounded bg-amber-50 text-amber-900 border border-amber-200 font-medium">
-                              {po.gstBreakdown.supplyType === "inter_state"
-                                ? `IGST ${formatRupee(po.gstBreakdown.totalIgstAmount)}`
-                                : `CGST+${po.gstBreakdown.usesUtgst ? "UTGST" : "SGST"} ${formatRupee(po.gstBreakdown.totalGstAmount)}`}
-                            </span>
-                          )}
+                      {po.dealerInvoiceNumber && (
+                        <div className="font-sans text-[11.5px] text-galla-ink-soft mt-0.5 truncate">
+                          Dealer Invoice #{po.dealerInvoiceNumber}
                         </div>
                       )}
                       {itemsSummary && (
@@ -1347,10 +1350,16 @@ export function PurchaseOrdersView({
                       <div className="flex items-center gap-3.5">
                         <div>
                           <span className="text-galla-ink-soft text-[10.5px] block font-medium">Total Bill</span>
-                          <span className="font-bold text-galla-ink tabular-nums text-[13px]">{formatRupee(po.totalAmount)}</span>
+                          <span className="font-bold text-galla-ink tabular-nums text-[13px]">
+                            {billStatus.statusKey === "advance" && po.totalAmount === 0
+                              ? "Price TBD"
+                              : formatRupee(po.totalAmount)}
+                          </span>
                         </div>
                         <div>
-                          <span className="text-galla-ink-soft text-[10.5px] block font-medium">Paid</span>
+                          <span className="text-galla-ink-soft text-[10.5px] block font-medium">
+                            {billStatus.statusKey === "advance" ? "Advance Paid" : "Paid"}
+                          </span>
                           <span className="font-semibold text-emerald-700 tabular-nums text-[13px]">{formatRupee(po.amountPaid)}</span>
                         </div>
                       </div>
@@ -1359,6 +1368,10 @@ export function PurchaseOrdersView({
                         <div className="text-right">
                           <span className="text-rose-700 font-semibold text-[10.5px] block">Pending Due</span>
                           <span className="font-bold text-rose-700 tabular-nums text-[13px]">{formatRupee(po.amountPending)}</span>
+                        </div>
+                      ) : billStatus.statusKey === "advance" ? (
+                        <div className="text-right">
+                          <span className="text-amber-800 font-semibold text-[11px] block">Awaiting Delivery</span>
                         </div>
                       ) : (
                         <div className="text-right">
@@ -1406,7 +1419,7 @@ export function PurchaseOrdersView({
                             }}
                             className="inline-flex items-center gap-1 text-[11.5px] font-sans font-semibold px-3 py-1.5 rounded-[5px] bg-galla-teal text-white hover:opacity-95 transition-opacity shadow-xs active:scale-95"
                           >
-                            Settle Bill
+                            {billStatus.statusKey === "advance" ? "Complete Order" : "Settle Bill"}
                           </button>
                         ) : (
                           <span className="inline-flex items-center gap-1 font-sans text-[12px] text-emerald-700 font-medium">
