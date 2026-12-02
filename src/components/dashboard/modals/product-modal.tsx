@@ -42,6 +42,7 @@ export function ProductModal({
   const [purchaseCost, setPurchaseCost] = useState("");
   const [stock, setStock] = useState("0");
   const [lowStockThreshold, setLowStockThreshold] = useState("0");
+  const [hsnCode, setHsnCode] = useState("");
   const [description, setDescription] = useState("");
 
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -72,6 +73,7 @@ export function ProductModal({
           ? String(productToEdit.lowStockThreshold)
           : "0"
       );
+      setHsnCode(productToEdit.hsnCode || "");
       setDescription(productToEdit.description || "");
     } else {
       setName("");
@@ -86,6 +88,7 @@ export function ProductModal({
       setPurchaseCost("");
       setStock("0");
       setLowStockThreshold("0");
+      setHsnCode("");
       setDescription("");
     }
     setErrorMsg(null);
@@ -174,6 +177,7 @@ export function ProductModal({
           price: parsedPrice,
           purchaseCost: parsedCost,
           lowStockThreshold: parsedThreshold,
+          hsnCode: hsnCode.trim().toUpperCase(),
           description: description.trim(),
         });
 
@@ -193,6 +197,7 @@ export function ProductModal({
           purchaseCost: parsedCost,
           stock: parsedStock,
           lowStockThreshold: parsedThreshold,
+          hsnCode: hsnCode.trim().toUpperCase() || undefined,
           description: description.trim() || undefined,
         });
 
@@ -466,20 +471,36 @@ export function ProductModal({
             )}
           </div>
 
-          {/* Description (Optional) */}
-          <div className="pt-2">
-            <label className="block text-[12px] font-medium text-galla-ink mb-1.5">
-              Description / Notes (Optional)
-            </label>
-            <div className="relative">
-              <AlignLeft className="h-4 w-4 text-galla-ink-soft/60 absolute left-3 top-2.5 pointer-events-none" />
-              <textarea
-                rows={2}
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                placeholder="Add product specifications, volume, or treatment notes..."
-                className="w-full bg-galla-paper/50 border border-galla-line rounded-[5px] pl-9 pr-3 py-[8px] text-[13px] text-galla-ink focus:outline-none focus:border-galla-teal focus:ring-1 focus:ring-galla-teal transition-all resize-none"
+          {/* HSN Code & Description (Optional) */}
+          <div className="pt-2 space-y-3">
+            <div>
+              <label className="block text-[12px] font-medium text-galla-ink mb-1.5">
+                HSN Code (Optional)
+              </label>
+              <input
+                type="text"
+                maxLength={12}
+                value={hsnCode}
+                onChange={(e) => setHsnCode(e.target.value.toUpperCase())}
+                placeholder="e.g. 3305"
+                className="w-full sm:w-56 bg-galla-paper/50 border border-galla-line rounded-[5px] px-3 py-[8px] text-[13px] font-mono uppercase text-galla-ink placeholder:text-galla-ink-soft/50 focus:outline-none focus:border-galla-teal focus:ring-1 focus:ring-galla-teal transition-all"
               />
+            </div>
+
+            <div>
+              <label className="block text-[12px] font-medium text-galla-ink mb-1.5">
+                Description / Notes (Optional)
+              </label>
+              <div className="relative">
+                <AlignLeft className="h-4 w-4 text-galla-ink-soft/60 absolute left-3 top-2.5 pointer-events-none" />
+                <textarea
+                  rows={2}
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                  placeholder="Add product specifications, volume, or treatment notes..."
+                  className="w-full bg-galla-paper/50 border border-galla-line rounded-[5px] pl-9 pr-3 py-[8px] text-[13px] text-galla-ink focus:outline-none focus:border-galla-teal focus:ring-1 focus:ring-galla-teal transition-all resize-none"
+                />
+              </div>
             </div>
           </div>
 

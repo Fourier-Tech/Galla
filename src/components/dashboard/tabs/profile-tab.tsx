@@ -17,7 +17,13 @@ import {
   User,
 } from "lucide-react";
 import { DashboardSalonProfile } from "@/types/dashboard";
-import { formatPhoneNumber, formatPhoneInput } from "@/lib/utils";
+import {
+  formatPhoneNumber,
+  formatPhoneInput,
+  INDIAN_GST_STATES,
+  extractGstStateCode,
+  getGstStateInfo,
+} from "@/lib/utils";
 import {
   updateSalonProfileAction,
   uploadSalonProfileImageAction,
@@ -36,9 +42,27 @@ export function ProfileTab({
   const [ownerName, setOwnerName] = useState(salonProfile.ownerName);
   const [phone, setPhone] = useState(salonProfile.phone);
   const [address, setAddress] = useState(salonProfile.address);
+  const [gstin, setGstin] = useState(salonProfile.gstin || "");
+  const [stateCode, setStateCode] = useState(
+    salonProfile.stateCode || extractGstStateCode(salonProfile.gstin) || "",
+  );
   const [currentImageUrl, setCurrentImageUrl] = useState(
     salonProfile.profileImageUrl || ""
   );
+
+  const [prevSalonProfile, setPrevSalonProfile] = useState(salonProfile);
+  if (salonProfile !== prevSalonProfile) {
+    setPrevSalonProfile(salonProfile);
+    setName(salonProfile.name);
+    setOwnerName(salonProfile.ownerName);
+    setPhone(salonProfile.phone);
+    setAddress(salonProfile.address);
+    setGstin(salonProfile.gstin || "");
+    setStateCode(
+      salonProfile.stateCode || extractGstStateCode(salonProfile.gstin) || "",
+    );
+    setCurrentImageUrl(salonProfile.profileImageUrl || "");
+  }
 
   const [isUploadingImage, setIsUploadingImage] = useState(false);
   const [isSavingDetails, setIsSavingDetails] = useState(false);
@@ -86,6 +110,8 @@ export function ProfileTab({
           ownerName,
           phone,
           address,
+          gstin: gstin.trim().toUpperCase(),
+          stateCode,
           profileImageUrl: res.profileImageUrl,
           profileImagePublicId: res.profileImagePublicId,
         });
@@ -128,6 +154,8 @@ export function ProfileTab({
         ownerName: ownerName.trim(),
         phone: formattedPhone,
         address: address.trim(),
+        gstin: gstin.trim().toUpperCase(),
+        stateCode: extractGstStateCode(gstin) || stateCode,
         profileImageUrl: currentImageUrl,
       });
 
@@ -244,11 +272,6 @@ export function ProfileTab({
               <h3 className="font-bold text-[20px] text-galla-ink tracking-tight truncate">
                 {name || "Salon Profile"}
               </h3>
-              {salonProfile.tenantCode && (
-                <span className="tabular-nums text-[12px] font-semibold px-2 py-0.5 rounded-[3px] bg-galla-paper border border-galla-line text-galla-ink">
-                  Shop #{salonProfile.tenantCode}
-                </span>
-              )}
               <span className="inline-flex items-center px-2 py-0.5 rounded-[3px] bg-emerald-50 border border-emerald-200 text-emerald-800 text-[12px] font-semibold">
                 Active Store
               </span>
@@ -359,7 +382,64 @@ export function ProfileTab({
                 />
               </div>
             </div>
+
+            <div>
+              <label className="block font-sans text-[12px] font-medium text-galla-ink-soft mb-1">
+                Salon GSTIN{" "}
+                <span className="text-galla-ink-soft/70 font-normal">(Optional)</span>
+              </label>
+              <input
+                type="text"
+                maxLength={15}
+                value={gstin}
+                onChange={(e) => {
+                  const next = e.target.value.toUpperCase();
+                  setGstin(next);
+                  const detected = extractGstStateCode(next);
+                  if (detected) {
+                    setStateCode(detected);
+                  }
+                }}
+                placeholder="e.g. 24AABCU9603R1ZM"
+                className="w-full bg-galla-paper/50 border border-galla-line rounded-[5px] px-[13px] py-[8px] text-[14px] font-mono uppercase text-galla-ink focus:outline-none focus:border-galla-teal focus:ring-1 focus:ring-galla-teal transition-all"
+              />
+              {extractGstStateCode(gstin) && (
+                <p className="text-[11px] text-galla-teal font-sans mt-1">
+                  Auto-detected GST state: {getGstStateInfo(extractGstStateCode(gstin))?.name} (
+                  {extractGstStateCode(gstin)})
+                </p>
+              )}
+            </div>
+
+            <div>
+              <label className="block font-sans text-[12px] font-medium text-galla-ink-soft mb-1">
+                Salon State / UT{" "}
+                <span className="text-galla-ink-soft/70 font-normal">(Used for CGST/SGST vs IGST)</span>
+              </label>
+              <select
+                value={extractGstStateCode(gstin) || stateCode}
+                disabled={Boolean(extractGstStateCode(gstin))}
+                onChange={(e) => setStateCode(e.target.value)}
+                className="w-full bg-galla-paper/50 border border-galla-line rounded-[5px] px-[13px] py-[8px] text-[14px] text-galla-ink focus:outline-none focus:border-galla-teal focus:ring-1 focus:ring-galla-teal transition-all disabled:opacity-75 disabled:cursor-not-allowed"
+              >
+                <option value="">Not specified (Defaults to Same State)</option>
+                {INDIAN_GST_STATES.map((st) => (
+                  <option key={st.code} value={st.code}>
+                    {st.code} — {st.name}
+                  </option>
+                ))}
+              </select>
+              {!extractGstStateCode(gstin) && (
+                <p className="text-[11px] text-galla-ink-soft/80 font-sans mt-1">
+                  Set your state even without a GSTIN so inter-state purchases switch to IGST.
+                </p>
+              )}
+            </div>
           </div>
+
+          <p className="text-[11.5px] leading-snug text-galla-ink-soft bg-galla-paper/50 border border-galla-line/70 rounded-[5px] px-3 py-2 font-sans">
+            Note: GST &amp; state breakdown features are provided as convenient good-to-have tools and are not designed for professional tax compliance or CA report filing. Any reliance on these figures for official tax filings is at your own discretion, and FourierTech bears no liability for tax mistakes or reporting discrepancies.
+          </p>
 
           <div>
             <label className="block font-sans text-[12px] font-medium text-galla-ink-soft mb-1">

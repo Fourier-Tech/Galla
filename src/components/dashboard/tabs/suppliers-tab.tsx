@@ -52,6 +52,8 @@ interface SuppliersTabProps {
   ) => void;
   onReschedulePurchaseOrder?: (po: DashboardPurchaseOrder) => void;
   salonName?: string;
+  salonGstin?: string;
+  salonStateCode?: string;
   initialFilter?: "all" | BillStatusKey | "returns";
 }
 
@@ -66,6 +68,8 @@ export function SuppliersTab({
   onStockDelivered,
   onReschedulePurchaseOrder,
   salonName,
+  salonGstin,
+  salonStateCode,
   initialFilter,
 }: SuppliersTabProps) {
   const [subView, setSubView] = useState<"bills" | "suppliers">("bills");
@@ -530,6 +534,8 @@ export function SuppliersTab({
         onClose={() => setIsStockInModalOpen(false)}
         products={products}
         suppliers={activeSuppliers}
+        salonGstin={salonGstin}
+        salonStateCode={salonStateCode}
         onStockInSuccess={(updatedBatch, newPO, newExpense, updatedSupplier) => {
           onStockInSuccess?.(updatedBatch, newPO, newExpense, updatedSupplier);
         }}

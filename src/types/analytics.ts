@@ -185,6 +185,13 @@ export interface PerformanceAnalyticsData {
   inventory: {
     topRetailProducts: TopRetailProductItem[];
     slowMovingStock: SlowMovingStockItem[];
+    valuation?: {
+      activeSkuCount: number;
+      totalSealedUnits: number;
+      totalPurchaseValue: number;
+      totalRetailValue: number;
+      potentialMarginValue: number;
+    };
   };
 }
 

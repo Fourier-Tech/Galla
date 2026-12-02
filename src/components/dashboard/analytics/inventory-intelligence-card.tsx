@@ -3,19 +3,47 @@
 import React from "react";
 import { formatRupee } from "@/lib/utils";
 import { TopRetailProductItem, SlowMovingStockItem } from "@/types/analytics";
-import { ShoppingBag, AlertTriangle } from "lucide-react";
+import { ShoppingBag, AlertTriangle, Wallet } from "lucide-react";
 
 interface InventoryIntelligenceCardProps {
   topRetail: TopRetailProductItem[];
   slowMoving: SlowMovingStockItem[];
+  valuation?: {
+    activeSkuCount: number;
+    totalSealedUnits: number;
+    totalPurchaseValue: number;
+    totalRetailValue: number;
+    potentialMarginValue: number;
+  };
 }
 
 export function InventoryIntelligenceCard({
   topRetail,
   slowMoving,
+  valuation,
 }: InventoryIntelligenceCardProps) {
   return (
     <div className="space-y-6">
+      {valuation && (
+        <div className="bg-galla-surface border border-galla-line rounded-[5px] p-[18px] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <div className="p-2 rounded-[5px] bg-galla-teal-soft text-galla-teal shrink-0">
+              <Wallet className="w-4 h-4" />
+            </div>
+            <div>
+              <div className="font-sans text-[12px] font-medium text-galla-ink-soft">
+                Total Current Inventory Value (At Effective Purchase Cost)
+              </div>
+              <div className="font-sans text-[11.5px] text-galla-ink-soft/80 tabular-nums">
+                {valuation.totalSealedUnits} sealed pcs across {valuation.activeSkuCount} active SKUs &bull; Expected retail value {formatRupee(valuation.totalRetailValue)} (+{formatRupee(valuation.potentialMarginValue)})
+              </div>
+            </div>
+          </div>
+          <div className="font-bold text-[22px] tracking-tight text-galla-teal tabular-nums sm:text-right">
+            {formatRupee(valuation.totalPurchaseValue)}
+          </div>
+        </div>
+      )}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-[21px]">
         {/* Top Retail Sellers */}
         <div className="bg-galla-surface border border-galla-line rounded-[5px] p-[21px] flex flex-col justify-between">

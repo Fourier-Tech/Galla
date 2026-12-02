@@ -943,6 +943,18 @@ export function PurchaseOrdersView({
                             </span>
                           </div>
                         )}
+                        {po.gstBreakdown && po.gstBreakdown.totalGstAmount > 0 && (
+                          <div className="mt-1">
+                            <span
+                              className="inline-flex items-center text-[10.5px] tabular-nums px-1.5 py-0.2 rounded bg-amber-50 text-amber-900 border border-amber-200 font-medium truncate max-w-full"
+                              title={po.gstBreakdown.determinationReason || "GST applied"}
+                            >
+                              {po.gstBreakdown.supplyType === "inter_state"
+                                ? `IGST ${formatRupee(po.gstBreakdown.totalIgstAmount)}`
+                                : `CGST+${po.gstBreakdown.usesUtgst ? "UTGST" : "SGST"} ${formatRupee(po.gstBreakdown.totalGstAmount)}`}
+                            </span>
+                          </div>
+                        )}
                         {po.returns && po.returns.length > 0 && (
                           <div className="mt-1">
                             <span
@@ -986,7 +998,7 @@ export function PurchaseOrdersView({
 
                         {/* Order and Date & Time (Matching Orders Tab) */}
                         <div className="font-sans text-[12px] text-galla-ink-soft mt-0.5 truncate">
-                          Stock Purchase &bull; {formatOrderTime(po.createdAt || po.invoiceDate)}
+                          Stock Purchase &bull; {formatOrderTime(po.invoiceDate || po.createdAt)}
                         </div>
 
                         {/* Last Update */}
@@ -1288,7 +1300,7 @@ export function PurchaseOrdersView({
                           #{formatDisplayNumber(po.purchaseOrderNumber)}
                         </span>
                         <span className="text-[12px] text-galla-ink-soft truncate font-sans">
-                          {formatOrderTime(po.createdAt || po.invoiceDate)}
+                          {formatOrderTime(po.invoiceDate || po.createdAt)}
                         </span>
                       </div>
                       <StatusPill status={billStatus.pillStatus} customLabel={billStatus.label} />
@@ -1307,9 +1319,20 @@ export function PurchaseOrdersView({
                       <div className="font-semibold text-[15px] text-galla-ink leading-tight truncate">
                         {po.supplierName}
                       </div>
-                      {po.dealerInvoiceNumber && (
-                        <div className="font-sans text-[11.5px] text-galla-ink-soft mt-0.5 truncate">
-                          Dealer Invoice #{po.dealerInvoiceNumber}
+                      {(po.dealerInvoiceNumber || (po.gstBreakdown && po.gstBreakdown.totalGstAmount > 0)) && (
+                        <div className="flex items-center gap-2 flex-wrap mt-0.5">
+                          {po.dealerInvoiceNumber && (
+                            <span className="font-sans text-[11.5px] text-galla-ink-soft truncate">
+                              Dealer Invoice #{po.dealerInvoiceNumber}
+                            </span>
+                          )}
+                          {po.gstBreakdown && po.gstBreakdown.totalGstAmount > 0 && (
+                            <span className="inline-flex items-center text-[10.5px] tabular-nums px-1.5 py-0.2 rounded bg-amber-50 text-amber-900 border border-amber-200 font-medium">
+                              {po.gstBreakdown.supplyType === "inter_state"
+                                ? `IGST ${formatRupee(po.gstBreakdown.totalIgstAmount)}`
+                                : `CGST+${po.gstBreakdown.usesUtgst ? "UTGST" : "SGST"} ${formatRupee(po.gstBreakdown.totalGstAmount)}`}
+                            </span>
+                          )}
                         </div>
                       )}
                       {itemsSummary && (

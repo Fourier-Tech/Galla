@@ -23,7 +23,7 @@ import {
   Pencil,
 } from "lucide-react";
 import { DashboardProduct, DashboardProductUnitRecord } from "@/types/dashboard";
-import { formatRupee } from "@/lib/utils";
+import { formatRupee, round2 } from "@/lib/utils";
 import {
   getProductUnitsAction,
   openProductUnitAction,
@@ -250,8 +250,8 @@ export function ProductDetailsView({
   return (
     <div className="space-y-6 pb-12 animate-in fade-in-50 duration-200">
       {/* Top Navigation & Action Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-galla-line pb-4">
-        <div className="flex items-center gap-3">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-galla-line pb-4">
+        <div className="flex items-start sm:items-center gap-3 min-w-0 flex-1">
           <button
             type="button"
             onClick={onBack}
@@ -260,18 +260,23 @@ export function ProductDetailsView({
           >
             <ArrowLeft className="h-4 w-4" />
           </button>
-          <div>
-            <div className="flex items-center gap-2.5 flex-wrap">
-              <h1 className="text-[22px] sm:text-[24px] font-bold tracking-[-0.01em] text-galla-ink">
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-2 flex-wrap">
+              <h1 className="text-[20px] sm:text-[22px] font-bold tracking-[-0.01em] text-galla-ink">
                 {product.name}
               </h1>
               {product.category && (
-                <span className="text-[11.5px] font-medium px-2 py-0.5 rounded-[4px] bg-galla-paper text-galla-ink-soft border border-galla-line/80">
+                <span className="text-[11.5px] font-medium px-2 py-0.5 rounded-[4px] bg-galla-paper text-galla-ink-soft border border-galla-line/80 whitespace-nowrap">
                   {product.category}
                 </span>
               )}
+              {product.hsnCode && (
+                <span className="text-[11.5px] font-mono px-2 py-0.5 rounded-[4px] bg-galla-teal-soft/70 text-galla-teal border border-galla-teal/20 whitespace-nowrap">
+                  HSN: {product.hsnCode}
+                </span>
+              )}
               {product.isActive === false && (
-                <span className="text-[11px] font-medium px-2 py-0.5 rounded-[4px] bg-rose-50 text-rose-800 border border-rose-200">
+                <span className="text-[11px] font-medium px-2 py-0.5 rounded-[4px] bg-rose-50 text-rose-800 border border-rose-200 whitespace-nowrap">
                   Inactive
                 </span>
               )}
@@ -289,13 +294,13 @@ export function ProductDetailsView({
         </div>
 
         {/* Header Action Buttons */}
-        <div className="flex items-center gap-2 flex-wrap">
+        <div className="flex items-center gap-2 flex-wrap lg:flex-nowrap shrink-0">
           <button
             type="button"
             onClick={() => onOpenEditProduct?.(product)}
-            className="px-3 py-1.5 text-[12.5px] font-medium text-galla-ink bg-galla-surface hover:bg-galla-paper border border-galla-line rounded-[6px] transition-colors flex items-center gap-1.5 cursor-pointer shadow-2xs"
+            className="px-2.5 sm:px-3 py-1.5 text-[12px] sm:text-[12.5px] font-medium text-galla-ink bg-galla-surface hover:bg-galla-paper border border-galla-line rounded-[6px] transition-colors inline-flex items-center gap-1.5 cursor-pointer shadow-2xs whitespace-nowrap shrink-0"
           >
-            <Pencil className="h-3.5 w-3.5 text-galla-ink-soft" />
+            <Pencil className="h-3.5 w-3.5 text-galla-ink-soft shrink-0" />
             <span>Edit Product</span>
           </button>
 
@@ -304,14 +309,14 @@ export function ProductDetailsView({
               type="button"
               disabled={isOpeningUnit}
               onClick={handleOpenUnit}
-              className="px-3.5 py-1.5 text-[12.5px] font-medium text-white bg-galla-teal hover:bg-galla-teal/90 rounded-[6px] transition-colors flex items-center gap-1.5 cursor-pointer shadow-2xs disabled:opacity-50"
+              className="px-2.5 sm:px-3 py-1.5 text-[12px] sm:text-[12.5px] font-medium text-white bg-galla-teal hover:bg-galla-teal/90 rounded-[6px] transition-colors inline-flex items-center gap-1.5 cursor-pointer shadow-2xs disabled:opacity-50 whitespace-nowrap shrink-0"
             >
               {isOpeningUnit ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
               ) : (
-                <Plus className="h-3.5 w-3.5" />
+                <Plus className="h-3.5 w-3.5 shrink-0" />
               )}
-              <span>+ Open New Unit</span>
+              <span>Open New Unit</span>
             </button>
           )}
 
@@ -319,10 +324,10 @@ export function ProductDetailsView({
             <button
               type="button"
               onClick={() => setIsSealedDefectiveModalOpen(true)}
-              className="px-3 py-1.5 text-[12.5px] font-medium text-amber-900 bg-amber-50 hover:bg-amber-100/80 border border-amber-300 rounded-[6px] transition-colors flex items-center gap-1.5 cursor-pointer shadow-2xs"
+              className="px-2.5 sm:px-3 py-1.5 text-[12px] sm:text-[12.5px] font-medium text-amber-900 bg-amber-50 hover:bg-amber-100/80 border border-amber-300 rounded-[6px] transition-colors inline-flex items-center gap-1.5 cursor-pointer shadow-2xs whitespace-nowrap shrink-0"
               title="Move sealed pieces into defective inventory"
             >
-              <AlertTriangle className="h-3.5 w-3.5 text-amber-700" />
+              <AlertTriangle className="h-3.5 w-3.5 text-amber-700 shrink-0" />
               <span>Mark Sealed Defective</span>
             </button>
           )}
@@ -331,10 +336,10 @@ export function ProductDetailsView({
             <button
               type="button"
               onClick={() => onOpenSettleReplacement(product)}
-              className="px-3 py-1.5 text-[12.5px] font-medium text-rose-900 bg-rose-50 hover:bg-rose-100/80 border border-rose-300 rounded-[6px] transition-colors flex items-center gap-1.5 cursor-pointer shadow-2xs"
+              className="px-2.5 sm:px-3 py-1.5 text-[12px] sm:text-[12.5px] font-medium text-rose-900 bg-rose-50 hover:bg-rose-100/80 border border-rose-300 rounded-[6px] transition-colors inline-flex items-center gap-1.5 cursor-pointer shadow-2xs whitespace-nowrap shrink-0"
             >
-              <ShieldAlert className="h-3.5 w-3.5 text-rose-700" />
-              <span>Settle Dealer Claim ({product.defectiveStock})</span>
+              <ShieldAlert className="h-3.5 w-3.5 text-rose-700 shrink-0" />
+              <span>Settle Claim ({product.defectiveStock})</span>
             </button>
           )}
         </div>
@@ -432,9 +437,20 @@ export function ProductDetailsView({
               +{metrics.retailMarginPercent}%
             </span>
           </div>
-          <p className="font-sans text-[11px] text-galla-ink-soft mt-1">
-            Cost: <span className="tabular-nums font-medium text-galla-ink">{formatRupee(product.purchaseCost || 0)}</span>
-          </p>
+          <div className="font-sans text-[11px] text-galla-ink-soft mt-1 space-y-0.5">
+            <div>
+              Cost:{" "}
+              <span className="tabular-nums font-medium text-galla-ink">
+                {formatRupee(product.purchaseCost || 0)}
+              </span>
+            </div>
+            <div>
+              Stock Value:{" "}
+              <span className="tabular-nums font-semibold text-galla-teal">
+                {formatRupee(round2(sealedStock * (product.purchaseCost || 0)))}
+              </span>
+            </div>
+          </div>
         </div>
       </div>
 

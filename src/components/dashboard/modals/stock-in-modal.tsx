@@ -44,9 +44,16 @@ import {
   formatAppointmentTime,
   getLocalDateString,
   formatDisplayNumber,
+  computeGstPurchasePricing,
+  extractGstStateCode,
+  getGstStateInfo,
+  resolveGstSupplyContext,
+  computeGstItemBreakdown,
+  round2,
 } from "@/lib/utils";
 import { ConfirmModal } from "./confirm-modal";
 import { PaymentModeSelect } from "../payment-mode-select";
+import { GstBreakdownCard } from "../gst-breakdown-card";
 
 const SETTLEMENT_MODE_OPTIONS = [
   {
@@ -213,6 +220,8 @@ interface StockInModalProps {
   onClose: () => void;
   products: DashboardProduct[];
   suppliers?: DashboardSupplier[];
+  salonGstin?: string;
+  salonStateCode?: string;
   onStockInSuccess: (
     updatedProducts: DashboardProduct[],
     createdPO?: DashboardPurchaseOrder,
@@ -227,8 +236,11 @@ interface StockInItemDraft {
   isNewProduct: boolean;
   category: string;
   customCategory: string;
+  hsnCode: string;
   quantity: string;
   purchaseCost: string;
+  gstPercent: string;
+  gstIncluded: boolean;
   expectedSellPrice: string;
   isReplacement?: boolean;
   originalPoId?: string;
@@ -239,10 +251,13 @@ export function StockInModal({
   onClose,
   products,
   suppliers = [],
+  salonGstin,
+  salonStateCode,
   onStockInSuccess,
 }: StockInModalProps) {
   const [supplierName, setSupplierName] = useState("");
   const [supplierPhone, setSupplierPhone] = useState("");
+  const [supplierGstin, setSupplierGstin] = useState("");
   const [selectedSupplierId, setSelectedSupplierId] = useState<string | null>(
     null,
   );
@@ -253,6 +268,7 @@ export function StockInModal({
   const dropdownRef = useRef<HTMLDivElement | null>(null);
   const supplierInputRef = useRef<HTMLInputElement | null>(null);
   const [dealerInvoiceNumber, setDealerInvoiceNumber] = useState("");
+  const [billDate, setBillDate] = useState(() => getLocalDateString());
 
   // Settlement Mode & Payment states
   const [settlementMode, setSettlementMode] = useState<
@@ -365,11 +381,14 @@ export function StockInModal({
           isNewProduct: false,
           category: p.category || (availableCategories[0] ?? "General"),
           customCategory: "",
+          hsnCode: p.hsnCode || "",
           quantity: "0",
           purchaseCost:
             p.purchaseCost !== undefined && p.purchaseCost !== null
               ? String(p.purchaseCost)
               : "0",
+          gstPercent: "0",
+          gstIncluded: false,
           expectedSellPrice: p.price ? String(p.price) : "0",
         };
       }
@@ -379,8 +398,11 @@ export function StockInModal({
         isNewProduct: true,
         category: availableCategories[0] ?? "General",
         customCategory: "",
+        hsnCode: "",
         quantity: "0",
         purchaseCost: "0",
+        gstPercent: "0",
+        gstIncluded: false,
         expectedSellPrice: "0",
       };
     },
@@ -473,6 +495,8 @@ export function StockInModal({
                 ...it,
                 quantity: String(rep.quantity),
                 purchaseCost: "0",
+                gstPercent: "0",
+                gstIncluded: false,
                 isReplacement: true,
                 originalPoId: rep.poId,
               }
@@ -491,8 +515,11 @@ export function StockInModal({
         isNewProduct: !matched,
         category: matched?.category || (availableCategories[0] ?? "General"),
         customCategory: "",
+        hsnCode: matched?.hsnCode || "",
         quantity: String(rep.quantity),
         purchaseCost: "0",
+        gstPercent: "0",
+        gstIncluded: false,
         expectedSellPrice: matched?.price ? String(matched.price) : "0",
         isReplacement: true,
         originalPoId: rep.poId,
@@ -511,9 +538,11 @@ export function StockInModal({
     if (isOpen) {
       setSupplierName("");
       setSupplierPhone("");
+      setSupplierGstin("");
       setSelectedSupplierId(null);
       setPendingDealerReplacements([]);
       setDealerInvoiceNumber("");
+      setBillDate(getLocalDateString());
       setSettlementMode("completed");
       setPayLaterPaid("");
       setAdvance("");
@@ -552,8 +581,11 @@ export function StockInModal({
                 isNewProduct: true,
                 category: availableCategories[0] ?? "General",
                 customCategory: "",
+                hsnCode: "",
                 expectedSellPrice: "0",
                 purchaseCost: "0",
+                gstPercent: "0",
+                gstIncluded: false,
               }
             : it,
         ),
@@ -588,27 +620,37 @@ export function StockInModal({
               category:
                 matched.category || (availableCategories[0] ?? "General"),
               customCategory: "",
+              hsnCode: matched.hsnCode || "",
               expectedSellPrice: matched.price ? String(matched.price) : "0",
               purchaseCost:
                 matched.purchaseCost !== undefined &&
                 matched.purchaseCost !== null
                   ? String(matched.purchaseCost)
                   : "0",
+              gstPercent: "0",
+              gstIncluded: false,
             }
           : it,
       ),
     );
   };
 
-  const handleItemFieldChange = (
+  const handleItemFieldChange = <K extends keyof StockInItemDraft>(
     index: number,
-    field: keyof StockInItemDraft,
-    value: string,
+    field: K,
+    value: StockInItemDraft[K],
   ) => {
     setItems((prev) =>
       prev.map((it, i) => (i === index ? { ...it, [field]: value } : it)),
     );
   };
+
+  const getItemPricing = (it: StockInItemDraft) =>
+    computeGstPurchasePricing(
+      Number(it.purchaseCost) || 0,
+      Number(it.gstPercent) || 0,
+      it.gstIncluded,
+    );
 
   const handleAddItem = () => {
     setErrorMsg(null);
@@ -627,12 +669,15 @@ export function StockInModal({
           category:
             unselectedProd.category || (availableCategories[0] ?? "General"),
           customCategory: "",
+          hsnCode: unselectedProd.hsnCode || "",
           quantity: "0",
           purchaseCost:
             unselectedProd.purchaseCost !== undefined &&
             unselectedProd.purchaseCost !== null
               ? String(unselectedProd.purchaseCost)
               : "0",
+          gstPercent: "0",
+          gstIncluded: false,
           expectedSellPrice: unselectedProd.price
             ? String(unselectedProd.price)
             : "0",
@@ -647,8 +692,11 @@ export function StockInModal({
           isNewProduct: true,
           category: availableCategories[0] ?? "General",
           customCategory: "",
+          hsnCode: "",
           quantity: "0",
           purchaseCost: "0",
+          gstPercent: "0",
+          gstIncluded: false,
           expectedSellPrice: "0",
         },
       ]);
@@ -667,11 +715,27 @@ export function StockInModal({
     }, 0);
   }, [items]);
 
-  const totalCalculatedCost = items.reduce((sum, it) => {
-    const q = Number(it.quantity) || 0;
-    const cost = Number(it.purchaseCost) || 0;
-    return sum + q * cost;
-  }, 0);
+  const { totalBaseCost, totalGstAmount, totalCalculatedCost } = useMemo(() => {
+    let baseSum = 0;
+    let totalSum = 0;
+    for (const it of items) {
+      const q = Number(it.quantity) || 0;
+      const pricing = computeGstPurchasePricing(
+        Number(it.purchaseCost) || 0,
+        Number(it.gstPercent) || 0,
+        it.gstIncluded,
+      );
+      baseSum += q * pricing.baseUnitCost;
+      totalSum += q * pricing.effectivePurchaseCost;
+    }
+    const baseRounded = round2(baseSum);
+    const totalRounded = round2(totalSum);
+    return {
+      totalBaseCost: baseRounded,
+      totalGstAmount: Math.max(0, round2(totalRounded - baseRounded)),
+      totalCalculatedCost: totalRounded,
+    };
+  }, [items]);
 
   const enteredPayLaterPaid = Number(payLaterPaid) || 0;
   const enteredAdvance = Number(advance) || 0;
@@ -690,6 +754,43 @@ export function StockInModal({
       ) || null
     );
   }, [supplierName, supplierPhone, allSuppliers]);
+
+  const gstSummaryBreakdown = useMemo(() => {
+    const context = resolveGstSupplyContext({
+      supplierGstin: supplierGstin.trim() || matchedSupplier?.gstin,
+      salonGstin,
+      salonStateCode,
+    });
+
+    let cgstTotal = 0;
+    let sgstTotal = 0;
+    let igstTotal = 0;
+    for (const it of items) {
+      const q = Number(it.quantity) || 0;
+      const pricing = computeGstPurchasePricing(
+        Number(it.purchaseCost) || 0,
+        Number(it.gstPercent) || 0,
+        it.gstIncluded,
+      );
+      const bd = computeGstItemBreakdown({
+        baseUnitCost: pricing.baseUnitCost,
+        gstPercent: pricing.gstPercent,
+        effectivePurchaseCost: pricing.effectivePurchaseCost,
+        quantity: q,
+        supplyType: context.supplyType,
+      });
+      cgstTotal += bd.cgstAmount;
+      sgstTotal += bd.sgstAmount;
+      igstTotal += bd.igstAmount;
+    }
+
+    return {
+      context,
+      totalCgstAmount: round2(cgstTotal),
+      totalSgstAmount: round2(sgstTotal),
+      totalIgstAmount: round2(igstTotal),
+    };
+  }, [items, supplierGstin, matchedSupplier?.gstin, salonGstin, salonStateCode]);
 
   const supplierDues = Math.max(0, matchedSupplier?.totalPending || 0);
   const supplierCredit = Math.max(
@@ -841,6 +942,7 @@ export function StockInModal({
 
       const qty = Number(it.quantity);
       const cost = Number(it.purchaseCost);
+      const gstPct = Number(it.gstPercent) || 0;
       const sellPrice = Number(it.expectedSellPrice);
 
       if (isNaN(qty) || qty <= 0 || !Number.isInteger(qty)) {
@@ -853,6 +955,13 @@ export function StockInModal({
       if (isNaN(cost) || cost < 0) {
         setErrorMsg(
           `Item #${i + 1} (${it.productName || "Product"}): invalid purchase cost`,
+        );
+        return;
+      }
+
+      if (isNaN(gstPct) || gstPct < 0 || gstPct > 100) {
+        setErrorMsg(
+          `Item #${i + 1} (${it.productName || "Product"}): GST % must be between 0 and 100`,
         );
         return;
       }
@@ -909,23 +1018,30 @@ export function StockInModal({
       // Use user-entered supplier name; fallback to conflict supplier or empty
       const trimmedSupplier =
         supplierName.trim() || phoneConflictSupplier?.name || "";
-      const parsedItems = items.map((it) => ({
-        productId: it.isNewProduct ? undefined : it.productId,
-        isNewProduct: it.isNewProduct,
-        productName: it.productName.trim(),
-        category: it.isNewProduct
-          ? (it.category === "custom"
-              ? it.customCategory.trim()
-              : it.category.trim()) || "General"
-          : it.category,
-        quantity: Number(it.quantity),
-        quantityForSell: Number(it.quantity),
-        quantityForUse: 0,
-        purchaseCost: Number(it.purchaseCost),
-        expectedSellPrice: Number(it.expectedSellPrice),
-        isReplacement: it.isReplacement,
-        originalPoId: it.originalPoId,
-      }));
+      const parsedItems = items.map((it) => {
+        const pricing = getItemPricing(it);
+        return {
+          productId: it.isNewProduct ? undefined : it.productId,
+          isNewProduct: it.isNewProduct,
+          productName: it.productName.trim(),
+          category: it.isNewProduct
+            ? (it.category === "custom"
+                ? it.customCategory.trim()
+                : it.category.trim()) || "General"
+            : it.category,
+          hsnCode: it.hsnCode.trim().toUpperCase() || undefined,
+          quantity: Number(it.quantity),
+          quantityForSell: Number(it.quantity),
+          quantityForUse: 0,
+          purchaseCost: pricing.effectivePurchaseCost,
+          basePurchaseCost: pricing.baseUnitCost,
+          gstPercent: pricing.gstPercent,
+          gstIncluded: it.gstIncluded,
+          expectedSellPrice: Number(it.expectedSellPrice),
+          isReplacement: it.isReplacement,
+          originalPoId: it.originalPoId,
+        };
+      });
 
       const res = await createPurchaseOrderAction({
         supplierId: phoneConflictSupplier
@@ -935,7 +1051,12 @@ export function StockInModal({
         supplierPhone: supplierPhone.trim()
           ? formatPhoneNumber(supplierPhone)
           : undefined,
+        supplierGstin: supplierGstin.trim().toUpperCase() || undefined,
         dealerInvoiceNumber: dealerInvoiceNumber.trim() || undefined,
+        invoiceDate:
+          billDate && billDate !== getLocalDateString()
+            ? `${billDate}T12:00:00+05:30`
+            : new Date().toISOString(),
         items: parsedItems,
         settlementMode,
         dueDate: settlementMode === "pending" && dueDate ? dueDate : undefined,
@@ -1040,488 +1161,549 @@ export function StockInModal({
         </div>
       )}
 
-      {/* Main Two-Column Layout */}
-      <div className="max-w-7xl w-full mx-auto p-4 sm:p-6 grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_420px] gap-6 items-start flex-1">
+      {/* Bill-Like Vertical Flow: Sections 1 & 2 Full Width, Section 3 + PO Summary Side-by-Side Below */}
+      <div className="max-w-7xl w-full mx-auto p-4 sm:p-6 space-y-6 pb-20 flex-1">
         {/* ====================================================== */}
-        {/* LEFT COLUMN: SUPPLIER, ITEMS & PAYMENT TERMS          */}
+        {/* SECTION 1 (FULL WIDTH): SUPPLIER & INVOICE DETAILS     */}
         {/* ====================================================== */}
-        <main className="space-y-6 min-w-0 order-1 pb-20 lg:pb-20">
-          {/* Card 1: Supplier & Invoice Details */}
-          <section className="bg-galla-surface border border-galla-line rounded-[8px] p-5 shadow-xs space-y-4">
-            <div className="flex items-center gap-2">
-              <Building2 className="h-4 w-4 text-galla-teal" />
-              <h2 className="text-[14px] font-bold text-galla-ink uppercase tracking-wider">
-                1. Supplier &amp; Invoice Details
-              </h2>
-            </div>
+        <section className="bg-galla-surface border border-galla-line rounded-[8px] p-5 shadow-xs space-y-4">
+          <div className="flex items-center gap-2">
+            <Building2 className="h-4 w-4 text-galla-teal" />
+            <h2 className="text-[14px] font-bold text-galla-ink uppercase tracking-wider">
+              1. Supplier &amp; Invoice Details
+            </h2>
+          </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-              {/* Supplier Name with Autocomplete */}
-              <div className="relative">
-                <label className="block text-[12px] font-medium text-galla-ink mb-1.5">
-                  Supplier Name <span className="text-red-600">*</span>
-                </label>
-                <input
-                  ref={supplierInputRef}
-                  type="text"
-                  autoFocus
-                  required
-                  value={supplierName}
-                  onChange={(e) => {
-                    setSupplierName(e.target.value);
-                    setSelectedSupplierId(null);
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5">
+            {/* Supplier Name with Autocomplete */}
+            <div className="relative">
+              <label className="block text-[12px] font-medium text-galla-ink mb-1.5">
+                Supplier Name <span className="text-red-600">*</span>
+              </label>
+              <input
+                ref={supplierInputRef}
+                type="text"
+                autoFocus
+                required
+                value={supplierName}
+                onChange={(e) => {
+                  setSupplierName(e.target.value);
+                  setSelectedSupplierId(null);
+                  setShowSuggestions(true);
+                }}
+                onFocus={() => {
+                  if (supplierName.trim().length > 0)
                     setShowSuggestions(true);
-                  }}
-                  onFocus={() => {
-                    if (supplierName.trim().length > 0)
-                      setShowSuggestions(true);
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === "Escape") setShowSuggestions(false);
-                  }}
-                  placeholder="Type supplier or distributor..."
-                  className="w-full bg-galla-surface border border-galla-line rounded-[5px] px-3 py-2 text-[13px] font-medium text-galla-ink placeholder:text-galla-ink-soft/60 focus:outline-none focus:border-galla-teal transition-all shadow-2xs"
-                  autoComplete="off"
-                />
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") setShowSuggestions(false);
+                }}
+                placeholder="Type supplier or distributor..."
+                className="w-full bg-galla-surface border border-galla-line rounded-[5px] px-3 py-2 text-[13px] font-medium text-galla-ink placeholder:text-galla-ink-soft/60 focus:outline-none focus:border-galla-teal transition-all shadow-2xs"
+                autoComplete="off"
+              />
 
-                {/* Suggestions Dropdown */}
-                {showSuggestions && filteredSuppliers.length > 0 && (
-                  <div
-                    ref={dropdownRef}
-                    className="absolute top-full left-0 z-50 mt-1 w-full sm:w-[320px] min-w-full max-h-56 overflow-y-auto bg-galla-surface border border-galla-line rounded-[5px] shadow-lg divide-y divide-galla-line/60 animate-in fade-in zoom-in-95 duration-100 pb-2.5"
-                  >
-                    <div className="px-3 py-1.5 bg-galla-paper/60 text-[11px] font-semibold text-galla-ink-soft">
-                      Existing Suppliers ({filteredSuppliers.length})
-                    </div>
-                    {filteredSuppliers.map((s) => (
-                      <button
-                        type="button"
-                        key={s.id}
-                        onMouseDown={(e) => e.preventDefault()}
-                        onClick={() => {
-                          setSupplierName(s.name);
-                          if (s.phone) setSupplierPhone(s.phone);
-                          setSelectedSupplierId(s.id);
-                          setShowSuggestions(false);
-                        }}
-                        className="w-full text-left px-3.5 py-2.5 hover:bg-galla-paper/80 flex flex-col gap-0.5 cursor-pointer transition-colors group"
-                      >
-                        <div className="flex items-center gap-1.5 w-full">
-                          <Building2 className="h-3.5 w-3.5 text-galla-teal shrink-0" />
-                          <span className="text-[13px] font-semibold text-galla-ink group-hover:text-galla-teal transition-colors">
-                            {s.name}
-                          </span>
-                          {s.companyName && (
-                            <span className="text-[11.5px] text-galla-ink-soft font-normal">
-                              ({s.companyName})
-                            </span>
-                          )}
-                        </div>
-                        {s.phone && (
-                          <span className="tabular-nums text-[12px] text-galla-ink-soft pl-5">
-                            {s.phone}
+              {/* Suggestions Dropdown */}
+              {showSuggestions && filteredSuppliers.length > 0 && (
+                <div
+                  ref={dropdownRef}
+                  className="absolute top-full left-0 z-50 mt-1 w-full sm:w-[320px] min-w-full max-h-56 overflow-y-auto bg-galla-surface border border-galla-line rounded-[5px] shadow-lg divide-y divide-galla-line/60 animate-in fade-in zoom-in-95 duration-100 pb-2.5"
+                >
+                  <div className="px-3 py-1.5 bg-galla-paper/60 text-[11px] font-semibold text-galla-ink-soft">
+                    Existing Suppliers ({filteredSuppliers.length})
+                  </div>
+                  {filteredSuppliers.map((s) => (
+                    <button
+                      type="button"
+                      key={s.id}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => {
+                        setSupplierName(s.name);
+                        if (s.phone) setSupplierPhone(s.phone);
+                        setSupplierGstin(s.gstin || "");
+                        setSelectedSupplierId(s.id);
+                        setShowSuggestions(false);
+                      }}
+                      className="w-full text-left px-3.5 py-2.5 hover:bg-galla-paper/80 flex flex-col gap-0.5 cursor-pointer transition-colors group"
+                    >
+                      <div className="flex items-center gap-1.5 w-full">
+                        <Building2 className="h-3.5 w-3.5 text-galla-teal shrink-0" />
+                        <span className="text-[13px] font-semibold text-galla-ink group-hover:text-galla-teal transition-colors">
+                          {s.name}
+                        </span>
+                        {s.companyName && (
+                          <span className="text-[11.5px] text-galla-ink-soft font-normal">
+                            ({s.companyName})
                           </span>
                         )}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              {/* Dealer Phone */}
-              <div>
-                <label className="block text-[12px] font-medium text-galla-ink mb-1.5">
-                  Dealer Phone
-                </label>
-                <input
-                  type="tel"
-                  autoComplete="off"
-                  maxLength={15}
-                  value={supplierPhone}
-                  onChange={(e) => setSupplierPhone(formatPhoneInput(e.target.value))}
-                  onBlur={() => {
-                    if (supplierPhone.trim())
-                      setSupplierPhone(formatPhoneInput(supplierPhone));
-                  }}
-                  placeholder="+91 98250 00000"
-                  className={`w-full bg-galla-surface border rounded-[5px] px-3 py-2 text-[13px] font-medium text-galla-ink placeholder:text-galla-ink-soft/60 focus:outline-none transition-all shadow-2xs ${
-                    phoneConflictSupplier
-                      ? "border-amber-400 focus:border-amber-500"
-                      : "border-galla-line focus:border-galla-teal"
-                  }`}
-                />
-                {phoneConflictSupplier && (
-                  <div className="flex items-start gap-1.5 mt-1.5 p-2 bg-amber-50 border border-amber-200 text-amber-900 text-[11.5px] rounded-[6px] font-sans">
-                    <AlertCircle className="h-3.5 w-3.5 shrink-0 mt-0.5 text-amber-600" />
-                    <div className="leading-tight">
-                      <span>This number belongs to </span>
-                      <strong>{phoneConflictSupplier.name}</strong>
-                      {phoneConflictSupplier.companyName
-                        ? ` (${phoneConflictSupplier.companyName})`
-                        : ""}
-                      . Creating will associate with this supplier.
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSupplierName(phoneConflictSupplier.name);
-                          setSelectedSupplierId(phoneConflictSupplier.id);
-                        }}
-                        className="ml-1.5 underline font-semibold text-amber-800 hover:text-amber-950 cursor-pointer"
-                      >
-                        Keep {phoneConflictSupplier.name}
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              {/* Invoice / Bill Number */}
-              <div>
-                <label className="block text-[12px] font-medium text-galla-ink mb-1.5">
-                  Invoice / Bill #
-                </label>
-                <input
-                  type="text"
-                  value={dealerInvoiceNumber}
-                  onChange={(e) => setDealerInvoiceNumber(e.target.value)}
-                  placeholder="e.g. INV-2026-89"
-                  className="w-full bg-galla-surface border border-galla-line rounded-[5px] px-3 py-2 text-[13px] font-medium text-galla-ink placeholder:text-galla-ink-soft/60 focus:outline-none focus:border-galla-teal transition-all shadow-2xs font-mono"
-                />
-              </div>
+                      </div>
+                      <div className="flex items-center gap-2 flex-wrap pl-5 text-[12px] text-galla-ink-soft tabular-nums">
+                        {s.phone && <span>{s.phone}</span>}
+                        {s.gstin && (
+                          <span className="font-mono text-[11px] text-galla-teal">
+                            GST: {s.gstin}
+                          </span>
+                        )}
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
 
-            {/* Pending Dealer Replacements Card */}
-            {pendingDealerReplacements.length > 0 && (
-              <div className="p-3.5 bg-amber-50/80 border border-amber-300 rounded-[6px] space-y-2.5 animate-in fade-in duration-100">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-1.5">
-                    <Sparkles className="h-4 w-4 text-amber-700" />
-                    <span className="font-semibold text-[13px] text-amber-900">
-                      Pending Dealer Replacements (
-                      {pendingDealerReplacements.length})
-                    </span>
+            {/* Dealer Phone */}
+            <div>
+              <label className="block text-[12px] font-medium text-galla-ink mb-1.5">
+                Dealer Phone
+              </label>
+              <input
+                type="tel"
+                autoComplete="off"
+                maxLength={15}
+                value={supplierPhone}
+                onChange={(e) => setSupplierPhone(formatPhoneInput(e.target.value))}
+                onBlur={() => {
+                  if (supplierPhone.trim())
+                    setSupplierPhone(formatPhoneInput(supplierPhone));
+                }}
+                placeholder="+91 98250 00000"
+                className={`w-full bg-galla-surface border rounded-[5px] px-3 py-2 text-[13px] font-medium text-galla-ink placeholder:text-galla-ink-soft/60 focus:outline-none transition-all shadow-2xs ${
+                  phoneConflictSupplier
+                    ? "border-amber-400 focus:border-amber-500"
+                    : "border-galla-line focus:border-galla-teal"
+                }`}
+              />
+              {phoneConflictSupplier && (
+                <div className="flex items-start gap-1.5 mt-1.5 p-2 bg-amber-50 border border-amber-200 text-amber-900 text-[11.5px] rounded-[6px] font-sans">
+                  <AlertCircle className="h-3.5 w-3.5 shrink-0 mt-0.5 text-amber-600" />
+                  <div className="leading-tight">
+                    <span>This number belongs to </span>
+                    <strong>{phoneConflictSupplier.name}</strong>
+                    {phoneConflictSupplier.companyName
+                      ? ` (${phoneConflictSupplier.companyName})`
+                      : ""}
+                    . Creating will associate with this supplier.
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSupplierName(phoneConflictSupplier.name);
+                        setSupplierGstin(phoneConflictSupplier.gstin || "");
+                        setSelectedSupplierId(phoneConflictSupplier.id);
+                      }}
+                      className="ml-1.5 underline font-semibold text-amber-800 hover:text-amber-950 cursor-pointer"
+                    >
+                      Keep {phoneConflictSupplier.name}
+                    </button>
                   </div>
-                  <span className="text-[11.5px] font-sans text-amber-800">
-                    Claim defective pieces back at ₹0 cost
+                </div>
+              )}
+            </div>
+
+            {/* Supplier GSTIN (Optional) */}
+            <div>
+              <label className="block text-[12px] font-medium text-galla-ink mb-1.5">
+                Supplier GSTIN{" "}
+                <span className="text-galla-ink-soft/70 font-normal">
+                  (Optional)
+                </span>
+              </label>
+              <input
+                type="text"
+                maxLength={15}
+                value={supplierGstin}
+                onChange={(e) => setSupplierGstin(e.target.value.toUpperCase())}
+                placeholder="e.g. 24AABCU9603R1ZM"
+                className="w-full bg-galla-surface border border-galla-line rounded-[5px] px-3 py-2 text-[13px] font-medium text-galla-ink placeholder:text-galla-ink-soft/60 focus:outline-none focus:border-galla-teal transition-all shadow-2xs font-mono uppercase"
+              />
+              {extractGstStateCode(supplierGstin) && (
+                <p className="text-[11px] text-galla-teal font-sans mt-1">
+                  State detected:{" "}
+                  {getGstStateInfo(extractGstStateCode(supplierGstin))?.name} (
+                  {extractGstStateCode(supplierGstin)})
+                </p>
+              )}
+            </div>
+
+            {/* Invoice / Bill Number */}
+            <div>
+              <label className="block text-[12px] font-medium text-galla-ink mb-1.5">
+                Invoice / Bill #
+              </label>
+              <input
+                type="text"
+                value={dealerInvoiceNumber}
+                onChange={(e) => setDealerInvoiceNumber(e.target.value)}
+                placeholder="e.g. INV-2026-89"
+                className="w-full bg-galla-surface border border-galla-line rounded-[5px] px-3 py-2 text-[13px] font-medium text-galla-ink placeholder:text-galla-ink-soft/60 focus:outline-none focus:border-galla-teal transition-all shadow-2xs font-mono"
+              />
+            </div>
+
+            {/* Date of Bill */}
+            <div>
+              <label className="block text-[12px] font-medium text-galla-ink mb-1.5">
+                Date of Bill
+              </label>
+              <input
+                type="date"
+                value={billDate}
+                max={getLocalDateString()}
+                onChange={(e) => setBillDate(e.target.value)}
+                className="w-full bg-galla-surface border border-galla-line rounded-[5px] px-3 py-2 text-[13px] font-medium text-galla-ink focus:outline-none focus:border-galla-teal transition-all cursor-pointer shadow-2xs"
+              />
+            </div>
+          </div>
+
+          {/* Pending Dealer Replacements Card */}
+          {pendingDealerReplacements.length > 0 && (
+            <div className="p-3.5 bg-amber-50/80 border border-amber-300 rounded-[6px] space-y-2.5 animate-in fade-in duration-100">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-1.5">
+                  <Sparkles className="h-4 w-4 text-amber-700" />
+                  <span className="font-semibold text-[13px] text-amber-900">
+                    Pending Dealer Replacements (
+                    {pendingDealerReplacements.length})
                   </span>
                 </div>
-
-                <div className="space-y-2">
-                  {pendingDealerReplacements.map((rep, rIdx) => {
-                    const isAlreadyAdded = items.some(
-                      (it) =>
-                        it.isReplacement &&
-                        ((it.productId && it.productId === rep.productId) ||
-                          it.productName.trim().toLowerCase() ===
-                            rep.productName.trim().toLowerCase()),
-                    );
-
-                    return (
-                      <div
-                        key={rIdx}
-                        className="flex items-center justify-between p-2.5 rounded-[6px] bg-white border border-amber-200/80 gap-3"
-                      >
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <span className="font-sans font-semibold text-[13px] text-galla-ink">
-                              {rep.productName}
-                            </span>
-                            <span className="text-[11px] tabular-nums px-2 py-0.5 rounded-[4px] bg-amber-100 text-amber-900 border border-amber-300 font-medium">
-                              {rep.quantity} pcs defective
-                            </span>
-                            <span className="text-[11.5px] tabular-nums text-galla-ink-soft">
-                              From PO #
-                              {formatDisplayNumber(rep.purchaseOrderNumber)}
-                            </span>
-                          </div>
-                        </div>
-
-                        <button
-                          type="button"
-                          onClick={() => handleFillReplacement(rep)}
-                          disabled={isAlreadyAdded}
-                          className={`shrink-0 px-3 py-1.5 rounded-[5px] font-sans text-[12px] font-semibold transition-all cursor-pointer ${
-                            isAlreadyAdded
-                              ? "bg-emerald-50 text-emerald-700 border border-emerald-200 cursor-default"
-                              : "bg-amber-600 hover:bg-amber-700 text-white shadow-2xs"
-                          }`}
-                        >
-                          {isAlreadyAdded ? (
-                            <span className="inline-flex items-center gap-1">
-                              <Check className="h-3.5 w-3.5" /> Added (@ ₹0)
-                            </span>
-                          ) : (
-                            <span>+ Fill Replacement (@ ₹0)</span>
-                          )}
-                        </button>
-                      </div>
-                    );
-                  })}
-                </div>
+                <span className="text-[11.5px] font-sans text-amber-800">
+                  Claim defective pieces back at ₹0 cost
+                </span>
               </div>
-            )}
-          </section>
 
-          {/* Card 2: Products In Batch */}
-          <section className="bg-galla-surface border border-galla-line rounded-[8px] p-5 shadow-xs space-y-4">
+              <div className="space-y-2">
+                {pendingDealerReplacements.map((rep, rIdx) => {
+                  const isAlreadyAdded = items.some(
+                    (it) =>
+                      it.isReplacement &&
+                      ((it.productId && it.productId === rep.productId) ||
+                        it.productName.trim().toLowerCase() ===
+                          rep.productName.trim().toLowerCase()),
+                  );
+
+                  return (
+                    <div
+                      key={rIdx}
+                      className="flex items-center justify-between p-2.5 rounded-[6px] bg-white border border-amber-200/80 gap-3"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="font-sans font-semibold text-[13px] text-galla-ink">
+                            {rep.productName}
+                          </span>
+                          <span className="text-[11px] tabular-nums px-2 py-0.5 rounded-[4px] bg-amber-100 text-amber-900 border border-amber-300 font-medium">
+                            {rep.quantity} pcs defective
+                          </span>
+                          <span className="text-[11.5px] tabular-nums text-galla-ink-soft">
+                            From PO #
+                            {formatDisplayNumber(rep.purchaseOrderNumber)}
+                          </span>
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => handleFillReplacement(rep)}
+                        disabled={isAlreadyAdded}
+                        className={`shrink-0 px-3 py-1.5 rounded-[5px] font-sans text-[12px] font-semibold transition-all cursor-pointer ${
+                          isAlreadyAdded
+                            ? "bg-emerald-50 text-emerald-700 border border-emerald-200 cursor-default"
+                            : "bg-amber-600 hover:bg-amber-700 text-white shadow-2xs"
+                        }`}
+                      >
+                        {isAlreadyAdded ? (
+                          <span className="inline-flex items-center gap-1">
+                            <Check className="h-3.5 w-3.5" /> Added (@ ₹0)
+                          </span>
+                        ) : (
+                          <span>+ Fill Replacement (@ ₹0)</span>
+                        )}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </section>
+
+        {/* ====================================================== */}
+        {/* SECTION 2 (FULL WIDTH): BILL-STYLE ITEMS TABLE         */}
+        {/* ====================================================== */}
+        <section className="bg-galla-surface border border-galla-line rounded-[8px] p-5 shadow-xs space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <PackagePlus className="h-4 w-4 text-galla-teal" />
               <h2 className="text-[14px] font-bold text-galla-ink uppercase tracking-wider">
                 2. Purchase Items &amp; Stock ({items.length})
               </h2>
             </div>
+            <span className="text-[12px] text-galla-ink-soft">
+              Enter purchase price &amp; optional GST % (toggle &ldquo;GST incl.&rdquo; if rate already includes GST)
+            </span>
+          </div>
 
-            <div className="space-y-4">
-              {items.map((item, idx) => {
-                const qty = Number(item.quantity) || 0;
-                const cost = Number(item.purchaseCost) || 0;
-                const itemTotal = qty * cost;
+          <div className="border border-galla-line rounded-[6px] overflow-x-auto">
+            <table className="w-full min-w-[960px] lg:table-fixed text-left border-collapse">
+              <thead>
+                <tr className="bg-galla-paper/80 border-b border-galla-line text-[11px] font-bold text-galla-ink-soft uppercase tracking-wider">
+                  <th className="py-2.5 px-2 w-10 text-center">#</th>
+                  <th className="py-2.5 px-3 w-auto">Product / Particulars</th>
+                  <th className="py-2.5 px-2 w-[84px] whitespace-nowrap">Qty *</th>
+                  <th className="py-2.5 px-2 w-[125px] whitespace-nowrap">Purchase Price</th>
+                  <th className="py-2.5 px-2 w-[78px] whitespace-nowrap">GST %</th>
+                  <th className="py-2.5 px-2 w-[110px] whitespace-nowrap">Eff. Cost</th>
+                  <th className="py-2.5 px-2 w-[95px] whitespace-nowrap">Sell Price</th>
+                  <th className="py-2.5 px-2.5 w-[104px] text-right whitespace-nowrap">Amount</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-galla-line/70 bg-galla-surface">
+                {items.map((item, idx) => {
+                  const qty = Number(item.quantity) || 0;
+                  const pricing = getItemPricing(item);
+                  const itemTotal = Math.round(qty * pricing.effectivePurchaseCost * 100) / 100;
 
-                const isDuplicate = items.some(
-                  (other, otherIdx) =>
-                    otherIdx !== idx &&
-                    ((!item.isNewProduct &&
-                      !other.isNewProduct &&
-                      item.productId === other.productId) ||
-                      (Boolean(item.productName.trim()) &&
-                        Boolean(other.productName.trim()) &&
-                        item.productName.trim().toLowerCase() ===
-                          other.productName.trim().toLowerCase())),
-                );
+                  const isDuplicate = items.some(
+                    (other, otherIdx) =>
+                      otherIdx !== idx &&
+                      ((!item.isNewProduct &&
+                        !other.isNewProduct &&
+                        item.productId === other.productId) ||
+                        (Boolean(item.productName.trim()) &&
+                          Boolean(other.productName.trim()) &&
+                          item.productName.trim().toLowerCase() ===
+                            other.productName.trim().toLowerCase())),
+                  );
 
-                const trimmedNewName = item.productName.trim().toLowerCase();
-                const existingInventoryProduct =
-                  item.isNewProduct && trimmedNewName && products.length > 0
-                    ? products.find(
-                        (p) =>
-                          p.isActive !== false &&
-                          p.name.trim().toLowerCase() === trimmedNewName,
-                      )
+                  const trimmedNewName = item.productName.trim().toLowerCase();
+                  const existingInventoryProduct =
+                    item.isNewProduct && trimmedNewName && products.length > 0
+                      ? products.find(
+                          (p) =>
+                            p.isActive !== false &&
+                            p.name.trim().toLowerCase() === trimmedNewName,
+                        )
+                      : null;
+                  const duplicateWarning = existingInventoryProduct
+                    ? "A product with this name already exists."
                     : null;
-                const duplicateWarning = existingInventoryProduct
-                  ? "A product with this name already exists."
-                  : null;
 
-                return (
-                  <div
-                    key={idx}
-                    className={`p-4 bg-galla-paper/30 border rounded-[6px] space-y-3.5 transition-colors ${
-                      isDuplicate
-                        ? "border-red-300 bg-red-50/20"
-                        : "border-galla-line"
-                    }`}
-                  >
-                    {/* Item Card Header */}
-                    <div className="flex items-center justify-between gap-3">
-                      <div className="flex items-center gap-2">
-                        <span className="text-[11.5px] font-bold px-2 py-0.5 rounded-[4px] bg-galla-paper text-galla-ink-soft border border-galla-line">
-                          Item #{idx + 1}
-                        </span>
-                        <span className="text-[13px] font-semibold text-galla-ink">
-                          {item.isNewProduct
-                            ? "New Catalog Product"
-                            : "Catalog Product"}
-                        </span>
-                      </div>
+                  const matched = products.find(
+                    (p) => String(p.id) === item.productId,
+                  );
+                  const isPriceChanged =
+                    !item.isReplacement &&
+                    matched &&
+                    ((matched.price !== undefined &&
+                      Number(item.expectedSellPrice) !== matched.price) ||
+                      (matched.purchaseCost !== undefined &&
+                        pricing.effectivePurchaseCost !== matched.purchaseCost));
 
-                      {items.length > 1 && (
-                        <button
-                          type="button"
-                          onClick={() => handleRemoveItem(idx)}
-                          className="inline-flex items-center gap-1 text-[12px] text-galla-ink-soft hover:text-rose-600 transition-colors cursor-pointer"
-                          title="Remove item"
+                  return (
+                    <tr
+                      key={idx}
+                      className={`align-top transition-colors ${
+                        isDuplicate
+                          ? "bg-red-50/20"
+                          : "hover:bg-galla-paper/20"
+                      }`}
+                    >
+                      {/* # */}
+                      <td className="py-3 px-2 text-center">
+                        <span className="inline-flex items-center justify-center h-6 w-6 rounded-[4px] bg-galla-paper text-[11.5px] font-bold text-galla-ink-soft border border-galla-line">
+                          {idx + 1}
+                        </span>
+                      </td>
+
+                      {/* Product Selection + Inline Specs / Alerts */}
+                      <td className="py-3 px-3 space-y-2">
+                        <select
+                          value={item.isNewProduct ? "__new__" : item.productId}
+                          onChange={(e) =>
+                            handleProductSelect(idx, e.target.value)
+                          }
+                          className={`w-full bg-galla-surface border rounded-[5px] px-2.5 py-1.5 text-[13px] font-medium text-galla-ink focus:outline-none focus:border-galla-teal transition-all cursor-pointer shadow-2xs ${
+                            isDuplicate ? "border-red-400" : "border-galla-line"
+                          }`}
                         >
-                          <Trash2 className="h-3.5 w-3.5" />
-                          <span>Remove</span>
-                        </button>
-                      )}
-                    </div>
-
-                    {/* Product Selection Dropdown */}
-                    <div>
-                      <select
-                        value={item.isNewProduct ? "__new__" : item.productId}
-                        onChange={(e) =>
-                          handleProductSelect(idx, e.target.value)
-                        }
-                        className={`w-full bg-galla-surface border rounded-[5px] px-3 py-2 text-[13px] font-medium text-galla-ink focus:outline-none focus:border-galla-teal transition-all cursor-pointer shadow-2xs ${
-                          isDuplicate ? "border-red-400" : "border-galla-line"
-                        }`}
-                      >
-                        {sortedProducts.length > 0 && (
-                          <optgroup label="Catalog Products">
-                            {sortedProducts.map((p) => {
-                              const isSelectedElsewhere = items.some(
-                                (other, otherIdx) =>
-                                  otherIdx !== idx &&
-                                  other.productId === String(p.id),
-                              );
-                              return (
-                                <option
-                                  key={p.id}
-                                  value={p.id}
-                                  disabled={isSelectedElsewhere}
-                                  className={
-                                    isSelectedElsewhere
-                                      ? "text-galla-ink-soft/40 italic bg-gray-50"
-                                      : ""
-                                  }
-                                >
-                                  {p.name}{" "}
-                                  {isSelectedElsewhere
-                                    ? "(Already added)"
-                                    : `(Current Stock: ${p.stock ?? p.sell ?? 0} pcs)`}
-                                </option>
-                              );
-                            })}
+                          {sortedProducts.length > 0 && (
+                            <optgroup label="Catalog Products">
+                              {sortedProducts.map((p) => {
+                                const isSelectedElsewhere = items.some(
+                                  (other, otherIdx) =>
+                                    otherIdx !== idx &&
+                                    other.productId === String(p.id),
+                                );
+                                return (
+                                  <option
+                                    key={p.id}
+                                    value={p.id}
+                                    disabled={isSelectedElsewhere}
+                                    className={
+                                      isSelectedElsewhere
+                                        ? "text-galla-ink-soft/40 italic bg-gray-50"
+                                        : ""
+                                    }
+                                  >
+                                    {p.name}{" "}
+                                    {isSelectedElsewhere
+                                      ? "(Already added)"
+                                      : `(Stock: ${p.stock ?? p.sell ?? 0} pcs)`}
+                                  </option>
+                                );
+                              })}
+                            </optgroup>
+                          )}
+                          <optgroup label="New Product Entry">
+                            <option value="__new__">+ Add New Product...</option>
                           </optgroup>
+                        </select>
+
+                        {isDuplicate && (
+                          <div className="flex items-center gap-1.5 p-1.5 bg-red-50 border border-red-200 text-red-700 text-[11px] rounded-[5px] font-sans">
+                            <AlertCircle className="h-3.5 w-3.5 shrink-0 text-red-600" />
+                            <span>Duplicate product: adjust quantity in one row.</span>
+                          </div>
                         )}
-                        <optgroup label="New Product Entry">
-                          <option value="__new__">+ Add New Product...</option>
-                        </optgroup>
-                      </select>
-                    </div>
 
-                    {isDuplicate && (
-                      <div className="flex items-center gap-1.5 p-2 bg-red-50 border border-red-200 text-red-700 text-[11.5px] rounded-[6px] font-sans">
-                        <AlertCircle className="h-3.5 w-3.5 shrink-0 text-red-600" />
-                        <span>
-                          Duplicate product: already added in another row.
-                          Adjust quantities instead.
-                        </span>
-                      </div>
-                    )}
+                        {item.isReplacement && (
+                          <div className="flex items-center gap-1.5 px-2 py-1 bg-amber-50 border border-amber-300 rounded-[5px] text-[11px] font-sans text-amber-900 font-semibold">
+                            <Sparkles className="h-3.5 w-3.5 text-amber-700 shrink-0" />
+                            <span>Dealer Replacement (@ ₹0) — clears defective stock</span>
+                          </div>
+                        )}
 
-                    {item.isReplacement && (
-                      <div className="flex items-center justify-between p-2.5 bg-amber-50 border border-amber-300 rounded-[6px] text-[12px] font-sans text-amber-900">
-                        <span className="font-semibold flex items-center gap-1.5">
-                          <Sparkles className="h-4 w-4 text-amber-700 shrink-0" />
-                          Dealer Replacement Item (@ ₹0 cost)
-                        </span>
-                        <span className="text-[11px] text-amber-800">
-                          Clears defective stock &amp; restores shelf stock
-                        </span>
-                      </div>
-                    )}
-
-                    {/* New Product Inline Card */}
-                    {item.isNewProduct && (
-                      <div className="p-3.5 bg-galla-teal-soft/20 border border-galla-teal/30 rounded-[6px] space-y-3">
-                        <div className="flex items-center justify-between">
-                          <span className="inline-flex items-center gap-1 text-[12px] font-semibold text-galla-teal">
-                            <Sparkles className="h-3.5 w-3.5" />
-                            <span>New Product Specification</span>
-                          </span>
-                          <span className="text-[11px] font-sans text-galla-ink-soft">
-                            Will be created in catalog automatically
-                          </span>
-                        </div>
-
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-[12px]">
-                          <div>
-                            <label className="block text-[12px] font-medium text-galla-ink mb-1">
-                              Product Name{" "}
-                              <span className="text-red-600">*</span>
-                            </label>
+                        {!item.isNewProduct && (
+                          <div className="flex items-center gap-2">
+                            <span className="text-[11px] font-medium text-galla-ink-soft shrink-0">
+                              HSN:
+                            </span>
                             <input
                               type="text"
-                              autoFocus
-                              value={item.productName}
+                              maxLength={12}
+                              value={item.hsnCode}
                               onChange={(e) =>
                                 handleItemFieldChange(
                                   idx,
-                                  "productName",
-                                  e.target.value,
+                                  "hsnCode",
+                                  e.target.value.toUpperCase(),
                                 )
                               }
-                              placeholder="e.g. L'Oreal Serum 100ml"
-                              className={`w-full bg-galla-surface border rounded-[5px] px-3 py-1.5 text-[13px] text-galla-ink focus:outline-none transition-all ${
-                                duplicateWarning
-                                  ? "border-amber-400 focus:border-amber-500"
-                                  : "border-galla-line focus:border-galla-teal"
-                              }`}
+                              placeholder="Optional (e.g. 3305)"
+                              className="w-36 bg-galla-surface border border-galla-line rounded-[4px] px-2 py-1 text-[11.5px] font-mono uppercase text-galla-ink placeholder:text-galla-ink-soft/50 focus:outline-none focus:border-galla-teal"
                             />
+                          </div>
+                        )}
 
-                            {duplicateWarning && (
-                              <div className="font-sans text-[11.5px] text-amber-800 bg-amber-50 border border-amber-200 rounded-[4px] px-2 py-1 mt-1.5 flex items-center justify-between gap-1.5">
-                                <div className="flex items-center gap-1.5 min-w-0">
-                                  <AlertCircle className="h-3.5 w-3.5 shrink-0 text-amber-600" />
-                                  <span>{duplicateWarning}</span>
-                                </div>
-                                {existingInventoryProduct && (
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      handleProductSelect(
-                                        idx,
-                                        String(existingInventoryProduct.id),
-                                      )
-                                    }
-                                    className="shrink-0 text-[11px] font-semibold text-amber-900 underline hover:text-amber-950 cursor-pointer ml-1"
-                                  >
-                                    Select from catalog
-                                  </button>
+                        {item.isNewProduct && (
+                          <div className="p-2.5 bg-galla-teal-soft/20 border border-galla-teal/30 rounded-[5px] space-y-2">
+                            <div className="flex flex-col sm:flex-row sm:items-start gap-2">
+                              <div className="flex-1 min-w-0">
+                                <input
+                                  type="text"
+                                  autoFocus
+                                  value={item.productName}
+                                  onChange={(e) =>
+                                    handleItemFieldChange(
+                                      idx,
+                                      "productName",
+                                      e.target.value,
+                                    )
+                                  }
+                                  placeholder="New product name *"
+                                  className={`w-full bg-galla-surface border rounded-[5px] px-2.5 py-1.5 text-[12.5px] text-galla-ink focus:outline-none ${
+                                    duplicateWarning
+                                      ? "border-amber-400"
+                                      : "border-galla-line focus:border-galla-teal"
+                                  }`}
+                                />
+                                {duplicateWarning && (
+                                  <div className="font-sans text-[11px] text-amber-800 mt-1 flex items-center justify-between gap-1">
+                                    <span>{duplicateWarning}</span>
+                                    {existingInventoryProduct && (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          handleProductSelect(
+                                            idx,
+                                            String(existingInventoryProduct.id),
+                                          )
+                                        }
+                                        className="font-semibold underline cursor-pointer shrink-0"
+                                      >
+                                        Select
+                                      </button>
+                                    )}
+                                  </div>
                                 )}
                               </div>
-                            )}
-                          </div>
 
-                          <div>
-                            <label className="block text-[12px] font-medium text-galla-ink mb-1">
-                              Category <span className="text-red-600">*</span>
-                            </label>
-                            <select
-                              value={item.category}
-                              onChange={(e) =>
-                                handleItemFieldChange(
-                                  idx,
-                                  "category",
-                                  e.target.value,
-                                )
-                              }
-                              className="w-full bg-galla-surface border border-galla-line rounded-[5px] px-3 py-1.5 text-[13px] text-galla-ink focus:outline-none focus:border-galla-teal cursor-pointer"
-                            >
-                              {availableCategories.map((cat) => (
-                                <option key={cat} value={cat}>
-                                  {cat}
-                                </option>
-                              ))}
-                              <option value="custom">+ New Category...</option>
-                            </select>
-                          </div>
-                        </div>
+                              <select
+                                value={item.category}
+                                onChange={(e) =>
+                                  handleItemFieldChange(
+                                    idx,
+                                    "category",
+                                    e.target.value,
+                                  )
+                                }
+                                className="w-full sm:w-[168px] shrink-0 bg-galla-surface border border-galla-line rounded-[5px] px-2.5 py-1.5 text-[12.5px] text-galla-ink focus:outline-none focus:border-galla-teal cursor-pointer"
+                              >
+                                {availableCategories.map((cat) => (
+                                  <option key={cat} value={cat}>
+                                    {cat}
+                                  </option>
+                                ))}
+                                <option value="custom">+ New Category...</option>
+                              </select>
+                            </div>
 
-                        {item.category === "custom" && (
-                          <div className="text-[12px]">
-                            <label className="block text-[12px] font-medium text-galla-ink mb-1">
-                              Custom Category Name{" "}
-                              <span className="text-red-600">*</span>
-                            </label>
-                            <input
-                              type="text"
-                              autoFocus
-                              value={item.customCategory}
-                              onChange={(e) =>
-                                handleItemFieldChange(
-                                  idx,
-                                  "customCategory",
-                                  e.target.value,
-                                )
-                              }
-                              placeholder="Type new category name (e.g. Organic Hair Care)..."
-                              className="w-full bg-galla-surface border border-galla-line rounded-[5px] px-3 py-1.5 text-[13px] text-galla-ink focus:outline-none focus:border-galla-teal"
-                            />
+                            <div className="flex flex-col sm:flex-row gap-2">
+                              {item.category === "custom" && (
+                                <input
+                                  type="text"
+                                  autoFocus
+                                  value={item.customCategory}
+                                  onChange={(e) =>
+                                    handleItemFieldChange(
+                                      idx,
+                                      "customCategory",
+                                      e.target.value,
+                                    )
+                                  }
+                                  placeholder="Enter new category name *"
+                                  className="flex-1 min-w-0 bg-galla-surface border border-galla-line rounded-[5px] px-2.5 py-1.5 text-[12.5px] text-galla-ink focus:outline-none focus:border-galla-teal"
+                                />
+                              )}
+                              <input
+                                type="text"
+                                maxLength={12}
+                                value={item.hsnCode}
+                                onChange={(e) =>
+                                  handleItemFieldChange(
+                                    idx,
+                                    "hsnCode",
+                                    e.target.value.toUpperCase(),
+                                  )
+                                }
+                                placeholder="HSN code (optional, e.g. 3305)"
+                                className={`${
+                                  item.category === "custom"
+                                    ? "w-full sm:w-[168px] shrink-0"
+                                    : "w-full sm:w-52"
+                                } bg-galla-surface border border-galla-line rounded-[5px] px-2.5 py-1.5 text-[12px] font-mono uppercase text-galla-ink placeholder:text-galla-ink-soft/60 focus:outline-none focus:border-galla-teal`}
+                              />
+                            </div>
                           </div>
                         )}
-                      </div>
-                    )}
 
-                    {/* Quantity & Cost Grid (Clean 3-column layout) */}
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                      <div>
-                        <label className="block text-[11.5px] font-medium text-galla-ink mb-1">
-                          Stock Quantity <span className="text-red-500">*</span>
-                        </label>
+                        {isPriceChanged && (
+                          <div className="text-[11px] font-sans text-blue-800 bg-blue-50/80 border border-blue-200/80 px-2 py-1 rounded-[5px]">
+                            New price detected — will save as a separate <em>(New)</em> batch.
+                          </div>
+                        )}
+                      </td>
+
+                      {/* Qty */}
+                      <td className="py-3 px-2">
                         <div className="relative flex items-center">
                           <input
                             type="number"
@@ -1529,30 +1711,21 @@ export function StockInModal({
                             step="1"
                             value={item.quantity}
                             onChange={(e) =>
-                              handleItemFieldChange(
-                                idx,
-                                "quantity",
-                                e.target.value,
-                              )
+                              handleItemFieldChange(idx, "quantity", e.target.value)
                             }
-                            className="w-full bg-galla-surface border border-galla-line rounded-[5px] pl-3 pr-8 py-1.5 text-[13px] font-medium text-galla-ink focus:outline-none focus:border-galla-teal tabular-nums shadow-2xs"
+                            className="w-full bg-galla-surface border border-galla-line rounded-[5px] pl-2 pr-6 py-1.5 text-[13px] font-medium text-galla-ink focus:outline-none focus:border-galla-teal tabular-nums shadow-2xs"
                             placeholder="0"
                           />
-                          <span className="absolute right-2.5 text-[11px] font-sans text-galla-ink-soft pointer-events-none">
+                          <span className="absolute right-1.5 text-[10.5px] font-sans text-galla-ink-soft pointer-events-none">
                             pcs
                           </span>
                         </div>
-                        <span className="text-[10.5px] text-galla-ink-soft mt-0.5 block">
-                          Units added to stock
-                        </span>
-                      </div>
+                      </td>
 
-                      <div>
-                        <label className="block text-[11.5px] font-medium text-galla-ink mb-1">
-                          Unit Purchase Cost
-                        </label>
+                      {/* Purchase Price + GST Included Checkbox */}
+                      <td className="py-3 px-2 space-y-1.5">
                         <div className="relative flex items-center">
-                          <IndianRupee className="absolute left-2.5 h-3.5 w-3.5 text-galla-ink-soft/60 pointer-events-none" />
+                          <IndianRupee className="absolute left-2 h-3.5 w-3.5 text-galla-ink-soft/60 pointer-events-none" />
                           <input
                             type="number"
                             min="0"
@@ -1565,21 +1738,79 @@ export function StockInModal({
                                 e.target.value,
                               )
                             }
-                            className="w-full bg-galla-surface border border-galla-line rounded-[5px] pl-8 pr-3 py-1.5 text-[13px] font-medium text-galla-ink focus:outline-none focus:border-galla-teal tabular-nums shadow-2xs"
+                            className="w-full bg-galla-surface border border-galla-line rounded-[5px] pl-6 pr-2 py-1.5 text-[13px] font-medium text-galla-ink focus:outline-none focus:border-galla-teal tabular-nums shadow-2xs"
                             placeholder="0"
                           />
                         </div>
-                        <span className="text-[10.5px] text-galla-ink-soft mt-0.5 block">
-                          Wholesale buy cost
-                        </span>
-                      </div>
-
-                      <div>
-                        <label className="block text-[11.5px] font-medium text-galla-ink mb-1">
-                          Retail Sell Price
+                        <label className="inline-flex items-center gap-1.5 text-[11px] font-medium text-galla-ink-soft cursor-pointer select-none whitespace-nowrap">
+                          <input
+                            type="checkbox"
+                            checked={item.gstIncluded}
+                            onChange={(e) =>
+                              handleItemFieldChange(
+                                idx,
+                                "gstIncluded",
+                                e.target.checked,
+                              )
+                            }
+                            className="h-3.5 w-3.5 rounded-[3px] border-galla-line text-galla-teal focus:ring-galla-teal cursor-pointer shrink-0"
+                          />
+                          <span>GST already incl.</span>
                         </label>
+                      </td>
+
+                      {/* GST % */}
+                      <td className="py-3 px-2">
                         <div className="relative flex items-center">
-                          <IndianRupee className="absolute left-2.5 h-3.5 w-3.5 text-galla-ink-soft/60 pointer-events-none" />
+                          <input
+                            type="number"
+                            min="0"
+                            max="100"
+                            step="any"
+                            value={item.gstPercent}
+                            onChange={(e) =>
+                              handleItemFieldChange(
+                                idx,
+                                "gstPercent",
+                                e.target.value,
+                              )
+                            }
+                            className="w-full bg-galla-surface border border-galla-line rounded-[5px] pl-2 pr-5 py-1.5 text-[13px] font-medium text-galla-ink focus:outline-none focus:border-galla-teal tabular-nums shadow-2xs"
+                            placeholder="0"
+                          />
+                          <span className="absolute right-2 text-[11px] font-sans text-galla-ink-soft pointer-events-none">
+                            %
+                          </span>
+                        </div>
+                        {pricing.gstPercent > 0 && (
+                          <span className="text-[10px] text-galla-ink-soft block mt-1 tabular-nums whitespace-nowrap">
+                            {item.gstIncluded
+                              ? `${100 + pricing.gstPercent}% incl.`
+                              : `+${pricing.gstPercent}% excl.`}
+                          </span>
+                        )}
+                      </td>
+
+                      {/* Effective Unit Cost */}
+                      <td className="py-3 px-2">
+                        <div className="px-2 py-1.5 rounded-[5px] bg-galla-paper/60 border border-galla-line/70 text-[13px] font-semibold text-galla-teal tabular-nums">
+                          {formatRupee(pricing.effectivePurchaseCost)}
+                        </div>
+                        {pricing.gstPercent > 0 ? (
+                          <span className="text-[10px] leading-tight text-galla-ink-soft block mt-1 tabular-nums">
+                            Base {formatRupee(pricing.baseUnitCost)} + {formatRupee(pricing.gstAmountPerUnit)} GST
+                          </span>
+                        ) : (
+                          <span className="text-[10.5px] text-galla-ink-soft block mt-1">
+                            Unit landed cost
+                          </span>
+                        )}
+                      </td>
+
+                      {/* Expected Sell Price */}
+                      <td className="py-3 px-2">
+                        <div className="relative flex items-center">
+                          <IndianRupee className="absolute left-2 h-3.5 w-3.5 text-galla-ink-soft/60 pointer-events-none" />
                           <input
                             type="number"
                             min="0"
@@ -1592,66 +1823,82 @@ export function StockInModal({
                                 e.target.value,
                               )
                             }
-                            className="w-full bg-galla-surface border border-galla-line rounded-[5px] pl-8 pr-3 py-1.5 text-[13px] font-medium text-galla-ink focus:outline-none focus:border-galla-teal tabular-nums shadow-2xs"
+                            className="w-full bg-galla-surface border border-galla-line rounded-[5px] pl-6 pr-2 py-1.5 text-[13px] font-medium text-galla-ink focus:outline-none focus:border-galla-teal tabular-nums shadow-2xs"
                             placeholder="0"
                           />
                         </div>
-                        <span className="text-[10.5px] text-galla-ink-soft mt-0.5 block">
-                          Counter retail price
-                        </span>
-                      </div>
-                    </div>
+                      </td>
 
-                    {/* New Price Detected Banner */}
-                    {(() => {
-                      const matched = products.find(
-                        (p) => String(p.id) === item.productId,
-                      );
-                      const isPriceChanged =
-                        matched &&
-                        ((matched.price !== undefined &&
-                          Number(item.expectedSellPrice) !== matched.price) ||
-                          (matched.purchaseCost !== undefined &&
-                            Number(item.purchaseCost) !==
-                              matched.purchaseCost));
-                      if (!isPriceChanged) return null;
-                      return (
-                        <div className="text-[11.5px] font-sans text-blue-800 bg-blue-50/80 border border-blue-200/80 px-2.5 py-1.5 rounded-[6px]">
-                          <strong>New Price Detected:</strong> Incoming stock
-                          will be automatically saved as a separate{" "}
-                          <em>(New)</em> batch, leaving current stock as{" "}
-                          <em>(Old)</em>.
+                      {/* Amount & Remove */}
+                      <td className="py-3 px-2.5 text-right">
+                        <div className="flex items-center justify-end gap-1.5">
+                          <span className="font-bold text-[13px] text-galla-ink tabular-nums">
+                            {formatRupee(itemTotal)}
+                          </span>
+                          {items.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveItem(idx)}
+                              className="p-1 text-galla-ink-soft hover:text-rose-600 transition-colors cursor-pointer shrink-0"
+                              title="Remove item"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          )}
                         </div>
-                      );
-                    })()}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
 
-                    {/* Card Subtotal Bar */}
-                    <div className="flex items-center justify-between text-[12px] pt-2 border-t border-galla-line/60">
-                      <span className="text-galla-ink-soft">
-                        Total Units:{" "}
-                        <strong className="text-galla-ink font-semibold">
-                          {qty} pcs
-                        </strong>
-                      </span>
-                      <span className="font-bold text-[13px] text-galla-teal tabular-nums">
-                        Subtotal: {formatRupee(itemTotal)}
-                      </span>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-
+          {/* Bill Table Footer Bar */}
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
             <button
               type="button"
               onClick={handleAddItem}
-              className="w-full py-2.5 rounded-[5px] border border-dashed border-galla-line hover:border-galla-teal text-galla-ink-soft hover:text-galla-teal text-[13px] font-semibold transition-all flex items-center justify-center gap-1.5 cursor-pointer bg-galla-paper/20 hover:bg-galla-paper/50"
+              className="px-4 py-2 rounded-[5px] border border-dashed border-galla-line hover:border-galla-teal text-galla-ink-soft hover:text-galla-teal text-[13px] font-semibold transition-all inline-flex items-center gap-1.5 cursor-pointer bg-galla-paper/20 hover:bg-galla-paper/50"
             >
               <Plus className="h-4 w-4" />
               <span>Add Another Item</span>
             </button>
-          </section>
 
+            <div className="flex flex-wrap items-center gap-4 text-[12.5px]">
+              <span className="text-galla-ink-soft">
+                Total Units:{" "}
+                <strong className="text-galla-ink font-semibold tabular-nums">
+                  {totalUnits} pcs
+                </strong>
+              </span>
+              {totalGstAmount > 0 && (
+                <>
+                  <span className="text-galla-ink-soft">
+                    Base:{" "}
+                    <strong className="text-galla-ink font-semibold tabular-nums">
+                      {formatRupee(totalBaseCost)}
+                    </strong>
+                  </span>
+                  <span className="text-galla-ink-soft">
+                    GST:{" "}
+                    <strong className="text-amber-800 font-semibold tabular-nums">
+                      +{formatRupee(totalGstAmount)}
+                    </strong>
+                  </span>
+                </>
+              )}
+              <span className="font-bold text-[14px] text-galla-teal tabular-nums">
+                Items Total: {formatRupee(totalCalculatedCost)}
+              </span>
+            </div>
+          </div>
+        </section>
+
+        {/* ====================================================== */}
+        {/* BOTTOM TWO-COLUMN ROW: SECTION 3 + PO SUMMARY          */}
+        {/* ====================================================== */}
+        <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_420px] gap-6 items-start">
           {/* Card 3: Settlement Terms & Payment */}
           <section className="bg-galla-surface border border-galla-line rounded-[8px] p-5 shadow-xs space-y-4">
             <h2 className="text-[14px] font-bold text-galla-ink uppercase tracking-wider">
@@ -1885,12 +2132,11 @@ export function StockInModal({
               />
             </div>
           </section>
-        </main>
 
         {/* ====================================================== */}
-        {/* RIGHT COLUMN: PO SUMMARY & SETTLEMENT                   */}
+        {/* BOTTOM RIGHT: PO SUMMARY & SETTLEMENT                   */}
         {/* ====================================================== */}
-        <aside className="bg-galla-surface border border-galla-line rounded-[8px] shadow-xs overflow-hidden flex flex-col lg:sticky lg:top-[68px] lg:max-h-[calc(100vh-92px)] order-2">
+        <aside className="bg-galla-surface border border-galla-line rounded-[8px] shadow-xs overflow-hidden flex flex-col">
           {/* Summary Header */}
           <div className="p-4 border-b border-galla-line/60 flex items-center justify-between shrink-0">
             <div className="flex items-center gap-2">
@@ -1909,19 +2155,19 @@ export function StockInModal({
           </div>
 
           {/* Items Breakdown List */}
-          <div className="flex-1 overflow-y-auto p-4 divide-y divide-galla-line/40 min-h-[140px] max-h-[300px] lg:max-h-[340px]">
+          <div className="flex-1 overflow-y-auto p-4 divide-y divide-galla-line/40 min-h-[120px] max-h-[280px]">
             {items.length === 0 ? (
               <div className="py-10 text-center text-galla-ink-soft border border-dashed border-galla-line rounded-[6px] bg-galla-paper/30">
                 <p className="text-[13px] font-medium">
                   No items in this purchase order
                 </p>
-                <p className="text-[11.5px] mt-0.5">Add products on the left</p>
+                <p className="text-[11.5px] mt-0.5">Add products above</p>
               </div>
             ) : (
               items.map((item, idx) => {
                 const qty = Number(item.quantity) || 0;
-                const cost = Number(item.purchaseCost) || 0;
-                const itemTotal = qty * cost;
+                const pricing = getItemPricing(item);
+                const itemTotal = Math.round(qty * pricing.effectivePurchaseCost * 100) / 100;
                 const displayName =
                   item.productName.trim() || `Item #${idx + 1}`;
 
@@ -1943,8 +2189,13 @@ export function StockInModal({
                         </span>
                         <span>&bull;</span>
                         <span className="tabular-nums">
-                          {formatRupee(cost)}/pc
+                          {formatRupee(pricing.effectivePurchaseCost)}/pc
                         </span>
+                        {pricing.gstPercent > 0 && (
+                          <span className="text-amber-800 font-medium">
+                            &bull; GST {pricing.gstPercent}%
+                          </span>
+                        )}
                         {item.isReplacement && (
                           <span className="text-amber-800 font-medium">
                             &bull; Replacement
@@ -2025,6 +2276,19 @@ export function StockInModal({
 
             {/* Calculations Breakdown */}
             <div className="space-y-1 text-[12.5px]">
+              {totalGstAmount > 0 && (
+                <GstBreakdownCard
+                  supplyType={gstSummaryBreakdown.context.supplyType}
+                  usesUtgst={gstSummaryBreakdown.context.usesUtgst}
+                  totalTaxableAmount={totalBaseCost}
+                  totalCgstAmount={gstSummaryBreakdown.totalCgstAmount}
+                  totalSgstAmount={gstSummaryBreakdown.totalSgstAmount}
+                  totalIgstAmount={gstSummaryBreakdown.totalIgstAmount}
+                  determinationReason={gstSummaryBreakdown.context.determinationReason}
+                  showMissingSalonStateHint={!gstSummaryBreakdown.context.salonStateCode}
+                  className="mb-2"
+                />
+              )}
               <div className="flex justify-between text-galla-ink-soft">
                 <span>Products Subtotal</span>
                 <span className="tabular-nums font-medium text-galla-ink">
@@ -2197,12 +2461,13 @@ export function StockInModal({
 
               {!supplierName.trim() && items.length > 0 && (
                 <p className="text-[11.5px] text-galla-ink-soft text-center mt-1.5">
-                  Enter supplier name on the left to complete purchase order
+                  Enter supplier name above to complete purchase order
                 </p>
               )}
             </div>
           </div>
         </aside>
+        </div>
       </div>
 
       <ConfirmModal
@@ -2229,6 +2494,18 @@ export function StockInModal({
               <strong className="font-semibold text-galla-ink">
                 {formatRupee(effectivePayable)}
               </strong>{" "}
+              {totalGstAmount > 0
+                ? `(incl. ${
+                    gstSummaryBreakdown.context.supplyType === "inter_state"
+                      ? `IGST ${formatRupee(gstSummaryBreakdown.totalIgstAmount)}`
+                      : `CGST ${formatRupee(gstSummaryBreakdown.totalCgstAmount)} + ${
+                          gstSummaryBreakdown.context.usesUtgst ? "UTGST" : "SGST"
+                        } ${formatRupee(gstSummaryBreakdown.totalSgstAmount)}`
+                  }) `
+                : ""}
+              {billDate && billDate !== getLocalDateString()
+                ? `dated ${formatBookingDate(billDate)} `
+                : ""}
               with{" "}
               {enteredPayLaterPaid > 0 ? (
                 <>
@@ -2286,6 +2563,18 @@ export function StockInModal({
               <strong className="font-semibold text-galla-ink">
                 {formatRupee(effectivePayable)}
               </strong>{" "}
+              {totalGstAmount > 0
+                ? `(incl. ${
+                    gstSummaryBreakdown.context.supplyType === "inter_state"
+                      ? `IGST ${formatRupee(gstSummaryBreakdown.totalIgstAmount)}`
+                      : `CGST ${formatRupee(gstSummaryBreakdown.totalCgstAmount)} + ${
+                          gstSummaryBreakdown.context.usesUtgst ? "UTGST" : "SGST"
+                        } ${formatRupee(gstSummaryBreakdown.totalSgstAmount)}`
+                  }) `
+                : ""}
+              {billDate && billDate !== getLocalDateString()
+                ? `dated ${formatBookingDate(billDate)} `
+                : ""}
               {creditUsed > 0 && (
                 <>
                   using{" "}

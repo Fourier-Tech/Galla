@@ -14,6 +14,7 @@ export interface IProduct extends Document {
   defectiveStock: number;
   lowStockThreshold: number;
   barcode?: string;
+  hsnCode?: string;
   description?: string;
   expiryDate?: Date | null;
   expiryNotifiedAt?: Date | null;
@@ -99,6 +100,11 @@ const ProductSchema = new Schema<IProduct>(
       type: String,
       trim: true,
       sparse: true,
+    },
+    hsnCode: {
+      type: String,
+      trim: true,
+      uppercase: true,
     },
     description: {
       type: String,

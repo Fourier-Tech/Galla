@@ -35,6 +35,8 @@ import {
   getBillLastUpdatedTime,
   formatDisplayNumber,
   formatNoteDisplay,
+  extractGstStateCode,
+  getGstStateInfo,
 } from "@/lib/utils";
 import { PurchaseBillDetailsModal } from "@/components/dashboard/modals/purchase-bill-details-modal";
 import { ReschedulePurchaseOrderModal } from "@/components/dashboard/modals/reschedule-purchase-order-modal";
@@ -351,7 +353,15 @@ export function SupplierDetailsView({
                 <>
                   {" "}
                   &bull; GSTIN:{" "}
-                  <span className="tabular-nums text-galla-ink font-medium">{supplier.gstin}</span>
+                  <span className="tabular-nums font-mono text-galla-ink font-medium">
+                    {supplier.gstin}
+                  </span>
+                  {(() => {
+                    const st = getGstStateInfo(extractGstStateCode(supplier.gstin));
+                    return st ? (
+                      <span className="text-galla-teal font-medium"> ({st.name})</span>
+                    ) : null;
+                  })()}
                 </>
               )}
               {supplier.address && (
@@ -745,8 +755,15 @@ export function SupplierDetailsView({
                               Inv: #{bill.dealerInvoiceNumber}
                             </span>
                           )}
+                          {bill.gstBreakdown && bill.gstBreakdown.totalGstAmount > 0 && (
+                            <span className="text-[10.5px] tabular-nums px-1.5 py-0.2 rounded bg-amber-50 text-amber-900 border border-amber-200 font-medium">
+                              {bill.gstBreakdown.supplyType === "inter_state"
+                                ? `IGST ${formatRupee(bill.gstBreakdown.totalIgstAmount)}`
+                                : `CGST+${bill.gstBreakdown.usesUtgst ? "UTGST" : "SGST"} ${formatRupee(bill.gstBreakdown.totalGstAmount)}`}
+                            </span>
+                          )}
                           <span className="text-[11.5px] font-sans text-galla-ink-soft">
-                            Stock Order &bull; {formatOrderTime(bill.createdAt || bill.invoiceDate)}
+                            Stock Order &bull; {formatOrderTime(bill.invoiceDate || bill.createdAt)}
                           </span>
                         </div>
                         {getBillLastUpdatedTime(bill) && (
