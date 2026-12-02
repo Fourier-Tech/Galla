@@ -1283,7 +1283,7 @@ export function OverviewTab({
                                       title={isReplacementOrder ? "Notify customer that replacement product has arrived via WhatsApp" : isProductSale ? "Send pickup ready notification via WhatsApp" : "Send reminder via WhatsApp"}
                                     >
                                       <MessageSquare className="h-3 w-3 text-emerald-700 shrink-0" />
-                                      <span>{isReplacementOrder ? "WhatsApp Msg" : isProductSale ? "WhatsApp Msg" : "WhatsApp Reminder"}</span>
+                                      <span>{isReplacementOrder ? "WhatsApp Msg" : isProductSale ? "WhatsApp Msg" : "WhatsApp Msg"}</span>
                                     </a>
                                   ) : null}
 
