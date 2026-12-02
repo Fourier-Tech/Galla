@@ -1,5 +1,5 @@
 import mongoose, { Document, Model, Schema, Types } from "mongoose";
-import { formatCustomerName } from "@/lib/utils";
+import { formatCustomerName, formatPhoneNumber } from "@/lib/utils";
 
 export interface ICustomerStats {
   totalVisits: number;
@@ -41,6 +41,7 @@ const CustomerSchema = new Schema<ICustomer>(
       type: String,
       required: [true, "Customer phone number is required"],
       trim: true,
+      set: (val: string) => formatPhoneNumber(val) || val?.trim() || "",
     },
     email: {
       type: String,

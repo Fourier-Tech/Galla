@@ -4,7 +4,11 @@ import React, { useState, useEffect, useMemo } from "react";
 import { X, Truck, AlertCircle, Loader2 } from "lucide-react";
 import { DashboardSupplier } from "@/types/dashboard";
 import { createSupplierAction, updateSupplierAction } from "@/app/dashboard/actions";
-import { formatPhoneNumber, getPhoneDigits } from "@/lib/utils";
+import {
+  formatPhoneNumber,
+  formatPhoneInput,
+  getPhoneDigits,
+} from "@/lib/utils";
 
 interface SupplierModalProps {
   isOpen: boolean;
@@ -259,10 +263,17 @@ export function SupplierModal({
               </label>
               <input
                 type="tel"
+                autoComplete="off"
+                maxLength={15}
                 required
                 value={phone}
-                onChange={(e) => setPhone(e.target.value)}
-                placeholder="98250 12345"
+                onChange={(e) => setPhone(formatPhoneInput(e.target.value))}
+                onBlur={() => {
+                  if (phone.trim()) {
+                    setPhone(formatPhoneInput(phone));
+                  }
+                }}
+                placeholder="+91 98250 12345"
                 className={`w-full px-3 py-2 rounded-[5px] bg-galla-surface border text-[13.5px] font-sans tabular-nums text-galla-ink focus:ring-1 outline-none ${(existingExactSupplier && !isEditMode) || phoneConflictSupplier
                   ? "border-amber-400 focus:border-amber-500 focus:ring-amber-400"
                   : "border-galla-line focus:border-galla-teal focus:ring-galla-teal"
@@ -275,7 +286,7 @@ export function SupplierModal({
                     <span>A supplier with name </span>
                     <strong className="font-semibold">{existingExactSupplier.name}</strong>
                     <span> and mobile number </span>
-                    <strong className="font-semibold">{formatPhoneNumber(existingExactSupplier.phone)}</strong>
+                    <strong className="font-semibold">{existingExactSupplier.phone}</strong>
                     <span> is already registered.</span>
                   </div>
                 </div>

@@ -5,7 +5,7 @@ import { Plus, AlertTriangle, AlertCircle, Wallet, Check, Loader2, Search, X, Ar
 import { DashboardOrder, DashboardProduct, DashboardSupplier, DashboardPurchaseOrder, DashboardCustomerReplacement, DashboardService, DashboardPackage, DashboardCustomer, OrderStatus } from "@/types/dashboard";
 import { StatBlock } from "@/components/dashboard/stat-block";
 import { StatusPill } from "@/components/dashboard/status-pill";
-import { formatRupee, calculatePendingAmount, getOrderPendingDue, getOrderEffectiveStatus, getOrderEffectiveBilling, formatBookingDate, formatAppointmentTime, getBookingUrgency, getWhatsAppReminderUrl, formatPhoneNumber, formatDisplayNumber, formatNoteDisplay, getBillStatus, canOrderBeRefunded, canOrderBeModified24h, canOrderBeDeleted24h, getOrderRefundBreakdown, checkIsToday } from "@/lib/utils";
+import { formatRupee, calculatePendingAmount, getOrderPendingDue, getOrderEffectiveStatus, getOrderEffectiveBilling, formatBookingDate, formatAppointmentTime, getBookingUrgency, getWhatsAppReminderUrl, formatDisplayNumber, formatNoteDisplay, getBillStatus, canOrderBeRefunded, canOrderBeModified24h, canOrderBeDeleted24h, getOrderRefundBreakdown, checkIsToday } from "@/lib/utils";
 import { RescheduleOrderModal } from "@/components/dashboard/modals/reschedule-order-modal";
 import { OrderDetailsModal } from "@/components/dashboard/modals/order-details-modal";
 import { ChangeReplacementDateModal } from "@/components/dashboard/modals/change-replacement-date-modal";

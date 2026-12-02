@@ -16,6 +16,7 @@ import {
   EyeOff,
 } from "lucide-react";
 import { provisionTenantAction, type PlanType } from "@/app/hq/actions";
+import { formatPhoneNumber, formatPhoneInput } from "@/lib/utils";
 
 interface Props {
   isOpen: boolean;
@@ -152,7 +153,7 @@ export function ProvisionSalonModal({ isOpen, onClose }: Props) {
       const res = await provisionTenantAction({
         name: name.trim(),
         ownerEmail: ownerEmail.trim(),
-        phone: phone.trim() || undefined,
+        phone: phone.trim() ? formatPhoneNumber(phone) || phone.trim() : undefined,
         address: address.trim() || undefined,
         currency,
         password: password.trim() || "password123",
@@ -258,9 +259,16 @@ export function ProvisionSalonModal({ isOpen, onClose }: Props) {
                   </label>
                   <input
                     type="tel"
+                    autoComplete="off"
+                    maxLength={15}
                     value={phone}
-                    onChange={(e) => setPhone(e.target.value)}
-                    placeholder="e.g. 9876543210"
+                    onChange={(e) => setPhone(formatPhoneInput(e.target.value))}
+                    onBlur={() => {
+                      if (phone.trim()) {
+                        setPhone(formatPhoneInput(phone));
+                      }
+                    }}
+                    placeholder="+91 98765 43210"
                     className="w-full bg-galla-paper border border-galla-line rounded-[6px] px-3.5 py-2 text-[14px] text-galla-ink focus:outline-none focus:border-galla-teal focus:ring-2 focus:ring-galla-teal/10 transition-all placeholder:text-galla-ink-soft/40"
                   />
                 </div>

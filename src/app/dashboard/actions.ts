@@ -3170,7 +3170,11 @@ export async function editOrderAction(rawInput: unknown): Promise<{
       const formattedNewPhone = input.customerPhone ? formatPhoneNumber(input.customerPhone) : "";
       order.customerSnapshot = {
         name: input.customerName,
-        phone: formattedNewPhone || order.customerSnapshot?.phone || "",
+        phone:
+          formattedNewPhone ||
+          (order.customerSnapshot?.phone
+            ? formatPhoneNumber(order.customerSnapshot.phone) || order.customerSnapshot.phone
+            : ""),
         address: input.customerAddress?.trim() || order.customerSnapshot?.address,
       };
       order.orderType = resolveOrderTypeFromLineItems(mappedLineItems);
@@ -3315,6 +3319,7 @@ export async function editOrderAction(rawInput: unknown): Promise<{
             );
           }
         } else {
+          cust.phone = formattedNewPhone;
           if (input.customerName && input.customerName !== "Walk-in Guest") {
             cust.name = input.customerName;
           }
@@ -4685,7 +4690,7 @@ export async function returnInventoryToSupplierAction(
             id: supplierDocForSnapshot._id.toString(),
             name: supplierDocForSnapshot.name,
             companyName: supplierDocForSnapshot.companyName,
-            phone: formatPhoneNumber(supplierDocForSnapshot.phone || ""),
+            phone: supplierDocForSnapshot.phone || "",
             email: supplierDocForSnapshot.email,
             address: supplierDocForSnapshot.address,
             gstin: supplierDocForSnapshot.gstin,
@@ -4706,7 +4711,7 @@ export async function returnInventoryToSupplierAction(
           purchaseOrderNumber: poDoc.purchaseOrderNumber,
           supplierId: poDoc.supplierId?.toString() || "",
           supplierName: updatedSupplier?.name || supplierDocForSnapshot?.name || poDoc.supplierSnapshot?.name || "Unknown Supplier",
-          supplierPhone: updatedSupplier?.phone || (supplierDocForSnapshot?.phone ? formatPhoneNumber(supplierDocForSnapshot.phone) : undefined) || poDoc.supplierSnapshot?.phone,
+          supplierPhone: updatedSupplier?.phone || supplierDocForSnapshot?.phone || poDoc.supplierSnapshot?.phone,
           supplierCompany: updatedSupplier?.companyName || supplierDocForSnapshot?.companyName || poDoc.supplierSnapshot?.companyName,
           itemsCount: poDoc.items?.length || 0,
           items: (poDoc.items || []).map((it: any) => ({
@@ -5372,6 +5377,8 @@ export async function createPurchaseOrderAction(rawInput: unknown): Promise<{
         }
         if (normalizedSupplierPhone) {
           supplier.phone = normalizedSupplierPhone;
+        } else if (supplier.phone) {
+          supplier.phone = formatPhoneNumber(supplier.phone) || supplier.phone;
         }
         if (input.supplierCompany?.trim()) {
           supplier.companyName = input.supplierCompany.trim();
@@ -5430,7 +5437,10 @@ export async function createPurchaseOrderAction(rawInput: unknown): Promise<{
             supplierId: supplier._id,
             supplierSnapshot: {
               name: supplier.name,
-              phone: supplier.phone || normalizedSupplierPhone || "",
+              phone:
+                (supplier.phone ? formatPhoneNumber(supplier.phone) || supplier.phone : "") ||
+                normalizedSupplierPhone ||
+                "",
               companyName:
                 supplier.companyName || input.supplierCompany || undefined,
             },
@@ -5992,9 +6002,7 @@ export async function recordPurchaseOrderPaymentAction(
         purchaseOrderNumber: result.po.purchaseOrderNumber,
         supplierId: result.po.supplierId?.toString() || "",
         supplierName: result.po.supplierSnapshot?.name || "Supplier",
-        supplierPhone: result.po.supplierSnapshot?.phone
-          ? formatPhoneNumber(result.po.supplierSnapshot.phone)
-          : undefined,
+        supplierPhone: result.po.supplierSnapshot?.phone || undefined,
         supplierCompany: result.po.supplierSnapshot?.companyName || undefined,
         itemsCount: result.po.items?.length || 0,
         items: resolvePurchaseOrderItems(result.po.items, result.po.returns),
@@ -6321,9 +6329,7 @@ export async function getPurchaseOrdersAction(options?: {
         purchaseOrderNumber: po.purchaseOrderNumber,
         supplierId: po.supplierId?.toString() || "",
         supplierName,
-        supplierPhone: supplierPhone
-          ? formatPhoneNumber(supplierPhone)
-          : undefined,
+        supplierPhone: supplierPhone || undefined,
         supplierCompany,
         itemsCount: po.items?.length || 0,
         items: (po.items || []).map((it: any) => ({
@@ -6551,7 +6557,9 @@ export async function updateSalonProfileAction(rawInput: unknown): Promise<{
       {
         $set: {
           name: input.name,
-          phone: input.phone || null,
+          phone: input.phone?.trim()
+            ? formatPhoneNumber(input.phone) || input.phone.trim()
+            : null,
           address: input.address || null,
           profileImageUrl: input.profileImageUrl || null,
         },
@@ -7631,7 +7639,7 @@ export async function createSupplierAction(rawInput: unknown): Promise<{
           id: existingSupplier._id.toString(),
           name: existingSupplier.name,
           companyName: existingSupplier.companyName,
-          phone: formatPhoneNumber(existingSupplier.phone),
+          phone: existingSupplier.phone,
           email: existingSupplier.email,
           address: existingSupplier.address,
           gstin: existingSupplier.gstin,
@@ -7670,7 +7678,7 @@ export async function createSupplierAction(rawInput: unknown): Promise<{
         id: newDoc._id.toString(),
         name: newDoc.name,
         companyName: newDoc.companyName,
-        phone: formatPhoneNumber(newDoc.phone),
+        phone: newDoc.phone,
         email: newDoc.email,
         address: newDoc.address,
         gstin: newDoc.gstin,
@@ -7777,7 +7785,7 @@ export async function updateSupplierAction(rawInput: unknown): Promise<{
         id: supplier._id.toString(),
         name: supplier.name,
         companyName: supplier.companyName,
-        phone: formatPhoneNumber(supplier.phone),
+        phone: supplier.phone,
         email: supplier.email,
         address: supplier.address,
         gstin: supplier.gstin,
@@ -7798,7 +7806,7 @@ export async function updateSupplierAction(rawInput: unknown): Promise<{
 function mapCustomerToDashboard(customer: any): DashboardCustomer {
   return {
     id: customer._id.toString(),
-    phone: formatPhoneNumber(customer.phone),
+    phone: customer.phone,
     name: customer.name,
     email: customer.email || undefined,
     gender: customer.gender || undefined,
@@ -8074,9 +8082,7 @@ export async function getPurchaseOrderByIdAction(idOrNumber: string): Promise<{
         purchaseOrderNumber: po.purchaseOrderNumber,
         supplierId: po.supplierId?.toString() || "",
         supplierName: po.supplierSnapshot?.name || "Supplier",
-        supplierPhone: po.supplierSnapshot?.phone
-          ? formatPhoneNumber(po.supplierSnapshot.phone)
-          : undefined,
+        supplierPhone: po.supplierSnapshot?.phone || undefined,
         supplierCompany: po.supplierSnapshot?.companyName,
         itemsCount: po.items?.length || 0,
         items: (po.items || []).map((it: any) => ({
@@ -8222,9 +8228,7 @@ export async function getOrderByIdAction(idOrNumber: string): Promise<{
         scheduledTime:
           order.scheduledTime || order.appointmentTime || undefined,
         notes: order.notes,
-        customerPhone: order.customerSnapshot?.phone
-          ? formatPhoneNumber(order.customerSnapshot.phone)
-          : undefined,
+        customerPhone: order.customerSnapshot?.phone || undefined,
         createdAt: order.createdAt
           ? new Date(order.createdAt).toISOString()
           : undefined,
@@ -8975,16 +8979,29 @@ export async function returnCustomerOrderItemAction(
           });
 
           // Create separate replacement order doc
+          const rawRepPhone =
+            order.customerSnapshot?.phone || (order as any).customerPhone || "";
+          const repPhone = rawRepPhone
+            ? formatPhoneNumber(rawRepPhone) || rawRepPhone
+            : "";
+          const repSnapshot = {
+            name:
+              order.customerSnapshot?.name ||
+              (order as any).customer ||
+              "Walk-in Customer",
+            phone: repPhone,
+            ...(order.customerSnapshot?.address
+              ? { address: order.customerSnapshot.address }
+              : {}),
+          };
+
           const [newRepOrder] = await Order.create(
             [
               {
                 tenantId: new Types.ObjectId(tenantId),
                 orderNumber: replacementOrderNumber,
                 customerId: order.customerId,
-                customerSnapshot: order.customerSnapshot || {
-                  name: (order as any).customer || "Walk-in Customer",
-                  phone: (order as any).customerPhone || "",
-                },
+                customerSnapshot: repSnapshot,
                 orderType: "product_sale",
                 status: "replacement_pending",
                 lineItems: [
@@ -9027,8 +9044,8 @@ export async function returnCustomerOrderItemAction(
                   order.customerId && Types.ObjectId.isValid(order.customerId)
                     ? new Types.ObjectId(order.customerId)
                     : undefined,
-                customerName: order.customerSnapshot?.name || (order as any).customer || "Customer",
-                customerPhone: order.customerSnapshot?.phone || (order as any).customerPhone,
+                customerName: repSnapshot.name,
+                customerPhone: repPhone || undefined,
                 productId: targetItemId,
                 productName: replacementProductName,
                 totalQuantity: quantityToReturn,
@@ -9054,15 +9071,27 @@ export async function returnCustomerOrderItemAction(
             session: dbSession,
           });
 
+          const rawImmediatePhone =
+            order.customerSnapshot?.phone || (order as any).customerPhone || "";
+          const immediatePhone = rawImmediatePhone
+            ? formatPhoneNumber(rawImmediatePhone) || rawImmediatePhone
+            : "";
+
           await Order.create(
             [
               {
                 tenantId: new Types.ObjectId(tenantId),
                 orderNumber: replacementOrderNumber,
                 customerId: order.customerId,
-                customerSnapshot: order.customerSnapshot || {
-                  name: (order as any).customer || "Walk-in Customer",
-                  phone: (order as any).customerPhone || "",
+                customerSnapshot: {
+                  name:
+                    order.customerSnapshot?.name ||
+                    (order as any).customer ||
+                    "Walk-in Customer",
+                  phone: immediatePhone,
+                  ...(order.customerSnapshot?.address
+                    ? { address: order.customerSnapshot.address }
+                    : {}),
                 },
                 orderType: "product_sale",
                 status: "replacement_completed",
@@ -9740,7 +9769,7 @@ export async function settleSupplierReplacementAction(
           id: updatedSupplierDoc._id.toString(),
           name: updatedSupplierDoc.name,
           companyName: updatedSupplierDoc.companyName,
-          phone: formatPhoneNumber(updatedSupplierDoc.phone || ""),
+          phone: updatedSupplierDoc.phone || "",
           email: updatedSupplierDoc.email,
           address: updatedSupplierDoc.address,
           gstin: updatedSupplierDoc.gstin,
@@ -10400,9 +10429,7 @@ export async function getAdvanceBookingsForMonthAction(year: number, month: numb
         : undefined,
       scheduledTime: order.scheduledTime || order.appointmentTime || undefined,
       notes: order.notes,
-      customerPhone: order.customerSnapshot?.phone
-        ? formatPhoneNumber(order.customerSnapshot.phone)
-        : undefined,
+      customerPhone: order.customerSnapshot?.phone || undefined,
       createdAt: order.createdAt
         ? new Date(order.createdAt).toISOString()
         : undefined,

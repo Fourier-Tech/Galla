@@ -17,6 +17,7 @@ import {
   User,
 } from "lucide-react";
 import { DashboardSalonProfile } from "@/types/dashboard";
+import { formatPhoneNumber, formatPhoneInput } from "@/lib/utils";
 import {
   updateSalonProfileAction,
   uploadSalonProfileImageAction,
@@ -119,10 +120,13 @@ export function ProfileTab({
     setFeedback(null);
 
     try {
+      const formattedPhone = phone.trim()
+        ? formatPhoneNumber(phone) || phone.trim()
+        : "";
       const res = await updateSalonProfileAction({
         name: name.trim(),
         ownerName: ownerName.trim(),
-        phone: phone.trim(),
+        phone: formattedPhone,
         address: address.trim(),
         profileImageUrl: currentImageUrl,
       });
@@ -341,9 +345,16 @@ export function ProfileTab({
                 <Phone className="h-4 w-4 text-galla-ink-soft/60 absolute left-3 top-2.5" />
                 <input
                   type="tel"
+                  autoComplete="off"
+                  maxLength={15}
                   value={phone}
-                  onChange={(e) => setPhone(e.target.value)}
-                  placeholder="Enter store phone number"
+                  onChange={(e) => setPhone(formatPhoneInput(e.target.value))}
+                  onBlur={() => {
+                    if (phone.trim()) {
+                      setPhone(formatPhoneInput(phone));
+                    }
+                  }}
+                  placeholder="+91 98765 43210"
                   className="w-full bg-galla-paper/50 border border-galla-line rounded-[5px] pl-9 pr-3 py-[8px] text-[14px] text-galla-ink focus:outline-none focus:border-galla-teal focus:ring-1 focus:ring-galla-teal transition-all"
                 />
               </div>

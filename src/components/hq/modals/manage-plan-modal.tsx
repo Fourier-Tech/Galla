@@ -15,6 +15,7 @@ import {
   EyeOff,
 } from "lucide-react";
 import { updateTenantAction, type PlanType } from "@/app/hq/actions";
+import { formatPhoneNumber, formatPhoneInput } from "@/lib/utils";
 
 type Salon = {
   _id: string;
@@ -162,7 +163,7 @@ export function ManagePlanModal({ salon, onClose }: Props) {
     try {
       const res = await updateTenantAction(salon._id, {
         name: name.trim(),
-        phone: phone.trim() || undefined,
+        phone: phone.trim() ? formatPhoneNumber(phone) || phone.trim() : undefined,
         address: address.trim() || undefined,
         ownerEmail: ownerEmail.trim() || undefined,
         planType,
@@ -267,9 +268,16 @@ export function ManagePlanModal({ salon, onClose }: Props) {
                   </label>
                   <input
                     type="tel"
+                    autoComplete="off"
+                    maxLength={15}
                     value={phone}
-                    onChange={(e) => setPhone(e.target.value)}
-                    placeholder="e.g. 9876543210"
+                    onChange={(e) => setPhone(formatPhoneInput(e.target.value))}
+                    onBlur={() => {
+                      if (phone.trim()) {
+                        setPhone(formatPhoneInput(phone));
+                      }
+                    }}
+                    placeholder="+91 98765 43210"
                     className="w-full bg-galla-paper border border-galla-line rounded-[6px] px-3.5 py-2 text-[14px] text-galla-ink focus:outline-none focus:border-galla-teal"
                   />
                 </div>

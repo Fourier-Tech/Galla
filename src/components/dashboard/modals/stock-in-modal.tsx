@@ -39,6 +39,7 @@ import {
 import {
   formatRupee,
   formatPhoneNumber,
+  formatPhoneInput,
   formatBookingDate,
   formatAppointmentTime,
   getLocalDateString,
@@ -1134,11 +1135,13 @@ export function StockInModal({
                 </label>
                 <input
                   type="tel"
+                  autoComplete="off"
+                  maxLength={15}
                   value={supplierPhone}
-                  onChange={(e) => setSupplierPhone(e.target.value)}
+                  onChange={(e) => setSupplierPhone(formatPhoneInput(e.target.value))}
                   onBlur={() => {
                     if (supplierPhone.trim())
-                      setSupplierPhone(formatPhoneNumber(supplierPhone));
+                      setSupplierPhone(formatPhoneInput(supplierPhone));
                   }}
                   placeholder="+91 98250 00000"
                   className={`w-full bg-galla-surface border rounded-[5px] px-3 py-2 text-[13px] font-medium text-galla-ink placeholder:text-galla-ink-soft/60 focus:outline-none transition-all shadow-2xs ${

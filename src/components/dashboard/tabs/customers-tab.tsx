@@ -3,7 +3,7 @@
 import React, { useState, useMemo } from "react";
 import { Search, ChevronLeft, ChevronRight, AlertCircle, Phone, MessageSquare, Plus } from "lucide-react";
 import { DashboardCustomer, DashboardOrder } from "@/types/dashboard";
-import { formatPhoneNumber, formatRupee, formatNoteDisplay } from "@/lib/utils";
+import { formatRupee, formatNoteDisplay } from "@/lib/utils";
 import { CustomerDetailsView } from "@/components/dashboard/customer-details-view";
 import { CustomerModal } from "@/components/dashboard/modals/customer-modal";
 
@@ -38,7 +38,7 @@ export function CustomersTab({
   const formattedCustomers = useMemo(() => {
     return customers.map((c) => ({
       ...c,
-      phone: formatPhoneNumber(c.phone),
+      phone: c.phone || "",
       outstandingDue: typeof c.outstandingDue === "number" ? c.outstandingDue : 0,
       totalSpent: typeof c.totalSpent === "number" ? c.totalSpent : 0,
     }));

@@ -1,4 +1,5 @@
 import mongoose, { Document, Model, Schema, Types } from "mongoose";
+import { formatPhoneNumber } from "@/lib/utils";
 
 export type CustomerReplacementStatus =
   | "pending_dealer"
@@ -60,6 +61,8 @@ const CustomerReplacementSchema = new Schema<ICustomerReplacement>(
     customerPhone: {
       type: String,
       trim: true,
+      set: (val?: string | null) =>
+        val?.trim() ? formatPhoneNumber(val) || val.trim() : undefined,
     },
     productId: {
       type: Schema.Types.ObjectId,

@@ -17,6 +17,7 @@ import {
   resetHqLoginRateLimit,
 } from "@/lib/auth/rate-limiter";
 import { revalidatePath } from "next/cache";
+import { formatPhoneNumber } from "@/lib/utils";
 
 async function getClientIp(): Promise<string> {
   const headerList = await headers();
@@ -211,7 +212,9 @@ export async function provisionTenantAction(data: ProvisionTenantInput) {
       name: data.name.trim(),
       slug,
       tenantCode,
-      phone: data.phone?.trim() || null,
+      phone: data.phone?.trim()
+        ? formatPhoneNumber(data.phone) || data.phone.trim()
+        : null,
       address: data.address?.trim() || null,
       status: data.planType === "trial" ? "trial" : "active",
       planType: data.planType,
@@ -321,7 +324,11 @@ export async function updateTenantAction(
     };
 
     if (data.name?.trim()) setFields.name = data.name.trim();
-    if (typeof data.phone !== "undefined") setFields.phone = data.phone.trim() || null;
+    if (typeof data.phone !== "undefined") {
+      setFields.phone = data.phone.trim()
+        ? formatPhoneNumber(data.phone) || data.phone.trim()
+        : null;
+    }
     if (typeof data.address !== "undefined") setFields.address = data.address.trim() || null;
 
     if (planExpiresAt !== undefined) {
