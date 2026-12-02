@@ -25,6 +25,7 @@ import {
   formatNoteDisplay,
 } from "@/lib/utils";
 import { ExpenseDetailsModal } from "@/components/dashboard/modals/expense-details-modal";
+import { ListRowSkeleton, MobileCardSkeleton } from "@/components/ui/skeleton";
 import { PurchaseBillDetailsModal } from "@/components/dashboard/modals/purchase-bill-details-modal";
 import { OrderDetailsModal } from "@/components/dashboard/modals/order-details-modal";
 import {
@@ -227,7 +228,9 @@ export function ExpensesTab({
         }
         console.error("Failed to load page of expenses:", err);
       } finally {
-        setIsFetching(false);
+        if (abortControllerRef.current === controller) {
+          setIsFetching(false);
+        }
       }
     },
     [pageSize]
@@ -585,8 +588,11 @@ export function ExpensesTab({
               <span className="text-right">Amount</span>
             </div>
 
-            <div className={`divide-y divide-galla-line ${isFetching ? "opacity-60 transition-opacity" : "transition-opacity"}`}>
-              {displayedExpenses.map((expense) => {
+            {isFetching ? (
+              <ListRowSkeleton rows={6} />
+            ) : (
+              <div className="divide-y divide-galla-line">
+                {displayedExpenses.map((expense) => {
                 const isLoading = loadingDetailsId === expense.id;
                 const badgeClass = CATEGORY_BADGE_CLASSES[expense.category] || CATEGORY_BADGE_CLASSES["Day-to-day"];
 
@@ -664,13 +670,17 @@ export function ExpensesTab({
                   </div>
                 );
               })}
-            </div>
+              </div>
+            )}
           </div>
         </div>
 
         {/* Mobile Card View (Hidden on desktop) */}
-        <div className={`md:hidden space-y-2.5 ${isFetching ? "opacity-60 transition-opacity" : "transition-opacity"}`}>
-          {displayedExpenses.map((expense) => {
+        <div className="md:hidden space-y-2.5">
+          {isFetching ? (
+            <MobileCardSkeleton cards={4} />
+          ) : (
+            displayedExpenses.map((expense) => {
             const isLoading = loadingDetailsId === expense.id;
             const badgeClass = CATEGORY_BADGE_CLASSES[expense.category] || CATEGORY_BADGE_CLASSES["Day-to-day"];
 
@@ -732,10 +742,11 @@ export function ExpensesTab({
                 </div>
               </div>
             );
-          })}
+          })
+          )}
         </div>
 
-        {displayedExpenses.length === 0 && (
+        {!isFetching && displayedExpenses.length === 0 && (
             <div className="p-12 text-center font-sans text-[13px] text-galla-ink-soft space-y-2">
               <p>
                 {startDate && endDate

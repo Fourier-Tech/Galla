@@ -9,7 +9,6 @@ import {
   Building2,
   Phone,
   Search,
-  Loader2,
   PackagePlus,
   X,
   ChevronLeft,
@@ -43,6 +42,7 @@ import { PurchaseBillDetailsModal } from "./modals/purchase-bill-details-modal";
 import { SettlePurchaseBillModal } from "./modals/settle-purchase-bill-modal";
 import { ReschedulePurchaseOrderModal } from "./modals/reschedule-purchase-order-modal";
 import { StatusPill } from "@/components/dashboard/status-pill";
+import { ListRowSkeleton, MobileCardSkeleton } from "@/components/ui/skeleton";
 
 
 
@@ -668,10 +668,7 @@ export function PurchaseOrdersView({
           /* Returns List View - matching Expenses Tab style */
           <div className="divide-y divide-galla-line">
             {isLoading ? (
-              <div className="py-20 text-center text-galla-ink-soft font-sans text-[13px] flex items-center justify-center gap-2">
-                <Loader2 className="h-4 w-4 animate-spin text-galla-teal" />
-                <span>Loading returns...</span>
-              </div>
+              <ListRowSkeleton rows={6} />
             ) : paginatedReturnEntries.length === 0 ? (
               <div className="py-20 text-center text-galla-ink-soft font-sans text-[13px]">
                 No stock returns or replacements found matching your filter.
@@ -819,10 +816,7 @@ export function PurchaseOrdersView({
             {/* Table Rows */}
             <div className="divide-y divide-galla-line">
               {isLoading ? (
-                <div className="py-20 text-center text-galla-ink-soft font-sans text-[13px] flex items-center justify-center gap-2">
-                  <Loader2 className="h-4 w-4 animate-spin text-galla-teal" />
-                  <span>Loading purchase bills...</span>
-                </div>
+                <ListRowSkeleton rows={6} />
               ) : paginatedOrders.length === 0 ? (
                 <div className="py-20 text-center text-galla-ink-soft font-sans text-[13px]">
                   No purchase orders found matching your filter.
@@ -1245,10 +1239,7 @@ export function PurchaseOrdersView({
           {/* Mobile Purchase Bill Cards (Visible on phones only) */}
           <div className="block md:hidden space-y-3 p-1 pb-8">
             {isLoading ? (
-              <div className="py-20 text-center text-galla-ink-soft font-sans text-[13px] flex items-center justify-center gap-2">
-                <Loader2 className="h-4 w-4 animate-spin text-galla-teal" />
-                <span>Loading purchase bills...</span>
-              </div>
+              <MobileCardSkeleton cards={4} />
             ) : paginatedOrders.length === 0 ? (
               <div className="p-12 text-center font-sans text-[13px] text-galla-ink-soft">
                 No purchase bills found matching current filter.

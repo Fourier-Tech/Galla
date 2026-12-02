@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { DashboardOrder, DashboardProduct, DashboardService, DashboardPackage, DashboardCustomer, OrderStatus } from "@/types/dashboard";
 import { StatusPill } from "@/components/dashboard/status-pill";
+import { ListRowSkeleton, MobileCardSkeleton } from "@/components/ui/skeleton";
 import { RescheduleOrderModal } from "@/components/dashboard/modals/reschedule-order-modal";
 import { OrderDetailsModal } from "@/components/dashboard/modals/order-details-modal";
 import { DeleteOrderModal } from "@/components/dashboard/modals/delete-order-modal";
@@ -337,7 +338,9 @@ export function OrdersTab({
         }
         console.error("Failed to load page of orders:", err);
       } finally {
-        setIsFetching(false);
+        if (abortControllerRef.current === controller) {
+          setIsFetching(false);
+        }
       }
     },
     [pageSize]
@@ -665,8 +668,11 @@ export function OrdersTab({
               <span className="text-right">Action</span>
             </div>
 
-            <div className={`divide-y divide-galla-line ${isFetching ? "opacity-60 transition-opacity" : "transition-opacity"}`}>
-              {sortedOrders.map((order) => {
+            {isFetching ? (
+              <ListRowSkeleton rows={6} />
+            ) : (
+              <div className="divide-y divide-galla-line">
+                {sortedOrders.map((order) => {
                 const refundBreakdown = getOrderRefundBreakdown(order);
                 const isPartialRefund = refundBreakdown.isPartialRefund;
                 const { effectiveOrderAmount, effectivePaid, effectiveDue } = getOrderEffectiveBilling(order);
@@ -1257,13 +1263,17 @@ export function OrdersTab({
                   </div>
                 );
               })}
-            </div>
+              </div>
+            )}
           </div>
         </div>
 
         {/* Mobile Order Cards (Visible on phones only) */}
-        <div className={`block md:hidden space-y-3 p-1 pb-8 ${isFetching ? "opacity-60 transition-opacity" : "transition-opacity"}`}>
-          {sortedOrders.map((order) => {
+        <div className="block md:hidden space-y-3 p-1 pb-8">
+          {isFetching ? (
+            <MobileCardSkeleton cards={4} />
+          ) : (
+            sortedOrders.map((order) => {
             const refundBreakdown = getOrderRefundBreakdown(order);
             const isPartialRefund = refundBreakdown.isPartialRefund;
             const { effectiveOrderAmount, effectivePaid, effectiveDue } = getOrderEffectiveBilling(order);
@@ -1454,10 +1464,11 @@ export function OrdersTab({
                 </div>
               </div>
             );
-          })}
+          })
+          )}
         </div>
 
-        {displayedOrders.length === 0 && (
+        {!isFetching && displayedOrders.length === 0 && (
           <div className="p-12 text-center font-sans text-[13px] text-galla-ink-soft space-y-2">
             <p>
               {startDate && endDate
