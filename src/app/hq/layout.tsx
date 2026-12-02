@@ -10,6 +10,7 @@ import {
   Settings,
   LogOut,
   ChevronRight,
+  Loader2,
 } from "lucide-react";
 import { hqLogoutAction, checkHqSessionAction } from "./actions";
 
@@ -21,6 +22,17 @@ const NAV = [
 
 export default function HqLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
+  const [isSigningOut, setIsSigningOut] = React.useState(false);
+
+  const handleSignOut = async () => {
+    if (isSigningOut) return;
+    setIsSigningOut(true);
+    try {
+      await hqLogoutAction();
+    } catch {
+      setIsSigningOut(false);
+    }
+  };
 
   // Monitor single-device active session concurrency
   React.useEffect(() => {
@@ -104,11 +116,17 @@ export default function HqLayout({ children }: { children: React.ReactNode }) {
         {/* Sign out */}
         <div className="px-2 py-3 border-t border-galla-line">
           <button
-            onClick={() => hqLogoutAction()}
-            className="w-full flex items-center gap-2.5 px-3 py-2 rounded-[6px] text-[13px] font-medium text-galla-ink-soft hover:text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
+            type="button"
+            disabled={isSigningOut}
+            onClick={handleSignOut}
+            className="w-full flex items-center gap-2.5 px-3 py-2 rounded-[6px] text-[13px] font-medium text-galla-ink-soft hover:text-red-600 hover:bg-red-50 transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
           >
-            <LogOut className="h-4 w-4 shrink-0" />
-            Sign Out
+            {isSigningOut ? (
+              <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
+            ) : (
+              <LogOut className="h-4 w-4 shrink-0" />
+            )}
+            <span>{isSigningOut ? "Signing Out..." : "Sign Out"}</span>
           </button>
         </div>
       </aside>
