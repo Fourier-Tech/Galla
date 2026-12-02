@@ -32,11 +32,17 @@ export async function GET(request: NextRequest) {
       return new NextResponse("Salon or owner user not found", { status: 404 });
     }
 
-    const isSecure = Boolean(
-      process.env.VERCEL ||
-      (process.env.NEXTAUTH_URL && process.env.NEXTAUTH_URL.startsWith("https://")) ||
-      (process.env.AUTH_URL && process.env.AUTH_URL.startsWith("https://"))
-    );
+    const isLocalRequest =
+      request.nextUrl.hostname.includes("localhost") ||
+      request.nextUrl.hostname.includes("127.0.0.1");
+    const isSecure =
+      !isLocalRequest &&
+      Boolean(
+        request.nextUrl.protocol === "https:" ||
+          request.headers.get("x-forwarded-proto") === "https" ||
+          process.env.VERCEL ||
+          process.env.NODE_ENV === "production"
+      );
 
     const authSecret = process.env.AUTH_SECRET || process.env.NEXTAUTH_SECRET || "galla-auth-secret";
     const sessionCookieName = isSecure ? "__Secure-authjs.session-token" : "authjs.session-token";

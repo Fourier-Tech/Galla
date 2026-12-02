@@ -4,7 +4,7 @@ import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import bcrypt from "bcryptjs";
 import crypto from "crypto";
-import { SignJWT } from "jose";
+import { SignJWT, jwtVerify } from "jose";
 import { connectToDatabase } from "@/lib/db/mongodb";
 import SuperAdmin from "@/lib/db/models/super-admin.model";
 import Tenant from "@/lib/db/models/tenant.model";
@@ -15,7 +15,20 @@ import {
   checkHqLoginRateLimit,
   recordFailedHqLogin,
   resetHqLoginRateLimit,
+  resetEmailLoginRateLimit,
+  checkProvisionOtpRateLimit,
+  recordFailedProvisionOtp,
+  resetProvisionOtpRateLimit,
 } from "@/lib/auth/rate-limiter";
+import {
+  provisionTenantSchema,
+  verifyProvisionOtpSchema,
+  type ProvisionTenantValidatedInput,
+} from "@/lib/validations/auth";
+import {
+  sendProvisionOtpEmail,
+  sendWelcomeEmail,
+} from "@/lib/email/email-service";
 import { revalidatePath } from "next/cache";
 import { formatPhoneNumber } from "@/lib/utils";
 
@@ -28,6 +41,22 @@ async function getClientIp(): Promise<string> {
 
 // ─── Auth ────────────────────────────────────────────────────────────────────
 
+export async function getHqLoginLockStatusAction(): Promise<{
+  locked: boolean;
+  retryAfterSeconds: number;
+}> {
+  try {
+    const ip = await getClientIp();
+    const status = checkHqLoginRateLimit(ip);
+    return {
+      locked: !status.allowed,
+      retryAfterSeconds: status.allowed ? 0 : status.retryAfterSeconds,
+    };
+  } catch {
+    return { locked: false, retryAfterSeconds: 0 };
+  }
+}
+
 export async function hqLoginAction(email: string, password: string) {
   try {
     const ip = await getClientIp();
@@ -37,6 +66,7 @@ export async function hqLoginAction(email: string, password: string) {
       return {
         success: false,
         error: `Too many failed attempts. Admin portal is locked for ${mins} minute(s).`,
+        retryAfterSeconds: rateCheck.retryAfterSeconds,
       };
     }
 
@@ -51,6 +81,7 @@ export async function hqLoginAction(email: string, password: string) {
         return {
           success: false,
           error: `Too many failed attempts. Admin portal is locked for ${mins} minute(s).`,
+          retryAfterSeconds: fail.retryAfterSeconds,
         };
       }
       return {
@@ -67,6 +98,7 @@ export async function hqLoginAction(email: string, password: string) {
         return {
           success: false,
           error: `Too many failed attempts. Admin portal is locked for ${mins} minute(s).`,
+          retryAfterSeconds: fail.retryAfterSeconds,
         };
       }
       return {
@@ -152,19 +184,239 @@ export interface ProvisionTenantInput {
   expiresAt?: string; // YYYY-MM-DD or ISO string
 }
 
-export async function provisionTenantAction(data: ProvisionTenantInput) {
+interface ProvisionOtpTokenPayload {
+  purpose: "provision_email_otp";
+  adminId: string;
+  ownerEmail: string;
+  salonName: string;
+  otpHash: string;
+  payloadHash: string;
+}
+
+function buildProvisionPayloadHash(data: ProvisionTenantValidatedInput): string {
+  const normalized = {
+    name: data.name.trim(),
+    ownerEmail: data.ownerEmail.toLowerCase().trim(),
+    phone: data.phone?.trim() ? formatPhoneNumber(data.phone) || data.phone.trim() : "",
+    address: data.address?.trim() || "",
+    currency: data.currency?.trim() || "INR",
+    password: data.password?.trim() || "password123",
+    ownerPin: data.ownerPin?.trim() || "888888",
+    staffPin: data.staffPin?.trim() || "567890",
+    planType: data.planType,
+    trialDays: data.planType !== "lifetime" ? (data.trialDays ?? 0) : 0,
+    expiresAt: data.planType !== "lifetime" ? (data.expiresAt?.trim() || "") : "",
+  };
+  return crypto.createHash("sha256").update(JSON.stringify(normalized)).digest("hex");
+}
+
+/**
+ * Step 1 of Salon Provisioning:
+ * Validates inputs, checks duplicate email, sends a 6-digit OTP to ownerEmail,
+ * and returns a short-lived signed verificationToken WITHOUT creating DB records yet.
+ */
+export async function sendProvisionOtpAction(rawInput: unknown): Promise<{
+  success: boolean;
+  verificationToken?: string;
+  ownerEmail?: string;
+  expiresInMinutes?: number;
+  provider?: "brevo" | "smtp" | "mock";
+  error?: string;
+  retryAfterSeconds?: number;
+}> {
   try {
     const session = await getHqSession();
     if (!session || session.role !== "superadmin") {
       return { success: false, error: "Unauthorized." };
     }
 
-    await connectToDatabase();
+    const parsed = provisionTenantSchema.safeParse(rawInput);
+    if (!parsed.success) {
+      return {
+        success: false,
+        error: parsed.error.issues[0]?.message || "Invalid provisioning details.",
+      };
+    }
 
+    const data = parsed.data;
     const cleanEmail = data.ownerEmail.toLowerCase().trim();
+    const rateKey = `${session.adminId}:${cleanEmail}`;
+    const rateCheck = checkProvisionOtpRateLimit(rateKey);
+    if (!rateCheck.allowed) {
+      const mins = Math.ceil(rateCheck.retryAfterSeconds / 60);
+      return {
+        success: false,
+        error: `Too many failed OTP attempts for this email. Try again in ${mins} minute(s).`,
+        retryAfterSeconds: rateCheck.retryAfterSeconds,
+      };
+    }
+
+    await connectToDatabase();
     const existingEmail = await User.findOne({ ownerEmail: cleanEmail });
     if (existingEmail) {
-      return { success: false, error: "Owner email is already registered to another salon." };
+      return {
+        success: false,
+        error: "Owner email is already registered to another salon.",
+      };
+    }
+
+    const otp = crypto.randomInt(100000, 1000000).toString();
+    const otpHash = await bcrypt.hash(otp, 10);
+    const payloadHash = buildProvisionPayloadHash(data);
+
+    const tokenPayload: ProvisionOtpTokenPayload = {
+      purpose: "provision_email_otp",
+      adminId: session.adminId,
+      ownerEmail: cleanEmail,
+      salonName: data.name.trim(),
+      otpHash,
+      payloadHash,
+    };
+
+    const verificationToken = await new SignJWT(
+      tokenPayload as unknown as Record<string, unknown>,
+    )
+      .setProtectedHeader({ alg: "HS256" })
+      .setIssuedAt()
+      .setExpirationTime("15m")
+      .sign(ADMIN_SECRET);
+
+    const emailRes = await sendProvisionOtpEmail({
+      to: cleanEmail,
+      salonName: data.name.trim(),
+      otp,
+      expiresInMinutes: 15,
+    });
+
+    if (!emailRes.success) {
+      return {
+        success: false,
+        error:
+          emailRes.error ||
+          "Failed to send verification OTP email. Please verify email configuration and try again.",
+      };
+    }
+
+    return {
+      success: true,
+      verificationToken,
+      ownerEmail: cleanEmail,
+      expiresInMinutes: 15,
+      provider: emailRes.provider,
+    };
+  } catch (err) {
+    console.error("[sendProvisionOtpAction] Error:", err);
+    return {
+      success: false,
+      error: "Failed to initiate email verification. Please try again.",
+    };
+  }
+}
+
+/**
+ * Step 2 of Salon Provisioning:
+ * Verifies the 6-digit OTP against the signed verificationToken and provisions
+ * the Tenant + User ONLY upon verified email confirmation, then dispatches Welcome email.
+ */
+export async function verifyProvisionOtpAndCreateAction(rawInput: unknown): Promise<{
+  success: boolean;
+  salonName?: string;
+  tenantCode?: string;
+  welcomeEmailSent?: boolean;
+  error?: string;
+  retryAfterSeconds?: number;
+}> {
+  try {
+    const session = await getHqSession();
+    if (!session || session.role !== "superadmin") {
+      return { success: false, error: "Unauthorized." };
+    }
+
+    const parsed = verifyProvisionOtpSchema.safeParse(rawInput);
+    if (!parsed.success) {
+      return {
+        success: false,
+        error: parsed.error.issues[0]?.message || "Invalid verification request.",
+      };
+    }
+
+    const { verificationToken, otp, data } = parsed.data;
+
+    let tokenPayload: ProvisionOtpTokenPayload;
+    try {
+      const verified = await jwtVerify(verificationToken, ADMIN_SECRET);
+      tokenPayload = verified.payload as unknown as ProvisionOtpTokenPayload;
+    } catch {
+      return {
+        success: false,
+        error: "Verification session expired. Please resend a fresh OTP.",
+      };
+    }
+
+    if (
+      tokenPayload.purpose !== "provision_email_otp" ||
+      tokenPayload.adminId !== session.adminId
+    ) {
+      return { success: false, error: "Invalid verification session." };
+    }
+
+    const cleanEmail = data.ownerEmail.toLowerCase().trim();
+    if (tokenPayload.ownerEmail !== cleanEmail) {
+      return {
+        success: false,
+        error: "Email address does not match the verification code recipient.",
+      };
+    }
+
+    const rateKey = `${session.adminId}:${cleanEmail}`;
+    const rateCheck = checkProvisionOtpRateLimit(rateKey);
+    if (!rateCheck.allowed) {
+      const mins = Math.ceil(rateCheck.retryAfterSeconds / 60);
+      return {
+        success: false,
+        error: `Too many invalid OTP attempts. Locked for ${mins} minute(s).`,
+        retryAfterSeconds: rateCheck.retryAfterSeconds,
+      };
+    }
+
+    const submittedHash = buildProvisionPayloadHash(data);
+    const expectedBuf = Buffer.from(tokenPayload.payloadHash, "utf8");
+    const submittedBuf = Buffer.from(submittedHash, "utf8");
+    if (
+      expectedBuf.length !== submittedBuf.length ||
+      !crypto.timingSafeEqual(expectedBuf, submittedBuf)
+    ) {
+      return {
+        success: false,
+        error: "Salon details changed after OTP was sent. Please go back and request a new OTP.",
+      };
+    }
+
+    const isOtpValid = await bcrypt.compare(otp, tokenPayload.otpHash);
+    if (!isOtpValid) {
+      const fail = recordFailedProvisionOtp(rateKey);
+      if (!fail.allowed) {
+        const mins = Math.ceil(fail.retryAfterSeconds / 60);
+        return {
+          success: false,
+          error: `Incorrect OTP. Maximum attempts reached; locked for ${mins} minute(s).`,
+          retryAfterSeconds: fail.retryAfterSeconds,
+        };
+      }
+      return {
+        success: false,
+        error: `Incorrect 6-digit verification code. (${fail.remainingAttempts} attempt(s) remaining)`,
+      };
+    }
+
+    await connectToDatabase();
+
+    const existingEmail = await User.findOne({ ownerEmail: cleanEmail });
+    if (existingEmail) {
+      return {
+        success: false,
+        error: "Owner email is already registered to another salon.",
+      };
     }
 
     // Auto-generate slug: sanitize name + random 6-char hex
@@ -176,18 +428,12 @@ export async function provisionTenantAction(data: ProvisionTenantInput) {
     const slug = `${baseSlug || "salon"}-${crypto.randomBytes(3).toString("hex")}`;
 
     // Sequential tenant code
-    let tenantCode = "TEN-0001";
-    try {
-      tenantCode = await Counter.getNextTenantCode();
-    } catch (e) {
-      console.warn("Could not generate sequential tenant code, falling back:", e);
-    }
+    const tenantCode = await Counter.getNextTenantCode();
 
     // Calculate plan expiry
     let planExpiresAt: Date | null = null;
     if (data.planType !== "lifetime") {
       if (data.expiresAt) {
-        // End of the selected day
         const d = new Date(data.expiresAt);
         d.setHours(23, 59, 59, 999);
         planExpiresAt = d;
@@ -228,20 +474,56 @@ export async function provisionTenantAction(data: ProvisionTenantInput) {
       },
     });
 
-    await User.create({
-      tenantId: tenant._id,
-      ownerEmail: cleanEmail,
-      passwordHash,
-      ownerPinHash,
-      staffPinHash,
-    });
+    try {
+      await User.create({
+        tenantId: tenant._id,
+        ownerEmail: cleanEmail,
+        passwordHash,
+        ownerPinHash,
+        staffPinHash,
+      });
+    } catch (userErr) {
+      // Clean up orphan tenant if user creation fails
+      await Tenant.deleteOne({ _id: tenant._id }).catch(() => {});
+      throw userErr;
+    }
+
+    resetProvisionOtpRateLimit(rateKey);
+    resetEmailLoginRateLimit(cleanEmail);
+
+    let welcomeEmailSent = false;
+    try {
+      const welcomeRes = await sendWelcomeEmail({
+        to: cleanEmail,
+        salonName: tenant.name,
+        tempPassword: rawPassword,
+      });
+      welcomeEmailSent = welcomeRes.success;
+    } catch (welcomeErr) {
+      console.error("[verifyProvisionOtpAndCreateAction] Welcome email failed (non-fatal):", welcomeErr);
+    }
 
     revalidatePath("/hq/salons");
     revalidatePath("/hq");
-    return { success: true };
+    return {
+      success: true,
+      salonName: tenant.name,
+      tenantCode,
+      welcomeEmailSent,
+    };
   } catch (err: unknown) {
-    console.error("Provision Tenant Error:", err);
-    return { success: false, error: "Failed to provision salon. Please try again." };
+    console.error("Verify & Provision Tenant Error:", err);
+    const mongoErr = err as { code?: number; message?: string };
+    if (mongoErr?.code === 11000) {
+      return {
+        success: false,
+        error: "A salon record conflict occurred (duplicate code/slug). Please retry verification.",
+      };
+    }
+    return {
+      success: false,
+      error: "Failed to provision salon. Please try again.",
+    };
   }
 }
 
@@ -380,6 +662,12 @@ export async function updateTenantAction(
 
     if (Object.keys(userUpdates).length > 0) {
       await User.updateOne({ tenantId }, { $set: userUpdates });
+      if (passwordChanged || data.ownerEmail?.trim()) {
+        const targetUser = await User.findOne({ tenantId }, "ownerEmail").lean();
+        if (targetUser?.ownerEmail) {
+          resetEmailLoginRateLimit(targetUser.ownerEmail);
+        }
+      }
     }
 
     // If salon was suspended, broadcast realtime event to kick out any active counter sessions

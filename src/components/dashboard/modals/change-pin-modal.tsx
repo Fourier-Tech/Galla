@@ -3,6 +3,7 @@
 import React, { useState } from "react";
 import { X, Lock, KeyRound, CheckCircle2, AlertTriangle, Loader2, Eye, EyeOff } from "lucide-react";
 import { changeRolePinsAction } from "@/app/actions/auth-actions";
+import { ResetMainPasswordModal } from "@/components/auth/reset-main-password-modal";
 
 interface ChangePinModalProps {
   isOpen: boolean;
@@ -22,6 +23,7 @@ export function ChangePinModal({ isOpen, onClose }: ChangePinModalProps) {
   const isSubmittingRef = React.useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [isResetModalOpen, setIsResetModalOpen] = useState(false);
 
   if (!isOpen) return null;
 
@@ -158,9 +160,19 @@ export function ChangePinModal({ isOpen, onClose }: ChangePinModalProps) {
         <form onSubmit={handleSubmit} className="space-y-3.5 pt-1">
           {/* Email Password */}
           <div>
-            <label className="block text-[12.5px] font-medium text-galla-ink mb-1">
-              Current Shop Password <span className="text-red-500">*</span>
-            </label>
+            <div className="flex items-center justify-between mb-1">
+              <label className="block text-[12.5px] font-medium text-galla-ink">
+                Current Shop Password <span className="text-red-500">*</span>
+              </label>
+              <button
+                type="button"
+                disabled={loading}
+                onClick={() => setIsResetModalOpen(true)}
+                className="text-[11.5px] font-medium text-galla-teal hover:underline transition-colors cursor-pointer disabled:opacity-50"
+              >
+                Forgot / Reset via Email OTP?
+              </button>
+            </div>
             <div className="relative">
               <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-galla-ink-soft">
                 <Lock className="h-4 w-4" />
@@ -323,6 +335,12 @@ export function ChangePinModal({ isOpen, onClose }: ChangePinModalProps) {
           </div>
         </form>
       </div>
+
+      <ResetMainPasswordModal
+        isOpen={isResetModalOpen}
+        onClose={() => setIsResetModalOpen(false)}
+        mode="manage"
+      />
     </div>
   );
 }

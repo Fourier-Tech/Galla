@@ -14,6 +14,7 @@ import {
   LogOut,
   X,
   ChevronRight,
+  Loader2,
   LucideIcon,
 } from "lucide-react";
 import { TabId, UserRole } from "@/types/dashboard";
@@ -29,6 +30,7 @@ interface MobileMoreDrawerProps {
   onLockCounter?: () => void;
   onOpenChangePins?: () => void;
   onSignOut: () => void;
+  isSigningOut?: boolean;
 }
 
 interface MoreItem {
@@ -95,6 +97,7 @@ export function MobileMoreDrawer({
   onLockCounter,
   onOpenChangePins,
   onSignOut,
+  isSigningOut = false,
 }: MobileMoreDrawerProps) {
   // Lock body scroll when drawer is open
   useEffect(() => {
@@ -277,14 +280,19 @@ export function MobileMoreDrawer({
 
             <button
               type="button"
+              disabled={isSigningOut}
               onClick={() => {
-                onClose();
+                if (isSigningOut) return;
                 onSignOut();
               }}
-              className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-[7px] text-[13px] font-medium text-red-600 hover:bg-red-50/70 transition-colors cursor-pointer"
+              className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-[7px] text-[13px] font-medium text-red-600 hover:bg-red-50/70 transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
             >
-              <LogOut className="h-4 w-4 text-red-500" />
-              <span>Sign Out of Salon Account</span>
+              {isSigningOut ? (
+                <Loader2 className="h-4 w-4 text-red-500 animate-spin" />
+              ) : (
+                <LogOut className="h-4 w-4 text-red-500" />
+              )}
+              <span>{isSigningOut ? "Signing Out..." : "Sign Out of Salon Account"}</span>
             </button>
           </div>
         </div>

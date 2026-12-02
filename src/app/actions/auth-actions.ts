@@ -2,6 +2,7 @@
 
 import crypto from "crypto";
 import bcrypt from "bcryptjs";
+import { SignJWT, jwtVerify } from "jose";
 import { headers } from "next/headers";
 import { auth } from "@/lib/auth/auth";
 import { connectToDatabase } from "@/lib/db/mongodb";
@@ -11,18 +12,30 @@ import {
   verifyRolePinSchema,
   changeRolePinsSchema,
   resetPinOtpSchema,
+  requestMainPasswordResetOtpSchema,
+  verifyMainPasswordResetOtpSchema,
+  completeMainPasswordResetSchema,
 } from "@/lib/validations/auth";
 import {
+  checkEmailLoginRateLimit,
   checkRolePinRateLimit,
   recordFailedRolePin,
   resetRolePinRateLimit,
+  resetEmailLoginRateLimit,
+  checkPasswordResetRateLimit,
+  recordFailedPasswordReset,
+  resetPasswordResetRateLimit,
 } from "@/lib/auth/rate-limiter";
 import {
   setRoleSessionCookie,
   clearRoleSessionCookie,
   getRoleSession,
+  getJwtSecret,
 } from "@/lib/auth/role-session";
-import { sendForgotPinOtpEmail } from "@/lib/email/email-service";
+import {
+  sendForgotPinOtpEmail,
+  sendMainPasswordResetOtpEmail,
+} from "@/lib/email/email-service";
 import { triggerTenantEvent } from "@/lib/realtime/pusher-server";
 
 async function getClientIp(): Promise<string> {
@@ -35,8 +48,50 @@ async function getClientIp(): Promise<string> {
 function maskEmail(email: string): string {
   const [user, domain] = email.split("@");
   if (!domain) return email;
-  const visible = user.length > 2 ? `${user.slice(0, 2)}***` : `${user[0]}***`;
+  const visible = user.length > 2 ? `${user.slice(0, 2)}****` : `${user[0] || "*"}****`;
   return `${visible}@${domain}`;
+}
+
+/**
+ * Checks whether a shop email account is currently locked out on /login so reloads preserve the disabled countdown.
+ */
+export async function getEmailLoginLockStatusAction(rawEmail: unknown): Promise<{
+  locked: boolean;
+  retryAfterSeconds: number;
+}> {
+  const parsed = requestMainPasswordResetOtpSchema.shape.email.safeParse(rawEmail);
+  if (!parsed.success) {
+    return { locked: false, retryAfterSeconds: 0 };
+  }
+  const status = checkEmailLoginRateLimit(parsed.data.toLowerCase().trim());
+  return {
+    locked: !status.allowed,
+    retryAfterSeconds: status.allowed ? 0 : status.retryAfterSeconds,
+  };
+}
+
+/**
+ * Checks whether the current shop's Role PIN keypad is currently rate-limited so modal re-opens keep inputs locked.
+ */
+export async function getRolePinLockStatusAction(): Promise<{
+  locked: boolean;
+  retryAfterSeconds: number;
+}> {
+  try {
+    const session = await auth();
+    if (!session?.user?.id) {
+      return { locked: false, retryAfterSeconds: 0 };
+    }
+    const ip = await getClientIp();
+    const rateKey = `${session.user.tenantId || session.user.id}:${ip}`;
+    const status = checkRolePinRateLimit(rateKey);
+    return {
+      locked: !status.allowed,
+      retryAfterSeconds: status.allowed ? 0 : status.retryAfterSeconds,
+    };
+  } catch {
+    return { locked: false, retryAfterSeconds: 0 };
+  }
 }
 
 /**
@@ -59,8 +114,17 @@ export async function verifyRolePinAction(rawPin: unknown): Promise<{
       };
     }
 
+    const session = await auth();
+    if (!session?.user?.id) {
+      return {
+        success: false,
+        error: "Your shop counter session has expired. Please sign in again.",
+      };
+    }
+
     const ip = await getClientIp();
-    const rateCheck = checkRolePinRateLimit(ip);
+    const rateKey = `${session.user.tenantId || session.user.id}:${ip}`;
+    const rateCheck = checkRolePinRateLimit(rateKey);
     if (!rateCheck.allowed) {
       return {
         success: false,
@@ -68,14 +132,6 @@ export async function verifyRolePinAction(rawPin: unknown): Promise<{
           rateCheck.retryAfterSeconds / 60
         )} minute(s).`,
         retryAfterSeconds: rateCheck.retryAfterSeconds,
-      };
-    }
-
-    const session = await auth();
-    if (!session?.user?.id) {
-      return {
-        success: false,
-        error: "Your shop counter session has expired. Please sign in again.",
       };
     }
 
@@ -102,7 +158,7 @@ export async function verifyRolePinAction(rawPin: unknown): Promise<{
       : null;
 
     if (!resolvedRole) {
-      const fail = recordFailedRolePin(ip);
+      const fail = recordFailedRolePin(rateKey);
       const remainingMsg =
         fail.remainingAttempts > 0
           ? ` (${fail.remainingAttempts} attempt(s) remaining)`
@@ -115,7 +171,7 @@ export async function verifyRolePinAction(rawPin: unknown): Promise<{
     }
 
     // Success -> reset rate limiter
-    resetRolePinRateLimit(ip);
+    resetRolePinRateLimit(rateKey);
 
     // Concurrency control: Generate new activeSessionId for this role to displace old sessions
     const activeSessionId = crypto.randomUUID();
@@ -280,6 +336,9 @@ export async function changeRolePinsAction(rawInput: unknown): Promise<{
     }
 
     if (passwordChanged) {
+      if (user.ownerEmail) {
+        resetEmailLoginRateLimit(user.ownerEmail);
+      }
       // Invalidate all active sessions across all devices for this shop
       await triggerTenantEvent({
         tenantId: user.tenantId.toString(),
@@ -512,6 +571,510 @@ export async function verifyOtpAndResetPinsAction(rawInput: unknown): Promise<{
     return {
       success: false,
       error: "Failed to reset PINs. Please try again.",
+    };
+  }
+}
+
+/**
+ * Returns the masked owner email hint (e.g. ga****@gmail.com) for the currently
+ * signed-in shop owner when opening password reset from Manage Passwords.
+ */
+export async function getMaskedShopEmailHintAction(): Promise<{
+  success: boolean;
+  maskedEmail?: string;
+  error?: string;
+}> {
+  try {
+    const session = await auth();
+    const roleSession = await getRoleSession();
+    if (!session?.user?.id || !session?.user?.tenantId || roleSession.role !== "owner") {
+      return { success: false, error: "Owner session required." };
+    }
+
+    await connectToDatabase();
+    const user = await User.findOne({
+      _id: session.user.id,
+      tenantId: session.user.tenantId,
+    })
+      .select("ownerEmail")
+      .lean();
+
+    if (!user?.ownerEmail) {
+      return { success: false, error: "Salon account not found." };
+    }
+
+    return {
+      success: true,
+      maskedEmail: maskEmail(user.ownerEmail),
+    };
+  } catch (err) {
+    console.error("[AuthAction] getMaskedShopEmailHintAction error:", err);
+    return { success: false, error: "Unable to load email hint." };
+  }
+}
+
+interface PasswordResetOtpJwtPayload {
+  purpose: "main_password_reset_otp";
+  userId: string;
+  tenantId: string;
+  email: string;
+}
+
+interface PasswordResetVerifiedJwtPayload {
+  purpose: "main_password_reset_verified";
+  userId: string;
+  tenantId: string;
+  email: string;
+  nonce: string;
+}
+
+/**
+ * Step 1 of Main Password Reset:
+ * Verifies the entered email belongs to the shop (in manage mode, matches the signed-in tenant's
+ * ownerEmail; in login mode, matches an active User), generates & emails a 6-digit OTP.
+ */
+export async function requestMainPasswordResetOtpAction(rawInput: unknown): Promise<{
+  success: boolean;
+  resetToken?: string;
+  maskedEmail?: string;
+  provider?: "brevo" | "smtp" | "mock";
+  error?: string;
+  retryAfterSeconds?: number;
+}> {
+  try {
+    const parsed = requestMainPasswordResetOtpSchema.safeParse(rawInput);
+    if (!parsed.success) {
+      return {
+        success: false,
+        error: parsed.error.issues[0]?.message || "Please enter a valid email address.",
+      };
+    }
+
+    const { email, mode } = parsed.data;
+    const cleanEmail = email.toLowerCase().trim();
+
+    const rateCheck = checkPasswordResetRateLimit(cleanEmail);
+    if (!rateCheck.allowed) {
+      const mins = Math.ceil(rateCheck.retryAfterSeconds / 60);
+      return {
+        success: false,
+        error: `Too many reset attempts. Please wait ${mins} minute(s) before requesting another OTP.`,
+        retryAfterSeconds: rateCheck.retryAfterSeconds,
+      };
+    }
+
+    await connectToDatabase();
+
+    let userDoc: {
+      _id: { toString(): string };
+      tenantId: { toString(): string };
+      ownerEmail: string;
+    } | null = null;
+
+    if (mode === "manage") {
+      const session = await auth();
+      const roleSession = await getRoleSession();
+      if (!session?.user?.id || !session?.user?.tenantId || roleSession.role !== "owner") {
+        return {
+          success: false,
+          error: "Permission denied. Owner session is required to reset from settings.",
+        };
+      }
+
+      const activeUser = await User.findOne({
+        _id: session.user.id,
+        tenantId: session.user.tenantId,
+      })
+        .select("_id tenantId ownerEmail")
+        .lean();
+
+      if (!activeUser) {
+        return { success: false, error: "Salon account not found." };
+      }
+
+      if (activeUser.ownerEmail.toLowerCase().trim() !== cleanEmail) {
+        recordFailedPasswordReset(cleanEmail);
+        return {
+          success: false,
+          error: "This email does not match the registered main account linked to this shop.",
+        };
+      }
+
+      userDoc = activeUser;
+    } else {
+      const matchedUser = await User.findOne({ ownerEmail: cleanEmail })
+        .select("_id tenantId ownerEmail")
+        .lean();
+      if (!matchedUser) {
+        recordFailedPasswordReset(cleanEmail);
+        return {
+          success: false,
+          error: "No registered salon account found with this email address.",
+        };
+      }
+      userDoc = matchedUser;
+    }
+
+    const tenant = await Tenant.findById(userDoc.tenantId)
+      .select("name status")
+      .lean();
+    if (!tenant) {
+      return { success: false, error: "Linked salon workspace not found." };
+    }
+    if (tenant.status === "suspended") {
+      return {
+        success: false,
+        error: "This salon account is suspended. Please contact Galla Support.",
+      };
+    }
+
+    const otp = crypto.randomInt(100000, 1000000).toString();
+    const resetOtpHash = await bcrypt.hash(otp, 10);
+    const resetOtpExpiresAt = new Date(Date.now() + 15 * 60 * 1000);
+
+    await User.updateOne(
+      { _id: userDoc._id.toString(), tenantId: userDoc.tenantId.toString() },
+      { $set: { resetOtpHash, resetOtpExpiresAt } },
+    );
+
+    const emailRes = await sendMainPasswordResetOtpEmail({
+      to: userDoc.ownerEmail,
+      salonName: tenant.name || "Salon",
+      otp,
+      expiresInMinutes: 15,
+    });
+
+    if (!emailRes.success) {
+      await User.updateOne(
+        { _id: userDoc._id.toString(), tenantId: userDoc.tenantId.toString() },
+        { $set: { resetOtpHash: null, resetOtpExpiresAt: null } },
+      );
+      return {
+        success: false,
+        error:
+          emailRes.error ||
+          "Unable to send verification OTP email. Please try again.",
+      };
+    }
+
+    const tokenPayload: PasswordResetOtpJwtPayload = {
+      purpose: "main_password_reset_otp",
+      userId: userDoc._id.toString(),
+      tenantId: userDoc.tenantId.toString(),
+      email: userDoc.ownerEmail.toLowerCase().trim(),
+    };
+
+    const resetToken = await new SignJWT(
+      tokenPayload as unknown as Record<string, unknown>,
+    )
+      .setProtectedHeader({ alg: "HS256" })
+      .setIssuedAt()
+      .setExpirationTime("15m")
+      .sign(getJwtSecret());
+
+    return {
+      success: true,
+      resetToken,
+      maskedEmail: maskEmail(userDoc.ownerEmail),
+      provider: emailRes.provider,
+    };
+  } catch (err) {
+    console.error("[AuthAction] requestMainPasswordResetOtpAction error:", err);
+    return {
+      success: false,
+      error: "Failed to dispatch verification OTP. Please try again.",
+    };
+  }
+}
+
+/**
+ * Step 2 of Main Password Reset:
+ * Verifies the 6-digit OTP and issues a single-use verification token for Step 3.
+ */
+export async function verifyMainPasswordResetOtpAction(rawInput: unknown): Promise<{
+  success: boolean;
+  verifiedResetToken?: string;
+  maskedEmail?: string;
+  error?: string;
+  retryAfterSeconds?: number;
+}> {
+  try {
+    const parsed = verifyMainPasswordResetOtpSchema.safeParse(rawInput);
+    if (!parsed.success) {
+      return {
+        success: false,
+        error: parsed.error.issues[0]?.message || "Please enter a valid 6-digit OTP.",
+      };
+    }
+
+    const { resetToken, otp } = parsed.data;
+
+    let payload: PasswordResetOtpJwtPayload;
+    try {
+      const verified = await jwtVerify(resetToken, getJwtSecret());
+      payload = verified.payload as unknown as PasswordResetOtpJwtPayload;
+    } catch {
+      return {
+        success: false,
+        error: "Verification code session expired. Please request a fresh OTP.",
+      };
+    }
+
+    if (
+      payload.purpose !== "main_password_reset_otp" ||
+      !payload.userId ||
+      !payload.tenantId ||
+      !payload.email
+    ) {
+      return { success: false, error: "Invalid verification session." };
+    }
+
+    const rateCheck = checkPasswordResetRateLimit(payload.email);
+    if (!rateCheck.allowed) {
+      const mins = Math.ceil(rateCheck.retryAfterSeconds / 60);
+      return {
+        success: false,
+        error: `Too many invalid OTP attempts. Locked for ${mins} minute(s).`,
+        retryAfterSeconds: rateCheck.retryAfterSeconds,
+      };
+    }
+
+    await connectToDatabase();
+    const user = await User.findOne({
+      _id: payload.userId,
+      tenantId: payload.tenantId,
+    })
+      .select("_id tenantId ownerEmail resetOtpHash resetOtpExpiresAt")
+      .lean();
+
+    if (!user || !user.resetOtpHash || !user.resetOtpExpiresAt) {
+      return {
+        success: false,
+        error: "No active OTP request found. Please request a new code.",
+      };
+    }
+
+    if (new Date() > new Date(user.resetOtpExpiresAt)) {
+      return {
+        success: false,
+        error: "Verification OTP has expired. Please request a fresh code.",
+      };
+    }
+
+    const isOtpValid = await bcrypt.compare(otp, user.resetOtpHash);
+    if (!isOtpValid) {
+      const fail = recordFailedPasswordReset(payload.email);
+      if (!fail.allowed) {
+        const mins = Math.ceil(fail.retryAfterSeconds / 60);
+        return {
+          success: false,
+          error: `Incorrect OTP. Maximum attempts reached; locked for ${mins} minute(s).`,
+          retryAfterSeconds: fail.retryAfterSeconds,
+        };
+      }
+      return {
+        success: false,
+        error: `Incorrect 6-digit verification code. (${fail.remainingAttempts} attempt(s) remaining)`,
+      };
+    }
+
+    // Consume OTP immediately and store single-use verified nonce for Step 3
+    const verifiedNonce = crypto.randomUUID();
+    const verifiedNonceHash = await bcrypt.hash(verifiedNonce, 8);
+    const verifiedExpiresAt = new Date(Date.now() + 10 * 60 * 1000);
+
+    await User.updateOne(
+      { _id: user._id, tenantId: user.tenantId },
+      { $set: { resetOtpHash: verifiedNonceHash, resetOtpExpiresAt: verifiedExpiresAt } },
+    );
+
+    resetPasswordResetRateLimit(payload.email);
+
+    const verifiedPayload: PasswordResetVerifiedJwtPayload = {
+      purpose: "main_password_reset_verified",
+      userId: user._id.toString(),
+      tenantId: user.tenantId.toString(),
+      email: user.ownerEmail.toLowerCase().trim(),
+      nonce: verifiedNonce,
+    };
+
+    const verifiedResetToken = await new SignJWT(
+      verifiedPayload as unknown as Record<string, unknown>,
+    )
+      .setProtectedHeader({ alg: "HS256" })
+      .setIssuedAt()
+      .setExpirationTime("10m")
+      .sign(getJwtSecret());
+
+    return {
+      success: true,
+      verifiedResetToken,
+      maskedEmail: maskEmail(user.ownerEmail),
+    };
+  } catch (err) {
+    console.error("[AuthAction] verifyMainPasswordResetOtpAction error:", err);
+    return {
+      success: false,
+      error: "Failed to verify OTP. Please try again.",
+    };
+  }
+}
+
+/**
+ * Step 3 of Main Password Reset:
+ * Saves the new main password (and optional new Owner/Staff Role PINs), invalidates
+ * existing sessions, and clears any active login rate-limit locks for this account.
+ */
+export async function completeMainPasswordResetAction(rawInput: unknown): Promise<{
+  success: boolean;
+  email?: string;
+  message?: string;
+  error?: string;
+}> {
+  try {
+    const parsed = completeMainPasswordResetSchema.safeParse(rawInput);
+    if (!parsed.success) {
+      return {
+        success: false,
+        error: parsed.error.issues[0]?.message || "Invalid password reset details.",
+      };
+    }
+
+    const {
+      verifiedResetToken,
+      newPassword,
+      newOwnerPin,
+      newStaffPin,
+    } = parsed.data;
+
+    let payload: PasswordResetVerifiedJwtPayload;
+    try {
+      const verified = await jwtVerify(verifiedResetToken, getJwtSecret());
+      payload = verified.payload as unknown as PasswordResetVerifiedJwtPayload;
+    } catch {
+      return {
+        success: false,
+        error: "Password reset session expired. Please verify your email OTP again.",
+      };
+    }
+
+    if (
+      payload.purpose !== "main_password_reset_verified" ||
+      !payload.userId ||
+      !payload.tenantId ||
+      !payload.nonce
+    ) {
+      return { success: false, error: "Invalid password reset session." };
+    }
+
+    await connectToDatabase();
+    const user = await User.findOne({
+      _id: payload.userId,
+      tenantId: payload.tenantId,
+    });
+
+    if (!user || !user.resetOtpHash || !user.resetOtpExpiresAt) {
+      return {
+        success: false,
+        error: "Reset session already used or expired. Please request a new OTP.",
+      };
+    }
+
+    if (new Date() > new Date(user.resetOtpExpiresAt)) {
+      return {
+        success: false,
+        error: "Reset session expired. Please request a new OTP.",
+      };
+    }
+
+    const isNonceValid = await bcrypt.compare(payload.nonce, user.resetOtpHash);
+    if (!isNonceValid) {
+      return {
+        success: false,
+        error: "Invalid or already consumed reset session.",
+      };
+    }
+
+    const cleanOwnerPin = newOwnerPin?.trim() || "";
+    const cleanStaffPin = newStaffPin?.trim() || "";
+
+    if (cleanOwnerPin && !cleanStaffPin && user.staffPinHash) {
+      const matchesStaff = await bcrypt.compare(cleanOwnerPin, user.staffPinHash);
+      if (matchesStaff) {
+        return {
+          success: false,
+          error: "New Owner PIN cannot be identical to the current Staff PIN.",
+        };
+      }
+    }
+
+    if (cleanStaffPin && !cleanOwnerPin && user.ownerPinHash) {
+      const matchesOwner = await bcrypt.compare(cleanStaffPin, user.ownerPinHash);
+      if (matchesOwner) {
+        return {
+          success: false,
+          error: "New Staff PIN cannot be identical to the current Owner PIN.",
+        };
+      }
+    }
+
+    const passwordHash = await bcrypt.hash(newPassword.trim(), 10);
+    const userUpdates: Record<string, unknown> = {
+      passwordHash,
+      passwordChangedAt: new Date(),
+      ownerActiveSessionId: null,
+      staffActiveSessionId: null,
+      resetOtpHash: null,
+      resetOtpExpiresAt: null,
+    };
+
+    const tenantUpdates: Record<string, unknown> = {};
+    if (cleanOwnerPin) {
+      const ownerPinHash = await bcrypt.hash(cleanOwnerPin, 10);
+      userUpdates.ownerPinHash = ownerPinHash;
+      tenantUpdates.ownerPinHash = ownerPinHash;
+    }
+    if (cleanStaffPin) {
+      const staffPinHash = await bcrypt.hash(cleanStaffPin, 10);
+      userUpdates.staffPinHash = staffPinHash;
+      tenantUpdates.staffPinHash = staffPinHash;
+    }
+
+    await User.updateOne(
+      { _id: user._id, tenantId: user.tenantId },
+      { $set: userUpdates },
+    );
+
+    if (Object.keys(tenantUpdates).length > 0) {
+      await Tenant.updateOne({ _id: user.tenantId }, { $set: tenantUpdates });
+    }
+
+    resetEmailLoginRateLimit(user.ownerEmail);
+    resetPasswordResetRateLimit(user.ownerEmail);
+
+    try {
+      await triggerTenantEvent({
+        tenantId: user.tenantId.toString(),
+        event: "shop_password_changed",
+        data: {
+          message:
+            "Master shop password has been reset. All active sessions have been signed out.",
+        },
+      });
+    } catch (pusherErr) {
+      console.error("[AuthAction] Pusher broadcast skipped:", pusherErr);
+    }
+
+    return {
+      success: true,
+      email: user.ownerEmail,
+      message: "Main password updated successfully.",
+    };
+  } catch (err) {
+    console.error("[AuthAction] completeMainPasswordResetAction error:", err);
+    return {
+      success: false,
+      error: "Failed to save new password. Please try again.",
     };
   }
 }

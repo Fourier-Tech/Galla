@@ -39,9 +39,7 @@ export async function setRoleSessionCookie(payload: Omit<RoleSessionPayload, "is
     .sign(getJwtSecret());
 
   const isSecure = Boolean(
-    process.env.VERCEL ||
-    (process.env.NEXTAUTH_URL && process.env.NEXTAUTH_URL.startsWith("https://")) ||
-    (process.env.AUTH_URL && process.env.AUTH_URL.startsWith("https://"))
+    process.env.VERCEL || process.env.NODE_ENV === "production"
   );
 
   const cookieStore = await cookies();

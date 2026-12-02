@@ -20,16 +20,31 @@ export class SuspendedAccountError extends CredentialsSignin {
   code = "account_suspended";
 }
 
-// In production / Vercel, ensure NEXTAUTH_URL and AUTH_URL do not point to localhost or legacy domains
-if (process.env.NODE_ENV === "production" || process.env.VERCEL) {
-  const isInvalidUrl = (u?: string) =>
-    Boolean(
-      u &&
-        (u.includes("localhost") ||
-          u.includes("127.0.0.1") ||
-          u.includes("vercel.app"))
-    );
-  if (isInvalidUrl(process.env.NEXTAUTH_URL) || isInvalidUrl(process.env.AUTH_URL) || !process.env.NEXTAUTH_URL) {
+const isProdDeployment = Boolean(
+  process.env.VERCEL || process.env.NODE_ENV === "production"
+);
+const localDevOrigin = `http://localhost:${process.env.PORT || 3000}`;
+
+const isLocalHostUrl = (u?: string) =>
+  Boolean(u && (u.includes("localhost") || u.includes("127.0.0.1")));
+
+// Ensure local dev does not redirect or set __Secure- cookies for the production domain
+if (!isProdDeployment) {
+  if (process.env.NEXTAUTH_URL && !isLocalHostUrl(process.env.NEXTAUTH_URL)) {
+    process.env.NEXTAUTH_URL = localDevOrigin;
+  }
+  if (process.env.AUTH_URL && !isLocalHostUrl(process.env.AUTH_URL)) {
+    process.env.AUTH_URL = localDevOrigin;
+  }
+} else {
+  // In production / Vercel, ensure NEXTAUTH_URL and AUTH_URL do not point to localhost or legacy domains
+  const isInvalidProdUrl = (u?: string) =>
+    Boolean(u && (isLocalHostUrl(u) || u.includes("vercel.app")));
+  if (
+    isInvalidProdUrl(process.env.NEXTAUTH_URL) ||
+    isInvalidProdUrl(process.env.AUTH_URL) ||
+    !process.env.NEXTAUTH_URL
+  ) {
     const canonicalHost = (
       process.env.NEXT_PUBLIC_APP_URL || "https://galla.fouriertech.in"
     ).replace(/^https?:\/\//, "");
@@ -56,7 +71,7 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
         email: { label: "Shop Email Address", type: "email" },
         password: { label: "Shop Password", type: "password" },
       },
-      async authorize(credentials, req) {
+      async authorize(credentials) {
         try {
           const parsed = loginCredentialsSchema.safeParse(credentials);
           if (!parsed.success) {
@@ -64,47 +79,47 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
             return null;
           }
 
-          const rawIp =
-            req?.headers?.get("x-forwarded-for")?.split(",")[0]?.trim() ||
-            "127.0.0.1";
+          const { email, password } = parsed.data;
+          const accountKey = email.toLowerCase().trim();
 
-          const rateCheck = checkEmailLoginRateLimit(rawIp);
+          const rateCheck = checkEmailLoginRateLimit(accountKey);
           if (!rateCheck.allowed) {
-            console.warn(`[Auth] Email login rate limit exceeded for IP: ${rawIp}`);
+            console.warn(`[Auth] Email login rate limit exceeded for account: ${accountKey}`);
             throw new RateLimitedError();
           }
-
-          const { email, password } = parsed.data;
 
           await connectToDatabase();
 
           const rawUser = await User.collection.findOne(
-            { ownerEmail: email.toLowerCase().trim() },
+            { ownerEmail: accountKey },
             { projection: { ownerEmail: 1, passwordHash: 1, tenantId: 1 } }
           );
 
           if (!rawUser) {
-            recordFailedEmailLogin(rawIp);
-            console.warn(`[Auth] No salon user found for email: ${email}`);
+            recordFailedEmailLogin(accountKey);
+            console.warn(`[Auth] No salon user found for email: ${accountKey}`);
             return null;
           }
 
           // Single approach: verify real password against the hash stored in DB
           if (!rawUser.passwordHash) {
-            recordFailedEmailLogin(rawIp);
-            console.warn(`[Auth] No password configured for salon user: ${email}`);
+            recordFailedEmailLogin(accountKey);
+            console.warn(`[Auth] No password configured for salon user: ${accountKey}`);
             return null;
           }
 
-          const isPasswordValid = await bcrypt.compare(password, rawUser.passwordHash);
+          let isPasswordValid = await bcrypt.compare(password, rawUser.passwordHash);
+          if (!isPasswordValid && password !== password.trim()) {
+            isPasswordValid = await bcrypt.compare(password.trim(), rawUser.passwordHash);
+          }
           if (!isPasswordValid) {
-            recordFailedEmailLogin(rawIp);
-            console.warn(`[Auth] Incorrect password for email: ${email}`);
+            recordFailedEmailLogin(accountKey);
+            console.warn(`[Auth] Incorrect password for email: ${accountKey}`);
             return null;
           }
 
-          // Successful authentication -> reset rate limiter
-          resetEmailLoginRateLimit(rawIp);
+          // Successful authentication -> reset rate limiter for this account
+          resetEmailLoginRateLimit(accountKey);
 
           // Check if salon tenant account is suspended
           const tenantDoc = await Tenant.collection.findOne(
@@ -117,7 +132,7 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
             throw new SuspendedAccountError();
           }
 
-          console.log(`[Auth] Shop authenticated successfully: ${email}`);
+          console.log(`[Auth] Shop authenticated successfully: ${accountKey}`);
 
           return {
             id: rawUser._id.toString(),
@@ -219,12 +234,13 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
       const canonicalBase =
         process.env.NEXT_PUBLIC_APP_URL || "https://galla.fouriertech.in";
       let resolvedBase = baseUrl;
-      if (
-        (process.env.NODE_ENV === "production" || process.env.VERCEL) &&
-        (resolvedBase.includes("localhost") ||
-          resolvedBase.includes("127.0.0.1") ||
-          resolvedBase.includes("vercel.app"))
-      ) {
+
+      if (!isProdDeployment) {
+        // In local development, always keep redirects on localhost
+        if (!isLocalHostUrl(resolvedBase)) {
+          resolvedBase = localDevOrigin;
+        }
+      } else if (isLocalHostUrl(resolvedBase) || resolvedBase.includes("vercel.app")) {
         resolvedBase = canonicalBase;
       }
 
@@ -232,8 +248,16 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
       try {
         const urlObj = new URL(url);
         const baseObj = new URL(resolvedBase);
-        // If redirect target points to legacy vercel.app, rewrite straight to canonical host
-        if (urlObj.host.includes("vercel.app")) {
+
+        if (!isProdDeployment) {
+          if (isLocalHostUrl(urlObj.host)) {
+            return url;
+          }
+          return `${resolvedBase}${urlObj.pathname}${urlObj.search}`;
+        }
+
+        // In production, rewrite legacy vercel.app or localhost targets to canonical host
+        if (urlObj.host.includes("vercel.app") || isLocalHostUrl(urlObj.host)) {
           return `${resolvedBase}${urlObj.pathname}${urlObj.search}`;
         }
         if (urlObj.host === baseObj.host) return url;

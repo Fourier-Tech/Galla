@@ -38,9 +38,8 @@ import { RoleKeypadModal } from "@/components/auth/role-keypad-modal";
 import { ChangePinModal } from "@/components/dashboard/modals/change-pin-modal";
 import { lockRoleSessionAction } from "@/app/actions/auth-actions";
 import { completeOrderAction } from "@/app/dashboard/actions";
-import { formatPhoneNumber, getPhoneDigits, BillStatusKey, formatDisplayNumber, getOrderPendingDue, applyClearedDueOrderUpdate } from "@/lib/utils";
+import { formatPhoneNumber, getPhoneDigits, BillStatusKey, formatDisplayNumber, getOrderPendingDue, applyClearedDueOrderUpdate, performShopSignOut } from "@/lib/utils";
 import { useTenantSubscription } from "@/lib/realtime/pusher-client";
-import { signOut } from "next-auth/react";
 import { MobileBottomNav } from "@/components/dashboard/mobile-bottom-nav";
 import { MobileMoreDrawer } from "@/components/dashboard/mobile-more-drawer";
 import { MobileSpeedDialFab } from "@/components/dashboard/mobile-speed-dial-fab";
@@ -239,17 +238,12 @@ export function DashboardClient({
     isRoleLockedRef.current = true;
   };
 
-  const handleSignOut = async () => {
-    if (typeof window !== "undefined") {
-      sessionStorage.removeItem("galla_role_session");
-      try {
-        const bc = new BroadcastChannel("galla_role_channel");
-        bc.postMessage({ type: "ROLE_LOGOUT" });
-        bc.close();
-      } catch { }
-    }
-    await lockRoleSessionAction();
-    await signOut({ callbackUrl: "/login" });
+  const [isSigningOut, setIsSigningOut] = useState(false);
+
+  const handleSignOut = () => {
+    if (isSigningOut) return;
+    setIsSigningOut(true);
+    performShopSignOut();
   };
 
   const handleRoleVerified = (newRole: UserRole, newActiveSessionId?: string) => {
@@ -1782,6 +1776,7 @@ export function DashboardClient({
         onLockCounter={handleLockCounter}
         onOpenChangePins={() => setIsChangePinOpen(true)}
         onSignOut={handleSignOut}
+        isSigningOut={isSigningOut}
       />
 
       {/* Mobile Context-Aware Speed Dial FAB */}
