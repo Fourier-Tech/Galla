@@ -48,7 +48,9 @@ export function ParlourHeatmapCard({}: ParlourHeatmapCardProps) {
       if (err.name === "AbortError") return;
       setTrafficError(err.message || "Failed to load traffic");
     } finally {
-      setIsTrafficLoading(false);
+      if (trafficAbortRef.current === controller) {
+        setIsTrafficLoading(false);
+      }
     }
   }, []);
 
@@ -89,7 +91,9 @@ export function ParlourHeatmapCard({}: ParlourHeatmapCardProps) {
       if (err.name === "AbortError") return;
       setWeekdayError(err.message || "Failed to load weekday data");
     } finally {
-      setIsWeekdayLoading(false);
+      if (weekdayAbortRef.current === controller) {
+        setIsWeekdayLoading(false);
+      }
     }
   }, []);
 
@@ -167,36 +171,57 @@ export function ParlourHeatmapCard({}: ParlourHeatmapCardProps) {
             </div>
           )}
 
-          <div className="space-y-2">
-            {hourly.map((item) => {
-              const intensity = Math.round((item.count / maxHourlyCount) * 100);
-              return (
-                <div key={item.hour} className="flex items-center gap-2 text-[11px] font-sans">
-                  <span className="w-12 text-galla-ink-soft tabular-nums shrink-0">
-                    {item.label}
-                  </span>
-                  <div className="h-5 flex-1 bg-galla-paper rounded-[3px] overflow-hidden p-0.5 flex items-center">
+          {isTrafficLoading ? (
+            <div className="space-y-2.5 animate-pulse" aria-hidden="true">
+              {Array.from({ length: 8 }).map((_, i) => (
+                <div key={i} className="flex items-center gap-2">
+                  <div className="h-3 w-12 bg-galla-line/65 rounded shrink-0" />
+                  <div className="h-5 flex-1 bg-galla-paper rounded-[3px] p-0.5 flex items-center">
                     <div
-                      className="h-full bg-galla-teal rounded-[2px] transition-all duration-300 flex items-center px-1.5"
-                      style={{
-                        width: `${Math.max(item.count > 0 ? 8 : 0, intensity)}%`,
-                        opacity: item.count > 0 ? 0.35 + (intensity / 100) * 0.65 : 0,
-                      }}
-                    >
-                      {item.count > 0 && (
-                        <span className="text-[10px] font-sans tabular-nums text-white font-medium">
-                          {item.count}
-                        </span>
-                      )}
-                    </div>
+                      className="h-full bg-galla-line/55 rounded-[2px]"
+                      style={{ width: `${[25, 45, 70, 55, 85, 60, 40, 30][i]}%` }}
+                    />
                   </div>
-                  <span className="w-16 text-right font-sans tabular-nums text-galla-ink-soft shrink-0">
-                    {item.revenue > 0 ? formatRupee(item.revenue) : "-"}
-                  </span>
+                  <div className="h-3 w-12 bg-galla-line/65 rounded shrink-0 ml-auto" />
                 </div>
-              );
-            })}
-          </div>
+              ))}
+            </div>
+          ) : !trafficError && (hourly.length === 0 || hourly.every((h) => h.count === 0)) ? (
+            <div className="py-12 text-center font-sans text-[12px] text-galla-ink-soft border border-dashed border-galla-line rounded-[5px] bg-galla-paper/30">
+              No hourly footfall recorded for {trafficPreset === "today" ? "Today" : "Yesterday"}.
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {hourly.map((item) => {
+                const intensity = Math.round((item.count / maxHourlyCount) * 100);
+                return (
+                  <div key={item.hour} className="flex items-center gap-2 text-[11px] font-sans">
+                    <span className="w-12 text-galla-ink-soft tabular-nums shrink-0">
+                      {item.label}
+                    </span>
+                    <div className="h-5 flex-1 bg-galla-paper rounded-[3px] overflow-hidden p-0.5 flex items-center">
+                      <div
+                        className="h-full bg-galla-teal rounded-[2px] transition-all duration-300 flex items-center px-1.5"
+                        style={{
+                          width: `${Math.max(item.count > 0 ? 8 : 0, intensity)}%`,
+                          opacity: item.count > 0 ? 0.35 + (intensity / 100) * 0.65 : 0,
+                        }}
+                      >
+                        {item.count > 0 && (
+                          <span className="text-[10px] font-sans tabular-nums text-white font-medium">
+                            {item.count}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    <span className="w-16 text-right font-sans tabular-nums text-galla-ink-soft shrink-0">
+                      {item.revenue > 0 ? formatRupee(item.revenue) : "-"}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
 
         {/* Weekday Distribution (This Week vs Last Week) */}
@@ -248,32 +273,55 @@ export function ParlourHeatmapCard({}: ParlourHeatmapCardProps) {
             </div>
           )}
 
-          <div className="space-y-3">
-            {weekday.map((item) => {
-              const intensity = Math.round((item.count / maxWeekdayCount) * 100);
-              const isWeekend = item.day === "Sat" || item.day === "Sun";
-              return (
-                <div key={item.day}>
-                  <div className="flex items-center justify-between text-[12px] font-sans mb-1">
-                    <span className={`font-medium ${isWeekend ? "text-galla-brick" : "text-galla-ink"}`}>
-                      {item.day} {isWeekend && "• Weekend"}
-                    </span>
-                    <span className="font-sans tabular-nums text-galla-ink-soft">
-                      {item.count} orders &bull; {formatRupee(item.revenue)}
-                    </span>
+          {isWeekdayLoading ? (
+            <div className="space-y-3 animate-pulse" aria-hidden="true">
+              {Array.from({ length: 7 }).map((_, i) => (
+                <div key={i} className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <div className="h-3.5 w-20 bg-galla-line/65 rounded" />
+                    <div className="h-3 w-24 bg-galla-line/55 rounded" />
                   </div>
                   <div className="h-2 w-full bg-galla-paper rounded-full overflow-hidden">
                     <div
-                      className={`h-full transition-all duration-300 ${
-                        isWeekend ? "bg-galla-brick" : "bg-galla-brass"
-                      }`}
-                      style={{ width: `${Math.max(item.count > 0 ? 5 : 0, intensity)}%` }}
+                      className="h-full bg-galla-line/55 rounded-full"
+                      style={{ width: `${[40, 55, 35, 60, 75, 90, 80][i]}%` }}
                     />
                   </div>
                 </div>
-              );
-            })}
-          </div>
+              ))}
+            </div>
+          ) : !weekdayError && (weekday.length === 0 || weekday.every((w) => w.count === 0)) ? (
+            <div className="py-12 text-center font-sans text-[12px] text-galla-ink-soft border border-dashed border-galla-line rounded-[5px] bg-galla-paper/30">
+              No client orders recorded for {weekdayPreset === "this_week" ? "This Week" : "Last Week"}.
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {weekday.map((item) => {
+                const intensity = Math.round((item.count / maxWeekdayCount) * 100);
+                const isWeekend = item.day === "Sat" || item.day === "Sun";
+                return (
+                  <div key={item.day}>
+                    <div className="flex items-center justify-between text-[12px] font-sans mb-1">
+                      <span className={`font-medium ${isWeekend ? "text-galla-brick" : "text-galla-ink"}`}>
+                        {item.day} {isWeekend && "• Weekend"}
+                      </span>
+                      <span className="font-sans tabular-nums text-galla-ink-soft">
+                        {item.count} orders &bull; {formatRupee(item.revenue)}
+                      </span>
+                    </div>
+                    <div className="h-2 w-full bg-galla-paper rounded-full overflow-hidden">
+                      <div
+                        className={`h-full transition-all duration-300 ${
+                          isWeekend ? "bg-galla-brick" : "bg-galla-brass"
+                        }`}
+                        style={{ width: `${Math.max(item.count > 0 ? 5 : 0, intensity)}%` }}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       </div>
     </div>

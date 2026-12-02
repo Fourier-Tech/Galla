@@ -3864,10 +3864,6 @@ export async function getProductUnitAnalyticsAction(input: {
   success: boolean;
   count?: number;
   avgCustomersPerUnit?: number;
-  avgMarginPerUnit?: number;
-  totalRevenue?: number;
-  totalPurchaseCost?: number;
-  totalMargin?: number;
   error?: string;
 }> {
   try {
@@ -3890,9 +3886,9 @@ export async function getProductUnitAnalyticsAction(input: {
       tenantId,
       productId: new Types.ObjectId(input.productId),
       status: "closed",
-      hasCompleteHistory: true,
+      hasCompleteHistory: { $ne: false },
     })
-      .sort({ closedAt: -1 })
+      .sort({ closedAt: -1, unitNumber: -1 })
       .limit(10)
       .lean();
 
@@ -3901,29 +3897,17 @@ export async function getProductUnitAnalyticsAction(input: {
         success: true,
         count: 0,
         avgCustomersPerUnit: 0,
-        avgMarginPerUnit: 0,
-        totalRevenue: 0,
-        totalPurchaseCost: 0,
-        totalMargin: 0,
       };
     }
 
     const count = finishedUnits.length;
     const totalCustomers = finishedUnits.reduce((acc, u) => acc + (u.customerCount || 0), 0);
-    const totalRevenue = finishedUnits.reduce((acc, u) => acc + (u.attributedRevenue || 0), 0);
-    const totalPurchaseCost = finishedUnits.reduce((acc, u) => acc + (u.purchaseCost || 0), 0);
-    const totalMargin = totalRevenue - totalPurchaseCost;
     const avgCustomersPerUnit = Math.round((totalCustomers / count) * 10) / 10;
-    const avgMarginPerUnit = Math.round((totalMargin / count) * 100) / 100;
 
     return {
       success: true,
       count,
       avgCustomersPerUnit,
-      avgMarginPerUnit,
-      totalRevenue: Math.round(totalRevenue * 100) / 100,
-      totalPurchaseCost: Math.round(totalPurchaseCost * 100) / 100,
-      totalMargin: Math.round(totalMargin * 100) / 100,
     };
   } catch (error: any) {
     return { success: false, error: error.message || "Failed to calculate unit analytics" };

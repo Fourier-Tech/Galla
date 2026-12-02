@@ -11,8 +11,11 @@ import { Customer } from "@/lib/db/models/customer.model";
 import { Supplier } from "@/lib/db/models/supplier.model";
 import { PurchaseOrder } from "@/lib/db/models/purchase-order.model";
 import { Expense } from "@/lib/db/models/expense.model";
-import { ensureDailyRollupsForRange } from "@/lib/analytics/rollup-service";
-import { resolveProductStock, computeInventoryValuation } from "@/lib/utils";
+import {
+  ensureDailyRollupsForRange,
+  ensurePeriodRollup,
+} from "@/lib/analytics/rollup-service";
+import { resolveProductStock } from "@/lib/utils";
 import {
   AnalyticsRangePreset,
   AnalyticsResponseData,
@@ -74,10 +77,17 @@ function calculateMetricDelta(current: number, previous: number): MetricDelta {
 function resolveDateWindows(
   range: AnalyticsRangePreset,
   customStart?: string | null,
-  customEnd?: string | null
+  customEnd?: string | null,
+  customYear?: number | null,
+  customMonth?: number | null
 ) {
   const now = new Date();
   const istNow = new Date(now.getTime() + IST_OFFSET_MS);
+  const currentYear = istNow.getUTCFullYear();
+  const currentMonth = istNow.getUTCMonth(); // 0-indexed
+  const currentDate = istNow.getUTCDate();
+  const startOfTodayUtc = Date.UTC(currentYear, currentMonth, currentDate) - IST_OFFSET_MS;
+  const endOfTodayUtc = startOfTodayUtc + 24 * 60 * 60 * 1000 - 1;
 
   let startDate: Date;
   let endDate: Date = now;
@@ -85,21 +95,12 @@ function resolveDateWindows(
   let previousEndDate: Date;
 
   if (range === "today") {
-    const year = istNow.getUTCFullYear();
-    const month = istNow.getUTCMonth();
-    const date = istNow.getUTCDate();
-
-    startDate = new Date(Date.UTC(year, month, date) - IST_OFFSET_MS);
+    startDate = new Date(startOfTodayUtc);
     endDate = now;
 
     previousStartDate = new Date(startDate.getTime() - 24 * 60 * 60 * 1000);
     previousEndDate = new Date(startDate.getTime() - 1);
   } else if (range === "7d") {
-    const year = istNow.getUTCFullYear();
-    const month = istNow.getUTCMonth();
-    const date = istNow.getUTCDate();
-
-    const startOfTodayUtc = Date.UTC(year, month, date) - IST_OFFSET_MS;
     startDate = new Date(startOfTodayUtc - 6 * 24 * 60 * 60 * 1000);
     endDate = now;
 
@@ -107,28 +108,75 @@ function resolveDateWindows(
     previousStartDate = new Date(startDate.getTime() - windowDurationMs);
     previousEndDate = new Date(startDate.getTime() - 1);
   } else if (range === "this_month") {
-    const year = istNow.getUTCFullYear();
-    const month = istNow.getUTCMonth();
-
-    startDate = new Date(Date.UTC(year, month, 1) - IST_OFFSET_MS);
+    startDate = new Date(Date.UTC(currentYear, currentMonth, 1) - IST_OFFSET_MS);
     endDate = now;
 
-    const prevMonthYear = month === 0 ? year - 1 : year;
-    const prevMonth = month === 0 ? 11 : month - 1;
+    const prevMonthYear = currentMonth === 0 ? currentYear - 1 : currentYear;
+    const prevMonth = currentMonth === 0 ? 11 : currentMonth - 1;
     previousStartDate = new Date(Date.UTC(prevMonthYear, prevMonth, 1) - IST_OFFSET_MS);
     const windowDurationMs = endDate.getTime() - startDate.getTime();
     previousEndDate = new Date(previousStartDate.getTime() + windowDurationMs);
+  } else if (range === "select_month") {
+    // Allow any month within the past 2 years (up to current month/year)
+    const minTotalMonths = (currentYear - 2) * 12 + currentMonth;
+    const maxTotalMonths = currentYear * 12 + currentMonth;
+    const requestedY = customYear || currentYear;
+    const requestedM = (customMonth || currentMonth + 1) - 1;
+    const clampedTotalMonths = Math.max(
+      minTotalMonths,
+      Math.min(maxTotalMonths, requestedY * 12 + requestedM)
+    );
+    const y = Math.floor(clampedTotalMonths / 12);
+    const m = clampedTotalMonths % 12;
+
+    startDate = new Date(Date.UTC(y, m, 1) - IST_OFFSET_MS);
+    const nextMonthUtc =
+      Date.UTC(m === 11 ? y + 1 : y, (m + 1) % 12, 1) - IST_OFFSET_MS;
+    endDate =
+      y === currentYear && m === currentMonth ? now : new Date(nextMonthUtc - 1);
+
+    const prevTotalMonths = clampedTotalMonths - 1;
+    const prevY = Math.floor(prevTotalMonths / 12);
+    const prevM = prevTotalMonths % 12;
+    previousStartDate = new Date(Date.UTC(prevY, prevM, 1) - IST_OFFSET_MS);
+    previousEndDate =
+      y === currentYear && m === currentMonth
+        ? new Date(previousStartDate.getTime() + (endDate.getTime() - startDate.getTime()))
+        : new Date(startDate.getTime() - 1);
+  } else if (range === "yearly") {
+    const y = Math.min(currentYear, customYear || currentYear);
+    startDate = new Date(Date.UTC(y, 0, 1) - IST_OFFSET_MS);
+    endDate =
+      y === currentYear
+        ? now
+        : new Date(Date.UTC(y, 11, 31, 23, 59, 59, 999) - IST_OFFSET_MS);
+
+    previousStartDate = new Date(Date.UTC(y - 1, 0, 1) - IST_OFFSET_MS);
+    previousEndDate =
+      y === currentYear
+        ? new Date(previousStartDate.getTime() + (endDate.getTime() - startDate.getTime()))
+        : new Date(Date.UTC(y - 1, 11, 31, 23, 59, 59, 999) - IST_OFFSET_MS);
   } else if (range === "custom" && customStart && customEnd) {
+    // Custom range is strictly capped to the last 60 days (matching 60-day daily rollup retention)
+    const min60DaysStartUtc = startOfTodayUtc - 59 * 24 * 60 * 60 * 1000;
     const [sYear, sMonth, sDate] = customStart.split("-").map(Number);
     const [eYear, eMonth, eDate] = customEnd.split("-").map(Number);
 
     if (sYear && sMonth && sDate && eYear && eMonth && eDate) {
-      startDate = new Date(Date.UTC(sYear, sMonth - 1, sDate) - IST_OFFSET_MS);
-      endDate = new Date(
-        Date.UTC(eYear, eMonth - 1, eDate, 23, 59, 59, 999) - IST_OFFSET_MS
+      const parsedStartUtc = Date.UTC(sYear, sMonth - 1, sDate) - IST_OFFSET_MS;
+      const parsedEndUtc = Date.UTC(eYear, eMonth - 1, eDate, 23, 59, 59, 999) - IST_OFFSET_MS;
+      const clampedEndUtc = Math.max(
+        min60DaysStartUtc + 24 * 60 * 60 * 1000 - 1,
+        Math.min(endOfTodayUtc, parsedEndUtc)
       );
+      const clampedStartUtc = Math.max(
+        min60DaysStartUtc,
+        Math.min(clampedEndUtc, parsedStartUtc)
+      );
+      startDate = new Date(clampedStartUtc);
+      endDate = new Date(clampedEndUtc);
     } else {
-      startDate = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
+      startDate = new Date(startOfTodayUtc - 29 * 24 * 60 * 60 * 1000);
       endDate = now;
     }
 
@@ -140,11 +188,6 @@ function resolveDateWindows(
     previousEndDate = new Date(startDate.getTime() - 1);
   } else {
     // Default: "30d"
-    const year = istNow.getUTCFullYear();
-    const month = istNow.getUTCMonth();
-    const date = istNow.getUTCDate();
-
-    const startOfTodayUtc = Date.UTC(year, month, date) - IST_OFFSET_MS;
     startDate = new Date(startOfTodayUtc - 29 * 24 * 60 * 60 * 1000);
     endDate = now;
 
@@ -507,11 +550,15 @@ export async function GET(request: Request) {
       const customStart = searchParams.get("startDate") || searchParams.get("customStart");
       const customEnd = searchParams.get("endDate") || searchParams.get("customEnd");
       const rangeParam = (searchParams.get("range") as AnalyticsRangePreset) || "30d";
+      const yearParam = searchParams.get("year") ? Number(searchParams.get("year")) : null;
+      const monthParam = searchParams.get("month") ? Number(searchParams.get("month")) : null;
 
       const { startDate, endDate } = resolveDateWindows(
         rangeParam,
         customStart,
-        customEnd
+        customEnd,
+        yearParam,
+        monthParam
       );
 
       const expenses = await Expense.find({
@@ -772,8 +819,6 @@ export async function GET(request: Request) {
         .sort((a: any, b: any) => b.lockedCapital - a.lockedCapital)
         .slice(0, 5);
 
-      const inventoryValuation = computeInventoryValuation(allActiveProducts || []);
-
       const performanceData: PerformanceAnalyticsData = {
         monthlyRange,
         startDate: startDate.toISOString(),
@@ -786,13 +831,6 @@ export async function GET(request: Request) {
         inventory: {
           topRetailProducts,
           slowMovingStock,
-          valuation: {
-            activeSkuCount: inventoryValuation.activeSkuCount,
-            totalSealedUnits: inventoryValuation.totalSealedUnits,
-            totalPurchaseValue: inventoryValuation.totalPurchaseValue,
-            totalRetailValue: inventoryValuation.totalRetailValue,
-            potentialMarginValue: inventoryValuation.potentialMarginValue,
-          },
         },
       };
 
@@ -805,14 +843,32 @@ export async function GET(request: Request) {
     const rangeParam = (searchParams.get("range") as AnalyticsRangePreset) || "30d";
     const customStart = searchParams.get("startDate") || searchParams.get("customStart");
     const customEnd = searchParams.get("endDate") || searchParams.get("customEnd");
+    const yearParam = searchParams.get("year") ? Number(searchParams.get("year")) : null;
+    const monthParam = searchParams.get("month") ? Number(searchParams.get("month")) : null;
 
     const { startDate, endDate, previousStartDate, previousEndDate } =
-      resolveDateWindows(rangeParam, customStart, customEnd);
+      resolveDateWindows(rangeParam, customStart, customEnd, yearParam, monthParam);
 
-    // 1. Ensure daily rollups exist for current range & comparison window
+    const rollupPromise =
+      rangeParam === "select_month"
+        ? Promise.all([
+            ensurePeriodRollup(tenantId, "monthly", startDate),
+            ensurePeriodRollup(tenantId, "monthly", previousStartDate),
+          ])
+        : rangeParam === "yearly"
+          ? Promise.all([
+              ensurePeriodRollup(tenantId, "yearly", startDate),
+              ensurePeriodRollup(tenantId, "yearly", previousStartDate),
+            ])
+          : Promise.all([
+              ensureDailyRollupsForRange(tenantId, startDate, endDate),
+              ensureDailyRollupsForRange(tenantId, previousStartDate, previousEndDate),
+            ]);
+
+    // 1. Ensure rollups exist for current range & comparison window
     const [
-      currentRollups,
-      previousRollups,
+      [currentRollups, previousRollups],
+      earliestOrderDoc,
       uncollectedDuesAgg,
       procurementAgg,
       supplierBalancesAgg,
@@ -823,8 +879,8 @@ export async function GET(request: Request) {
       lineItemsUnitsAgg,
       tenderCountsAgg,
     ] = await Promise.all([
-      ensureDailyRollupsForRange(tenantId, startDate, endDate),
-      ensureDailyRollupsForRange(tenantId, previousStartDate, previousEndDate),
+      rollupPromise,
+      Order.findOne({ tenantId }).sort({ createdAt: 1 }).select("createdAt").lean(),
 
       Customer.aggregate([
         { $match: { tenantId, totalDue: { $gt: 0 } } },
@@ -1172,6 +1228,115 @@ export async function GET(request: Request) {
           net: rev - exp,
         });
       }
+    } else if (rangeParam === "yearly") {
+      const [yearlyMonthlyRev, yearlyMonthlyExp] = await Promise.all([
+        Order.aggregate([
+          {
+            $match: {
+              tenantId,
+              createdAt: { $gte: startDate, $lte: endDate },
+              status: { $nin: EXCLUDED_ORDER_STATUSES },
+            },
+          },
+          {
+            $group: {
+              _id: { $month: { date: "$createdAt", timezone: "+05:30" } },
+              revenue: { $sum: EFFECTIVE_ORDER_PAID_EXPR },
+            },
+          },
+        ]),
+        Expense.aggregate([
+          {
+            $match: {
+              tenantId,
+              expenseDate: { $gte: startDate, $lte: endDate },
+              isSameDay: { $ne: true },
+            },
+          },
+          {
+            $group: {
+              _id: { $month: { date: "$expenseDate", timezone: "+05:30" } },
+              expense: { $sum: "$amount" },
+            },
+          },
+        ]),
+      ]);
+
+      const revByMonth = new Map<number, number>();
+      yearlyMonthlyRev.forEach((item: any) => revByMonth.set(item._id, item.revenue));
+      const expByMonth = new Map<number, number>();
+      yearlyMonthlyExp.forEach((item: any) => expByMonth.set(item._id, item.expense));
+
+      const targetYear = new Date(startDate.getTime() + IST_OFFSET_MS).getUTCFullYear();
+      for (let m = 1; m <= 12; m++) {
+        const rev = revByMonth.get(m) || 0;
+        const exp = expByMonth.get(m) || 0;
+        timeline.push({
+          date: `${targetYear}-${String(m).padStart(2, "0")}`,
+          label: MONTH_NAMES[m - 1],
+          revenue: rev,
+          expense: exp,
+          net: rev - exp,
+        });
+      }
+    } else if (rangeParam === "select_month") {
+      const [monthDailyRev, monthDailyExp] = await Promise.all([
+        Order.aggregate([
+          {
+            $match: {
+              tenantId,
+              createdAt: { $gte: startDate, $lte: endDate },
+              status: { $nin: EXCLUDED_ORDER_STATUSES },
+            },
+          },
+          {
+            $group: {
+              _id: {
+                $dateToString: { format: "%Y-%m-%d", date: "$createdAt", timezone: "+05:30" },
+              },
+              revenue: { $sum: EFFECTIVE_ORDER_PAID_EXPR },
+            },
+          },
+        ]),
+        Expense.aggregate([
+          {
+            $match: {
+              tenantId,
+              expenseDate: { $gte: startDate, $lte: endDate },
+              isSameDay: { $ne: true },
+            },
+          },
+          {
+            $group: {
+              _id: {
+                $dateToString: { format: "%Y-%m-%d", date: "$expenseDate", timezone: "+05:30" },
+              },
+              expense: { $sum: "$amount" },
+            },
+          },
+        ]),
+      ]);
+
+      const revByDay = new Map<string, number>();
+      monthDailyRev.forEach((item: any) => revByDay.set(item._id, item.revenue));
+      const expByDay = new Map<string, number>();
+      monthDailyExp.forEach((item: any) => expByDay.set(item._id, item.expense));
+
+      const cursor = new Date(startDate.getTime());
+      while (cursor.getTime() <= endDate.getTime()) {
+        const istDay = new Date(cursor.getTime() + IST_OFFSET_MS);
+        const key = `${istDay.getUTCFullYear()}-${String(istDay.getUTCMonth() + 1).padStart(2, "0")}-${String(istDay.getUTCDate()).padStart(2, "0")}`;
+        const rev = revByDay.get(key) || 0;
+        const exp = expByDay.get(key) || 0;
+        timeline.push({
+          date: key,
+          label: formatISTDateLabel(cursor),
+          revenue: rev,
+          expense: exp,
+          net: rev - exp,
+        });
+        cursor.setTime(cursor.getTime() + 24 * 60 * 60 * 1000);
+      }
     } else {
       currentRollups.forEach((r: any) => {
         const rev = r.metrics?.revenue?.total || 0;
@@ -1362,12 +1527,18 @@ export async function GET(request: Request) {
     };
 
     if (section === "main") {
+      const istCurrentYear = new Date(Date.now() + IST_OFFSET_MS).getUTCFullYear();
+      const earliestYear = earliestOrderDoc?.createdAt
+        ? new Date(new Date(earliestOrderDoc.createdAt).getTime() + IST_OFFSET_MS).getUTCFullYear()
+        : istCurrentYear;
+
       const mainData: MainAnalyticsData = {
         range: rangeParam,
         startDate: startDate.toISOString(),
         endDate: endDate.toISOString(),
         previousStartDate: previousStartDate.toISOString(),
         previousEndDate: previousEndDate.toISOString(),
+        earliestYear: Math.min(earliestYear, istCurrentYear),
         executive,
         procurement,
         cashflow: {

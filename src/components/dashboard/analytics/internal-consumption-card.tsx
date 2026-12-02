@@ -12,6 +12,8 @@ interface InternalConsumptionCardProps {
   rangeLabel: string;
   customStart?: string;
   customEnd?: string;
+  selectedMonth?: number;
+  selectedYear?: number;
 }
 
 export function InternalConsumptionCard({
@@ -20,6 +22,8 @@ export function InternalConsumptionCard({
   rangeLabel,
   customStart,
   customEnd,
+  selectedMonth,
+  selectedYear,
 }: InternalConsumptionCardProps) {
   const [isModalOpen, setIsModalOpen] = useState(false);
 
@@ -70,6 +74,8 @@ export function InternalConsumptionCard({
         range={range}
         customStart={customStart}
         customEnd={customEnd}
+        selectedMonth={selectedMonth}
+        selectedYear={selectedYear}
         rangeLabel={rangeLabel}
         expectedTotalCost={internalConsumption.totalCost}
       />

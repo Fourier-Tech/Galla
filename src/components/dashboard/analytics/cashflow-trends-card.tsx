@@ -28,7 +28,7 @@ export function CashflowTrendsCard({ timeline, rangeLabel }: CashflowTrendsCardP
             Cash Flow &mdash; Collections vs Expenses
           </h3>
           <p className="font-sans text-[12px] text-galla-ink-soft">
-            Daily operational cash-in versus outflow trends ({rangeLabel})
+            Operational cash-in versus outflow trends ({rangeLabel})
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-3 sm:gap-4 text-[12px] font-sans">
@@ -45,9 +45,9 @@ export function CashflowTrendsCard({ timeline, rangeLabel }: CashflowTrendsCardP
 
       {/* Chart */}
       <div className="h-[250px] w-full">
-        {timeline.length === 0 ? (
+        {timeline.length === 0 || timeline.every((t) => t.revenue === 0 && t.expense === 0) ? (
           <div className="h-full flex items-center justify-center font-sans text-[13px] text-galla-ink-soft">
-            No transaction records found for the selected period
+            No collections or expense records found for {rangeLabel}.
           </div>
         ) : (
           <ResponsiveContainer width="100%" height="100%">

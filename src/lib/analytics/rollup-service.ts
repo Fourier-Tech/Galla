@@ -608,6 +608,29 @@ export async function syncRollupForPeriod(
   return rollup;
 }
 
+// Ensure a single monthly or yearly rollup exists (always refreshing the active current period)
+export async function ensurePeriodRollup(
+  tenantId: Types.ObjectId,
+  periodType: "monthly" | "yearly",
+  date: Date
+): Promise<IAnalyticsRollup[]> {
+  const { periodKey } = getPeriodKey(date, periodType);
+  const currentKey = getPeriodKey(new Date(), periodType).periodKey;
+  if (periodKey !== currentKey) {
+    const existing = await AnalyticsRollup.findOne({
+      tenantId,
+      periodType,
+      periodKey,
+    }).lean();
+    if (existing) {
+      return [existing as unknown as IAnalyticsRollup];
+    }
+  }
+  const synced = await syncRollupForPeriod(tenantId, periodType, date);
+  if (!synced) return [];
+  return [synced.toObject ? (synced.toObject() as IAnalyticsRollup) : synced];
+}
+
 // Ensure all daily rollups in a given date range exist and are populated
 // Automatically backfills missing historical daily rollups and refreshes today's rollup
 export async function ensureDailyRollupsForRange(

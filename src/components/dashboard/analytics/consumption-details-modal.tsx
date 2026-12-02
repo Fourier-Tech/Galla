@@ -4,12 +4,12 @@ import React, { useState, useEffect, useCallback } from "react";
 import {
   X,
   Repeat,
-  Loader2,
   Calendar,
   AlertCircle,
   FileText,
 } from "lucide-react";
 import { formatRupee } from "@/lib/utils";
+import { ListRowSkeleton } from "@/components/ui/skeleton";
 import {
   AnalyticsRangePreset,
   ConsumptionDetailsData,
@@ -22,6 +22,8 @@ interface ConsumptionDetailsModalProps {
   range: AnalyticsRangePreset;
   customStart?: string;
   customEnd?: string;
+  selectedMonth?: number;
+  selectedYear?: number;
   rangeLabel: string;
   expectedTotalCost?: number;
 }
@@ -32,6 +34,8 @@ export function ConsumptionDetailsModal({
   range,
   customStart,
   customEnd,
+  selectedMonth,
+  selectedYear,
   rangeLabel,
   expectedTotalCost,
 }: ConsumptionDetailsModalProps) {
@@ -50,6 +54,11 @@ export function ConsumptionDetailsModal({
       if (range === "custom" && customStart && customEnd) {
         params.set("startDate", customStart);
         params.set("endDate", customEnd);
+      } else if (range === "select_month" && selectedYear && selectedMonth) {
+        params.set("year", String(selectedYear));
+        params.set("month", String(selectedMonth));
+      } else if (range === "yearly" && selectedYear) {
+        params.set("year", String(selectedYear));
       }
 
       const res = await fetch(`/api/analytics?${params.toString()}`);
@@ -69,7 +78,7 @@ export function ConsumptionDetailsModal({
     } finally {
       setIsLoading(false);
     }
-  }, [range, customStart, customEnd]);
+  }, [range, customStart, customEnd, selectedMonth, selectedYear]);
 
   useEffect(() => {
     if (isOpen) {
@@ -149,9 +158,12 @@ export function ConsumptionDetailsModal({
         {/* Modal Body */}
         <div className="flex-1 overflow-y-auto p-5">
           {isLoading && (
-            <div className="py-16 flex flex-col items-center justify-center gap-2 text-galla-ink-soft">
-              <Loader2 className="w-6 h-6 animate-spin text-galla-teal" />
-              <span className="text-[12.5px] font-sans">Loading consumption entries...</span>
+            <div className="border border-galla-line rounded-[5px] overflow-hidden">
+              <div className="px-4 py-2.5 bg-galla-paper/70 border-b border-galla-line flex justify-between">
+                <div className="h-3 w-36 bg-galla-line/65 rounded animate-pulse" />
+                <div className="h-3 w-20 bg-galla-line/65 rounded animate-pulse" />
+              </div>
+              <ListRowSkeleton rows={5} />
             </div>
           )}
 

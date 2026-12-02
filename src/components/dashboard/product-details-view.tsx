@@ -16,13 +16,14 @@ import {
   Loader2,
   Calendar,
   Users,
-  IndianRupee,
   ShieldAlert,
   Search,
   Filter,
   Pencil,
 } from "lucide-react";
 import { DashboardProduct, DashboardProductUnitRecord } from "@/types/dashboard";
+import { ConfirmModal } from "@/components/dashboard/modals/confirm-modal";
+import { TableRowSkeleton } from "@/components/ui/skeleton";
 import { formatRupee, round2 } from "@/lib/utils";
 import {
   getProductUnitsAction,
@@ -196,17 +197,25 @@ export function ProductDetailsView({
   const metrics = useMemo(() => {
     const totalUnitsCount = units.length;
     const openUnitsCount = units.filter((u) => u.status === "open").length;
-    const closedUnits = units.filter((u) => u.status === "closed");
+    const closedUnits = units
+      .filter((u) => u.status === "closed")
+      .sort((a, b) => {
+        const aTime = a.closedAt ? new Date(a.closedAt).getTime() : 0;
+        const bTime = b.closedAt ? new Date(b.closedAt).getTime() : 0;
+        return bTime - aTime || b.unitNumber - a.unitNumber;
+      });
+    const last10ClosedUnits = closedUnits.slice(0, 10);
     const defectiveUnitsCount = units.filter((u) => u.status === "defective").length;
 
     const totalClientsTreated = units.reduce((acc, u) => acc + (u.customerCount || 0), 0);
-    const totalRevenueGenerated = units.reduce((acc, u) => acc + (u.attributedRevenue || 0), 0);
-    const totalUnitsPurchaseCost = units.reduce((acc, u) => acc + (u.purchaseCost || 0), 0);
-    const netServiceProfit = totalRevenueGenerated - totalUnitsPurchaseCost;
 
     const avgClientsPerClosedUnit =
-      closedUnits.length > 0
-        ? Math.round((closedUnits.reduce((acc, u) => acc + (u.customerCount || 0), 0) / closedUnits.length) * 10) / 10
+      last10ClosedUnits.length > 0
+        ? Math.round(
+            (last10ClosedUnits.reduce((acc, u) => acc + (u.customerCount || 0), 0) /
+              last10ClosedUnits.length) *
+              10,
+          ) / 10
         : 0;
 
     const retailPrice = product.price || 0;
@@ -218,11 +227,9 @@ export function ProductDetailsView({
       totalUnitsCount,
       openUnitsCount,
       closedUnitsCount: closedUnits.length,
+      last10ClosedUnits,
       defectiveUnitsCount,
       totalClientsTreated,
-      totalRevenueGenerated,
-      totalUnitsPurchaseCost,
-      netServiceProfit,
       avgClientsPerClosedUnit,
       retailMarginPercent,
     };
@@ -454,17 +461,17 @@ export function ProductDetailsView({
         </div>
       </div>
 
-      {/* Lifetime Salon Service Economics (Only for products that have open/closed unit history) */}
+      {/* Salon Usage & Last 10 Emptied Units Client History */}
       {units.length > 0 && (
         <div className="bg-gradient-to-br from-teal-50/60 to-emerald-50/40 border border-teal-200/80 rounded-[8px] p-4 sm:p-5 shadow-2xs">
           <div className="flex items-center gap-2 mb-3">
-            <IndianRupee className="h-4 w-4 text-galla-teal shrink-0" />
+            <Users className="h-4 w-4 text-galla-teal shrink-0" />
             <h2 className="text-[13.5px] font-bold text-teal-950 uppercase tracking-wider">
-              Salon Service Economics &amp; Margin Return
+              Salon Usage &amp; Client History
             </h2>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 pt-1">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
             <div>
               <div className="text-[11px] font-medium text-teal-900/70">Total Clients Served</div>
               <div className="text-[18px] font-bold text-teal-950 mt-0.5 tabular-nums flex items-center gap-1.5">
@@ -479,30 +486,12 @@ export function ProductDetailsView({
             <div>
               <div className="text-[11px] font-medium text-teal-900/70">Avg Clients Per Tub</div>
               <div className="text-[18px] font-bold text-teal-950 mt-0.5 tabular-nums">
-                {metrics.avgClientsPerClosedUnit > 0 ? `~${metrics.avgClientsPerClosedUnit}` : "Tracking..."}
+                {metrics.last10ClosedUnits.length > 0 ? `~${metrics.avgClientsPerClosedUnit}` : "--"}
               </div>
               <div className="text-[11px] text-teal-900/60 mt-0.5">
-                based on emptied tubs
-              </div>
-            </div>
-
-            <div>
-              <div className="text-[11px] font-medium text-teal-900/70">Service Revenue Generated</div>
-              <div className="text-[18px] font-bold text-emerald-900 mt-0.5 tabular-nums">
-                {formatRupee(metrics.totalRevenueGenerated)}
-              </div>
-              <div className="text-[11px] text-teal-900/60 mt-0.5">
-                from services using this product
-              </div>
-            </div>
-
-            <div>
-              <div className="text-[11px] font-medium text-teal-900/70">Net Service Profit</div>
-              <div className="text-[18px] font-bold text-emerald-900 mt-0.5 tabular-nums">
-                {formatRupee(metrics.netServiceProfit)}
-              </div>
-              <div className="text-[11px] text-teal-900/60 mt-0.5">
-                after product purchase cost
+                {metrics.last10ClosedUnits.length > 0
+                  ? `based on last ${metrics.last10ClosedUnits.length} emptied ${metrics.last10ClosedUnits.length === 1 ? "tub" : "tubs"}`
+                  : "based on emptied tubs"}
               </div>
             </div>
           </div>
@@ -564,9 +553,23 @@ export function ProductDetailsView({
 
         {/* Units Table */}
         {isLoadingUnits ? (
-          <div className="p-12 text-center text-galla-ink-soft flex items-center justify-center gap-2">
-            <Loader2 className="h-4 w-4 animate-spin text-galla-teal" />
-            <span className="text-[13px]">Loading units history...</span>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="border-b border-galla-line bg-galla-paper/40 text-[11px] font-semibold text-galla-ink-soft uppercase tracking-wider">
+                  <th className="py-2.5 px-4">Unit #</th>
+                  <th className="py-2.5 px-4">Status</th>
+                  <th className="py-2.5 px-4">Opened Date</th>
+                  <th className="py-2.5 px-4">Closed Date</th>
+                  <th className="py-2.5 px-4 text-center">Clients Treated</th>
+                  <th className="py-2.5 px-4 text-right">Purchase Cost</th>
+                  <th className="py-2.5 px-4 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-galla-line/60">
+                <TableRowSkeleton rows={4} cols={7} />
+              </tbody>
+            </table>
           </div>
         ) : filteredUnits.length === 0 ? (
           <div className="p-12 text-center text-galla-ink-soft space-y-2">
@@ -598,17 +601,13 @@ export function ProductDetailsView({
                   <th className="py-2.5 px-4">Opened Date</th>
                   <th className="py-2.5 px-4">Closed Date</th>
                   <th className="py-2.5 px-4 text-center">Clients Treated</th>
-                  <th className="py-2.5 px-4 text-right">Revenue</th>
                   <th className="py-2.5 px-4 text-right">Purchase Cost</th>
-                  <th className="py-2.5 px-4 text-right">Unit Margin</th>
                   <th className="py-2.5 px-4 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-galla-line/60 text-[12.5px] text-galla-ink font-sans">
                 {filteredUnits.map((u) => {
-                  const revenue = u.attributedRevenue || 0;
                   const cost = u.purchaseCost || product.purchaseCost || 0;
-                  const margin = revenue - cost;
 
                   return (
                     <tr
@@ -662,25 +661,9 @@ export function ProductDetailsView({
                         {u.customerCount || 0} clients
                       </td>
 
-                      {/* Revenue */}
-                      <td className="py-3 px-4 text-right font-medium text-galla-ink tabular-nums">
-                        {revenue > 0 ? formatRupee(revenue) : "-"}
-                      </td>
-
                       {/* Purchase Cost */}
                       <td className="py-3 px-4 text-right text-galla-ink-soft tabular-nums">
                         {formatRupee(cost)}
-                      </td>
-
-                      {/* Unit Margin */}
-                      <td className="py-3 px-4 text-right font-semibold tabular-nums">
-                        {revenue > 0 ? (
-                          <span className={margin >= 0 ? "text-emerald-700" : "text-rose-700"}>
-                            {margin >= 0 ? "+" : ""}{formatRupee(margin)}
-                          </span>
-                        ) : (
-                          <span className="text-galla-ink-soft">-</span>
-                        )}
                       </td>
 
                       {/* Quick Actions */}
@@ -718,48 +701,55 @@ export function ProductDetailsView({
       </div>
 
       {/* Modal: Mark Container Empty Confirmation */}
-      {unitToMarkEmpty && (
-        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/40 backdrop-blur-[2px] animate-in fade-in duration-100">
-          <div className="w-full max-w-sm bg-galla-surface border border-galla-line rounded-[8px] p-5 shadow-2xl space-y-4">
-            <div className="flex items-center gap-2 text-purple-900">
-              <Sparkles className="h-5 w-5 text-purple-700" />
-              <h3 className="font-bold text-[15px]">Mark Container Empty?</h3>
-            </div>
-            <p className="text-[12.5px] text-galla-ink-soft leading-relaxed">
-              Confirm that <strong>{product.name} (Unit #{unitToMarkEmpty.unitNumber})</strong> has been fully emptied. It will be recorded into usage history with {unitToMarkEmpty.customerCount || 0} clients served.
-            </p>
-            <div className="flex justify-end gap-2 pt-2 border-t border-galla-line">
-              <button
-                type="button"
-                disabled={isMarkingEmpty}
-                onClick={() => setUnitToMarkEmpty(null)}
-                className="px-3 py-1.5 text-[12.5px] font-medium text-galla-ink hover:bg-galla-paper border border-galla-line rounded-[6px] transition-colors cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={isMarkingEmpty}
-                onClick={handleConfirmMarkEmpty}
-                className="px-4 py-1.5 text-[12.5px] font-medium text-white bg-purple-700 hover:bg-purple-800 rounded-[6px] transition-colors flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-              >
-                {isMarkingEmpty && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                <span>Confirm Finished</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <ConfirmModal
+        isOpen={Boolean(unitToMarkEmpty)}
+        title="Mark Container Empty?"
+        description={
+          unitToMarkEmpty ? (
+            <>
+              Confirm that{" "}
+              <strong>
+                {product.name} (Unit #{unitToMarkEmpty.unitNumber})
+              </strong>{" "}
+              has been fully emptied. It will be recorded into usage history with{" "}
+              {unitToMarkEmpty.customerCount || 0} clients served.
+            </>
+          ) : null
+        }
+        confirmLabel="Confirm Finished"
+        isLoading={isMarkingEmpty}
+        zIndex="z-[60]"
+        onConfirm={handleConfirmMarkEmpty}
+        onClose={() => {
+          if (!isMarkingEmpty) setUnitToMarkEmpty(null);
+        }}
+      />
 
       {/* Modal: Mark In-Use Unit Defective Confirmation */}
       {unitToMarkDefective && (
-        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/40 backdrop-blur-[2px] animate-in fade-in duration-100">
-          <div className="w-full max-w-sm bg-galla-surface border border-galla-line rounded-[8px] p-5 shadow-2xl space-y-4">
-            <div className="flex items-center gap-2 text-rose-900">
-              <AlertTriangle className="h-5 w-5 text-rose-700" />
-              <h3 className="font-bold text-[15px]">Mark Unit Defective?</h3>
+        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/50 backdrop-blur-[2px] animate-in fade-in duration-100">
+          <div className="w-full max-w-[400px] bg-galla-surface border border-galla-line rounded-[6px] p-5 shadow-2xl space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="p-2 rounded-full bg-red-50 text-red-600 border border-red-200 shrink-0">
+                  <AlertTriangle className="h-4 w-4" />
+                </div>
+                <h3 className="font-bold text-[15px] text-galla-ink">Mark Unit Defective?</h3>
+              </div>
+              <button
+                type="button"
+                disabled={isMarkingUnitDefective}
+                onClick={() => {
+                  setUnitToMarkDefective(null);
+                  setUnitDefectiveReason("");
+                }}
+                className="h-9 w-9 rounded-[6px] bg-galla-surface border border-galla-line hover:bg-galla-paper flex items-center justify-center text-galla-ink shadow-2xs transition-all cursor-pointer shrink-0 disabled:opacity-40"
+                title="Close"
+              >
+                <X className="h-4 w-4" />
+              </button>
             </div>
-            <p className="text-[12.5px] text-galla-ink-soft leading-relaxed">
+            <p className="text-[13px] text-galla-ink-soft leading-relaxed">
               This will remove <strong>Unit #{unitToMarkDefective.unitNumber}</strong> from operational salon use and increment your <strong>Defective Pieces</strong> by 1 to claim replacement/refund from supplier.
             </p>
             <div>
@@ -771,10 +761,10 @@ export function ProductDetailsView({
                 placeholder="e.g. Broken pump dispenser, leaked, bad smell"
                 value={unitDefectiveReason}
                 onChange={(e) => setUnitDefectiveReason(e.target.value)}
-                className="w-full px-3 py-1.5 bg-galla-surface border border-galla-line rounded-[6px] text-[12.5px] text-galla-ink placeholder:text-galla-ink-soft/60 focus:outline-none focus:ring-1 focus:ring-galla-teal"
+                className="w-full px-3 py-1.5 bg-galla-surface border border-galla-line rounded-[5px] text-[12.5px] text-galla-ink placeholder:text-galla-ink-soft/60 focus:outline-none focus:ring-1 focus:ring-galla-teal"
               />
             </div>
-            <div className="flex justify-end gap-2 pt-2 border-t border-galla-line">
+            <div className="flex justify-end gap-2.5 pt-3 border-t border-galla-line">
               <button
                 type="button"
                 disabled={isMarkingUnitDefective}
@@ -782,7 +772,7 @@ export function ProductDetailsView({
                   setUnitToMarkDefective(null);
                   setUnitDefectiveReason("");
                 }}
-                className="px-3 py-1.5 text-[12.5px] font-medium text-galla-ink hover:bg-galla-paper border border-galla-line rounded-[6px] transition-colors cursor-pointer"
+                className="px-3.5 py-2 text-[13px] font-medium text-galla-ink hover:bg-galla-paper border border-galla-line rounded-[5px] transition-colors cursor-pointer disabled:opacity-40"
               >
                 Cancel
               </button>
@@ -790,7 +780,7 @@ export function ProductDetailsView({
                 type="button"
                 disabled={isMarkingUnitDefective}
                 onClick={handleConfirmUnitDefective}
-                className="px-4 py-1.5 text-[12.5px] font-medium text-white bg-rose-700 hover:bg-rose-800 rounded-[6px] transition-colors flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                className="px-4 py-2 text-[13px] font-medium text-white bg-red-600 hover:bg-red-700 rounded-[5px] transition-colors flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
               >
                 {isMarkingUnitDefective && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                 <span>Mark Defective</span>
@@ -802,13 +792,30 @@ export function ProductDetailsView({
 
       {/* Modal: Mark Sealed Stock Defective */}
       {isSealedDefectiveModalOpen && (
-        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/40 backdrop-blur-[2px] animate-in fade-in duration-100">
-          <div className="w-full max-w-sm bg-galla-surface border border-galla-line rounded-[8px] p-5 shadow-2xl space-y-4">
-            <div className="flex items-center gap-2 text-amber-900">
-              <AlertTriangle className="h-5 w-5 text-amber-700" />
-              <h3 className="font-bold text-[15px]">Mark Sealed Stock Defective</h3>
+        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/50 backdrop-blur-[2px] animate-in fade-in duration-100">
+          <div className="w-full max-w-[400px] bg-galla-surface border border-galla-line rounded-[6px] p-5 shadow-2xl space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="p-2 rounded-full bg-red-50 text-red-600 border border-red-200 shrink-0">
+                  <AlertTriangle className="h-4 w-4" />
+                </div>
+                <h3 className="font-bold text-[15px] text-galla-ink">Mark Sealed Stock Defective</h3>
+              </div>
+              <button
+                type="button"
+                disabled={isMarkingSealedDefective}
+                onClick={() => {
+                  setIsSealedDefectiveModalOpen(false);
+                  setSealedDefectiveQty("1");
+                  setSealedDefectiveReason("");
+                }}
+                className="h-9 w-9 rounded-[6px] bg-galla-surface border border-galla-line hover:bg-galla-paper flex items-center justify-center text-galla-ink shadow-2xs transition-all cursor-pointer shrink-0 disabled:opacity-40"
+                title="Close"
+              >
+                <X className="h-4 w-4" />
+              </button>
             </div>
-            <p className="text-[12.5px] text-galla-ink-soft leading-relaxed">
+            <p className="text-[13px] text-galla-ink-soft leading-relaxed">
               Move unopened damaged or expired units from sealed stock into defective inventory for supplier claim.
             </p>
             <div className="space-y-3">
@@ -822,7 +829,7 @@ export function ProductDetailsView({
                   max={sealedStock}
                   value={sealedDefectiveQty}
                   onChange={(e) => setSealedDefectiveQty(e.target.value)}
-                  className="w-full px-3 py-1.5 bg-galla-surface border border-galla-line rounded-[6px] text-[13px] font-semibold text-galla-ink tabular-nums focus:outline-none focus:ring-1 focus:ring-galla-teal"
+                  className="w-full px-3 py-1.5 bg-galla-surface border border-galla-line rounded-[5px] text-[13px] font-semibold text-galla-ink tabular-nums focus:outline-none focus:ring-1 focus:ring-galla-teal"
                 />
               </div>
               <div>
@@ -834,11 +841,11 @@ export function ProductDetailsView({
                   placeholder="e.g. Expired batch, bottle seal broken in carton"
                   value={sealedDefectiveReason}
                   onChange={(e) => setSealedDefectiveReason(e.target.value)}
-                  className="w-full px-3 py-1.5 bg-galla-surface border border-galla-line rounded-[6px] text-[12.5px] text-galla-ink placeholder:text-galla-ink-soft/60 focus:outline-none focus:ring-1 focus:ring-galla-teal"
+                  className="w-full px-3 py-1.5 bg-galla-surface border border-galla-line rounded-[5px] text-[12.5px] text-galla-ink placeholder:text-galla-ink-soft/60 focus:outline-none focus:ring-1 focus:ring-galla-teal"
                 />
               </div>
             </div>
-            <div className="flex justify-end gap-2 pt-2 border-t border-galla-line">
+            <div className="flex justify-end gap-2.5 pt-3 border-t border-galla-line">
               <button
                 type="button"
                 disabled={isMarkingSealedDefective}
@@ -847,7 +854,7 @@ export function ProductDetailsView({
                   setSealedDefectiveQty("1");
                   setSealedDefectiveReason("");
                 }}
-                className="px-3 py-1.5 text-[12.5px] font-medium text-galla-ink hover:bg-galla-paper border border-galla-line rounded-[6px] transition-colors cursor-pointer"
+                className="px-3.5 py-2 text-[13px] font-medium text-galla-ink hover:bg-galla-paper border border-galla-line rounded-[5px] transition-colors cursor-pointer disabled:opacity-40"
               >
                 Cancel
               </button>
@@ -855,7 +862,7 @@ export function ProductDetailsView({
                 type="button"
                 disabled={isMarkingSealedDefective || parseInt(sealedDefectiveQty, 10) <= 0 || parseInt(sealedDefectiveQty, 10) > sealedStock}
                 onClick={handleConfirmSealedDefective}
-                className="px-4 py-1.5 text-[12.5px] font-medium text-white bg-amber-700 hover:bg-amber-800 rounded-[6px] transition-colors flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                className="px-4 py-2 text-[13px] font-medium text-white bg-red-600 hover:bg-red-700 rounded-[5px] transition-colors flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
               >
                 {isMarkingSealedDefective && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                 <span>Move to Defective</span>
