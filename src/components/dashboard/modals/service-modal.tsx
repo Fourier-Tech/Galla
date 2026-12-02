@@ -372,7 +372,7 @@ export function ServiceModal({
                   Products Consumed in Service (Optional)
                 </label>
                 <p className="font-sans text-[11.5px] text-galla-ink-soft">
-                  Items automatically deducted from stock &amp; logged as internal expense when service is served.
+                  Items automatically deducted from inventory stock when service is served.
                 </p>
               </div>
               {selectedProducts.length > 0 && (
@@ -507,7 +507,7 @@ export function ServiceModal({
             <div className="flex items-start gap-1.5 p-2 rounded-[5px] bg-blue-50/50 border border-blue-100 text-[11px] text-blue-900 leading-normal">
               <Info className="h-3.5 w-3.5 text-blue-600 shrink-0 mt-0.5" />
               <span>
-                <strong>Note:</strong> Customer is charged only the overall service price ({formatRupee(Number(price) || 0)}). Consumed product costs are recorded as an internal expense upon service delivery.
+                <strong>Note:</strong> Customer is charged only the overall service price ({formatRupee(Number(price) || 0)}). Linked product quantities are automatically deducted from inventory upon service delivery.
               </span>
             </div>
           </div>

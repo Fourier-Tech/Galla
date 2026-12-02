@@ -318,8 +318,7 @@ async function checkServiceProductsAvailability(
 }
 
 /**
- * Deducts service product requirements from internal useStock (or sellStock if confirmed/allowed by user),
- * and creates an internal consumption Expense for the salon's purchase/specified cost of the product.
+ * Deducts one-time service product requirements from inventory stock when a service is fulfilled.
  */
 async function deductServiceProductsFromStock(
   tenantId: Types.ObjectId | string,
@@ -360,34 +359,6 @@ async function deductServiceProductsFromStock(
 
       if (takeUnits > 0) {
         await batch.save(session ? { session } : undefined);
-
-        const unitCost =
-          typeof pItem.unitCost === "number" && pItem.unitCost > 0
-            ? pItem.unitCost
-            : typeof batch.purchaseCost === "number" && !isNaN(batch.purchaseCost)
-              ? batch.purchaseCost
-              : 0;
-        const consumptionCost = unitCost * takeUnits;
-
-        if (consumptionCost > 0) {
-          await Expense.create(
-            [
-              {
-                tenantId: new Types.ObjectId(tenantId),
-                expenseDate: new Date(),
-                title: `Service usage: ${takeUnits}x ${batch.name} (${service.name})`,
-                category: "stock_transfer_internal",
-                amount: consumptionCost,
-                paymentMode: "internal_transfer",
-                linkedProductId: batch._id,
-                linkedQuantity: takeUnits,
-                linkedOrderId: orderId,
-                notes: `Automatically recorded product expense for service "${service.name}"${orderNumber ? ` in order ${formatDisplayNumber(orderNumber)}` : ""}.`,
-              },
-            ],
-            session ? { session } : undefined,
-          );
-        }
       }
     }
 
@@ -681,10 +652,7 @@ async function checkPackageProductsAvailability(
 }
 
 /**
- * Deducts all product requirements for a package (both direct and via bundled services):
- * - Prioritizes internal useStock first
- * - Seamlessly draws from sellStock if allowSellStockUsage is confirmed by user
- * - Creates internal consumption Expense for the salon's purchase cost
+ * Deducts all one-time product requirements for a package (both direct and via bundled services) from inventory stock.
  */
 async function deductPackageProductsFromStock(
   tenantId: Types.ObjectId | string,
@@ -695,10 +663,6 @@ async function deductPackageProductsFromStock(
   orderNumber?: string,
   allowSellStockUsage: boolean = false,
 ): Promise<void> {
-  const template = await PackageTemplate.findOne({
-    _id: templateId,
-    tenantId,
-  }).session(session || null);
   const consolidated = await getPackageConsolidatedProducts(
     tenantId,
     templateId,
@@ -706,8 +670,6 @@ async function deductPackageProductsFromStock(
     session,
   );
   if (consolidated.length === 0) return;
-
-  const templateName = template?.name || "Package Deal";
 
   for (const pItem of consolidated) {
     if ((pItem as any).usageType === "partial") continue; // Partial products track open units; sealed stock is deducted when unit is opened
@@ -732,32 +694,6 @@ async function deductPackageProductsFromStock(
 
       if (takeUnits > 0) {
         await batch.save(session ? { session } : undefined);
-
-        const unitCost =
-          typeof batch.purchaseCost === "number" && !isNaN(batch.purchaseCost)
-            ? batch.purchaseCost
-            : 0;
-        const consumptionCost = unitCost * takeUnits;
-
-        if (consumptionCost > 0) {
-          await Expense.create(
-            [
-              {
-                tenantId: new Types.ObjectId(tenantId),
-                expenseDate: new Date(),
-                title: `Package usage: ${takeUnits}x ${batch.name} (${templateName})`,
-                category: "other",
-                amount: consumptionCost,
-                paymentMode: "internal_transfer",
-                linkedProductId: batch._id,
-                linkedQuantity: takeUnits,
-                linkedOrderId: orderId,
-                notes: `Automatically deducted ${takeUnits} units from salon stock during package "${templateName}" fulfillment${orderNumber ? ` in order ${formatDisplayNumber(orderNumber)}` : ""}.`,
-              },
-            ],
-            session ? { session } : undefined,
-          );
-        }
       }
     }
     if (batches.length > 0) {
@@ -1038,7 +974,7 @@ async function revertOrderEffects(params: {
     }
   }
 
-  // 2. Restore single-use Service/Package stock deductions and remove auto-created expenses linked to this order (internal transfers + refund expenses)
+  // 2. Restore single-use Service/Package stock deductions and remove any auto-created expenses linked to this order
   const dispNum = formatDisplayNumber(order.orderNumber).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const linkedExpenses = await Expense.find({
     tenantId,
@@ -1048,6 +984,7 @@ async function revertOrderEffects(params: {
     ],
   }).session(dbSession);
 
+  let restoredFromLegacyExpenses = false;
   for (const exp of linkedExpenses) {
     if (exp.paymentMode === "internal_transfer" && exp.linkedProductId && exp.linkedQuantity && exp.linkedQuantity > 0) {
       const prod = await Product.findOne({ _id: exp.linkedProductId, tenantId }).session(dbSession);
@@ -1056,10 +993,45 @@ async function revertOrderEffects(params: {
         prod.stock = curStock + exp.linkedQuantity;
         await prod.save({ session: dbSession });
         affectedProductNames.add(prod.name);
+        restoredFromLegacyExpenses = true;
       }
     }
     deletedExpenseIds.push(exp._id.toString());
     await Expense.deleteOne({ _id: exp._id }, { session: dbSession });
+  }
+
+  // Restore one-time product stock directly from fulfilled service/package items when no legacy internal_transfer expense exists
+  if (!restoredFromLegacyExpenses && Array.isArray(order.lineItems)) {
+    const restoreSingleUseProduct = async (productId: any, name: string, qty: number) => {
+      if (qty <= 0) return;
+      const batches = await getProductBatchesForInternalUse(tenantId, productId, name, dbSession);
+      const targetProd = batches[0] || (Types.ObjectId.isValid(productId) ? await Product.findOne({ _id: productId, tenantId }).session(dbSession) : null);
+      if (targetProd) {
+        const curStock = typeof targetProd.stock === "number" ? targetProd.stock : Math.max(0, (targetProd as any).sellStock || 0);
+        targetProd.stock = curStock + qty;
+        await targetProd.save({ session: dbSession });
+        affectedProductNames.add(targetProd.name);
+      }
+    };
+
+    for (const item of order.lineItems) {
+      if (!item.fulfilled || !Types.ObjectId.isValid(item.itemId)) continue;
+      if (item.itemType === "service") {
+        const srv = await Service.findOne({ _id: item.itemId, tenantId }).session(dbSession);
+        if (srv && Array.isArray(srv.products)) {
+          for (const sp of srv.products) {
+            if (sp.usageType === "partial") continue;
+            await restoreSingleUseProduct(sp.productId, sp.name, (item.quantity || 1) * (sp.quantity || 1));
+          }
+        }
+      } else if (item.itemType === "package") {
+        const consolidated = await getPackageConsolidatedProducts(tenantId, item.itemId, item.quantity || 1, dbSession);
+        for (const cp of consolidated) {
+          if ((cp as any).usageType === "partial") continue;
+          await restoreSingleUseProduct(cp.productId, cp.name, cp.quantity || 0);
+        }
+      }
+    }
   }
 
   // Clean up any CustomerReplacement records linked directly to this order
@@ -4226,46 +4198,7 @@ export async function consumeUseStockAction(rawInput: unknown): Promise<{
       product.useStock -= quantity;
       await product.save({ session: dbSession });
 
-      // Invariant: Deducting/consuming stock from salon use records an operational expense at purchase price
-      const unitCost =
-        typeof product.purchaseCost === "number" && !isNaN(product.purchaseCost)
-          ? product.purchaseCost
-          : 0;
-      const consumptionCost = unitCost * quantity;
-
-      const reasonLabels: Record<string, string> = {
-        service: "Used in Service",
-        finished: "Emptied / Finished",
-        damaged: "Damaged / Expired",
-        other: "Other Consumption",
-      };
-      const reasonLabel = reasonLabels[reason] || "Salon Consumption";
-
-      let expense = null;
-      if (consumptionCost > 0) {
-        const [createdExpense] = await Expense.create(
-          [
-            {
-              tenantId,
-              title: `Internal consumption — ${quantity}x ${product.name} (${reasonLabel})`,
-              category: "stock_transfer_internal",
-              amount: consumptionCost,
-              paymentMode: "internal_transfer",
-              linkedProductId: product._id,
-              linkedQuantity: quantity,
-              notes: notes?.trim()
-                ? `${notes.trim()} (Deducted ${quantity} pcs from salon use. Purchase price ₹${unitCost}/pc)`
-                : `Deducted ${quantity} pcs from salon internal use (${reasonLabel}). Expense calculated using purchase price (₹${unitCost}/pc).`,
-              expenseDate: new Date(),
-              recordedBy: userRole === "staff" ? "staff" : "owner",
-            },
-          ],
-          { session: dbSession },
-        );
-        expense = createdExpense;
-      }
-
-      return { product, expense };
+      return { product };
     });
 
     revalidatePath("/dashboard");
@@ -4288,16 +4221,7 @@ export async function consumeUseStockAction(rawInput: unknown): Promise<{
         barcode: result.product.barcode,
         isActive: result.product.isActive,
       },
-      newExpense: result.expense
-        ? {
-          id: result.expense._id.toString(),
-          desc: result.expense.title,
-          amount: result.expense.amount,
-          category: "Day-to-day",
-          time: "Today, Just now",
-          isToday: true,
-        }
-        : undefined,
+      newExpense: undefined,
     };
   } catch (error) {
     const errorMsg =
