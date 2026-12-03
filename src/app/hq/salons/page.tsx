@@ -1,62 +1,103 @@
 "use client";
 
-import React, { useState, useEffect, useCallback, useMemo } from "react";
+import React, { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import {
   Plus,
+  Search,
   RefreshCw,
-  MoreVertical,
+  Loader2,
   CheckCircle,
   XCircle,
   Clock,
-  Mail,
-  Phone,
-  Edit,
+  SlidersHorizontal,
+  ExternalLink,
+  History,
   ShieldAlert,
   ShieldCheck,
-  CreditCard,
-  Building,
-  ExternalLink,
-  AlertTriangle,
   Send,
+  AlertTriangle,
+  Zap,
+  X,
 } from "lucide-react";
 import {
+  checkHqSessionAction,
   getSalonsAction,
-  toggleTenantStatusAction,
-  createSalonImpersonationUrlAction,
   runPlanExpiryCheckAction,
+  toggleTenantStatusAction,
+  type PlanType,
 } from "@/app/hq/actions";
 import { ProvisionSalonModal } from "@/components/hq/modals/provision-salon-modal";
 import { ManagePlanModal } from "@/components/hq/modals/manage-plan-modal";
-import HqSalonsLoading from "./loading";
-import { TableRowSkeleton } from "@/components/ui/skeleton";
+import { ImpersonateReasonModal } from "@/components/hq/modals/impersonate-reason-modal";
+import { SalonDetailsDrawer } from "@/components/hq/modals/salon-details-drawer";
+import {
+  RechargeModal,
+  type FeatureCatalogOption,
+  type PlanCatalogOption,
+} from "@/components/hq/modals/recharge-modal";
 
-type Salon = {
+interface SalonRow {
   _id: string;
   name: string;
   slug: string;
-  tenantCode?: string;
-  phone?: string;
-  address?: string;
-  ownerEmail?: string;
-  status: "active" | "trial" | "suspended";
-  suspendedReason?: string | null;
-  planType: "trial" | "active" | "lifetime";
-  planExpiresAt?: string | null;
-  currency?: string;
+  tenantCode: string;
+  phone: string;
+  address: string;
+  gstin: string;
+  hasGstin: boolean;
+  ownerEmail: string;
+  lastRoleLoginAt: string | null;
+  status: "active" | "suspended" | "trial";
+  suspendedReason: string | null;
+  planType: PlanType;
+  planKey: string;
+  planExpiresAt: string | null;
+  currency: string;
+  activeAddonsCount: number;
+  enabledAddonKeys: string[];
   createdAt: string;
-};
+  updatedAt: string;
+}
+
+type StatusFilter = "all" | "active" | "trial" | "near_expiry" | "suspended";
+type SortOption = "newest" | "oldest" | "expiring" | "name";
+
+function formatShortDate(iso: string | null | undefined): string {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "—";
+  return d.toLocaleDateString("en-IN", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+  });
+}
+
+function getDaysRemaining(iso: string | null): number | null {
+  if (!iso) return null;
+  const diff = new Date(iso).getTime() - Date.now();
+  return Math.ceil(diff / (1000 * 60 * 60 * 24));
+}
 
 function StatusBadge({
   status,
   suspendedReason,
 }: {
-  status: Salon["status"];
+  status: SalonRow["status"];
   suspendedReason?: string | null;
 }) {
   const map = {
-    active: { label: "Active", icon: CheckCircle, cls: "bg-galla-sage-soft text-galla-sage" },
-    trial: { label: "Trial", icon: Clock, cls: "bg-galla-brass-soft text-galla-brass" },
+    active: {
+      label: "Active",
+      icon: CheckCircle,
+      cls: "bg-galla-sage-soft text-galla-sage",
+    },
+    trial: {
+      label: "Trial",
+      icon: Clock,
+      cls: "bg-galla-brass-soft text-galla-brass",
+    },
     suspended: {
       label: suspendedReason === "plan_expired" ? "Suspended (Expired)" : "Suspended",
       icon: XCircle,
@@ -66,251 +107,260 @@ function StatusBadge({
   const badge = map[status] || map.active;
   const Icon = badge.icon;
   return (
-    <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${badge.cls}`}>
+    <span
+      className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${badge.cls}`}
+    >
       <Icon className="h-3 w-3 shrink-0" />
       {badge.label}
     </span>
   );
 }
 
-function PlanBadge({ plan }: { plan: Salon["planType"] }) {
+function PlanBadge({ plan, planKey }: { plan: SalonRow["planType"]; planKey?: string }) {
   const map = {
     trial: "bg-galla-paper text-galla-ink-soft border border-galla-line",
     active: "bg-galla-teal/10 text-galla-teal font-semibold",
     lifetime: "bg-galla-ink text-white font-semibold",
   };
-  const label = plan === "active" ? "Yearly" : plan === "trial" ? "Trial" : "Lifetime";
+  const label =
+    planKey && planKey !== "active"
+      ? planKey
+      : plan === "active"
+        ? "Yearly"
+        : plan === "trial"
+          ? "Trial"
+          : "Lifetime";
   return (
-    <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] capitalize ${map[plan] || map.trial}`}>
+    <span
+      className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] capitalize ${map[plan] || map.trial}`}
+    >
       {label}
     </span>
   );
 }
 
-function HqSalonsContent() {
+function SalonsDirectoryContent() {
   const searchParams = useSearchParams();
-  const initialFilter = (searchParams.get("filter") as any) || "all";
+  const initialParam = (searchParams.get("filter") ||
+    searchParams.get("status") ||
+    "all") as StatusFilter;
 
-  const [salons, setSalons] = useState<Salon[]>([]);
+  const [salons, setSalons] = useState<SalonRow[]>([]);
+  const [plansCatalog, setPlansCatalog] = useState<PlanCatalogOption[]>([]);
+  const [featuresCatalog, setFeaturesCatalog] = useState<FeatureCatalogOption[]>([]);
   const [loading, setLoading] = useState(true);
-  const [provisionOpen, setProvisionOpen] = useState(false);
-  const [manageSalon, setManageSalon] = useState<Salon | null>(null);
-  const [actionLoading, setActionLoading] = useState<string | null>(null);
-  const [openMenu, setOpenMenu] = useState<string | null>(null);
-  const [impersonatingId, setImpersonatingId] = useState<string | null>(null);
-  const [filterStatus, setFilterStatus] = useState<"all" | "near_expiry" | "active" | "trial" | "suspended">(
-    initialFilter === "near_expiry" ? "near_expiry" : "all"
-  );
-  const [checkingExpirations, setCheckingExpirations] = useState(false);
-  const [checkResultToast, setCheckResultToast] = useState<string | null>(null);
+  const [runningCron, setRunningCron] = useState(false);
 
-  const refresh = useCallback(async () => {
+  const [searchQuery, setSearchQuery] = useState("");
+  const [filterStatus, setFilterStatus] = useState<StatusFilter>(
+    ["all", "active", "trial", "near_expiry", "suspended"].includes(initialParam)
+      ? initialParam
+      : "all",
+  );
+  const [sortBy, setSortBy] = useState<SortOption>("newest");
+
+  const [toast, setToast] = useState<{
+    message: string;
+    tone: "success" | "error";
+  } | null>(null);
+
+  const [showProvisionModal, setShowProvisionModal] = useState(false);
+  const [editingSalon, setEditingSalon] = useState<SalonRow | null>(null);
+  const [rechargingSalon, setRechargingSalon] = useState<SalonRow | null>(null);
+  const [detailsTenantId, setDetailsTenantId] = useState<string | null>(null);
+  const [impersonatingSalon, setImpersonatingSalon] = useState<SalonRow | null>(null);
+  const [statusDialog, setStatusDialog] = useState<{
+    salon: SalonRow;
+    suspend: boolean;
+  } | null>(null);
+  const [statusReason, setStatusReason] = useState("");
+  const [statusUpdating, setStatusUpdating] = useState(false);
+
+  const showToast = useCallback(
+    (message: string, tone: "success" | "error" = "success") => {
+      setToast({ message, tone });
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 5000);
+    return () => clearTimeout(t);
+  }, [toast]);
+
+  const fetchSalons = useCallback(async () => {
     setLoading(true);
     try {
       const res = await getSalonsAction();
       if (!res.success && res.error?.includes("Unauthorized")) {
-        window.location.href = "/hq/login?evicted=1";
+        window.location.replace("/login?evicted=1");
         return;
       }
       if (res.success && res.salons) {
-        setSalons(res.salons as Salon[]);
+        setSalons(res.salons as SalonRow[]);
+        if (res.plansCatalog) setPlansCatalog(res.plansCatalog);
+        if (res.featuresCatalog) setFeaturesCatalog(res.featuresCatalog);
+      } else {
+        showToast(res.error || "Failed to load salons.", "error");
       }
+    } catch {
+      showToast("Network error loading salons.", "error");
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [showToast]);
 
   useEffect(() => {
-    refresh();
-  }, [refresh]);
+    fetchSalons();
+  }, [fetchSalons]);
 
-  const handleImpersonate = async (salon: Salon) => {
-    setImpersonatingId(salon._id);
-    try {
-      const res = await createSalonImpersonationUrlAction(salon._id);
-      if (res.success && res.url) {
-        window.open(res.url, "_blank");
+  useEffect(() => {
+    const interval = setInterval(async () => {
+      try {
+        const res = await checkHqSessionAction();
+        if (!res.valid) {
+          window.location.replace("/login?evicted=1");
+        }
+      } catch {
+        // ignore transient errors
+      }
+    }, 30000);
+    return () => clearInterval(interval);
+  }, []);
+
+  const nearExpiryCount = useMemo(
+    () =>
+      salons.filter((s) => {
+        if (s.planType === "lifetime" || s.status === "suspended") return false;
+        const d = getDaysRemaining(s.planExpiresAt);
+        return d !== null && d > 0 && d <= 10;
+      }).length,
+    [salons],
+  );
+
+  const filteredSalons = useMemo(() => {
+    let list = [...salons];
+
+    if (searchQuery.trim()) {
+      const q = searchQuery.trim().toLowerCase();
+      list = list.filter(
+        (s) =>
+          s.name.toLowerCase().includes(q) ||
+          s.tenantCode.toLowerCase().includes(q) ||
+          s.ownerEmail.toLowerCase().includes(q) ||
+          s.phone.toLowerCase().includes(q) ||
+          s.gstin.toLowerCase().includes(q),
+      );
+    }
+
+    if (filterStatus !== "all") {
+      if (filterStatus === "near_expiry") {
+        list = list.filter((s) => {
+          if (s.planType === "lifetime" || s.status === "suspended") return false;
+          const days = getDaysRemaining(s.planExpiresAt);
+          return days !== null && days > 0 && days <= 10;
+        });
       } else {
-        alert(res.error || "Failed to launch salon impersonation session.");
+        list = list.filter((s) => s.status === filterStatus);
       }
-    } catch {
-      alert("Network error launching salon session.");
-    } finally {
-      setImpersonatingId(null);
     }
-  };
 
-  const handleToggleStatus = async (salon: Salon) => {
-    setActionLoading(salon._id);
-    setOpenMenu(null);
-    try {
-      const res = await toggleTenantStatusAction(salon._id, salon.status !== "suspended");
-      if (!res.success && res.error?.includes("Unauthorized")) {
-        window.location.href = "/hq/login?evicted=1";
-        return;
-      }
-      await refresh();
-    } finally {
-      setActionLoading(null);
+    if (sortBy === "oldest") {
+      list.sort(
+        (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime(),
+      );
+    } else if (sortBy === "name") {
+      list.sort((a, b) => a.name.localeCompare(b.name));
+    } else if (sortBy === "expiring") {
+      list.sort((a, b) => {
+        const aTime = a.planExpiresAt
+          ? new Date(a.planExpiresAt).getTime()
+          : Number.MAX_SAFE_INTEGER;
+        const bTime = b.planExpiresAt
+          ? new Date(b.planExpiresAt).getTime()
+          : Number.MAX_SAFE_INTEGER;
+        return aTime - bTime;
+      });
+    } else {
+      list.sort(
+        (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+      );
     }
-  };
+
+    return list;
+  }, [salons, searchQuery, filterStatus, sortBy]);
 
   const handleRunExpiryCheck = async () => {
-    setCheckingExpirations(true);
-    setCheckResultToast(null);
+    setRunningCron(true);
     try {
       const res = await runPlanExpiryCheckAction();
       if (res.success && res.result) {
-        setCheckResultToast(
-          `Expiry check completed: ${res.result.emailsSent} email(s) sent, ${res.result.autoSuspended} auto-suspended.`
+        showToast(
+          `Expiry check completed — ${res.result.emailsSent} email(s) dispatched, ${res.result.autoSuspended} expired salon(s) suspended.`,
         );
-        await refresh();
+        fetchSalons();
       } else {
-        alert(res.error || "Failed to run expiry check.");
+        showToast(res.error || "Expiry check failed.", "error");
       }
     } catch {
-      alert("Network error executing expiry check.");
+      showToast("Network error running expiry check.", "error");
     } finally {
-      setCheckingExpirations(false);
+      setRunningCron(false);
     }
   };
 
-  const formatDate = (d?: string | null) => {
-    if (!d) return "—";
-    return new Date(d).toLocaleDateString("en-IN", {
-      day: "2-digit",
-      month: "short",
-      year: "numeric",
-    });
+  const handleConfirmToggleStatus = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!statusDialog) return;
+    setStatusUpdating(true);
+    try {
+      const res = await toggleTenantStatusAction(
+        statusDialog.salon._id,
+        statusDialog.suspend,
+        statusReason.trim() || undefined,
+      );
+      if (res.success) {
+        showToast(
+          `${statusDialog.salon.name} has been ${statusDialog.suspend ? "suspended" : "reactivated"}.`,
+        );
+        setStatusDialog(null);
+        setStatusReason("");
+        fetchSalons();
+      } else {
+        showToast(res.error || "Failed to update salon status.", "error");
+      }
+    } catch {
+      showToast("Network error updating salon status.", "error");
+    } finally {
+      setStatusUpdating(false);
+    }
   };
-
-  const getExpiryInfo = useCallback((salon: Salon) => {
-    if (salon.planType === "lifetime") {
-      return {
-        type: "lifetime",
-        label: "Lifetime Access",
-        isNearExpiry: false,
-        isGracePeriod: false,
-        isExpired: false,
-        badgeCls: "bg-galla-paper text-galla-ink-soft",
-      };
-    }
-
-    if (!salon.planExpiresAt) {
-      return {
-        type: "none",
-        label: "No Expiry",
-        isNearExpiry: false,
-        isGracePeriod: false,
-        isExpired: false,
-        badgeCls: "bg-galla-paper text-galla-ink-soft",
-      };
-    }
-
-    const msUntilExpiry = new Date(salon.planExpiresAt).getTime() - Date.now();
-    const hoursUntilExpiry = msUntilExpiry / (1000 * 60 * 60);
-    const daysUntilExpiry = Math.ceil(msUntilExpiry / (1000 * 60 * 60 * 24));
-    // Expired (passed 12:00 AM midnight)
-    if (msUntilExpiry <= 0) {
-      const isSuspended = salon.status === "suspended";
-      return {
-        type: "expired",
-        label: isSuspended ? (salon.suspendedReason === "plan_expired" ? "Suspended (Plan Expired)" : "Suspended") : "Expired",
-        isNearExpiry: false,
-        isGracePeriod: false,
-        isExpired: true,
-        badgeCls: "bg-galla-brick-soft text-galla-brick font-bold",
-      };
-    }
-
-    // Today (<= 24 hours)
-    if (daysUntilExpiry <= 1) {
-      return {
-        type: "today",
-        label: `⚠️ Expires Today (${Math.max(1, Math.round(hoursUntilExpiry))}h)`,
-        isNearExpiry: true,
-        isGracePeriod: false,
-        isExpired: false,
-        badgeCls: "bg-red-100 text-red-800 border border-red-300 font-bold",
-      };
-    }
-
-    // <= 3 days
-    if (daysUntilExpiry <= 3) {
-      return {
-        type: "3_days",
-        label: `Expires in ${daysUntilExpiry} days`,
-        isNearExpiry: true,
-        isGracePeriod: false,
-        isExpired: false,
-        badgeCls: "bg-orange-100 text-orange-800 border border-orange-300 font-semibold",
-      };
-    }
-
-    // <= 10 days
-    if (daysUntilExpiry <= 10) {
-      return {
-        type: "10_days",
-        label: `Expires in ${daysUntilExpiry} days`,
-        isNearExpiry: true,
-        isGracePeriod: false,
-        isExpired: false,
-        badgeCls: "bg-amber-100 text-amber-800 border border-amber-300 font-medium",
-      };
-    }
-
-    return {
-      type: "normal",
-      label: `${daysUntilExpiry} days left`,
-      isNearExpiry: false,
-      isGracePeriod: false,
-      isExpired: false,
-      badgeCls: "bg-galla-paper text-galla-ink-soft",
-    };
-  }, []);
-
-  const nearExpirySalons = useMemo(() => salons.filter((s) => getExpiryInfo(s).isNearExpiry), [salons, getExpiryInfo]);
-  const activeSalons = useMemo(() => salons.filter((s) => s.status === "active"), [salons]);
-  const trialSalons = useMemo(() => salons.filter((s) => s.status === "trial"), [salons]);
-  const suspendedSalons = useMemo(() => salons.filter((s) => s.status === "suspended"), [salons]);
-
-  const visibleSalons = useMemo(() => {
-    switch (filterStatus) {
-      case "near_expiry":
-        return nearExpirySalons;
-      case "active":
-        return activeSalons;
-      case "trial":
-        return trialSalons;
-      case "suspended":
-        return suspendedSalons;
-      default:
-        return salons;
-    }
-  }, [filterStatus, salons, nearExpirySalons, activeSalons, trialSalons, suspendedSalons]);
 
   return (
-    <div className="p-8">
+    <div className="p-4 sm:p-6 lg:p-8 space-y-5">
       {/* Header */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-6">
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <h1 className="text-[24px] font-bold text-galla-ink">Manage Salons</h1>
           <p className="text-[13px] text-galla-ink-soft mt-0.5">
             {salons.length} salon{salons.length !== 1 ? "s" : ""} registered on Galla
           </p>
         </div>
+
         <div className="flex items-center gap-2 flex-wrap">
           <button
+            type="button"
             onClick={handleRunExpiryCheck}
-            disabled={checkingExpirations}
+            disabled={runningCron}
             className="flex items-center gap-1.5 px-3 py-2 border border-amber-300 bg-amber-50 hover:bg-amber-100 rounded-[6px] text-[12px] font-semibold text-amber-900 transition-colors cursor-pointer disabled:opacity-40 shadow-2xs"
-            title="Check all salon expirations, dispatch automated emails (10d, 3d, 1d), and auto-suspend expired plans"
           >
-            <Send className={`h-3.5 w-3.5 ${checkingExpirations ? "animate-spin" : ""}`} />
-            <span>{checkingExpirations ? "Running Check…" : "Run Expiry Automation"}</span>
+            <Send className={`h-3.5 w-3.5 ${runningCron ? "animate-spin" : ""}`} />
+            <span>{runningCron ? "Running Check..." : "Run Expiry Automation"}</span>
           </button>
           <button
-            onClick={refresh}
+            type="button"
+            onClick={fetchSalons}
             disabled={loading}
             className="flex items-center gap-1.5 px-3 py-2 border border-galla-line rounded-[6px] text-[12px] font-medium text-galla-ink-soft hover:bg-galla-paper transition-colors cursor-pointer disabled:opacity-40 bg-white"
           >
@@ -318,7 +368,8 @@ function HqSalonsContent() {
             Refresh
           </button>
           <button
-            onClick={() => setProvisionOpen(true)}
+            type="button"
+            onClick={() => setShowProvisionModal(true)}
             className="flex items-center gap-1.5 bg-galla-teal hover:bg-galla-teal/90 text-white px-4 py-2 rounded-[6px] text-[13px] font-semibold transition-colors cursor-pointer shadow-sm"
           >
             <Plus className="h-4 w-4" />
@@ -327,363 +378,479 @@ function HqSalonsContent() {
         </div>
       </div>
 
-      {/* Expiry Automation Toast Notice */}
-      {checkResultToast && (
-        <div className="mb-4 bg-emerald-50 border border-emerald-300 text-emerald-900 px-4 py-2.5 rounded-[8px] text-[13px] flex items-center justify-between shadow-2xs animate-fadeIn">
-          <span>{checkResultToast}</span>
+      {/* Inline Toast Notice */}
+      {toast && (
+        <div
+          className={`flex items-center justify-between gap-3 rounded-[8px] border px-4 py-2.5 text-[13px] shadow-2xs ${
+            toast.tone === "error"
+              ? "border-red-300 bg-red-50 text-red-900"
+              : "border-emerald-300 bg-emerald-50 text-emerald-900"
+          }`}
+        >
+          <span>{toast.message}</span>
           <button
-            onClick={() => setCheckResultToast(null)}
-            className="text-[11px] font-bold text-emerald-700 hover:text-emerald-900 ml-4 cursor-pointer"
+            type="button"
+            onClick={() => setToast(null)}
+            className="rounded p-0.5 hover:bg-black/5 cursor-pointer"
           >
-            Dismiss
+            <X className="h-4 w-4" />
           </button>
         </div>
       )}
 
       {/* Near Expiry Alert Banner */}
-      {nearExpirySalons.length > 0 && filterStatus !== "near_expiry" && (
-        <div className="mb-5 bg-gradient-to-r from-amber-50 via-orange-50 to-amber-50 border border-amber-300 rounded-[10px] p-4 flex items-center justify-between shadow-2xs">
+      {nearExpiryCount > 0 && filterStatus !== "near_expiry" && (
+        <div className="bg-gradient-to-r from-amber-50 via-orange-50 to-amber-50 border border-amber-300 rounded-[10px] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs">
           <div className="flex items-center gap-3">
             <div className="h-9 w-9 rounded-full bg-amber-100 border border-amber-300 text-amber-800 flex items-center justify-center shrink-0">
               <AlertTriangle className="h-5 w-5" />
             </div>
             <div>
               <h3 className="text-[14px] font-bold text-amber-950">
-                Action Needed: {nearExpirySalons.length} Salon Plan{nearExpirySalons.length !== 1 ? "s" : ""} Near Expiration
+                Action Needed: {nearExpiryCount} Salon Plan
+                {nearExpiryCount !== 1 ? "s" : ""} Near Expiration
               </h3>
               <p className="text-[12.5px] text-amber-800 mt-0.5">
-                Automated email reminders are running for 10-day, 3-day, and 1-day intervals. Expired plans are auto-suspended at 12:00 AM midnight.
+                Automated email reminders run at 10d, 3d, and 1d intervals before
+                expiration.
               </p>
             </div>
           </div>
           <button
+            type="button"
             onClick={() => setFilterStatus("near_expiry")}
-            className="px-3.5 py-1.5 bg-amber-700 hover:bg-amber-800 text-white text-[12px] font-bold rounded-[6px] transition-colors shrink-0 shadow-xs cursor-pointer ml-3"
+            className="px-3.5 py-1.5 bg-amber-700 hover:bg-amber-800 text-white text-[12px] font-bold rounded-[6px] transition-colors shrink-0 shadow-xs cursor-pointer"
           >
-            Filter Near Expiry ({nearExpirySalons.length})
+            Filter Near Expiry ({nearExpiryCount})
           </button>
         </div>
       )}
 
-      {/* Filter Tabs */}
-      <div className="flex items-center gap-1.5 mb-4 overflow-x-auto pb-1">
-        <button
-          onClick={() => setFilterStatus("all")}
-          className={`px-3 py-1.5 rounded-[6px] text-[12.5px] font-medium transition-colors cursor-pointer ${
-            filterStatus === "all"
-              ? "bg-galla-ink text-white font-semibold shadow-xs"
-              : "bg-white text-galla-ink-soft hover:bg-galla-paper border border-galla-line"
-          }`}
-        >
-          All ({salons.length})
-        </button>
-        <button
-          onClick={() => setFilterStatus("near_expiry")}
-          className={`px-3 py-1.5 rounded-[6px] text-[12.5px] font-medium transition-colors cursor-pointer flex items-center gap-1.5 ${
-            filterStatus === "near_expiry"
-              ? "bg-amber-700 text-white font-bold shadow-xs"
-              : nearExpirySalons.length > 0
-              ? "bg-amber-50 text-amber-900 border border-amber-300 font-semibold"
-              : "bg-white text-galla-ink-soft hover:bg-galla-paper border border-galla-line"
-          }`}
-        >
-          <span>Near Expiry</span>
-          <span
-            className={`px-1.5 py-0.2 rounded-full text-[10.5px] font-bold ${
-              filterStatus === "near_expiry"
-                ? "bg-white/20 text-white"
-                : nearExpirySalons.length > 0
-                ? "bg-amber-200 text-amber-900"
-                : "bg-galla-paper text-galla-ink-soft"
-            }`}
+      {/* Search, Sort & Filter Bar */}
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+          {[
+            { id: "all" as const, label: `All (${salons.length})` },
+            { id: "near_expiry" as const, label: `Near Expiry (${nearExpiryCount})` },
+            { id: "active" as const, label: "Active" },
+            { id: "trial" as const, label: "Trial" },
+            { id: "suspended" as const, label: "Suspended" },
+          ].map((tab) => {
+            const active = filterStatus === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setFilterStatus(tab.id)}
+                className={`px-3 py-1.5 rounded-[6px] text-[12.5px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                  active
+                    ? tab.id === "near_expiry"
+                      ? "bg-amber-700 text-white font-semibold shadow-xs"
+                      : "bg-galla-ink text-white font-semibold shadow-xs"
+                    : "bg-white text-galla-ink-soft hover:bg-galla-paper border border-galla-line"
+                }`}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap">
+          <div className="relative flex-1 sm:w-64">
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-galla-ink-soft" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search name, code, email, phone..."
+              className="w-full rounded-[6px] border border-galla-line bg-white pl-8 pr-3 py-1.5 text-[12.5px] text-galla-ink placeholder:text-galla-ink-soft/60 focus:border-galla-teal focus:outline-none"
+            />
+          </div>
+          <select
+            value={sortBy}
+            onChange={(e) => setSortBy(e.target.value as SortOption)}
+            className="rounded-[6px] border border-galla-line bg-white px-2.5 py-1.5 text-[12.5px] font-medium text-galla-ink focus:border-galla-teal focus:outline-none"
           >
-            {nearExpirySalons.length}
-          </span>
-        </button>
-        <button
-          onClick={() => setFilterStatus("active")}
-          className={`px-3 py-1.5 rounded-[6px] text-[12.5px] font-medium transition-colors cursor-pointer ${
-            filterStatus === "active"
-              ? "bg-galla-ink text-white font-semibold shadow-xs"
-              : "bg-white text-galla-ink-soft hover:bg-galla-paper border border-galla-line"
-          }`}
-        >
-          Active ({activeSalons.length})
-        </button>
-        <button
-          onClick={() => setFilterStatus("trial")}
-          className={`px-3 py-1.5 rounded-[6px] text-[12.5px] font-medium transition-colors cursor-pointer ${
-            filterStatus === "trial"
-              ? "bg-galla-ink text-white font-semibold shadow-xs"
-              : "bg-white text-galla-ink-soft hover:bg-galla-paper border border-galla-line"
-          }`}
-        >
-          Trial ({trialSalons.length})
-        </button>
-        <button
-          onClick={() => setFilterStatus("suspended")}
-          className={`px-3 py-1.5 rounded-[6px] text-[12.5px] font-medium transition-colors cursor-pointer ${
-            filterStatus === "suspended"
-              ? "bg-galla-ink text-white font-semibold shadow-xs"
-              : "bg-white text-galla-ink-soft hover:bg-galla-paper border border-galla-line"
-          }`}
-        >
-          Suspended ({suspendedSalons.length})
-        </button>
+            <option value="newest">Newest First</option>
+            <option value="oldest">Oldest First</option>
+            <option value="expiring">Expiring Soonest</option>
+            <option value="name">Name A–Z</option>
+          </select>
+        </div>
       </div>
 
-      {/* Salons Table Container */}
-      <div className="bg-white border border-galla-line rounded-[10px] min-h-[300px] shadow-sm relative">
-        <table className="w-full text-left border-collapse">
-          <thead>
-            <tr className="bg-galla-paper/70 border-b border-galla-line text-[11px] font-semibold text-galla-ink-soft uppercase tracking-wider rounded-t-[10px]">
-              <th className="px-5 py-3.5">Salon Profile</th>
-              <th className="px-5 py-3.5">Owner / Contact</th>
-              <th className="px-5 py-3.5">Status</th>
-              <th className="px-5 py-3.5">Plan</th>
-              <th className="px-5 py-3.5">Expiry / Grace</th>
-              <th className="px-5 py-3.5 text-right">Actions</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-galla-line text-[13px] text-galla-ink">
-            {loading ? (
-              <TableRowSkeleton rows={6} cols={6} />
-            ) : visibleSalons.length === 0 ? (
-              <tr>
-                <td colSpan={6} className="px-5 py-12 text-center text-galla-ink-soft text-[13px]">
-                  {filterStatus === "near_expiry"
-                    ? "No salons currently near expiry."
-                    : filterStatus === "suspended"
-                    ? "No suspended salons."
-                    : "No salons provisioned yet. Click \"Provision Salon\" above to create your first tenant."}
-                </td>
-              </tr>
-            ) : (
-              visibleSalons.map((salon, index) => {
-                const expiryInfo = getExpiryInfo(salon);
-                const isNearBottom = index >= visibleSalons.length - 2 || visibleSalons.length <= 2;
+      {/* Content */}
+      {loading ? (
+        <div className="flex items-center justify-center rounded-[10px] border border-galla-line bg-white py-20 text-[13px] text-galla-ink-soft gap-2">
+          <Loader2 className="h-4 w-4 animate-spin" />
+          Loading salons...
+        </div>
+      ) : filteredSalons.length === 0 ? (
+        <div className="rounded-[10px] border border-galla-line bg-white p-12 text-center text-[13px] text-galla-ink-soft">
+          No salons match the current filter.
+        </div>
+      ) : (
+        <>
+          {/* Desktop Table */}
+          <div className="hidden lg:block overflow-hidden rounded-[10px] border border-galla-line bg-white shadow-2xs">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="border-b border-galla-line bg-galla-paper/60 text-[11px] font-semibold uppercase tracking-wider text-galla-ink-soft">
+                  <th className="px-4 py-3">Salon &amp; Owner</th>
+                  <th className="px-4 py-3">Registered</th>
+                  <th className="px-4 py-3">Plan &amp; Add-Ons</th>
+                  <th className="px-4 py-3">Status</th>
+                  <th className="px-4 py-3 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-galla-line text-[13px]">
+                {filteredSalons.map((salon) => {
+                  const daysLeft = getDaysRemaining(salon.planExpiresAt);
+                  const isNearExpiry =
+                    salon.planType !== "lifetime" &&
+                    salon.status !== "suspended" &&
+                    daysLeft !== null &&
+                    daysLeft > 0 &&
+                    daysLeft <= 10;
 
-                return (
-                  <tr
-                    key={salon._id}
-                    className={`transition-colors ${
-                      expiryInfo.isGracePeriod
-                        ? "bg-red-50/50 hover:bg-red-50/80"
-                        : expiryInfo.isNearExpiry
-                        ? "bg-amber-50/30 hover:bg-amber-50/60"
-                        : "hover:bg-galla-paper/40"
-                    }`}
-                  >
-                    {/* Salon Profile */}
-                    <td className="px-5 py-4">
-                      <div className="flex items-start gap-2.5">
-                        <div className="h-8 w-8 rounded-[6px] bg-galla-paper border border-galla-line flex items-center justify-center text-galla-teal shrink-0 mt-0.5">
-                          <Building className="h-4 w-4" />
-                        </div>
-                        <div>
-                          <p className="font-semibold text-galla-ink text-[14px]">{salon.name}</p>
-                          <div className="flex items-center gap-2 mt-0.5">
-                            {salon.tenantCode && (
-                              <span className="text-[11px] font-mono bg-galla-paper px-1.5 py-0.2 rounded border border-galla-line text-galla-ink-soft">
-                                {salon.tenantCode}
-                              </span>
-                            )}
-                            <span className="text-[11px] text-galla-ink-soft">{salon.slug}</span>
-                          </div>
-                          {salon.address && (
-                            <p className="text-[11px] text-galla-ink-soft/80 mt-0.5 truncate max-w-xs">
-                              {salon.address}
-                            </p>
+                  return (
+                    <tr
+                      key={salon._id}
+                      className="hover:bg-galla-paper/40 transition-colors"
+                    >
+                      <td className="px-4 py-3.5">
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setDetailsTenantId(salon._id)}
+                            className="font-semibold text-galla-ink hover:text-galla-teal text-left cursor-pointer"
+                          >
+                            {salon.name}
+                          </button>
+                          {salon.tenantCode && (
+                            <span className="rounded-[4px] bg-galla-paper border border-galla-line px-1.5 py-0.5 font-mono text-[11px] font-semibold text-galla-ink-soft">
+                              {salon.tenantCode}
+                            </span>
                           )}
                         </div>
-                      </div>
-                    </td>
+                        <p className="text-[12px] text-galla-ink-soft mt-0.5">
+                          {salon.ownerEmail || "No owner email"}
+                          {salon.phone ? ` • ${salon.phone}` : ""}
+                        </p>
+                      </td>
 
-                    {/* Owner / Contact */}
-                    <td className="px-5 py-4">
-                      <div className="space-y-1">
-                        {salon.ownerEmail && (
-                          <div className="flex items-center gap-1.5 text-[12px] text-galla-ink">
-                            <Mail className="h-3.5 w-3.5 text-galla-ink-soft shrink-0" />
-                            <span className="font-mono">{salon.ownerEmail}</span>
-                          </div>
-                        )}
-                        {salon.phone && (
-                          <div className="flex items-center gap-1.5 text-[12px] text-galla-ink-soft">
-                            <Phone className="h-3.5 w-3.5 text-galla-ink-soft shrink-0" />
-                            <span>{salon.phone}</span>
-                          </div>
-                        )}
-                      </div>
-                    </td>
+                      <td className="px-4 py-3.5 text-[12px] text-galla-ink-soft whitespace-nowrap">
+                        {formatShortDate(salon.createdAt)}
+                      </td>
 
-                    {/* Status */}
-                    <td className="px-5 py-4">
-                      <StatusBadge status={salon.status} suspendedReason={salon.suspendedReason} />
-                    </td>
+                      <td className="px-4 py-3.5 text-[12px]">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <PlanBadge plan={salon.planType} planKey={salon.planKey} />
+                          {salon.activeAddonsCount > 0 && (
+                            <span className="rounded-full bg-galla-sage-soft px-2 py-0.5 text-[10.5px] font-semibold text-galla-sage">
+                              +{salon.activeAddonsCount} add-on
+                              {salon.activeAddonsCount === 1 ? "" : "s"}
+                            </span>
+                          )}
+                          {isNearExpiry && (
+                            <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10.5px] font-semibold text-amber-800">
+                              {daysLeft}d left
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-galla-ink-soft mt-1">
+                          {salon.planType === "lifetime"
+                            ? "No Expiry"
+                            : formatShortDate(salon.planExpiresAt)}
+                        </p>
+                      </td>
 
-                    {/* Plan */}
-                    <td className="px-5 py-4">
-                      <PlanBadge plan={salon.planType} />
-                    </td>
+                      <td className="px-4 py-3.5">
+                        <StatusBadge
+                          status={salon.status}
+                          suspendedReason={salon.suspendedReason}
+                        />
+                      </td>
 
-                    {/* Expiry / Grace */}
-                    <td className="px-5 py-4">
-                      {salon.planType === "lifetime" ? (
-                        <span className="text-galla-ink-soft text-[12px] font-medium">Lifetime Access</span>
-                      ) : (
-                        <div>
-                          <p
-                            className={`font-medium ${
-                              expiryInfo.isExpired
-                                ? "text-galla-brick font-semibold"
-                                : expiryInfo.isNearExpiry
-                                ? "text-amber-800 font-semibold"
-                                : "text-galla-ink"
+                      <td className="px-4 py-3.5">
+                        <div className="flex items-center justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setRechargingSalon(salon)}
+                            className="inline-flex items-center gap-1 rounded-[6px] bg-galla-teal px-2.5 py-1.5 text-[12px] font-semibold text-white hover:bg-galla-teal/90 cursor-pointer"
+                          >
+                            <Zap className="h-3.5 w-3.5" />
+                            Recharge
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setDetailsTenantId(salon._id)}
+                            className="inline-flex items-center gap-1 rounded-[6px] border border-galla-line bg-white px-2.5 py-1.5 text-[12px] font-medium text-galla-ink hover:bg-galla-paper cursor-pointer"
+                          >
+                            <History className="h-3.5 w-3.5 text-galla-teal" />
+                            Details
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setEditingSalon(salon)}
+                            title="Edit Profile & PINs"
+                            className="inline-flex items-center gap-1 rounded-[6px] border border-galla-line bg-white px-2.5 py-1.5 text-[12px] font-medium text-galla-ink hover:bg-galla-paper cursor-pointer"
+                          >
+                            <SlidersHorizontal className="h-3.5 w-3.5 text-galla-ink-soft" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setImpersonatingSalon(salon)}
+                            title="Login as Shop (Support)"
+                            className="inline-flex items-center gap-1 rounded-[6px] border border-galla-line bg-white px-2.5 py-1.5 text-[12px] font-medium text-galla-ink hover:bg-galla-paper cursor-pointer"
+                          >
+                            <ExternalLink className="h-3.5 w-3.5 text-galla-ink-soft" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setStatusDialog({
+                                salon,
+                                suspend: salon.status !== "suspended",
+                              })
+                            }
+                            title={
+                              salon.status === "suspended"
+                                ? "Reactivate Salon"
+                                : "Suspend Salon"
+                            }
+                            className={`inline-flex items-center gap-1 rounded-[6px] px-2.5 py-1.5 text-[12px] font-semibold cursor-pointer ${
+                              salon.status === "suspended"
+                                ? "bg-galla-sage text-white hover:bg-galla-sage/90"
+                                : "border border-galla-brick/30 bg-galla-brick-soft text-galla-brick hover:bg-galla-brick/15"
                             }`}
                           >
-                            {formatDate(salon.planExpiresAt)}
-                          </p>
-                          <div className="mt-1">
-                            <span className={`inline-block text-[11px] px-2 py-0.5 rounded-[4px] ${expiryInfo.badgeCls}`}>
-                              {expiryInfo.label}
-                            </span>
-                          </div>
-                        </div>
-                      )}
-                    </td>
-
-                    {/* Actions */}
-                    <td className="px-5 py-4 text-right">
-                      <div className="flex items-center justify-end gap-1.5 relative">
-                        <button
-                          onClick={() => handleImpersonate(salon)}
-                          disabled={impersonatingId === salon._id}
-                          className="px-2.5 py-1.5 text-[12px] font-semibold text-purple-700 bg-purple-50 hover:bg-purple-100 border border-purple-200 rounded-[5px] transition-colors cursor-pointer flex items-center gap-1.5 shadow-2xs"
-                          title="Open Salon Counter as Admin in a new tab"
-                        >
-                          {impersonatingId === salon._id ? (
-                            <RefreshCw className="h-3.5 w-3.5 animate-spin" />
-                          ) : (
-                            <ExternalLink className="h-3.5 w-3.5" />
-                          )}
-                          <span>Open Salon</span>
-                        </button>
-
-                        <button
-                          onClick={() => setManageSalon(salon)}
-                          className="px-3 py-1.5 text-[12px] font-semibold text-galla-teal border border-galla-teal/30 hover:bg-galla-teal-soft rounded-[5px] transition-colors cursor-pointer"
-                        >
-                          Manage Plan
-                        </button>
-
-                        <div className="relative">
-                          <button
-                            onClick={() => setOpenMenu(openMenu === salon._id ? null : salon._id)}
-                            className="p-1.5 text-galla-ink-soft hover:text-galla-ink hover:bg-galla-paper rounded-[5px] transition-colors cursor-pointer border border-transparent hover:border-galla-line"
-                            disabled={actionLoading === salon._id}
-                          >
-                            <MoreVertical className="h-4 w-4" />
+                            {salon.status === "suspended" ? (
+                              <ShieldCheck className="h-3.5 w-3.5" />
+                            ) : (
+                              <ShieldAlert className="h-3.5 w-3.5" />
+                            )}
                           </button>
-
-                          {openMenu === salon._id && (
-                            <div
-                              className={`absolute right-0 z-50 w-56 bg-white border border-galla-line rounded-[8px] shadow-xl py-1.5 text-[13px] font-medium animate-in fade-in duration-100 ${
-                                isNearBottom ? "bottom-9" : "top-9"
-                              }`}
-                            >
-                              <button
-                                onClick={() => {
-                                  setOpenMenu(null);
-                                  handleImpersonate(salon);
-                                }}
-                                className="w-full text-left px-4 py-2 hover:bg-purple-50 text-purple-700 transition-colors flex items-center gap-2 cursor-pointer border-b border-galla-line/60"
-                              >
-                                <ExternalLink className="h-3.5 w-3.5 text-purple-600" />
-                                <span>Login as Shop (Admin Tab)</span>
-                              </button>
-
-                              <button
-                                onClick={() => {
-                                  setOpenMenu(null);
-                                  setManageSalon(salon);
-                                }}
-                                className="w-full text-left px-4 py-2 hover:bg-galla-paper transition-colors flex items-center gap-2 text-galla-ink cursor-pointer"
-                              >
-                                <Edit className="h-3.5 w-3.5 text-galla-teal" />
-                                <span>Edit Salon Profile</span>
-                              </button>
-
-                              <button
-                                onClick={() => {
-                                  setOpenMenu(null);
-                                  setManageSalon(salon);
-                                }}
-                                className="w-full text-left px-4 py-2 hover:bg-galla-paper transition-colors flex items-center gap-2 text-galla-ink cursor-pointer border-b border-galla-line/60"
-                              >
-                                <CreditCard className="h-3.5 w-3.5 text-galla-brass" />
-                                <span>Extend / Change Plan</span>
-                              </button>
-
-                              <button
-                                onClick={() => handleToggleStatus(salon)}
-                                className={`w-full text-left px-4 py-2 hover:bg-galla-paper transition-colors flex items-center gap-2 cursor-pointer ${
-                                  salon.status === "suspended"
-                                    ? "text-galla-sage hover:bg-galla-sage-soft"
-                                    : "text-galla-brick hover:bg-galla-brick-soft"
-                                }`}
-                              >
-                                {salon.status === "suspended" ? (
-                                  <>
-                                    <ShieldCheck className="h-3.5 w-3.5" />
-                                    <span>Reactivate Salon</span>
-                                  </>
-                                ) : (
-                                  <>
-                                    <ShieldAlert className="h-3.5 w-3.5" />
-                                    <span>Suspend Salon</span>
-                                  </>
-                                )}
-                              </button>
-                            </div>
-                          )}
                         </div>
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })
-            )}
-          </tbody>
-        </table>
-      </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
 
-      {/* Outside click listener backdrop to close active 3-dot dropdown */}
-      {openMenu && (
-        <div
-          className="fixed inset-0 z-40"
-          onClick={() => setOpenMenu(null)}
-          onKeyDown={(e) => e.key === "Escape" && setOpenMenu(null)}
-        />
+          {/* Mobile & Tablet Card Grid */}
+          <div className="grid grid-cols-1 gap-3 lg:hidden sm:grid-cols-2">
+            {filteredSalons.map((salon) => (
+              <div
+                key={salon._id}
+                className="rounded-[10px] border border-galla-line bg-white p-4 shadow-2xs space-y-3"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <button
+                      type="button"
+                      onClick={() => setDetailsTenantId(salon._id)}
+                      className="text-[15px] font-bold text-galla-ink hover:text-galla-teal truncate block text-left"
+                    >
+                      {salon.name}
+                    </button>
+                    <p className="text-[12px] text-galla-ink-soft mt-0.5 truncate">
+                      <span className="font-mono font-semibold">
+                        {salon.tenantCode || "NO-CODE"}
+                      </span>{" "}
+                      • {salon.ownerEmail || "—"}
+                    </p>
+                  </div>
+                  <StatusBadge
+                    status={salon.status}
+                    suspendedReason={salon.suspendedReason}
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 gap-2 rounded-[6px] bg-galla-paper p-2.5 text-[12px]">
+                  <div>
+                    <p className="text-galla-ink-soft text-[11px]">Registered</p>
+                    <p className="font-semibold text-galla-ink">
+                      {formatShortDate(salon.createdAt)}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-galla-ink-soft text-[11px]">Plan &amp; Expiry</p>
+                    <p className="font-semibold capitalize text-galla-ink">
+                      {salon.planKey || salon.planType}{" "}
+                      {salon.planType !== "lifetime"
+                        ? `• ${formatShortDate(salon.planExpiresAt)}`
+                        : ""}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex gap-1.5 pt-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setRechargingSalon(salon)}
+                    className="flex-1 inline-flex items-center justify-center gap-1 rounded-[6px] bg-galla-teal px-2.5 py-2 text-[12px] font-semibold text-white"
+                  >
+                    <Zap className="h-3.5 w-3.5" />
+                    Recharge
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDetailsTenantId(salon._id)}
+                    className="flex-1 inline-flex items-center justify-center gap-1 rounded-[6px] border border-galla-line px-2.5 py-2 text-[12px] font-semibold text-galla-ink"
+                  >
+                    <History className="h-3.5 w-3.5 text-galla-teal" />
+                    Details
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setImpersonatingSalon(salon)}
+                    className="inline-flex items-center justify-center rounded-[6px] border border-galla-line px-3 py-2 text-[12px] font-semibold text-galla-ink"
+                    aria-label="Support Access"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </>
       )}
 
-      {/* Modals */}
+      {/* Modals & Drawers */}
       <ProvisionSalonModal
-        isOpen={provisionOpen}
+        isOpen={showProvisionModal}
         onClose={() => {
-          setProvisionOpen(false);
-          refresh();
+          setShowProvisionModal(false);
+          fetchSalons();
         }}
       />
 
-      {manageSalon && (
+      {editingSalon && (
         <ManagePlanModal
-          salon={manageSalon}
+          salon={editingSalon}
           onClose={() => {
-            setManageSalon(null);
-            refresh();
+            setEditingSalon(null);
+            fetchSalons();
           }}
         />
+      )}
+
+      <RechargeModal
+        isOpen={Boolean(rechargingSalon)}
+        salon={rechargingSalon}
+        plansCatalog={plansCatalog}
+        featuresCatalog={featuresCatalog}
+        onClose={() => setRechargingSalon(null)}
+        onSuccess={(msg) => {
+          showToast(msg, "success");
+          fetchSalons();
+        }}
+      />
+
+      <ImpersonateReasonModal
+        isOpen={Boolean(impersonatingSalon)}
+        salon={impersonatingSalon}
+        onClose={() => setImpersonatingSalon(null)}
+        onSuccess={(msg) => showToast(msg, "success")}
+      />
+
+      <SalonDetailsDrawer
+        tenantId={detailsTenantId}
+        onClose={() => setDetailsTenantId(null)}
+        onRecharge={(id) => {
+          const found = salons.find((s) => s._id === id);
+          if (found) {
+            setDetailsTenantId(null);
+            setRechargingSalon(found);
+          }
+        }}
+        onManagePlan={(id) => {
+          const found = salons.find((s) => s._id === id);
+          if (found) {
+            setDetailsTenantId(null);
+            setEditingSalon(found);
+          }
+        }}
+        onImpersonate={(id) => {
+          const found = salons.find((s) => s._id === id);
+          if (found) {
+            setDetailsTenantId(null);
+            setImpersonatingSalon(found);
+          }
+        }}
+        onToggleStatus={(id, suspend) => {
+          const found = salons.find((s) => s._id === id);
+          if (found) {
+            setDetailsTenantId(null);
+            setStatusDialog({ salon: found, suspend });
+          }
+        }}
+        onToast={showToast}
+        onMutated={fetchSalons}
+      />
+
+      {statusDialog && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-galla-ink/50 p-4 backdrop-blur-xs">
+          <div className="w-full max-w-md rounded-[10px] bg-white p-6 shadow-xl border border-galla-line space-y-4">
+            <h2 className="text-[17px] font-bold text-galla-ink">
+              {statusDialog.suspend
+                ? "Suspend Salon Access?"
+                : "Reactivate Salon Access?"}
+            </h2>
+            <p className="text-[12.5px] text-galla-ink-soft leading-relaxed">
+              {statusDialog.suspend
+                ? `Suspending ${statusDialog.salon.name} immediately ends active sessions and blocks counter sign-in.`
+                : `Reactivating ${statusDialog.salon.name} restores salon login and dashboard access.`}
+            </p>
+            <form onSubmit={handleConfirmToggleStatus} className="space-y-3">
+              <div>
+                <label className="block text-[11px] font-semibold uppercase tracking-wide text-galla-ink-soft mb-1">
+                  Reason (Optional)
+                </label>
+                <input
+                  type="text"
+                  maxLength={300}
+                  value={statusReason}
+                  onChange={(e) => setStatusReason(e.target.value)}
+                  placeholder={
+                    statusDialog.suspend
+                      ? "e.g. Unpaid renewal / Owner requested pause"
+                      : "e.g. Renewal payment confirmed"
+                  }
+                  className="w-full rounded-[6px] border border-galla-line bg-galla-paper px-3 py-2 text-[13.5px] text-galla-ink focus:border-galla-teal focus:outline-none"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStatusDialog(null);
+                    setStatusReason("");
+                  }}
+                  className="rounded-[6px] border border-galla-line px-4 py-2 text-[12.5px] font-medium text-galla-ink-soft hover:bg-galla-paper cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={statusUpdating}
+                  className={`inline-flex items-center gap-1.5 rounded-[6px] px-4 py-2 text-[12.5px] font-semibold text-white cursor-pointer disabled:opacity-60 ${
+                    statusDialog.suspend
+                      ? "bg-galla-brick hover:bg-galla-brick/90"
+                      : "bg-galla-sage hover:bg-galla-sage/90"
+                  }`}
+                >
+                  {statusUpdating && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                  {statusDialog.suspend ? "Confirm Suspend" : "Confirm Reactivate"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
       )}
     </div>
   );
@@ -691,8 +858,14 @@ function HqSalonsContent() {
 
 export default function HqSalonsPage() {
   return (
-    <React.Suspense fallback={<HqSalonsLoading />}>
-      <HqSalonsContent />
-    </React.Suspense>
+    <Suspense
+      fallback={
+        <div className="flex items-center justify-center py-20 text-[13px] text-galla-ink-soft">
+          Loading salons...
+        </div>
+      }
+    >
+      <SalonsDirectoryContent />
+    </Suspense>
   );
 }

@@ -24,6 +24,10 @@ import {
   type PlanType,
 } from "@/app/hq/actions";
 import { formatCooldownTimer, formatPhoneNumber, formatPhoneInput } from "@/lib/utils";
+import {
+  BillingLedgerFields,
+  type BillingPaymentMode,
+} from "@/components/hq/billing-ledger-fields";
 
 interface Props {
   isOpen: boolean;
@@ -67,6 +71,9 @@ export function ProvisionSalonModal({ isOpen, onClose }: Props) {
   const [planType, setPlanType] = useState<PlanType>("trial");
   const [trialDays, setTrialDays] = useState(28);
   const [expiresAt, setExpiresAt] = useState(() => calculateDateFromDays(28));
+  const [amountPaid, setAmountPaid] = useState("");
+  const [paymentMode, setPaymentMode] = useState<BillingPaymentMode>("");
+  const [paymentNote, setPaymentNote] = useState("");
 
   const [step, setStep] = useState<"form" | "otp">("form");
   const [verificationToken, setVerificationToken] = useState("");
@@ -182,6 +189,9 @@ export function ProvisionSalonModal({ isOpen, onClose }: Props) {
     planType,
     trialDays: planType !== "lifetime" ? trialDays : undefined,
     expiresAt: planType !== "lifetime" ? expiresAt : undefined,
+    amountPaid: amountPaid.trim() ? Number(amountPaid) : undefined,
+    paymentMode: paymentMode || undefined,
+    paymentNote: paymentNote.trim() || undefined,
   });
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -690,6 +700,16 @@ export function ProvisionSalonModal({ isOpen, onClose }: Props) {
                   )}
                 </div>
               )}
+
+              <BillingLedgerFields
+                amountPaid={amountPaid}
+                onAmountPaidChange={setAmountPaid}
+                paymentMode={paymentMode}
+                onPaymentModeChange={setPaymentMode}
+                paymentNote={paymentNote}
+                onPaymentNoteChange={setPaymentNote}
+                title="Initial Subscription Billing (Optional)"
+              />
             </div>
 
             {/* ── Security & Credentials (Collapsible) ───────── */}
