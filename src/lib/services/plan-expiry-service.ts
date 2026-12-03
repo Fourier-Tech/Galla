@@ -1,5 +1,6 @@
 import { connectToDatabase } from "@/lib/db/mongodb";
-import { Tenant, ITenant } from "@/lib/db/models/tenant.model";
+import { Tenant } from "@/lib/db/models/tenant.model";
+import { SubscriptionEvent } from "@/lib/db/models/subscription-event.model";
 import { User } from "@/lib/db/models/user.model";
 import { triggerTenantEvent } from "@/lib/realtime/pusher-server";
 import { sendBillingEmail } from "@/lib/email/email-service";
@@ -246,7 +247,7 @@ export async function processPlanExpirations(): Promise<PlanExpiryCheckResult> {
         }
 
         const stages = tenant.expiryNotificationStages || [];
-        let updatedStages = [...stages];
+        const updatedStages = [...stages];
         let stagesModified = false;
 
         // Stage 1: 10 days prior (between 10 days and 3 days)
@@ -320,6 +321,22 @@ export async function processPlanExpirations(): Promise<PlanExpiryCheckResult> {
             );
             tenant.status = "suspended";
             tenant.suspendedReason = "plan_expired";
+
+            try {
+              await SubscriptionEvent.create({
+                tenantId: tenant._id,
+                action: "suspended",
+                planType: tenant.planType,
+                previousPlanType: tenant.planType,
+                periodStart: new Date(),
+                periodEnd: tenant.planExpiresAt ? new Date(tenant.planExpiresAt) : null,
+                durationDays: null,
+                paymentNote: "Auto-suspended upon plan expiration",
+                recordedBy: "system_cron",
+              });
+            } catch (subErr) {
+              console.error("[PlanExpiry] Failed to record SubscriptionEvent:", subErr);
+            }
 
             // Realtime displacement: notify any active counter sessions to kick out
             try {
