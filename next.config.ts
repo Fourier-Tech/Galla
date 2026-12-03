@@ -4,6 +4,12 @@ import type { NextConfig } from "next";
 process.env.TZ = "Asia/Kolkata";
 
 const nextConfig: NextConfig = {
+  allowedDevOrigins: [
+    "**.localhost",
+    "**.sslip.io",
+    "**.nip.io",
+    "**.galla.fouriertech.in",
+  ],
   experimental: {
     serverActions: {
       bodySizeLimit: "6mb",
