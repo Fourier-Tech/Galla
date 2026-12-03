@@ -39,7 +39,7 @@ export function useTenantSubscription<T = unknown>({
   tenantId,
   event,
   onEvent,
-  isPrivate = false,
+  isPrivate = true,
 }: {
   tenantId?: string | null;
   event: string;

@@ -1,74 +1,19 @@
 import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
 import { verifyEmailConfig, sendEmail, GALLA_EMAIL_IDENTITIES } from "@/lib/email/email-service";
 import { renderOtpEmail } from "@/lib/email/templates/otp-template";
 import { renderWelcomeEmail } from "@/lib/email/templates/welcome-template";
 import { renderOrderReceiptEmail } from "@/lib/email/templates/order-receipt-template";
-import { auth } from "@/auth";
+import { verifyCronSecretRequest } from "@/lib/auth/admin-auth";
 
 export const dynamic = "force-dynamic";
 
-/**
- * Checks authorization for the diagnostic test endpoint.
- */
-async function isAuthorized(request: NextRequest): Promise<boolean> {
-  // Always allowed in local development
-  if (process.env.NODE_ENV === "development") {
-    return true;
-  }
+const testEmailPayloadSchema = z.object({
+  to: z.string().trim().email("Valid recipient email is required."),
+  type: z.enum(["otp", "welcome", "receipt"]).default("otp"),
+});
 
-  // Check shared secret header or query param
-  const expectedSecret = process.env.CRON_SECRET || process.env.AUTH_SECRET;
-  const providedSecret =
-    request.headers.get("x-admin-secret") ||
-    request.nextUrl.searchParams.get("secret");
-
-  if (expectedSecret && providedSecret === expectedSecret) {
-    return true;
-  }
-
-  // Check admin session
-  try {
-    const session = await auth();
-    if (session?.user && (session.user as any).role === "owner") {
-      return true;
-    }
-  } catch {
-    // Ignore auth session error
-  }
-
-  return false;
-}
-
-/**
- * GET /api/admin/test-email
- * Checks Brevo connection status or sends a test email if ?to=recipient@example.com is provided.
- */
-export async function GET(request: NextRequest) {
-  if (!(await isAuthorized(request))) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
-
-  const to = request.nextUrl.searchParams.get("to");
-  const type = request.nextUrl.searchParams.get("type") || "otp"; // "otp" | "welcome" | "receipt"
-
-  // If no recipient is provided, return connection status
-  if (!to) {
-    const status = await verifyEmailConfig();
-    return NextResponse.json({
-      service: "Brevo Transactional Email",
-      domain: "fouriertech.in",
-      identities: {
-        sender: `${process.env.EMAIL_FROM_NAME || "Galla"} <${process.env.EMAIL_FROM_ADDRESS || "noreply@fouriertech.in"}>`,
-        supportReplyTo: `${process.env.EMAIL_SUPPORT_ADDRESS || "galla.support@fouriertech.in"}`,
-        billingReplyTo: `${process.env.EMAIL_BILLING_ADDRESS || "galla.billing@fouriertech.in"}`,
-        contactReplyTo: `${process.env.EMAIL_CONTACT_ADDRESS || "galla.contact@fouriertech.in"}`,
-      },
-      status,
-      help: "Provide ?to=your-email@example.com&type=otp|receipt|welcome to dispatch a live test email.",
-    });
-  }
-
-  // Dispatch live test email
+async function dispatchTestEmail(to: string, type: "otp" | "welcome" | "receipt") {
   let html = "";
   let text = "";
   let subject = "";
@@ -104,7 +49,6 @@ export async function GET(request: NextRequest) {
     text = res.text;
     subject = "[Test] Receipt for ORD-9901 — Aashika Beauty Care";
   } else {
-    // Default: OTP
     const res = renderOtpEmail({
       salonName: "Aashika Beauty Care",
       otp: "849201",
@@ -140,30 +84,74 @@ export async function GET(request: NextRequest) {
 }
 
 /**
+ * GET /api/admin/test-email
+ * Checks Brevo connection status or sends a test email if ?to=recipient@example.com is provided.
+ */
+export async function GET(request: NextRequest) {
+  const authCheck = verifyCronSecretRequest(request, {
+    allowDevBypass: true,
+    extraHeaderName: "x-admin-secret",
+  });
+  if (!authCheck.ok) {
+    return NextResponse.json({ error: authCheck.error }, { status: authCheck.status });
+  }
+
+  const to = request.nextUrl.searchParams.get("to");
+  const typeParam = request.nextUrl.searchParams.get("type") || "otp";
+
+  // If no recipient is provided, return connection status
+  if (!to) {
+    const status = await verifyEmailConfig();
+    return NextResponse.json({
+      service: "Brevo Transactional Email",
+      domain: "fouriertech.in",
+      identities: {
+        sender: `${process.env.EMAIL_FROM_NAME || "Galla"} <${process.env.EMAIL_FROM_ADDRESS || "noreply@fouriertech.in"}>`,
+        supportReplyTo: `${process.env.EMAIL_SUPPORT_ADDRESS || "galla.support@fouriertech.in"}`,
+        billingReplyTo: `${process.env.EMAIL_BILLING_ADDRESS || "galla.billing@fouriertech.in"}`,
+        contactReplyTo: `${process.env.EMAIL_CONTACT_ADDRESS || "galla.contact@fouriertech.in"}`,
+      },
+      status,
+      help: "Provide ?to=your-email@example.com&type=otp|receipt|welcome to dispatch a live test email.",
+    });
+  }
+
+  const parsed = testEmailPayloadSchema.safeParse({ to, type: typeParam });
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: parsed.error.issues[0]?.message || "Invalid query parameters" },
+      { status: 400 }
+    );
+  }
+
+  return dispatchTestEmail(parsed.data.to, parsed.data.type);
+}
+
+/**
  * POST /api/admin/test-email
  * Accepts JSON: { to: string, type?: "otp" | "welcome" | "receipt" }
  */
 export async function POST(request: NextRequest) {
-  if (!(await isAuthorized(request))) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  const authCheck = verifyCronSecretRequest(request, {
+    allowDevBypass: true,
+    extraHeaderName: "x-admin-secret",
+  });
+  if (!authCheck.ok) {
+    return NextResponse.json({ error: authCheck.error }, { status: authCheck.status });
   }
 
   try {
     const body = await request.json();
-    const to = body.to;
-    const type = body.type || "otp";
-
-    if (!to) {
-      return NextResponse.json({ error: "Recipient email ('to') is required." }, { status: 400 });
+    const parsed = testEmailPayloadSchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: parsed.error.issues[0]?.message || "Invalid request payload" },
+        { status: 400 }
+      );
     }
 
-    const fakeUrl = new URL(request.url);
-    fakeUrl.searchParams.set("to", to);
-    fakeUrl.searchParams.set("type", type);
-
-    const fakeReq = new NextRequest(fakeUrl, { headers: request.headers });
-    return GET(fakeReq);
-  } catch (err: any) {
-    return NextResponse.json({ error: err.message || "Invalid JSON body" }, { status: 400 });
+    return dispatchTestEmail(parsed.data.to, parsed.data.type);
+  } catch {
+    return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
   }
 }

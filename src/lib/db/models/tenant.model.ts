@@ -1,5 +1,4 @@
 import mongoose, { Document, Model, Schema } from "mongoose";
-import bcrypt from "bcryptjs";
 import { formatPhoneNumber } from "@/lib/utils";
 
 export interface ITenantSettings {
@@ -79,10 +78,12 @@ const TenantSchema = new Schema<ITenant>(
     ownerPinHash: {
       type: String,
       default: null,
+      select: false,
     },
     staffPinHash: {
       type: String,
       default: null,
+      select: false,
     },
     phone: {
       type: String,
@@ -136,15 +137,6 @@ const TenantSchema = new Schema<ITenant>(
     timestamps: true,
   }
 );
-
-TenantSchema.pre("save", async function () {
-  if (!this.ownerPinHash) {
-    this.ownerPinHash = await bcrypt.hash("888888", 10);
-  }
-  if (!this.staffPinHash) {
-    this.staffPinHash = await bcrypt.hash("567890", 10);
-  }
-});
 
 if (mongoose.models.Tenant) {
   delete (mongoose.models as Record<string, unknown>).Tenant;

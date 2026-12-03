@@ -1,58 +1,58 @@
 import { NextResponse } from "next/server";
-import { Types } from "mongoose";
-import { auth } from "@/auth";
+import { z } from "zod";
 import { connectToDatabase } from "@/lib/db/mongodb";
-import { Tenant } from "@/lib/db/models/tenant.model";
-import { User } from "@/lib/db/models/user.model";
 import { Product } from "@/lib/db/models/product.model";
 import { ProductUnit } from "@/lib/db/models/product-unit.model";
 import { DashboardProduct, DashboardOpenUnit } from "@/types/dashboard";
-import { resolveProductStock } from "@/lib/utils";
+import { requireRoleSession } from "@/lib/auth/role-session";
+import { escapeRegex, resolveProductStock } from "@/lib/utils";
+
+const productsQuerySchema = z.object({
+  page: z.coerce.number().int().min(1).default(1),
+  pageSize: z.coerce.number().int().min(1).max(100).default(20),
+  category: z.string().trim().max(80).default("all"),
+  search: z.string().trim().max(120).default(""),
+  showInactive: z.enum(["true", "false"]).optional(),
+  lowStockOnly: z.enum(["true", "false"]).optional(),
+  sortBy: z.enum(["name", "price", "sellStock", "stock", "createdAt"]).default("name"),
+  sortOrder: z.enum(["asc", "desc"]).default("asc"),
+});
 
 export async function GET(request: Request) {
   try {
-    const session = await auth();
-    if (!session?.user) {
+    const guard = await requireRoleSession();
+    if (!guard.ok) {
       return NextResponse.json(
-        { success: false, error: "Unauthorized session" },
-        { status: 401 }
+        { success: false, error: guard.error },
+        { status: guard.status }
       );
     }
 
     await connectToDatabase();
+    const tenantId = guard.tenantObjectId;
 
-    // Zero-tolerance multi-tenant scoping: resolve tenantId strictly server-side
-    let tenantId: Types.ObjectId | null = null;
-    const sessionTenantId = session.user.tenantId;
-
-    if (sessionTenantId && Types.ObjectId.isValid(sessionTenantId)) {
-      const exists = await Tenant.exists({ _id: new Types.ObjectId(sessionTenantId) });
-      if (exists) tenantId = new Types.ObjectId(sessionTenantId);
-    }
-
-    if (!tenantId && session.user.id && Types.ObjectId.isValid(session.user.id)) {
-      const dbUser = await User.findById(new Types.ObjectId(session.user.id));
-      if (dbUser && dbUser.tenantId) {
-        tenantId = dbUser.tenantId;
-      }
-    }
-
-    if (!tenantId) {
+    const { searchParams } = new URL(request.url);
+    const parsedQuery = productsQuerySchema.safeParse({
+      page: searchParams.get("page") ?? undefined,
+      pageSize: searchParams.get("pageSize") ?? undefined,
+      category: searchParams.get("category") ?? undefined,
+      search: searchParams.get("search") ?? undefined,
+      showInactive: searchParams.get("showInactive") ?? undefined,
+      lowStockOnly: searchParams.get("lowStockOnly") ?? undefined,
+      sortBy: searchParams.get("sortBy") ?? undefined,
+      sortOrder: searchParams.get("sortOrder") ?? undefined,
+    });
+    if (!parsedQuery.success) {
       return NextResponse.json(
-        { success: false, error: "Salon tenant not found" },
-        { status: 404 }
+        { success: false, error: parsedQuery.error.issues[0]?.message || "Invalid query parameters" },
+        { status: 400 }
       );
     }
 
-    const { searchParams } = new URL(request.url);
-    const page = Math.max(1, Number(searchParams.get("page")) || 1);
-    const pageSize = Math.max(1, Math.min(100, Number(searchParams.get("pageSize")) || 20));
-    const category = searchParams.get("category") || "all";
-    const search = (searchParams.get("search") || "").trim();
-    const showInactive = searchParams.get("showInactive") === "true";
-    const lowStockOnly = searchParams.get("lowStockOnly") === "true";
-    const sortBy = searchParams.get("sortBy") || "name";
-    const sortOrder = searchParams.get("sortOrder") === "desc" ? -1 : 1;
+    const { page, pageSize, category, search, sortBy } = parsedQuery.data;
+    const showInactive = parsedQuery.data.showInactive === "true";
+    const lowStockOnly = parsedQuery.data.lowStockOnly === "true";
+    const sortOrder = parsedQuery.data.sortOrder === "desc" ? -1 : 1;
 
     // Base query scoped to tenant
     const query: Record<string, unknown> = { tenantId };
@@ -79,7 +79,7 @@ export async function GET(request: Request) {
 
     // Search filter (name, category, description)
     if (search) {
-      const regex = new RegExp(search, "i");
+      const regex = new RegExp(escapeRegex(search), "i");
       query.$or = [
         { name: regex },
         { category: regex },

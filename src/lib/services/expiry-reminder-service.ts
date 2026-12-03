@@ -285,7 +285,7 @@ export async function sendExpiryDigest(
     // Duplicate prevention: Mark notified items in DB
     const itemIds = expiringItems.map((item) => item._id);
     await Product.updateMany(
-      { _id: { $in: itemIds } },
+      { _id: { $in: itemIds }, tenantId: tenant._id },
       { $set: { expiryNotifiedAt: new Date() } }
     );
 

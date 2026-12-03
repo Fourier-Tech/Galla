@@ -17,14 +17,19 @@ import {
   completeMainPasswordResetSchema,
 } from "@/lib/validations/auth";
 import {
-  checkEmailLoginRateLimit,
-  checkRolePinRateLimit,
-  recordFailedRolePin,
-  resetRolePinRateLimit,
-  resetEmailLoginRateLimit,
-  checkPasswordResetRateLimit,
-  recordFailedPasswordReset,
-  resetPasswordResetRateLimit,
+  checkEmailLoginRateLimitAsync,
+  checkRolePinRateLimitAsync,
+  recordFailedRolePinAsync,
+  resetRolePinRateLimitAsync,
+  resetEmailLoginRateLimitAsync,
+  checkPasswordResetRateLimitAsync,
+  recordFailedPasswordResetAsync,
+  resetPasswordResetRateLimitAsync,
+  checkPasswordResetSendRateLimitAsync,
+  recordPasswordResetSendAsync,
+  checkForgotPinRateLimitAsync,
+  recordFailedForgotPinAsync,
+  resetForgotPinRateLimitAsync,
 } from "@/lib/auth/rate-limiter";
 import {
   setRoleSessionCookie,
@@ -40,9 +45,15 @@ import { triggerTenantEvent } from "@/lib/realtime/pusher-server";
 
 async function getClientIp(): Promise<string> {
   const headerList = await headers();
-  return (
-    headerList.get("x-forwarded-for")?.split(",")[0]?.trim() || "127.0.0.1"
-  );
+  const realIp = headerList.get("x-real-ip")?.trim();
+  if (realIp) return realIp;
+  const vercelIp = headerList.get("x-vercel-forwarded-for")?.split(",")[0]?.trim();
+  if (vercelIp) return vercelIp;
+  const forwarded = headerList.get("x-forwarded-for")
+    ?.split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return (forwarded && forwarded.length > 0 ? forwarded[forwarded.length - 1] : null) || "127.0.0.1";
 }
 
 function maskEmail(email: string): string {
@@ -63,7 +74,7 @@ export async function getEmailLoginLockStatusAction(rawEmail: unknown): Promise<
   if (!parsed.success) {
     return { locked: false, retryAfterSeconds: 0 };
   }
-  const status = checkEmailLoginRateLimit(parsed.data.toLowerCase().trim());
+  const status = await checkEmailLoginRateLimitAsync(parsed.data.toLowerCase().trim());
   return {
     locked: !status.allowed,
     retryAfterSeconds: status.allowed ? 0 : status.retryAfterSeconds,
@@ -84,7 +95,7 @@ export async function getRolePinLockStatusAction(): Promise<{
     }
     const ip = await getClientIp();
     const rateKey = `${session.user.tenantId || session.user.id}:${ip}`;
-    const status = checkRolePinRateLimit(rateKey);
+    const status = await checkRolePinRateLimitAsync(rateKey);
     return {
       locked: !status.allowed,
       retryAfterSeconds: status.allowed ? 0 : status.retryAfterSeconds,
@@ -124,7 +135,7 @@ export async function verifyRolePinAction(rawPin: unknown): Promise<{
 
     const ip = await getClientIp();
     const rateKey = `${session.user.tenantId || session.user.id}:${ip}`;
-    const rateCheck = checkRolePinRateLimit(rateKey);
+    const rateCheck = await checkRolePinRateLimitAsync(rateKey);
     if (!rateCheck.allowed) {
       return {
         success: false,
@@ -143,6 +154,17 @@ export async function verifyRolePinAction(rawPin: unknown): Promise<{
       return { success: false, error: "Salon account not found." };
     }
 
+    const tenantStatusDoc = await Tenant.collection.findOne(
+      { _id: user.tenantId },
+      { projection: { status: 1 } }
+    );
+    if (!tenantStatusDoc || tenantStatusDoc.status === "suspended") {
+      return {
+        success: false,
+        error: "This salon account is suspended. Please contact Galla Support.",
+      };
+    }
+
     const pin = parsed.data.pin;
 
     // Check Owner PIN and Staff PIN concurrently
@@ -158,7 +180,7 @@ export async function verifyRolePinAction(rawPin: unknown): Promise<{
       : null;
 
     if (!resolvedRole) {
-      const fail = recordFailedRolePin(rateKey);
+      const fail = await recordFailedRolePinAsync(rateKey);
       const remainingMsg =
         fail.remainingAttempts > 0
           ? ` (${fail.remainingAttempts} attempt(s) remaining)`
@@ -171,7 +193,7 @@ export async function verifyRolePinAction(rawPin: unknown): Promise<{
     }
 
     // Success -> reset rate limiter
-    resetRolePinRateLimit(rateKey);
+    await resetRolePinRateLimitAsync(rateKey);
 
     // Concurrency control: Generate new activeSessionId for this role to displace old sessions
     const activeSessionId = crypto.randomUUID();
@@ -264,7 +286,7 @@ export async function changeRolePinsAction(rawInput: unknown): Promise<{
       return { success: false, error: "Salon account not found." };
     }
 
-    // Verify email password strictly from DB
+    // Verify email password strictly from DB (rate-limited per user)
     if (!user.passwordHash) {
       return {
         success: false,
@@ -272,13 +294,24 @@ export async function changeRolePinsAction(rawInput: unknown): Promise<{
       };
     }
 
+    const pwdCheck = await checkRolePinRateLimitAsync(`changepwd:${session.user.id}`);
+    if (!pwdCheck.allowed) {
+      const mins = Math.ceil(pwdCheck.retryAfterSeconds / 60);
+      return {
+        success: false,
+        error: `Too many incorrect password attempts. Please try again in ${mins} minute(s).`,
+      };
+    }
+
     const isPasswordCorrect = await bcrypt.compare(emailPassword, user.passwordHash);
     if (!isPasswordCorrect) {
+      await recordFailedRolePinAsync(`changepwd:${session.user.id}`);
       return {
         success: false,
         error: "Incorrect current shop password. Credentials were not saved.",
       };
     }
+    await resetRolePinRateLimitAsync(`changepwd:${session.user.id}`);
 
     // Ensure Owner PIN and Staff PIN cannot be identical
     if (newOwnerPin && newStaffPin && newOwnerPin === newStaffPin) {
@@ -337,7 +370,7 @@ export async function changeRolePinsAction(rawInput: unknown): Promise<{
 
     if (passwordChanged) {
       if (user.ownerEmail) {
-        resetEmailLoginRateLimit(user.ownerEmail);
+        await resetEmailLoginRateLimitAsync(user.ownerEmail);
       }
       // Invalidate all active sessions across all devices for this shop
       await triggerTenantEvent({
@@ -385,6 +418,16 @@ export async function requestForgotPinOtpAction(): Promise<{
       };
     }
 
+    const forgotSendKey = `send:${session.user.tenantId || session.user.id}`;
+    const sendCheck = await checkForgotPinRateLimitAsync(forgotSendKey);
+    if (!sendCheck.allowed) {
+      const mins = Math.ceil(sendCheck.retryAfterSeconds / 60);
+      return {
+        success: false,
+        error: `Too many PIN reset requests. Please wait ${mins} minute(s) before requesting another code.`,
+      };
+    }
+
     await connectToDatabase();
     const user = await User.findById(session.user.id);
     const tenant = user ? await Tenant.findById(user.tenantId) : null;
@@ -392,6 +435,11 @@ export async function requestForgotPinOtpAction(): Promise<{
     if (!user || !tenant) {
       return { success: false, error: "Salon account details not found." };
     }
+    if (tenant.status === "suspended") {
+      return { success: false, error: "This salon account is suspended." };
+    }
+
+    await recordFailedForgotPinAsync(forgotSendKey);
 
     // Generate 6-digit numeric OTP
     const otp = crypto.randomInt(100000, 1000000).toString();
@@ -402,6 +450,7 @@ export async function requestForgotPinOtpAction(): Promise<{
       { _id: user._id },
       { $set: { resetOtpHash, resetOtpExpiresAt } }
     );
+    await resetForgotPinRateLimitAsync(`verify:${session.user.tenantId || session.user.id}`);
 
     // Send professional minimalist email
     const sent = await sendForgotPinOtpEmail({
@@ -468,10 +517,28 @@ export async function verifyOtpAndResetPinsAction(rawInput: unknown): Promise<{
       return { success: false, error: "Session expired. Please log in again." };
     }
 
+    const forgotVerifyKey = `verify:${session.user.tenantId || session.user.id}`;
+    const verifyCheck = await checkForgotPinRateLimitAsync(forgotVerifyKey);
+    if (!verifyCheck.allowed) {
+      const mins = Math.ceil(verifyCheck.retryAfterSeconds / 60);
+      return {
+        success: false,
+        error: `Too many invalid OTP attempts. PIN reset is locked for ${mins} minute(s).`,
+      };
+    }
+
     await connectToDatabase();
     const user = await User.findById(session.user.id);
     if (!user) {
       return { success: false, error: "Salon account not found." };
+    }
+
+    const tenantStatusDoc = await Tenant.collection.findOne(
+      { _id: user.tenantId },
+      { projection: { status: 1 } }
+    );
+    if (!tenantStatusDoc || tenantStatusDoc.status === "suspended") {
+      return { success: false, error: "This salon account is suspended." };
     }
 
     // If updating only Owner PIN, check it doesn't match current Staff PIN
@@ -512,11 +579,25 @@ export async function verifyOtpAndResetPinsAction(rawInput: unknown): Promise<{
 
     const isMatch = await bcrypt.compare(otp, user.resetOtpHash);
     if (!isMatch) {
+      const fail = await recordFailedForgotPinAsync(forgotVerifyKey);
+      if (!fail.allowed) {
+        await User.updateOne(
+          { _id: user._id },
+          { $set: { resetOtpHash: null, resetOtpExpiresAt: null } }
+        );
+        const mins = Math.ceil(fail.retryAfterSeconds / 60);
+        return {
+          success: false,
+          error: `Maximum invalid OTP attempts reached. Code invalidated; locked for ${mins} minute(s).`,
+        };
+      }
       return {
         success: false,
-        error: "Invalid 6-digit verification code. Please check your email.",
+        error: `Invalid 6-digit verification code. (${fail.remainingAttempts} attempt(s) remaining)`,
       };
     }
+
+    await resetForgotPinRateLimitAsync(forgotVerifyKey);
 
     // Generate new activeSessionId for Owner to unlock counter
     const activeSessionId = crypto.randomUUID();
@@ -653,13 +734,15 @@ export async function requestMainPasswordResetOtpAction(rawInput: unknown): Prom
     const { email, mode } = parsed.data;
     const cleanEmail = email.toLowerCase().trim();
 
-    const rateCheck = checkPasswordResetRateLimit(cleanEmail);
-    if (!rateCheck.allowed) {
-      const mins = Math.ceil(rateCheck.retryAfterSeconds / 60);
+    const rateCheck = await checkPasswordResetRateLimitAsync(cleanEmail);
+    const sendRateCheck = await checkPasswordResetSendRateLimitAsync(cleanEmail);
+    if (!rateCheck.allowed || !sendRateCheck.allowed) {
+      const retryAfter = Math.max(rateCheck.retryAfterSeconds, sendRateCheck.retryAfterSeconds);
+      const mins = Math.ceil(retryAfter / 60);
       return {
         success: false,
         error: `Too many reset attempts. Please wait ${mins} minute(s) before requesting another OTP.`,
-        retryAfterSeconds: rateCheck.retryAfterSeconds,
+        retryAfterSeconds: retryAfter,
       };
     }
 
@@ -693,7 +776,7 @@ export async function requestMainPasswordResetOtpAction(rawInput: unknown): Prom
       }
 
       if (activeUser.ownerEmail.toLowerCase().trim() !== cleanEmail) {
-        recordFailedPasswordReset(cleanEmail);
+        await recordFailedPasswordResetAsync(cleanEmail);
         return {
           success: false,
           error: "This email does not match the registered main account linked to this shop.",
@@ -706,10 +789,11 @@ export async function requestMainPasswordResetOtpAction(rawInput: unknown): Prom
         .select("_id tenantId ownerEmail")
         .lean();
       if (!matchedUser) {
-        recordFailedPasswordReset(cleanEmail);
+        await recordFailedPasswordResetAsync(cleanEmail);
         return {
           success: false,
-          error: "No registered salon account found with this email address.",
+          error:
+            "Unable to verify that email for an active salon account. Please double-check or contact Galla Support.",
         };
       }
       userDoc = matchedUser;
@@ -718,15 +802,15 @@ export async function requestMainPasswordResetOtpAction(rawInput: unknown): Prom
     const tenant = await Tenant.findById(userDoc.tenantId)
       .select("name status")
       .lean();
-    if (!tenant) {
-      return { success: false, error: "Linked salon workspace not found." };
-    }
-    if (tenant.status === "suspended") {
+    if (!tenant || tenant.status === "suspended") {
       return {
         success: false,
-        error: "This salon account is suspended. Please contact Galla Support.",
+        error:
+          "Unable to verify that email for an active salon account. Please double-check or contact Galla Support.",
       };
     }
+
+    await recordPasswordResetSendAsync(cleanEmail);
 
     const otp = crypto.randomInt(100000, 1000000).toString();
     const resetOtpHash = await bcrypt.hash(otp, 10);
@@ -829,7 +913,7 @@ export async function verifyMainPasswordResetOtpAction(rawInput: unknown): Promi
       return { success: false, error: "Invalid verification session." };
     }
 
-    const rateCheck = checkPasswordResetRateLimit(payload.email);
+    const rateCheck = await checkPasswordResetRateLimitAsync(payload.email);
     if (!rateCheck.allowed) {
       const mins = Math.ceil(rateCheck.retryAfterSeconds / 60);
       return {
@@ -863,8 +947,12 @@ export async function verifyMainPasswordResetOtpAction(rawInput: unknown): Promi
 
     const isOtpValid = await bcrypt.compare(otp, user.resetOtpHash);
     if (!isOtpValid) {
-      const fail = recordFailedPasswordReset(payload.email);
+      const fail = await recordFailedPasswordResetAsync(payload.email);
       if (!fail.allowed) {
+        await User.updateOne(
+          { _id: user._id, tenantId: user.tenantId },
+          { $set: { resetOtpHash: null, resetOtpExpiresAt: null } }
+        );
         const mins = Math.ceil(fail.retryAfterSeconds / 60);
         return {
           success: false,
@@ -888,7 +976,7 @@ export async function verifyMainPasswordResetOtpAction(rawInput: unknown): Promi
       { $set: { resetOtpHash: verifiedNonceHash, resetOtpExpiresAt: verifiedExpiresAt } },
     );
 
-    resetPasswordResetRateLimit(payload.email);
+    await resetPasswordResetRateLimitAsync(payload.email);
 
     const verifiedPayload: PasswordResetVerifiedJwtPayload = {
       purpose: "main_password_reset_verified",
@@ -1049,8 +1137,10 @@ export async function completeMainPasswordResetAction(rawInput: unknown): Promis
       await Tenant.updateOne({ _id: user.tenantId }, { $set: tenantUpdates });
     }
 
-    resetEmailLoginRateLimit(user.ownerEmail);
-    resetPasswordResetRateLimit(user.ownerEmail);
+    await Promise.all([
+      resetEmailLoginRateLimitAsync(user.ownerEmail),
+      resetPasswordResetRateLimitAsync(user.ownerEmail),
+    ]);
 
     try {
       await triggerTenantEvent({

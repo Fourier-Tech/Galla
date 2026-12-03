@@ -19,9 +19,13 @@ const HQ_WINDOW_MS = 15 * 60 * 1000;
 const PROVISION_OTP_MAX_ATTEMPTS = 5;
 const PROVISION_OTP_WINDOW_MS = 15 * 60 * 1000;
 
-// Tier 5: Main Password Reset Email OTP (5 attempts per 15 minutes)
+// Tier 5: Main Shop Password Reset OTP Rate Limiting (5 attempts per 15 minutes)
 const PASSWORD_RESET_MAX_ATTEMPTS = 5;
 const PASSWORD_RESET_WINDOW_MS = 15 * 60 * 1000;
+
+// Tier 6: Forgot-PIN OTP Verification Rate Limiting (5 attempts per 15 minutes)
+const FORGOT_PIN_MAX_ATTEMPTS = 5;
+const FORGOT_PIN_WINDOW_MS = 15 * 60 * 1000;
 
 interface RateLimitStoreSet {
   emailAttempts: Map<string, RateLimitRecord>;
@@ -29,6 +33,8 @@ interface RateLimitStoreSet {
   hqAttempts: Map<string, RateLimitRecord>;
   provisionOtpAttempts: Map<string, RateLimitRecord>;
   passwordResetAttempts: Map<string, RateLimitRecord>;
+  passwordResetSendAttempts: Map<string, RateLimitRecord>;
+  forgotPinAttempts: Map<string, RateLimitRecord>;
 }
 
 const globalForRateLimit = globalThis as unknown as {
@@ -43,6 +49,8 @@ const stores: RateLimitStoreSet =
     hqAttempts: new Map<string, RateLimitRecord>(),
     provisionOtpAttempts: new Map<string, RateLimitRecord>(),
     passwordResetAttempts: new Map<string, RateLimitRecord>(),
+    passwordResetSendAttempts: new Map<string, RateLimitRecord>(),
+    forgotPinAttempts: new Map<string, RateLimitRecord>(),
   });
 
 const {
@@ -51,6 +59,8 @@ const {
   hqAttempts,
   provisionOtpAttempts,
   passwordResetAttempts,
+  passwordResetSendAttempts,
+  forgotPinAttempts,
 } = stores;
 
 function normalizeAccountKey(identifier: string): string {
@@ -230,3 +240,156 @@ export function resetPasswordResetRateLimit(accountEmail: string): void {
 export const checkRateLimit = checkEmailLoginRateLimit;
 export const recordFailedAttempt = recordFailedEmailLogin;
 export const resetRateLimit = resetEmailLoginRateLimit;
+
+/* =========================================================================
+   Persistent MongoDB-Backed Rate Limiter (Serverless-Safe Across Lambdas)
+   ========================================================================= */
+
+async function checkPersistent(
+  scope: string,
+  store: Map<string, RateLimitRecord>,
+  key: string,
+  maxAttempts: number
+) {
+  try {
+    const { connectToDatabase } = await import("@/lib/db/mongodb");
+    const { RateLimitEntry } = await import("@/lib/db/models/rate-limit-entry.model");
+    await connectToDatabase();
+    const dbKey = `${scope}:${key}`;
+    const doc = await RateLimitEntry.findOne({ key: dbKey }).lean();
+    const now = Date.now();
+    if (!doc) {
+      return { allowed: true, remainingAttempts: maxAttempts, retryAfterSeconds: 0 };
+    }
+    const resetMs = new Date(doc.resetAt).getTime();
+    if (now > resetMs) {
+      await RateLimitEntry.deleteOne({ key: dbKey }).catch(() => {});
+      store.delete(key);
+      return { allowed: true, remainingAttempts: maxAttempts, retryAfterSeconds: 0 };
+    }
+    if (doc.count >= maxAttempts) {
+      return {
+        allowed: false,
+        remainingAttempts: 0,
+        retryAfterSeconds: Math.max(1, Math.ceil((resetMs - now) / 1000)),
+      };
+    }
+    return {
+      allowed: true,
+      remainingAttempts: Math.max(0, maxAttempts - doc.count),
+      retryAfterSeconds: 0,
+    };
+  } catch {
+    return checkStore(store, key, maxAttempts);
+  }
+}
+
+async function recordFailurePersistent(
+  scope: string,
+  store: Map<string, RateLimitRecord>,
+  key: string,
+  maxAttempts: number,
+  windowMs: number
+) {
+  const local = recordFailInStore(store, key, maxAttempts, windowMs);
+  try {
+    const { connectToDatabase } = await import("@/lib/db/mongodb");
+    const { RateLimitEntry } = await import("@/lib/db/models/rate-limit-entry.model");
+    await connectToDatabase();
+    const dbKey = `${scope}:${key}`;
+    const now = Date.now();
+    const existing = await RateLimitEntry.findOne({ key: dbKey }).lean();
+
+    if (!existing || now > new Date(existing.resetAt).getTime()) {
+      const nextReset = new Date(now + windowMs);
+      await RateLimitEntry.findOneAndUpdate(
+        { key: dbKey },
+        { $set: { count: 1, resetAt: nextReset } },
+        { upsert: true, new: true }
+      );
+      return {
+        allowed: maxAttempts > 1,
+        remainingAttempts: Math.max(0, maxAttempts - 1),
+        retryAfterSeconds: maxAttempts <= 1 ? Math.ceil(windowMs / 1000) : 0,
+      };
+    }
+
+    const updated = await RateLimitEntry.findOneAndUpdate(
+      { key: dbKey },
+      { $inc: { count: 1 } },
+      { new: true }
+    ).lean();
+    const count = updated?.count ?? existing.count + 1;
+    const resetMs = new Date(updated?.resetAt || existing.resetAt).getTime();
+    const remaining = Math.max(0, maxAttempts - count);
+    const retryAfterSeconds = Math.max(1, Math.ceil((resetMs - now) / 1000));
+    return {
+      allowed: count < maxAttempts,
+      remainingAttempts: remaining,
+      retryAfterSeconds: count >= maxAttempts ? retryAfterSeconds : 0,
+    };
+  } catch {
+    return local;
+  }
+}
+
+async function resetPersistent(
+  scope: string,
+  store: Map<string, RateLimitRecord>,
+  key: string
+): Promise<void> {
+  store.delete(key);
+  try {
+    const { connectToDatabase } = await import("@/lib/db/mongodb");
+    const { RateLimitEntry } = await import("@/lib/db/models/rate-limit-entry.model");
+    await connectToDatabase();
+    await RateLimitEntry.deleteOne({ key: `${scope}:${key}` });
+  } catch {}
+}
+
+export const checkEmailLoginRateLimitAsync = (accountEmail: string) =>
+  checkPersistent("email", emailAttempts, normalizeAccountKey(accountEmail), EMAIL_MAX_ATTEMPTS);
+export const recordFailedEmailLoginAsync = (accountEmail: string) =>
+  recordFailurePersistent("email", emailAttempts, normalizeAccountKey(accountEmail), EMAIL_MAX_ATTEMPTS, EMAIL_WINDOW_MS);
+export const resetEmailLoginRateLimitAsync = (accountEmail: string) =>
+  resetPersistent("email", emailAttempts, normalizeAccountKey(accountEmail));
+
+export const checkRolePinRateLimitAsync = (identifier: string) =>
+  checkPersistent("pin", pinAttempts, identifier, PIN_MAX_ATTEMPTS);
+export const recordFailedRolePinAsync = (identifier: string) =>
+  recordFailurePersistent("pin", pinAttempts, identifier, PIN_MAX_ATTEMPTS, PIN_WINDOW_MS);
+export const resetRolePinRateLimitAsync = (identifier: string) =>
+  resetPersistent("pin", pinAttempts, identifier);
+
+export const checkHqLoginRateLimitAsync = (identifier: string) =>
+  checkPersistent("hq", hqAttempts, identifier, HQ_MAX_ATTEMPTS);
+export const recordFailedHqLoginAsync = (identifier: string) =>
+  recordFailurePersistent("hq", hqAttempts, identifier, HQ_MAX_ATTEMPTS, HQ_WINDOW_MS);
+export const resetHqLoginRateLimitAsync = (identifier: string) =>
+  resetPersistent("hq", hqAttempts, identifier);
+
+export const checkProvisionOtpRateLimitAsync = (identifier: string) =>
+  checkPersistent("prov_otp", provisionOtpAttempts, identifier, PROVISION_OTP_MAX_ATTEMPTS);
+export const recordFailedProvisionOtpAsync = (identifier: string) =>
+  recordFailurePersistent("prov_otp", provisionOtpAttempts, identifier, PROVISION_OTP_MAX_ATTEMPTS, PROVISION_OTP_WINDOW_MS);
+export const resetProvisionOtpRateLimitAsync = (identifier: string) =>
+  resetPersistent("prov_otp", provisionOtpAttempts, identifier);
+
+export const checkPasswordResetRateLimitAsync = (accountEmail: string) =>
+  checkPersistent("pwd_reset", passwordResetAttempts, normalizeAccountKey(accountEmail), PASSWORD_RESET_MAX_ATTEMPTS);
+export const recordFailedPasswordResetAsync = (accountEmail: string) =>
+  recordFailurePersistent("pwd_reset", passwordResetAttempts, normalizeAccountKey(accountEmail), PASSWORD_RESET_MAX_ATTEMPTS, PASSWORD_RESET_WINDOW_MS);
+export const resetPasswordResetRateLimitAsync = (accountEmail: string) =>
+  resetPersistent("pwd_reset", passwordResetAttempts, normalizeAccountKey(accountEmail));
+
+export const checkPasswordResetSendRateLimitAsync = (accountEmail: string) =>
+  checkPersistent("pwd_send", passwordResetSendAttempts, normalizeAccountKey(accountEmail), PASSWORD_RESET_MAX_ATTEMPTS);
+export const recordPasswordResetSendAsync = (accountEmail: string) =>
+  recordFailurePersistent("pwd_send", passwordResetSendAttempts, normalizeAccountKey(accountEmail), PASSWORD_RESET_MAX_ATTEMPTS, PASSWORD_RESET_WINDOW_MS);
+
+export const checkForgotPinRateLimitAsync = (identifier: string) =>
+  checkPersistent("forgot_pin", forgotPinAttempts, identifier, FORGOT_PIN_MAX_ATTEMPTS);
+export const recordFailedForgotPinAsync = (identifier: string) =>
+  recordFailurePersistent("forgot_pin", forgotPinAttempts, identifier, FORGOT_PIN_MAX_ATTEMPTS, FORGOT_PIN_WINDOW_MS);
+export const resetForgotPinRateLimitAsync = (identifier: string) =>
+  resetPersistent("forgot_pin", forgotPinAttempts, identifier);

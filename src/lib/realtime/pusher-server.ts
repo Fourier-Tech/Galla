@@ -43,7 +43,7 @@ export async function triggerTenantEvent({
   tenantId,
   event,
   data,
-  isPrivate = false,
+  isPrivate = true,
 }: {
   tenantId: string;
   event: string;

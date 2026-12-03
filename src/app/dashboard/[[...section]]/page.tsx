@@ -59,7 +59,8 @@ export default async function DashboardPage({
     session.user.id || "",
     session.user.tenantId,
     session.user.email || undefined,
-    session.user.name || undefined
+    session.user.name || undefined,
+    isRoleLocked || isEvicted ? null : initialRole
   );
 
   if (!data) {

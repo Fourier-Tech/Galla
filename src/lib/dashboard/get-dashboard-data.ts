@@ -26,7 +26,9 @@ import {
   canOrderBeModified24h,
   computeOrderTodayPaid,
   serializeClearedDues,
+  getTodayISTBounds,
 } from "@/lib/utils";
+import type { ActiveRole } from "@/lib/auth/role-session";
 import {
   DashboardCustomer,
   DashboardExpense,
@@ -121,7 +123,8 @@ export async function getDashboardInitialData(
   userId: string,
   sessionTenantId?: string,
   userEmail?: string,
-  userName?: string
+  userName?: string,
+  verifiedRole: ActiveRole | null = null
 ): Promise<DashboardInitialData | null> {
   await connectToDatabase();
 
@@ -179,6 +182,74 @@ export async function getDashboardInitialData(
     }
   }
 
+  // Zero-trust PIN gate: never serialize operational or financial data when counter is locked
+  if (!verifiedRole) {
+    return {
+      resolvedTenantId,
+      salonName,
+      initialOrders: [],
+      initialTotalOrdersCount: 0,
+      initialProducts: [],
+      initialSuppliers: [],
+      initialPurchaseOrders: [],
+      initialCustomers: [],
+      initialExpenses: [],
+      initialTotalExpensesCount: 0,
+      initialExpenseCategoryCounts: {
+        all: 0,
+        "Day-to-day": 0,
+        "Inventory purchase": 0,
+        Salary: 0,
+        Rent: 0,
+        Refund: 0,
+      },
+      initialExpensesTotalAmount: 0,
+      initialSalonProfile: {
+        id: tenant._id.toString(),
+        tenantCode: tenant.tenantCode || "",
+        name: tenant.name || "",
+        slug: tenant.slug || "",
+        email: "",
+        phone: "",
+        address: "",
+        profileImageUrl: tenant.profileImageUrl || "",
+        status: tenantStatus,
+        currency: tenant.settings?.currency || "INR",
+        ownerName: "",
+      },
+      initialServices: [],
+      initialPackages: [],
+      initialCustomerReplacements: [],
+      initialOrderStatusCounts: {
+        all: 0,
+        created: 0,
+        advance_paid: 0,
+        completed: 0,
+        cancelled_refunded: 0,
+        replacement: 0,
+      },
+      initialTodayIncome: 0,
+      initialTodayExpense: 0,
+      initialTodayAdvance: 0,
+      initialTodayNetProfit: 0,
+      initialCustomerDues: 0,
+      tenantStatus,
+      planType: tenant.planType || "trial",
+      planExpiresAt: tenant.planExpiresAt ? new Date(tenant.planExpiresAt).toISOString() : null,
+      isGracePeriodActive,
+      gracePeriodRemainingMs,
+    };
+  }
+
+  const isStaff = verifiedRole === "staff";
+  const todayBounds = isStaff ? getTodayISTBounds() : null;
+  const expenseQueryFilter = todayBounds
+    ? {
+        tenantId: tenantObjectId,
+        expenseDate: { $gte: todayBounds.start, $lte: todayBounds.end },
+      }
+    : { tenantId: tenantObjectId };
+
   const [
     rawOrders,
     rawProducts,
@@ -205,7 +276,7 @@ export async function getDashboardInitialData(
     Customer.find({ tenantId: tenantObjectId, isActive: true })
       .sort({ "stats.lastVisitAt": -1, updatedAt: -1 })
       .lean(),
-    Expense.find({ tenantId: tenantObjectId })
+    Expense.find(expenseQueryFilter)
       .sort({ expenseDate: -1, createdAt: -1 })
       .limit(20)
       .lean(),
@@ -216,13 +287,13 @@ export async function getDashboardInitialData(
       { $match: { tenantId: tenantObjectId, isDeleted: { $ne: true } } },
       { $group: { _id: "$status", count: { $sum: 1 } } },
     ]),
-    Expense.countDocuments({ tenantId: tenantObjectId }),
+    Expense.countDocuments(expenseQueryFilter),
     Expense.aggregate([
-      { $match: { tenantId: tenantObjectId } },
+      { $match: expenseQueryFilter },
       { $group: { _id: "$category", count: { $sum: 1 } } },
     ]),
     Expense.aggregate([
-      { $match: { tenantId: tenantObjectId } },
+      { $match: expenseQueryFilter },
       { $group: { _id: null, total: { $sum: "$amount" } } },
     ]),
     Supplier.find({
@@ -258,7 +329,7 @@ export async function getDashboardInitialData(
   const initialTodayIncome = todayRollup?.metrics?.revenue?.total ?? 0;
   const initialTodayExpense = todayRollup?.metrics?.expenses?.total ?? 0;
   const initialTodayAdvance = todayRollup?.metrics?.advancePayment ?? 0;
-  const initialTodayNetProfit = todayRollup?.metrics?.netProfit ?? 0;
+  const initialTodayNetProfit = isStaff ? 0 : (todayRollup?.metrics?.netProfit ?? 0);
   const initialCustomerDues = customerDuesAgg[0]?.total ?? 0;
 
   const initialTotalOrdersCount = count;
@@ -521,7 +592,7 @@ export async function getDashboardInitialData(
     // If customer document was missing address, backfill in database asynchronously
     if (!c.address && resolvedAddress) {
       Customer.updateOne(
-        { _id: c._id, $or: [{ address: { $exists: false } }, { address: "" }, { address: null }] },
+        { _id: c._id, tenantId: tenantObjectId, $or: [{ address: { $exists: false } }, { address: "" }, { address: null }] },
         { $set: { address: resolvedAddress } }
       ).exec().catch(() => {});
     }
@@ -711,22 +782,26 @@ export async function getDashboardInitialData(
     isActive: pkg.isActive ?? true,
   }));
 
-  const ownerUser = await User.findOne({
-    tenantId: tenantObjectId,
-  }).lean();
+  const ownerUser = isStaff
+    ? null
+    : await User.findOne({
+        tenantId: tenantObjectId,
+      })
+        .select("ownerEmail")
+        .lean();
 
   const initialSalonProfile: DashboardSalonProfile = {
     id: tenant._id.toString(),
     tenantCode: tenant.tenantCode || "",
     name: tenant.name || "",
     slug: tenant.slug || "",
-    email: ownerUser?.ownerEmail || userEmail || "",
+    email: isStaff ? "" : (ownerUser?.ownerEmail || userEmail || ""),
     phone: tenant.phone || "",
     address: tenant.address || "",
     gstin: tenant.gstin || "",
     stateCode: tenant.stateCode || "",
     profileImageUrl: tenant.profileImageUrl || "",
-    profileImagePublicId: tenant.profileImagePublicId || "",
+    profileImagePublicId: isStaff ? "" : (tenant.profileImagePublicId || ""),
     status: tenant.status || "active",
     currency: tenant.settings?.currency || "INR",
     ownerName: tenant.name || userName || "Owner",

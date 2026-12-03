@@ -44,7 +44,14 @@ export async function GET(request: NextRequest) {
           process.env.NODE_ENV === "production"
       );
 
-    const authSecret = process.env.AUTH_SECRET || process.env.NEXTAUTH_SECRET || "galla-auth-secret";
+    const isProdEnv = Boolean(
+      process.env.VERCEL || process.env.NODE_ENV === "production"
+    );
+    const authSecret = process.env.AUTH_SECRET || process.env.NEXTAUTH_SECRET;
+    if (isProdEnv && !authSecret) {
+      throw new Error("AUTH_SECRET must be configured in production.");
+    }
+    const resolvedAuthSecret = authSecret || "galla-dev-nextauth-secret-only";
     const sessionCookieName = isSecure ? "__Secure-authjs.session-token" : "authjs.session-token";
     const legacyCookieName = isSecure ? "__Secure-next-auth.session-token" : "next-auth.session-token";
 
@@ -56,12 +63,13 @@ export async function GET(request: NextRequest) {
         id: user._id.toString(),
         tenantId: tenant._id.toString(),
         email: user.ownerEmail,
+        isAdminImpersonation: true,
         shopLoginAt: now,
         sessionCreatedAt: now,
         tokenIssuedAt: now,
         lastActive: now,
       },
-      secret: authSecret,
+      secret: resolvedAuthSecret,
       salt: sessionCookieName,
       maxAge: 60 * 60 * 24, // 24 hours
     });
@@ -72,12 +80,13 @@ export async function GET(request: NextRequest) {
         id: user._id.toString(),
         tenantId: tenant._id.toString(),
         email: user.ownerEmail,
+        isAdminImpersonation: true,
         shopLoginAt: now,
         sessionCreatedAt: now,
         tokenIssuedAt: now,
         lastActive: now,
       },
-      secret: authSecret,
+      secret: resolvedAuthSecret,
       salt: legacyCookieName,
       maxAge: 60 * 60 * 24, // 24 hours
     });

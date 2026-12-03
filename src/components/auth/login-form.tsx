@@ -150,10 +150,15 @@ function LoginFormContent() {
       }
       await lockRoleSessionAction();
 
+      const safeCallbackUrl =
+        callbackUrl.startsWith("/") && !callbackUrl.startsWith("//")
+          ? callbackUrl
+          : "/dashboard";
+
       const res = await signIn("credentials", {
         email: cleanEmail,
         password,
-        callbackUrl: callbackUrl.startsWith("/") ? callbackUrl : "/dashboard",
+        callbackUrl: safeCallbackUrl,
         redirect: false,
       });
 

@@ -7,9 +7,9 @@ import { User } from "@/lib/db/models/user.model";
 import { Tenant } from "@/lib/db/models/tenant.model";
 import { loginCredentialsSchema } from "@/lib/validations/auth";
 import {
-  checkEmailLoginRateLimit,
-  recordFailedEmailLogin,
-  resetEmailLoginRateLimit,
+  checkEmailLoginRateLimitAsync,
+  recordFailedEmailLoginAsync,
+  resetEmailLoginRateLimitAsync,
 } from "@/lib/auth/rate-limiter";
 
 export class RateLimitedError extends CredentialsSignin {
@@ -53,8 +53,13 @@ if (!isProdDeployment) {
   }
 }
 
+const configuredAuthSecret = process.env.AUTH_SECRET || process.env.NEXTAUTH_SECRET;
+if (isProdDeployment && !configuredAuthSecret) {
+  throw new Error("AUTH_SECRET must be configured in production.");
+}
+
 export const { handlers, signIn, signOut, auth } = NextAuth({
-  secret: process.env.AUTH_SECRET || process.env.NEXTAUTH_SECRET,
+  secret: configuredAuthSecret || "galla-dev-nextauth-secret-only",
   trustHost: true,
   session: {
     strategy: "jwt",
@@ -82,7 +87,7 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
           const { email, password } = parsed.data;
           const accountKey = email.toLowerCase().trim();
 
-          const rateCheck = checkEmailLoginRateLimit(accountKey);
+          const rateCheck = await checkEmailLoginRateLimitAsync(accountKey);
           if (!rateCheck.allowed) {
             console.warn(`[Auth] Email login rate limit exceeded for account: ${accountKey}`);
             throw new RateLimitedError();
@@ -96,14 +101,14 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
           );
 
           if (!rawUser) {
-            recordFailedEmailLogin(accountKey);
+            await recordFailedEmailLoginAsync(accountKey);
             console.warn(`[Auth] No salon user found for email: ${accountKey}`);
             return null;
           }
 
           // Single approach: verify real password against the hash stored in DB
           if (!rawUser.passwordHash) {
-            recordFailedEmailLogin(accountKey);
+            await recordFailedEmailLoginAsync(accountKey);
             console.warn(`[Auth] No password configured for salon user: ${accountKey}`);
             return null;
           }
@@ -113,13 +118,13 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
             isPasswordValid = await bcrypt.compare(password.trim(), rawUser.passwordHash);
           }
           if (!isPasswordValid) {
-            recordFailedEmailLogin(accountKey);
+            await recordFailedEmailLoginAsync(accountKey);
             console.warn(`[Auth] Incorrect password for email: ${accountKey}`);
             return null;
           }
 
           // Successful authentication -> reset rate limiter for this account
-          resetEmailLoginRateLimit(accountKey);
+          await resetEmailLoginRateLimitAsync(accountKey);
 
           // Check if salon tenant account is suspended
           const tenantDoc = await Tenant.collection.findOne(
@@ -172,51 +177,49 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
         return null;
       }
 
-      // Invalidate session if shop password was changed after this session token was issued
-      if (token.id) {
-        try {
-          await connectToDatabase();
-          const userDoc = await User.collection.findOne(
-            { _id: new Types.ObjectId(token.id as string) },
-            { projection: { passwordChangedAt: 1 } }
-          );
-          if (userDoc?.passwordChangedAt) {
-            const tokenIssuedAt = (token.tokenIssuedAt || token.shopLoginAt || token.sessionCreatedAt || 0) as number;
-            const pwdChangedTime = new Date(userDoc.passwordChangedAt).getTime();
-            if (pwdChangedTime > tokenIssuedAt) {
-              console.warn(
-                `[Auth] Session invalidated: shop password changed at ${new Date(pwdChangedTime).toISOString()} (token issued at ${new Date(tokenIssuedAt).toISOString()})`
+          // Invalidate session if shop password was changed after this session token was issued
+          if (token.id) {
+            try {
+              await connectToDatabase();
+              const userDoc = await User.collection.findOne(
+                { _id: new Types.ObjectId(token.id as string) },
+                { projection: { passwordChangedAt: 1 } }
               );
+              if (userDoc?.passwordChangedAt) {
+                const tokenIssuedAt = (token.tokenIssuedAt || token.shopLoginAt || token.sessionCreatedAt || 0) as number;
+                const pwdChangedTime = new Date(userDoc.passwordChangedAt).getTime();
+                if (pwdChangedTime > tokenIssuedAt) {
+                  console.warn(
+                    `[Auth] Session invalidated: shop password changed at ${new Date(pwdChangedTime).toISOString()} (token issued at ${new Date(tokenIssuedAt).toISOString()})`
+                  );
+                  return null;
+                }
+              }
+            } catch (e) {
+              console.error("[Auth] Error validating passwordChangedAt in jwt callback:", e);
               return null;
             }
           }
-        } catch (e) {
-          console.error("[Auth] Error validating passwordChangedAt in jwt callback:", e);
-        }
-      }
 
-      // Invalidate session if salon tenant is suspended (unless it's an admin session)
-      if (token.tenantId) {
-        try {
-          await connectToDatabase();
-          const tenantDoc = await Tenant.collection.findOne(
-            { _id: new Types.ObjectId(token.tenantId as string) },
-            { projection: { status: 1 } }
-          );
-          if (tenantDoc?.status === "suspended") {
-            const { getRoleSession } = await import("@/lib/auth/role-session");
-            const roleSession = await getRoleSession().catch(() => null);
-            if (roleSession?.role !== "admin") {
-              console.warn(
-                `[Auth] Session invalidated: Salon tenant ${token.tenantId} is suspended.`
+          // Invalidate session if salon tenant is suspended (unless it's an admin impersonation session)
+          if (token.tenantId) {
+            try {
+              await connectToDatabase();
+              const tenantDoc = await Tenant.collection.findOne(
+                { _id: new Types.ObjectId(token.tenantId as string) },
+                { projection: { status: 1 } }
               );
+              if (tenantDoc?.status === "suspended" && token.isAdminImpersonation !== true) {
+                console.warn(
+                  `[Auth] Session invalidated: Salon tenant ${token.tenantId} is suspended.`
+                );
+                return null;
+              }
+            } catch (e) {
+              console.error("[Auth] Error validating tenant status in jwt callback:", e);
               return null;
             }
           }
-        } catch (e) {
-          console.error("[Auth] Error validating tenant status in jwt callback:", e);
-        }
-      }
 
       token.lastActive = now;
       return token;

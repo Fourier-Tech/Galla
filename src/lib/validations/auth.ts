@@ -100,21 +100,6 @@ export const accessCodeSchema = z.object({
 
 export type AccessCodeInput = z.infer<typeof accessCodeSchema>;
 
-export const registerSchema = z
-  .object({
-    salonName: z.string().min(2, "Salon name must be at least 2 characters"),
-    ownerEmail: z.string().email("Please enter a valid owner email address"),
-    password: z.string().min(6, "Password must be at least 6 characters").optional(),
-    ownerPin: z.string().regex(/^\d{6}$/, "Owner PIN must be exactly 6 digits").optional(),
-    staffPin: z.string().regex(/^\d{6}$/, "Staff PIN must be exactly 6 digits").optional(),
-  })
-  .refine(
-    (data) => !data.ownerPin || !data.staffPin || data.ownerPin !== data.staffPin,
-    { message: "Owner PIN and Staff PIN cannot be the same", path: ["staffPin"] }
-  );
-
-export type RegisterInput = z.infer<typeof registerSchema>;
-
 // HQ: Salon Provisioning Input & Email OTP Verification
 export const provisionTenantSchema = z
   .object({

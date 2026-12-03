@@ -2201,3 +2201,25 @@ export function performShopSignOut(): void {
   window.location.assign("/api/auth/logout");
 }
 
+/**
+ * Escapes special RegExp characters in user-supplied search strings (prevents ReDoS).
+ */
+export function escapeRegex(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
+ * Computes exact IST (+05:30) start and end Date bounds for the current day.
+ */
+export function getTodayISTBounds(): { start: Date; end: Date } {
+  const istOffsetMs = 5.5 * 60 * 60 * 1000;
+  const nowIst = new Date(Date.now() + istOffsetMs);
+  const yyyy = nowIst.getUTCFullYear();
+  const mm = String(nowIst.getUTCMonth() + 1).padStart(2, "0");
+  const dd = String(nowIst.getUTCDate()).padStart(2, "0");
+  return {
+    start: new Date(`${yyyy}-${mm}-${dd}T00:00:00.000+05:30`),
+    end: new Date(`${yyyy}-${mm}-${dd}T23:59:59.999+05:30`),
+  };
+}
+

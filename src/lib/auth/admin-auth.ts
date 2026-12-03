@@ -1,8 +1,59 @@
+import crypto from "crypto";
 import { SignJWT, jwtVerify } from "jose";
 import { cookies } from "next/headers";
 
+function timingSafeEquals(a: string, b: string): boolean {
+  const bufA = Buffer.from(a, "utf8");
+  const bufB = Buffer.from(b, "utf8");
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+/**
+ * Verifies CRON_SECRET fail-closed using constant-time comparison (header-only, no query strings).
+ */
+export function verifyCronSecretRequest(
+  request: Request,
+  options?: { allowDevBypass?: boolean; extraHeaderName?: string }
+): { ok: true } | { ok: false; status: 401 | 500; error: string } {
+  if (options?.allowDevBypass && process.env.NODE_ENV === "development") {
+    return { ok: true };
+  }
+
+  const cronSecret = process.env.CRON_SECRET;
+  if (!cronSecret) {
+    return {
+      ok: false,
+      status: 500,
+      error: "CRON_SECRET is not configured.",
+    };
+  }
+
+  const authHeader = request.headers.get("authorization");
+  if (authHeader && timingSafeEquals(authHeader, `Bearer ${cronSecret}`)) {
+    return { ok: true };
+  }
+
+  if (options?.extraHeaderName) {
+    const extraHeader = request.headers.get(options.extraHeaderName);
+    if (extraHeader && timingSafeEquals(extraHeader, cronSecret)) {
+      return { ok: true };
+    }
+  }
+
+  return { ok: false, status: 401, error: "Unauthorized" };
+}
+
+const isProdEnv = Boolean(
+  process.env.VERCEL || process.env.NODE_ENV === "production"
+);
+const rawAdminSecret = process.env.AUTH_SECRET || process.env.NEXTAUTH_SECRET;
+if (isProdEnv && !rawAdminSecret) {
+  throw new Error("AUTH_SECRET must be configured in production.");
+}
+
 export const ADMIN_SECRET = new TextEncoder().encode(
-  process.env.AUTH_SECRET || "galla-fallback-admin-secret-2026"
+  rawAdminSecret || "galla-dev-admin-secret-only"
 );
 
 export const HQ_COOKIE_NAME = "galla_hq_session";

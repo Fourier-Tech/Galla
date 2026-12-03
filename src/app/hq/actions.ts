@@ -12,13 +12,13 @@ import User from "@/lib/db/models/user.model";
 import { Counter } from "@/lib/db/models/counter.model";
 import { signHqSession, HQ_COOKIE_NAME, getHqSession, ADMIN_SECRET, verifyHqSession } from "@/lib/auth/admin-auth";
 import {
-  checkHqLoginRateLimit,
-  recordFailedHqLogin,
-  resetHqLoginRateLimit,
-  resetEmailLoginRateLimit,
-  checkProvisionOtpRateLimit,
-  recordFailedProvisionOtp,
-  resetProvisionOtpRateLimit,
+  checkHqLoginRateLimitAsync,
+  recordFailedHqLoginAsync,
+  resetHqLoginRateLimitAsync,
+  resetEmailLoginRateLimitAsync,
+  checkProvisionOtpRateLimitAsync,
+  recordFailedProvisionOtpAsync,
+  resetProvisionOtpRateLimitAsync,
 } from "@/lib/auth/rate-limiter";
 import {
   provisionTenantSchema,
@@ -34,9 +34,15 @@ import { formatPhoneNumber } from "@/lib/utils";
 
 async function getClientIp(): Promise<string> {
   const headerList = await headers();
-  return (
-    headerList.get("x-forwarded-for")?.split(",")[0]?.trim() || "127.0.0.1"
-  );
+  const realIp = headerList.get("x-real-ip")?.trim();
+  if (realIp) return realIp;
+  const vercelIp = headerList.get("x-vercel-forwarded-for")?.split(",")[0]?.trim();
+  if (vercelIp) return vercelIp;
+  const forwarded = headerList.get("x-forwarded-for")
+    ?.split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return (forwarded && forwarded.length > 0 ? forwarded[forwarded.length - 1] : null) || "127.0.0.1";
 }
 
 // ─── Auth ────────────────────────────────────────────────────────────────────
@@ -47,7 +53,7 @@ export async function getHqLoginLockStatusAction(): Promise<{
 }> {
   try {
     const ip = await getClientIp();
-    const status = checkHqLoginRateLimit(ip);
+    const status = await checkHqLoginRateLimitAsync(ip);
     return {
       locked: !status.allowed,
       retryAfterSeconds: status.allowed ? 0 : status.retryAfterSeconds,
@@ -60,7 +66,7 @@ export async function getHqLoginLockStatusAction(): Promise<{
 export async function hqLoginAction(email: string, password: string) {
   try {
     const ip = await getClientIp();
-    const rateCheck = checkHqLoginRateLimit(ip);
+    const rateCheck = await checkHqLoginRateLimitAsync(ip);
     if (!rateCheck.allowed) {
       const mins = Math.ceil(rateCheck.retryAfterSeconds / 60);
       return {
@@ -75,7 +81,7 @@ export async function hqLoginAction(email: string, password: string) {
     const admin = await SuperAdmin.findOne({ email: cleanEmail });
 
     if (!admin || !admin.isActive) {
-      const fail = recordFailedHqLogin(ip);
+      const fail = await recordFailedHqLoginAsync(ip);
       if (!fail.allowed) {
         const mins = Math.ceil(fail.retryAfterSeconds / 60);
         return {
@@ -92,7 +98,7 @@ export async function hqLoginAction(email: string, password: string) {
 
     const isValid = await bcrypt.compare(password, admin.passwordHash);
     if (!isValid) {
-      const fail = recordFailedHqLogin(ip);
+      const fail = await recordFailedHqLoginAsync(ip);
       if (!fail.allowed) {
         const mins = Math.ceil(fail.retryAfterSeconds / 60);
         return {
@@ -108,7 +114,7 @@ export async function hqLoginAction(email: string, password: string) {
     }
 
     // Successful login — reset failed attempts
-    resetHqLoginRateLimit(ip);
+    await resetHqLoginRateLimitAsync(ip);
 
     // Single-device concurrency: assign a new unique session ID to displace any other active session
     const activeSessionId = crypto.randomUUID();
@@ -241,7 +247,7 @@ export async function sendProvisionOtpAction(rawInput: unknown): Promise<{
     const data = parsed.data;
     const cleanEmail = data.ownerEmail.toLowerCase().trim();
     const rateKey = `${session.adminId}:${cleanEmail}`;
-    const rateCheck = checkProvisionOtpRateLimit(rateKey);
+    const rateCheck = await checkProvisionOtpRateLimitAsync(rateKey);
     if (!rateCheck.allowed) {
       const mins = Math.ceil(rateCheck.retryAfterSeconds / 60);
       return {
@@ -369,7 +375,7 @@ export async function verifyProvisionOtpAndCreateAction(rawInput: unknown): Prom
     }
 
     const rateKey = `${session.adminId}:${cleanEmail}`;
-    const rateCheck = checkProvisionOtpRateLimit(rateKey);
+    const rateCheck = await checkProvisionOtpRateLimitAsync(rateKey);
     if (!rateCheck.allowed) {
       const mins = Math.ceil(rateCheck.retryAfterSeconds / 60);
       return {
@@ -394,7 +400,7 @@ export async function verifyProvisionOtpAndCreateAction(rawInput: unknown): Prom
 
     const isOtpValid = await bcrypt.compare(otp, tokenPayload.otpHash);
     if (!isOtpValid) {
-      const fail = recordFailedProvisionOtp(rateKey);
+      const fail = await recordFailedProvisionOtpAsync(rateKey);
       if (!fail.allowed) {
         const mins = Math.ceil(fail.retryAfterSeconds / 60);
         return {
@@ -488,8 +494,8 @@ export async function verifyProvisionOtpAndCreateAction(rawInput: unknown): Prom
       throw userErr;
     }
 
-    resetProvisionOtpRateLimit(rateKey);
-    resetEmailLoginRateLimit(cleanEmail);
+    await resetProvisionOtpRateLimitAsync(rateKey);
+    await resetEmailLoginRateLimitAsync(cleanEmail);
 
     let welcomeEmailSent = false;
     try {
@@ -665,7 +671,7 @@ export async function updateTenantAction(
       if (passwordChanged || data.ownerEmail?.trim()) {
         const targetUser = await User.findOne({ tenantId }, "ownerEmail").lean();
         if (targetUser?.ownerEmail) {
-          resetEmailLoginRateLimit(targetUser.ownerEmail);
+          await resetEmailLoginRateLimitAsync(targetUser.ownerEmail);
         }
       }
     }
