@@ -176,9 +176,9 @@ export function CustomersTab({
       </div>
 
       {/* Customer List Container */}
-      <div className="md:bg-galla-surface md:border md:border-galla-line md:rounded-[8px] md:shadow-2xs overflow-visible md:overflow-hidden">
+      <div className="lg:bg-galla-surface lg:border lg:border-galla-line lg:rounded-[8px] lg:shadow-2xs overflow-visible lg:overflow-hidden">
         {/* Desktop Customer Table Rows */}
-        <div className="hidden sm:block divide-y divide-galla-line">
+        <div className="hidden lg:block divide-y divide-galla-line">
           {paginatedCustomers.map((customer) => {
             const initials = customer.name
               ? customer.name
@@ -253,7 +253,7 @@ export function CustomersTab({
         </div>
 
         {/* Mobile Customer Cards Deck (Clean Elevated Cards) */}
-        <div className="block sm:hidden space-y-3 p-1 pb-4">
+        <div className="block lg:hidden space-y-3 p-1 pb-4">
           {paginatedCustomers.map((customer) => {
             const initials = customer.name
               ? customer.name

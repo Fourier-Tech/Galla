@@ -281,14 +281,14 @@ export function Sidebar({
 
   return (
     <>
-      {/* Desktop Sticky Sidebar (Hidden on mobile) */}
-      <aside className="hidden md:flex flex-col w-[233px] shrink-0 h-screen sticky top-0 bg-galla-surface border-r border-galla-sidebar-border py-6 z-20">
+      {/* Desktop Sticky Sidebar (Hidden on mobile & tablet) */}
+      <aside className="hidden lg:flex flex-col w-[233px] shrink-0 h-screen sticky top-0 bg-galla-surface border-r border-galla-sidebar-border py-6 z-20">
         {renderNavContent(false)}
       </aside>
 
       {/* Mobile Drawer Backdrop */}
       <div
-        className={`fixed inset-0 z-40 bg-black/40 backdrop-blur-xs transition-opacity duration-200 md:hidden ${
+        className={`fixed inset-0 z-40 bg-black/40 backdrop-blur-xs transition-opacity duration-200 lg:hidden ${
           isOpenMobile
             ? "opacity-100 pointer-events-auto"
             : "opacity-0 pointer-events-none"
@@ -299,7 +299,7 @@ export function Sidebar({
 
       {/* Mobile Drawer Panel */}
       <aside
-        className={`fixed inset-y-0 left-0 z-50 w-[270px] max-w-[85vw] bg-galla-surface border-r border-galla-sidebar-border py-6 shadow-2xl flex flex-col transition-transform duration-250 ease-in-out md:hidden ${
+        className={`fixed inset-y-0 left-0 z-50 w-[270px] max-w-[85vw] bg-galla-surface border-r border-galla-sidebar-border py-6 shadow-2xl flex flex-col transition-transform duration-250 ease-in-out lg:hidden ${
           isOpenMobile ? "translate-x-0" : "-translate-x-full"
         }`}
         aria-label="Navigation Menu"

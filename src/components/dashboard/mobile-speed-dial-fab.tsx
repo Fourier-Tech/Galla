@@ -26,14 +26,14 @@ export function MobileSpeedDialFab({
       {/* Backdrop when speed dial is open */}
       {isOpen && (
         <div
-          className="fixed inset-0 z-35 bg-black/35 backdrop-blur-[1px] md:hidden transition-opacity duration-150"
+          className="fixed inset-0 z-35 bg-black/35 backdrop-blur-[1px] lg:hidden transition-opacity duration-150 touch-none overscroll-none"
           onClick={() => setIsOpen(false)}
           aria-hidden="true"
         />
       )}
 
       {/* Speed Dial Container */}
-      <div className="fixed bottom-[calc(env(safe-area-inset-bottom)+72px)] right-4 md:hidden z-40 flex flex-col items-end gap-2.5 select-none">
+      <div className="fixed bottom-[calc(env(safe-area-inset-bottom)+72px)] right-4 lg:hidden z-40 flex flex-col items-end gap-2.5 select-none touch-none">
         {/* Expanded Speed-Dial Action Bubbles */}
         {isOpen && (
           <div className="flex flex-col items-end gap-2 mb-1 animate-in slide-in-from-bottom-2 fade-in duration-150">

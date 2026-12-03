@@ -675,7 +675,7 @@ function SettleOrderModalContent({
       <div
         className={`w-full ${
           hasServicesSection ? "max-w-[820px]" : "max-w-[460px]"
-        } max-h-[90vh] overflow-y-auto bg-galla-surface border border-galla-line rounded-[5px] p-[21px] shadow-xl`}
+        } max-h-[90dvh] overflow-y-auto bg-galla-surface border border-galla-line rounded-[5px] p-[21px] shadow-xl`}
       >
         {/* Header */}
         <div className="flex items-center justify-between gap-3 mb-4">
@@ -743,7 +743,7 @@ function SettleOrderModalContent({
 
         <form onSubmit={handleFormSubmit} className="space-y-4">
           {hasServicesSection ? (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-5 items-start">
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-start">
               <div className="space-y-4">{settlementControlsSection}{datesAndNotesSection}</div>
               <div className="space-y-4">{servicesProductsSection}</div>
             </div>
@@ -767,7 +767,7 @@ function SettleOrderModalContent({
               disabled={isSubmitting}
               onClick={onClose}
               className={`${
-                hasServicesSection ? "w-1/3 md:w-36" : "w-1/3"
+                hasServicesSection ? "w-1/3 lg:w-36" : "w-1/3"
               } bg-galla-surface hover:bg-galla-paper border border-galla-line text-galla-ink font-sans text-[13px] font-medium py-[9px] rounded-[5px] transition-colors cursor-pointer disabled:opacity-50`}
             >
               Cancel
@@ -776,7 +776,7 @@ function SettleOrderModalContent({
               type="submit"
               disabled={isSubmitting || remainingAmount === ""}
               className={`${
-                hasServicesSection ? "w-2/3 md:w-auto md:min-w-[200px] md:px-6" : "w-2/3"
+                hasServicesSection ? "w-2/3 lg:w-auto lg:min-w-[200px] lg:px-6" : "w-2/3"
               } text-white font-sans text-[13px] font-medium py-[9px] rounded-[5px] shadow-sm transition-colors cursor-pointer disabled:opacity-50 flex items-center justify-center gap-1.5 ${
                 isPendingDue
                   ? "bg-amber-700 hover:bg-amber-800"

@@ -268,7 +268,7 @@ export function ServicesTab({
       </div>
 
       {/* Search Bar, Category Filter & View Switcher Controls */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         {/* Left: Search Bar + Filter Dropdown */}
         <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 flex-1">
           {/* Search Bar */}
@@ -335,7 +335,7 @@ export function ServicesTab({
         </div>
 
         {/* View Switcher Tabs */}
-        <div className="flex items-center gap-1.5 p-1 bg-galla-surface border border-galla-line rounded-[5px] shadow-xs self-start md:self-auto shrink-0">
+        <div className="flex items-center gap-1.5 p-1 bg-galla-surface border border-galla-line rounded-[5px] shadow-xs self-start lg:self-auto shrink-0">
           <button
             type="button"
             onClick={() => {
@@ -375,11 +375,11 @@ export function ServicesTab({
       {/* MAIN CONTENT AREA */}
       {subView === "services" ? (
         /* SERVICES VIEW */
-        <div className="md:bg-galla-surface md:border md:border-galla-line md:rounded-[6px] md:overflow-hidden md:shadow-2xs bg-transparent border-0 rounded-none overflow-visible shadow-none">
+        <div className="lg:bg-galla-surface lg:border lg:border-galla-line lg:rounded-[6px] lg:overflow-hidden lg:shadow-2xs bg-transparent border-0 rounded-none overflow-visible shadow-none">
           {filteredServices.length > 0 ? (
             <>
-              {/* Desktop Table View (Hidden on mobile) */}
-              <div className="hidden md:block overflow-x-auto">
+              {/* Desktop Table View (Hidden on mobile & tablet) */}
+              <div className="hidden lg:block overflow-x-auto">
                 <table className="w-full text-left border-collapse min-w-[760px] table-fixed">
                 <thead>
                   <tr className="border-b border-galla-line bg-galla-paper/70 text-[12px] font-medium text-galla-ink-soft">
@@ -555,8 +555,8 @@ export function ServicesTab({
               </table>
             </div>
 
-            {/* Mobile Service Cards (Visible on phones only) */}
-            <div className="block md:hidden space-y-3 p-1 pb-8">
+            {/* Mobile Service Cards (Visible on phones & tablets) */}
+            <div className="block lg:hidden space-y-3 p-1 pb-8">
               {filteredServices.map((service) => {
                 const isExpanded = expandedServiceId === service.id;
                 const hasDesc = Boolean(service.description?.trim());
@@ -969,7 +969,7 @@ export function ServicesTab({
       {/* DELETE CONFIRMATION MODAL */}
       {!isReadOnly && deleteConfirm && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-xs p-4">
-          <div className="w-full max-w-md bg-galla-surface border border-galla-line rounded-[8px] p-6 shadow-xl space-y-4 animate-in fade-in zoom-in-95 duration-150">
+          <div className="w-full max-w-md max-h-[90dvh] overflow-y-auto bg-galla-surface border border-galla-line rounded-[8px] p-6 shadow-xl space-y-4 animate-in fade-in zoom-in-95 duration-150">
             <div className="flex items-center gap-3 text-red-600">
               <div className="p-2 rounded-full bg-red-50 border border-red-200">
                 <AlertTriangle className="h-5 w-5" />

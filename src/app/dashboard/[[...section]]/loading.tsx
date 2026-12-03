@@ -5,7 +5,7 @@ export default function DashboardLoading() {
   return (
     <div className="flex w-full min-h-screen bg-galla-paper text-galla-ink">
       {/* Desktop Sidebar Skeleton */}
-      <aside className="hidden md:flex flex-col w-[233px] shrink-0 h-screen sticky top-0 bg-galla-surface border-r border-galla-sidebar-border py-6 px-3.5 justify-between">
+      <aside className="hidden lg:flex flex-col w-[233px] shrink-0 h-screen sticky top-0 bg-galla-surface border-r border-galla-sidebar-border py-6 px-3.5 justify-between">
         <div className="space-y-6">
           <div className="flex items-center gap-2.5 px-2">
             <Skeleton className="h-8 w-8 rounded-[6px]" />
@@ -30,7 +30,7 @@ export default function DashboardLoading() {
       </aside>
 
       {/* Main Content Canvas Skeleton */}
-      <main className="flex-1 min-w-0 min-h-screen px-3 sm:px-6 md:px-8 lg:px-12 pt-3 sm:pt-5 lg:pt-6 pb-24 md:pb-6">
+      <main className="flex-1 min-w-0 min-h-screen px-3 sm:px-6 lg:px-12 pt-3 sm:pt-5 lg:pt-6 pb-24 lg:pb-6">
         <div className="w-full max-w-7xl mx-auto space-y-6">
           {/* Header */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-galla-line">

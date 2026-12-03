@@ -733,9 +733,9 @@ export function InventoryTab({
       </div>
 
       {/* Inventory Table */}
-      <div className="md:bg-galla-surface md:border md:border-galla-line md:rounded-[6px] md:overflow-hidden md:shadow-2xs bg-transparent border-0 rounded-none overflow-visible shadow-none">
-        {/* Desktop Table View (Hidden on mobile) */}
-        <div className="hidden md:block overflow-x-auto">
+      <div className="lg:bg-galla-surface lg:border lg:border-galla-line lg:rounded-[6px] lg:overflow-hidden lg:shadow-2xs bg-transparent border-0 rounded-none overflow-visible shadow-none">
+        {/* Desktop Table View (Hidden on mobile & tablet) */}
+        <div className="hidden lg:block overflow-x-auto">
           <table className="w-full text-left border-collapse min-w-[980px] table-fixed">
             <thead>
               <tr className="border-b border-galla-line bg-galla-paper/70 text-[12px] font-medium text-galla-ink-soft">
@@ -1028,8 +1028,8 @@ export function InventoryTab({
           </table>
         </div>
 
-        {/* Mobile Product Cards (Visible on phones only) */}
-        <div className="block md:hidden space-y-3 p-1 pb-8">
+        {/* Mobile Product Cards (Visible on phones & tablets) */}
+        <div className="block lg:hidden space-y-3 p-1 pb-8">
           {isFetching ? (
             <MobileCardSkeleton cards={4} />
           ) : displayedProducts.length === 0 ? (
