@@ -1,0 +1,1259 @@
+"use client";
+
+import React, { Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import {
+  CreditCard,
+  Layers,
+  ListChecks,
+  Plus,
+  Search,
+  RefreshCw,
+  Loader2,
+  X,
+  Edit3,
+  Trash2,
+  RotateCcw,
+  Zap,
+} from "lucide-react";
+import {
+  deleteFeatureCatalogAction,
+  deletePlanCatalogAction,
+  getSalonsAction,
+  getSubscriptionsHubDataAction,
+  upsertFeatureCatalogAction,
+  upsertPlanCatalogAction,
+} from "@/app/hq/actions";
+import { getSignedEventRevenueInr } from "@/lib/subscriptions/recharge-calc";
+import {
+  RechargeModal,
+  type RechargeSalonTarget,
+} from "@/components/hq/modals/recharge-modal";
+import {
+  RefundEventModal,
+  type RefundableEventTarget,
+} from "@/components/hq/modals/refund-event-modal";
+
+type HubTab = "ledger" | "plans" | "features";
+
+interface SubEventRow {
+  _id: string;
+  tenantId: string;
+  tenantName: string;
+  tenantCode: string;
+  action: string;
+  planType: string;
+  planKey: string | null;
+  featureKey: string | null;
+  relatedEventId?: string | null;
+  refundedAmountInr?: number;
+  periodStart: string;
+  periodEnd: string | null;
+  durationDays: number | null;
+  amountPaid: number | null;
+  paymentMode: string | null;
+  paymentNote: string | null;
+  recordedBy: string;
+  createdAt: string;
+}
+
+interface PlanRow {
+  _id: string;
+  key: string;
+  name: string;
+  description: string;
+  tenantPlanType: "trial" | "active" | "lifetime";
+  durationDays: number | null;
+  defaultPriceInr: number;
+  bundledFeatures: string[];
+  isActive: boolean;
+}
+
+interface FeatureRow {
+  _id: string;
+  key: string;
+  name: string;
+  description: string;
+  category: "operations" | "analytics" | "automation" | "branding" | "general";
+  accessType: "core_all" | "plan_bundled" | "paid_addon";
+  defaultAddonPriceInr: number;
+  billingCycle: "monthly" | "yearly" | "one_time" | "included";
+  rolloutStage: "disabled" | "beta" | "live";
+  enabledSalonsCount: number;
+}
+
+function formatDateTime(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "—";
+  return d.toLocaleString("en-IN", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+function formatShortDate(iso: string | null): string {
+  if (!iso) return "Lifetime";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "—";
+  return d.toLocaleDateString("en-IN", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+  });
+}
+
+function SubscriptionsHubContent() {
+  const searchParams = useSearchParams();
+  const initialTabParam = searchParams.get("tab");
+
+  const [activeTab, setActiveTab] = useState<HubTab>(
+    initialTabParam === "plans" || initialTabParam === "features"
+      ? initialTabParam
+      : "ledger",
+  );
+  const [loading, setLoading] = useState(true);
+  const [events, setEvents] = useState<SubEventRow[]>([]);
+  const [plans, setPlans] = useState<PlanRow[]>([]);
+  const [features, setFeatures] = useState<FeatureRow[]>([]);
+  const [salonsList, setSalonsList] = useState<RechargeSalonTarget[]>([]);
+
+  // Ledger filters
+  const [searchQuery, setSearchQuery] = useState("");
+  const [modeFilter, setModeFilter] = useState<string>("all");
+  const [actionFilter, setActionFilter] = useState<string>("all");
+
+  const [toast, setToast] = useState<{
+    message: string;
+    tone: "success" | "error";
+  } | null>(null);
+
+  const [rechargeOpen, setRechargeOpen] = useState(false);
+  const [refundTarget, setRefundTarget] = useState<RefundableEventTarget | null>(
+    null,
+  );
+
+  // Plan Form Modal State
+  const [planForm, setPlanForm] = useState<{
+    isEdit: boolean;
+    key: string;
+    name: string;
+    description: string;
+    tenantPlanType: "trial" | "active" | "lifetime";
+    durationDays: string;
+    defaultPriceInr: string;
+    bundledFeatures: string[];
+    isActive: boolean;
+  } | null>(null);
+
+  // Feature Form Modal State
+  const [featureForm, setFeatureForm] = useState<{
+    isEdit: boolean;
+    key: string;
+    name: string;
+    description: string;
+    category: FeatureRow["category"];
+    accessType: FeatureRow["accessType"];
+    defaultAddonPriceInr: string;
+    billingCycle: FeatureRow["billingCycle"];
+    rolloutStage: FeatureRow["rolloutStage"];
+  } | null>(null);
+
+  const [savingCatalog, setSavingCatalog] = useState(false);
+  const [deletingKey, setDeletingKey] = useState<string | null>(null);
+
+  const showToast = useCallback(
+    (message: string, tone: "success" | "error" = "success") => {
+      setToast({ message, tone });
+    },
+    [],
+  );
+
+  const fetchHubData = useCallback(async () => {
+    setLoading(true);
+    try {
+      const [res, salonsRes] = await Promise.all([
+        getSubscriptionsHubDataAction(),
+        getSalonsAction(),
+      ]);
+      if (res.success) {
+        setEvents((res.events || []) as SubEventRow[]);
+        setPlans((res.plansCatalog || []) as PlanRow[]);
+        setFeatures((res.featuresCatalog || []) as FeatureRow[]);
+      } else {
+        showToast(res.error || "Failed to load subscriptions data.", "error");
+      }
+      if (salonsRes.success && salonsRes.salons) {
+        setSalonsList(
+          salonsRes.salons.map((s) => ({
+            _id: s._id,
+            name: s.name,
+            tenantCode: s.tenantCode,
+            planType: s.planType,
+            planKey: s.planKey,
+            planExpiresAt: s.planExpiresAt,
+            status: s.status,
+            enabledAddonKeys: s.enabledAddonKeys || [],
+          })),
+        );
+      }
+    } catch {
+      showToast("Network error loading subscriptions hub.", "error");
+    } finally {
+      setLoading(false);
+    }
+  }, [showToast]);
+
+  useEffect(() => {
+    fetchHubData();
+  }, [fetchHubData]);
+
+  const filteredEvents = useMemo(() => {
+    return events.filter((ev) => {
+      if (modeFilter !== "all" && ev.paymentMode !== modeFilter) return false;
+      if (actionFilter !== "all" && ev.action !== actionFilter) return false;
+      if (searchQuery.trim()) {
+        const q = searchQuery.trim().toLowerCase();
+        return (
+          ev.tenantName.toLowerCase().includes(q) ||
+          ev.tenantCode.toLowerCase().includes(q) ||
+          (ev.paymentNote || "").toLowerCase().includes(q) ||
+          (ev.featureKey || "").toLowerCase().includes(q)
+        );
+      }
+      return true;
+    });
+  }, [events, modeFilter, actionFilter, searchQuery]);
+
+  const ledgerStats = useMemo(() => {
+    let grossCollected = 0;
+    let totalRefunded = 0;
+    let netCollected = 0;
+    for (const ev of filteredEvents) {
+      const signed = getSignedEventRevenueInr(ev);
+      if (!signed) continue;
+      netCollected += signed;
+      if (signed < 0) totalRefunded += Math.abs(signed);
+      else grossCollected += signed;
+    }
+    return { grossCollected, totalRefunded, netCollected };
+  }, [filteredEvents]);
+
+  const handleSavePlan = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!planForm) return;
+    setSavingCatalog(true);
+    try {
+      const res = await upsertPlanCatalogAction({
+        key: planForm.key,
+        name: planForm.name,
+        description: planForm.description,
+        tenantPlanType: planForm.tenantPlanType,
+        durationDays:
+          planForm.tenantPlanType === "lifetime"
+            ? null
+            : parseInt(planForm.durationDays) || 30,
+        defaultPriceInr: Number(planForm.defaultPriceInr) || 0,
+        bundledFeatures: planForm.bundledFeatures,
+        isActive: planForm.isActive,
+      });
+      if (res.success) {
+        showToast(`Saved plan "${planForm.name}".`);
+        setPlanForm(null);
+        fetchHubData();
+      } else {
+        showToast(res.error || "Failed to save plan.", "error");
+      }
+    } catch {
+      showToast("Network error saving plan.", "error");
+    } finally {
+      setSavingCatalog(false);
+    }
+  };
+
+  const handleDeletePlan = async (key: string, name: string) => {
+    setDeletingKey(key);
+    try {
+      const res = await deletePlanCatalogAction(key);
+      if (res.success) {
+        showToast(`Deleted plan "${name}".`);
+        setPlanForm(null);
+        fetchHubData();
+      } else {
+        showToast(res.error || "Unable to delete plan.", "error");
+      }
+    } catch {
+      showToast("Network error deleting plan.", "error");
+    } finally {
+      setDeletingKey(null);
+    }
+  };
+
+  const handleSaveFeature = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!featureForm) return;
+    setSavingCatalog(true);
+    try {
+      const res = await upsertFeatureCatalogAction({
+        key: featureForm.key,
+        name: featureForm.name,
+        description: featureForm.description,
+        category: featureForm.category,
+        accessType: featureForm.accessType,
+        defaultAddonPriceInr: Number(featureForm.defaultAddonPriceInr) || 0,
+        billingCycle: featureForm.billingCycle,
+        rolloutStage: featureForm.rolloutStage,
+      });
+      if (res.success) {
+        showToast(`Saved feature "${featureForm.name}".`);
+        setFeatureForm(null);
+        fetchHubData();
+      } else {
+        showToast(res.error || "Failed to save feature.", "error");
+      }
+    } catch {
+      showToast("Network error saving feature.", "error");
+    } finally {
+      setSavingCatalog(false);
+    }
+  };
+
+  const handleDeleteFeature = async (key: string, name: string) => {
+    setDeletingKey(key);
+    try {
+      const res = await deleteFeatureCatalogAction(key);
+      if (res.success) {
+        showToast(`Removed feature "${name}".`);
+        setFeatureForm(null);
+        fetchHubData();
+      } else {
+        showToast(res.error || "Unable to delete feature.", "error");
+      }
+    } catch {
+      showToast("Network error deleting feature.", "error");
+    } finally {
+      setDeletingKey(null);
+    }
+  };
+
+  return (
+    <div className="p-4 sm:p-6 lg:p-8 space-y-5">
+      {/* Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h1 className="text-[24px] font-bold text-galla-ink">
+            Subscriptions &amp; Feature Catalog
+          </h1>
+          <p className="text-[13px] text-galla-ink-soft mt-0.5">
+            Track SaaS collections &amp; refunds, configure plans, and manage paid add-ons.
+          </p>
+        </div>
+
+        <div className="flex items-center gap-2 flex-wrap">
+          <button
+            type="button"
+            onClick={fetchHubData}
+            disabled={loading}
+            className="inline-flex items-center gap-1.5 rounded-[6px] border border-galla-line bg-white px-3 py-2 text-[12px] font-medium text-galla-ink-soft hover:bg-galla-paper cursor-pointer"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+            Refresh
+          </button>
+          {activeTab === "ledger" && (
+            <button
+              type="button"
+              disabled={salonsList.length === 0}
+              onClick={() => setRechargeOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-[6px] bg-galla-teal px-3.5 py-2 text-[12.5px] font-semibold text-white hover:bg-galla-teal/90 disabled:opacity-50 cursor-pointer"
+            >
+              <Zap className="h-3.5 w-3.5" />
+              Record Recharge
+            </button>
+          )}
+          {activeTab === "plans" && (
+            <button
+              type="button"
+              onClick={() =>
+                setPlanForm({
+                  isEdit: false,
+                  key: "",
+                  name: "",
+                  description: "",
+                  tenantPlanType: "active",
+                  durationDays: "30",
+                  defaultPriceInr: "0",
+                  bundledFeatures: [],
+                  isActive: true,
+                })
+              }
+              className="inline-flex items-center gap-1.5 rounded-[6px] bg-galla-teal px-3.5 py-2 text-[12.5px] font-semibold text-white hover:bg-galla-teal/90 cursor-pointer"
+            >
+              <Plus className="h-4 w-4" />
+              Add Plan Tier
+            </button>
+          )}
+          {activeTab === "features" && (
+            <button
+              type="button"
+              onClick={() =>
+                setFeatureForm({
+                  isEdit: false,
+                  key: "",
+                  name: "",
+                  description: "",
+                  category: "general",
+                  accessType: "paid_addon",
+                  defaultAddonPriceInr: "0",
+                  billingCycle: "monthly",
+                  rolloutStage: "beta",
+                })
+              }
+              className="inline-flex items-center gap-1.5 rounded-[6px] bg-galla-teal px-3.5 py-2 text-[12.5px] font-semibold text-white hover:bg-galla-teal/90 cursor-pointer"
+            >
+              <Plus className="h-4 w-4" />
+              Register Feature
+            </button>
+          )}
+        </div>
+      </div>
+
+      {toast && (
+        <div
+          className={`flex items-center justify-between gap-3 rounded-[8px] border px-4 py-2.5 text-[13px] ${
+            toast.tone === "error"
+              ? "border-red-300 bg-red-50 text-red-900"
+              : "border-emerald-300 bg-emerald-50 text-emerald-900"
+          }`}
+        >
+          <span>{toast.message}</span>
+          <button
+            type="button"
+            onClick={() => setToast(null)}
+            className="rounded p-0.5 hover:bg-black/5 cursor-pointer"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      )}
+
+      {/* Navigation Tabs */}
+      <div className="flex items-center gap-1.5 border-b border-galla-line overflow-x-auto">
+        {[
+          { id: "ledger" as const, label: "Collections Ledger", icon: CreditCard },
+          { id: "plans" as const, label: `Plan Catalog (${plans.length})`, icon: ListChecks },
+          {
+            id: "features" as const,
+            label: `Feature Add-Ons (${features.length})`,
+            icon: Layers,
+          },
+        ].map((tab) => {
+          const Icon = tab.icon;
+          const active = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setActiveTab(tab.id)}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2.5 text-[13px] font-semibold border-b-2 transition-colors whitespace-nowrap cursor-pointer ${
+                active
+                  ? "border-galla-teal text-galla-teal"
+                  : "border-transparent text-galla-ink-soft hover:text-galla-ink"
+              }`}
+            >
+              <Icon className="h-4 w-4" />
+              {tab.label}
+            </button>
+          );
+        })}
+      </div>
+
+      {loading ? (
+        <div className="flex items-center justify-center rounded-[10px] border border-galla-line bg-white py-20 text-[13px] text-galla-ink-soft gap-2">
+          <Loader2 className="h-4 w-4 animate-spin" />
+          Loading subscriptions...
+        </div>
+      ) : activeTab === "ledger" ? (
+        <div className="space-y-4">
+          {/* Summary Strip */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="rounded-[10px] border border-galla-line bg-white p-4">
+              <p className="text-[11.5px] text-galla-ink-soft">Net Revenue (Filtered)</p>
+              <p className="text-[22px] font-bold font-mono text-galla-ink mt-1">
+                ₹{ledgerStats.netCollected.toLocaleString("en-IN")}
+              </p>
+            </div>
+            <div className="rounded-[10px] border border-galla-line bg-white p-4">
+              <p className="text-[11.5px] text-galla-ink-soft">Gross Collected</p>
+              <p className="text-[22px] font-bold font-mono text-galla-sage mt-1">
+                +₹{ledgerStats.grossCollected.toLocaleString("en-IN")}
+              </p>
+            </div>
+            <div className="rounded-[10px] border border-galla-line bg-white p-4">
+              <p className="text-[11.5px] text-galla-ink-soft">Total Refunded</p>
+              <p className="text-[22px] font-bold font-mono text-galla-brick mt-1">
+                -₹{ledgerStats.totalRefunded.toLocaleString("en-IN")}
+              </p>
+            </div>
+          </div>
+
+          {/* Filters */}
+          <div className="flex flex-col sm:flex-row gap-2.5">
+            <div className="relative flex-1">
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-galla-ink-soft" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search salon, code, note, feature key..."
+                className="w-full rounded-[6px] border border-galla-line bg-white pl-8 pr-3 py-2 text-[13px] text-galla-ink focus:border-galla-teal focus:outline-none"
+              />
+            </div>
+            <select
+              value={actionFilter}
+              onChange={(e) => setActionFilter(e.target.value)}
+              className="rounded-[6px] border border-galla-line bg-white px-3 py-2 text-[12.5px] font-medium text-galla-ink focus:border-galla-teal focus:outline-none"
+            >
+              <option value="all">All Actions</option>
+              <option value="recharged">Recharged</option>
+              <option value="provisioned">Provisioned</option>
+              <option value="addon_enabled">Add-On Enabled</option>
+              <option value="refunded">Refunded</option>
+              <option value="upgraded">Upgraded</option>
+              <option value="suspended">Suspended</option>
+            </select>
+            <select
+              value={modeFilter}
+              onChange={(e) => setModeFilter(e.target.value)}
+              className="rounded-[6px] border border-galla-line bg-white px-3 py-2 text-[12.5px] font-medium text-galla-ink focus:border-galla-teal focus:outline-none"
+            >
+              <option value="all">All Modes</option>
+              <option value="upi">UPI</option>
+              <option value="bank_transfer">Bank Transfer</option>
+              <option value="card">Card</option>
+              <option value="cash">Cash</option>
+              <option value="complimentary">Complimentary</option>
+            </select>
+          </div>
+
+          {filteredEvents.length === 0 ? (
+            <div className="rounded-[10px] border border-dashed border-galla-line bg-white p-10 text-center text-[13px] text-galla-ink-soft">
+              No subscription transactions recorded for this filter yet.
+            </div>
+          ) : (
+            <>
+              {/* Desktop Table */}
+              <div className="hidden lg:block overflow-hidden rounded-[10px] border border-galla-line bg-white">
+                <table className="w-full text-left border-collapse text-[13px]">
+                  <thead>
+                    <tr className="border-b border-galla-line bg-galla-paper/60 text-[11px] font-semibold uppercase tracking-wider text-galla-ink-soft">
+                      <th className="px-4 py-3">Date</th>
+                      <th className="px-4 py-3">Salon</th>
+                      <th className="px-4 py-3">Event &amp; Period</th>
+                      <th className="px-4 py-3">Mode / Note</th>
+                      <th className="px-4 py-3 text-right">Amount</th>
+                      <th className="px-4 py-3 text-right">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-galla-line">
+                    {filteredEvents.map((ev) => {
+                      const paid = Number(ev.amountPaid || 0);
+                      const refunded = Number(ev.refundedAmountInr || 0);
+                      const canRefund =
+                        ev.action !== "refunded" && paid > 0 && paid - refunded > 0;
+
+                      return (
+                        <tr key={ev._id} className="hover:bg-galla-paper/40">
+                          <td className="px-4 py-3 text-[12px] font-mono text-galla-ink-soft whitespace-nowrap">
+                            {formatDateTime(ev.createdAt)}
+                          </td>
+                          <td className="px-4 py-3">
+                            <p className="font-semibold text-galla-ink">{ev.tenantName}</p>
+                            <p className="text-[11px] font-mono text-galla-ink-soft">
+                              {ev.tenantCode || "—"}
+                            </p>
+                          </td>
+                          <td className="px-4 py-3">
+                            <p className="font-medium capitalize text-galla-ink">
+                              {ev.action.replace(/_/g, " ")} •{" "}
+                              {ev.featureKey || ev.planKey || ev.planType}
+                            </p>
+                            <p className="text-[11.5px] text-galla-ink-soft">
+                              {formatShortDate(ev.periodStart)} →{" "}
+                              {formatShortDate(ev.periodEnd)}
+                            </p>
+                          </td>
+                          <td className="px-4 py-3 text-[12px] text-galla-ink-soft">
+                            <span className="uppercase font-medium text-galla-ink">
+                              {ev.paymentMode || "—"}
+                            </span>
+                            {ev.paymentNote ? ` • ${ev.paymentNote}` : ""}
+                          </td>
+                          <td className="px-4 py-3 text-right font-mono font-bold whitespace-nowrap">
+                            {typeof ev.amountPaid === "number" ? (
+                              <div className="space-y-0.5">
+                                <span
+                                  className={
+                                    ev.action === "refunded"
+                                      ? "text-galla-brick"
+                                      : "text-galla-sage"
+                                  }
+                                >
+                                  {ev.action === "refunded" ? "-" : "+"}₹
+                                  {ev.amountPaid.toLocaleString("en-IN")}
+                                </span>
+                                {refunded > 0 && (
+                                  <p className="text-[10.5px] font-normal text-galla-brick">
+                                    Refunded ₹{refunded.toLocaleString("en-IN")}
+                                  </p>
+                                )}
+                              </div>
+                            ) : (
+                              "—"
+                            )}
+                          </td>
+                          <td className="px-4 py-3 text-right">
+                            {canRefund ? (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setRefundTarget({
+                                    _id: ev._id,
+                                    tenantName: ev.tenantName,
+                                    action: ev.action,
+                                    planType: ev.planType,
+                                    planKey: ev.planKey,
+                                    featureKey: ev.featureKey,
+                                    durationDays: ev.durationDays,
+                                    amountPaid: ev.amountPaid,
+                                    refundedAmountInr: ev.refundedAmountInr,
+                                    paymentMode: ev.paymentMode,
+                                  })
+                                }
+                                className="inline-flex items-center gap-1 rounded-[5px] border border-galla-brick/30 bg-galla-brick-soft px-2.5 py-1 text-[11px] font-semibold text-galla-brick hover:bg-galla-brick/15 cursor-pointer"
+                              >
+                                <RotateCcw className="h-3 w-3" />
+                                Refund
+                              </button>
+                            ) : (
+                              <span className="text-[11px] text-galla-ink-soft">—</span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* Mobile Cards */}
+              <div className="space-y-2.5 lg:hidden">
+                {filteredEvents.map((ev) => {
+                  const paid = Number(ev.amountPaid || 0);
+                  const refunded = Number(ev.refundedAmountInr || 0);
+                  const canRefund =
+                    ev.action !== "refunded" && paid > 0 && paid - refunded > 0;
+                  return (
+                    <div
+                      key={ev._id}
+                      className="rounded-[10px] border border-galla-line bg-white p-3.5 space-y-1.5 text-[12.5px]"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold text-galla-ink">{ev.tenantName}</span>
+                        <span
+                          className={`font-mono font-bold ${
+                            ev.action === "refunded"
+                              ? "text-galla-brick"
+                              : "text-galla-sage"
+                          }`}
+                        >
+                          {typeof ev.amountPaid === "number"
+                            ? `${ev.action === "refunded" ? "-" : "+"}₹${ev.amountPaid.toLocaleString("en-IN")}`
+                            : "—"}
+                        </span>
+                      </div>
+                      <p className="capitalize text-galla-ink">
+                        {ev.action.replace(/_/g, " ")} •{" "}
+                        {ev.featureKey || ev.planKey || ev.planType}
+                      </p>
+                      <div className="flex items-center justify-between gap-2 pt-0.5">
+                        <p className="text-[11.5px] text-galla-ink-soft">
+                          {formatDateTime(ev.createdAt)}
+                          {ev.paymentMode ? ` • ${ev.paymentMode.toUpperCase()}` : ""}
+                        </p>
+                        {canRefund && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setRefundTarget({
+                                _id: ev._id,
+                                tenantName: ev.tenantName,
+                                action: ev.action,
+                                planType: ev.planType,
+                                planKey: ev.planKey,
+                                featureKey: ev.featureKey,
+                                durationDays: ev.durationDays,
+                                amountPaid: ev.amountPaid,
+                                refundedAmountInr: ev.refundedAmountInr,
+                                paymentMode: ev.paymentMode,
+                              })
+                            }
+                            className="inline-flex items-center gap-1 rounded-[5px] border border-galla-brick/30 bg-galla-brick-soft px-2 py-1 text-[11px] font-semibold text-galla-brick"
+                          >
+                            <RotateCcw className="h-3 w-3" />
+                            Refund
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </>
+          )}
+        </div>
+      ) : activeTab === "plans" ? (
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          {plans.map((plan) => {
+            const isCoreTier = ["trial", "active", "lifetime"].includes(plan.key);
+            return (
+              <div
+                key={plan.key}
+                className="rounded-[10px] border border-galla-line bg-white p-5 flex flex-col justify-between gap-4"
+              >
+                <div className="space-y-2">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <h3 className="text-[16px] font-bold text-galla-ink">{plan.name}</h3>
+                      <p className="font-mono text-[11px] text-galla-ink-soft">
+                        key: {plan.key}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPlanForm({
+                            isEdit: true,
+                            key: plan.key,
+                            name: plan.name,
+                            description: plan.description || "",
+                            tenantPlanType: plan.tenantPlanType,
+                            durationDays: plan.durationDays
+                              ? String(plan.durationDays)
+                              : "",
+                            defaultPriceInr: String(plan.defaultPriceInr),
+                            bundledFeatures: plan.bundledFeatures || [],
+                            isActive: plan.isActive,
+                          })
+                        }
+                        className="rounded-[6px] border border-galla-line p-1.5 text-galla-ink-soft hover:bg-galla-paper cursor-pointer"
+                      >
+                        <Edit3 className="h-3.5 w-3.5" />
+                      </button>
+                      {!isCoreTier && (
+                        <button
+                          type="button"
+                          disabled={deletingKey === plan.key}
+                          onClick={() => handleDeletePlan(plan.key, plan.name)}
+                          className="rounded-[6px] border border-galla-brick/30 bg-galla-brick-soft p-1.5 text-galla-brick hover:bg-galla-brick/15 cursor-pointer"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <p className="text-[22px] font-bold font-mono text-galla-teal">
+                    ₹{plan.defaultPriceInr.toLocaleString("en-IN")}
+                    <span className="text-[12px] font-sans font-normal text-galla-ink-soft">
+                      {" "}
+                      / {plan.durationDays ? `${plan.durationDays} days` : "Lifetime"}
+                    </span>
+                  </p>
+
+                  {plan.description && (
+                    <p className="text-[12px] text-galla-ink-soft">{plan.description}</p>
+                  )}
+                </div>
+
+                <div className="border-t border-galla-line pt-3 space-y-1.5">
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-galla-ink-soft">
+                    Bundled Features ({plan.bundledFeatures.length})
+                  </p>
+                  <div className="flex flex-wrap gap-1">
+                    {plan.bundledFeatures.length === 0 ? (
+                      <span className="text-[11.5px] text-galla-ink-soft">Base only</span>
+                    ) : (
+                      plan.bundledFeatures.map((fk) => (
+                        <span
+                          key={fk}
+                          className="rounded bg-galla-paper border border-galla-line px-2 py-0.5 font-mono text-[10.5px] text-galla-ink"
+                        >
+                          {fk}
+                        </span>
+                      ))
+                    )}
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      ) : features.length === 0 ? (
+        <div className="rounded-[10px] border border-dashed border-galla-line bg-white p-10 text-center space-y-3">
+          <p className="text-[14px] font-semibold text-galla-ink">
+            No Feature Add-Ons Registered Yet
+          </p>
+          <p className="text-[12.5px] text-galla-ink-soft max-w-md mx-auto">
+            When you build new optional features or paid add-ons for Galla shops,
+            register them here to set pricing, rollout stage, and per-salon toggles.
+          </p>
+          <button
+            type="button"
+            onClick={() =>
+              setFeatureForm({
+                isEdit: false,
+                key: "",
+                name: "",
+                description: "",
+                category: "general",
+                accessType: "paid_addon",
+                defaultAddonPriceInr: "0",
+                billingCycle: "monthly",
+                rolloutStage: "beta",
+              })
+            }
+            className="inline-flex items-center gap-1.5 rounded-[6px] bg-galla-teal px-4 py-2 text-[12.5px] font-semibold text-white hover:bg-galla-teal/90 cursor-pointer"
+          >
+            <Plus className="h-4 w-4" />
+            Register First Feature / Add-On
+          </button>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {features.map((feat) => (
+            <div
+              key={feat.key}
+              className="rounded-[10px] border border-galla-line bg-white p-5 space-y-3"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h3 className="text-[15px] font-bold text-galla-ink">{feat.name}</h3>
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[10.5px] font-semibold uppercase ${
+                        feat.rolloutStage === "live"
+                          ? "bg-galla-sage-soft text-galla-sage"
+                          : feat.rolloutStage === "beta"
+                            ? "bg-galla-brass-soft text-galla-brass"
+                            : "bg-galla-brick-soft text-galla-brick"
+                      }`}
+                    >
+                      {feat.rolloutStage}
+                    </span>
+                  </div>
+                  <p className="font-mono text-[11px] text-galla-ink-soft mt-0.5">
+                    key: {feat.key} • {feat.category}
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setFeatureForm({
+                        isEdit: true,
+                        key: feat.key,
+                        name: feat.name,
+                        description: feat.description || "",
+                        category: feat.category,
+                        accessType: feat.accessType,
+                        defaultAddonPriceInr: String(feat.defaultAddonPriceInr),
+                        billingCycle: feat.billingCycle,
+                        rolloutStage: feat.rolloutStage,
+                      })
+                    }
+                    className="rounded-[6px] border border-galla-line p-1.5 text-galla-ink-soft hover:bg-galla-paper cursor-pointer"
+                  >
+                    <Edit3 className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={deletingKey === feat.key}
+                    onClick={() => handleDeleteFeature(feat.key, feat.name)}
+                    className="rounded-[6px] border border-galla-brick/30 bg-galla-brick-soft p-1.5 text-galla-brick hover:bg-galla-brick/15 cursor-pointer"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              <p className="text-[12.5px] text-galla-ink-soft">{feat.description}</p>
+
+              <div className="flex items-center justify-between pt-2 border-t border-galla-line text-[12px]">
+                <span className="font-mono font-semibold text-galla-ink">
+                  {feat.accessType === "core_all"
+                    ? "Core Included"
+                    : `₹${feat.defaultAddonPriceInr.toLocaleString("en-IN")} / ${feat.billingCycle}`}
+                </span>
+                <span className="text-galla-ink-soft">
+                  Enabled on{" "}
+                  <strong className="text-galla-ink">{feat.enabledSalonsCount}</strong>{" "}
+                  salon{feat.enabledSalonsCount === 1 ? "" : "s"}
+                </span>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Upsert Plan Modal */}
+      {planForm && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-galla-ink/50 p-4 backdrop-blur-xs">
+          <div className="w-full max-w-md max-h-[90dvh] flex flex-col rounded-[10px] bg-white border border-galla-line shadow-xl overflow-hidden">
+            <div className="flex items-center justify-between border-b border-galla-line px-5 py-4">
+              <h2 className="text-[16px] font-bold text-galla-ink">
+                {planForm.isEdit ? "Edit Plan Tier" : "Add Plan Tier"}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setPlanForm(null)}
+                className="rounded p-1 text-galla-ink-soft hover:bg-galla-paper"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <form onSubmit={handleSavePlan} className="overflow-y-auto p-5 space-y-3">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-semibold uppercase text-galla-ink-soft mb-1">
+                    Plan Key
+                  </label>
+                  <input
+                    required
+                    readOnly={planForm.isEdit}
+                    value={planForm.key}
+                    onChange={(e) => setPlanForm({ ...planForm, key: e.target.value })}
+                    placeholder="e.g. monthly"
+                    className="w-full rounded-[6px] border border-galla-line bg-galla-paper px-3 py-2 font-mono text-[13px] text-galla-ink read-only:opacity-70"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold uppercase text-galla-ink-soft mb-1">
+                    Display Name
+                  </label>
+                  <input
+                    required
+                    value={planForm.name}
+                    onChange={(e) => setPlanForm({ ...planForm, name: e.target.value })}
+                    className="w-full rounded-[6px] border border-galla-line bg-galla-paper px-3 py-2 text-[13px] text-galla-ink"
+                  />
+                </div>
+              </div>
+              <input
+                type="text"
+                value={planForm.description}
+                onChange={(e) =>
+                  setPlanForm({ ...planForm, description: e.target.value })
+                }
+                placeholder="Short description (optional)"
+                className="w-full rounded-[6px] border border-galla-line bg-galla-paper px-3 py-2 text-[12.5px]"
+              />
+              <div className="grid grid-cols-3 gap-2">
+                <div>
+                  <label className="block text-[11px] font-semibold uppercase text-galla-ink-soft mb-1">
+                    Tier Type
+                  </label>
+                  <select
+                    value={planForm.tenantPlanType}
+                    onChange={(e) =>
+                      setPlanForm({
+                        ...planForm,
+                        tenantPlanType: e.target.value as "trial" | "active" | "lifetime",
+                      })
+                    }
+                    className="w-full rounded-[6px] border border-galla-line bg-white px-2.5 py-2 text-[12.5px]"
+                  >
+                    <option value="trial">Trial</option>
+                    <option value="active">Paid</option>
+                    <option value="lifetime">Lifetime</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold uppercase text-galla-ink-soft mb-1">
+                    Days
+                  </label>
+                  <input
+                    type="number"
+                    disabled={planForm.tenantPlanType === "lifetime"}
+                    value={planForm.durationDays}
+                    onChange={(e) =>
+                      setPlanForm({ ...planForm, durationDays: e.target.value })
+                    }
+                    className="w-full rounded-[6px] border border-galla-line bg-white px-2.5 py-2 font-mono text-[13px]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold uppercase text-galla-ink-soft mb-1">
+                    Price (₹)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    required
+                    value={planForm.defaultPriceInr}
+                    onChange={(e) =>
+                      setPlanForm({ ...planForm, defaultPriceInr: e.target.value })
+                    }
+                    className="w-full rounded-[6px] border border-galla-line bg-white px-2.5 py-2 font-mono text-[13px]"
+                  />
+                </div>
+              </div>
+              {features.length > 0 && (
+                <div>
+                  <p className="text-[11px] font-semibold uppercase text-galla-ink-soft mb-1.5">
+                    Bundled Features
+                  </p>
+                  <div className="space-y-1.5 max-h-36 overflow-y-auto rounded-[6px] border border-galla-line bg-galla-paper p-2.5">
+                    {features.map((f) => {
+                      const checked = planForm.bundledFeatures.includes(f.key);
+                      return (
+                        <label
+                          key={f.key}
+                          className="flex items-center gap-2 text-[12px] text-galla-ink cursor-pointer"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={(e) => {
+                              const next = e.target.checked
+                                ? [...planForm.bundledFeatures, f.key]
+                                : planForm.bundledFeatures.filter((k) => k !== f.key);
+                              setPlanForm({ ...planForm, bundledFeatures: next });
+                            }}
+                            className="accent-galla-teal"
+                          />
+                          <span>{f.name}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setPlanForm(null)}
+                  className="rounded-[6px] border border-galla-line px-4 py-2 text-[12.5px]"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingCatalog}
+                  className="rounded-[6px] bg-galla-teal px-4 py-2 text-[12.5px] font-semibold text-white cursor-pointer"
+                >
+                  {savingCatalog ? "Saving..." : "Save Plan"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Upsert Feature Modal */}
+      {featureForm && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-galla-ink/50 p-4 backdrop-blur-xs">
+          <div className="w-full max-w-md max-h-[90dvh] flex flex-col rounded-[10px] bg-white border border-galla-line shadow-xl overflow-hidden">
+            <div className="flex items-center justify-between border-b border-galla-line px-5 py-4">
+              <h2 className="text-[16px] font-bold text-galla-ink">
+                {featureForm.isEdit ? "Edit Feature Module" : "Register Feature Module"}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setFeatureForm(null)}
+                className="rounded p-1 text-galla-ink-soft hover:bg-galla-paper"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <form onSubmit={handleSaveFeature} className="overflow-y-auto p-5 space-y-3">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-semibold uppercase text-galla-ink-soft mb-1">
+                    Feature Key
+                  </label>
+                  <input
+                    required
+                    readOnly={featureForm.isEdit}
+                    value={featureForm.key}
+                    onChange={(e) =>
+                      setFeatureForm({ ...featureForm, key: e.target.value })
+                    }
+                    placeholder="custom_feature_key"
+                    className="w-full rounded-[6px] border border-galla-line bg-galla-paper px-3 py-2 font-mono text-[12.5px] read-only:opacity-70"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold uppercase text-galla-ink-soft mb-1">
+                    Display Name
+                  </label>
+                  <input
+                    required
+                    value={featureForm.name}
+                    onChange={(e) =>
+                      setFeatureForm({ ...featureForm, name: e.target.value })
+                    }
+                    className="w-full rounded-[6px] border border-galla-line bg-galla-paper px-3 py-2 text-[13px]"
+                  />
+                </div>
+              </div>
+              <textarea
+                rows={2}
+                value={featureForm.description}
+                onChange={(e) =>
+                  setFeatureForm({ ...featureForm, description: e.target.value })
+                }
+                placeholder="Short feature description..."
+                className="w-full rounded-[6px] border border-galla-line bg-galla-paper p-2.5 text-[12.5px]"
+              />
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block text-[11px] font-semibold uppercase text-galla-ink-soft mb-1">
+                    Access Model
+                  </label>
+                  <select
+                    value={featureForm.accessType}
+                    onChange={(e) =>
+                      setFeatureForm({
+                        ...featureForm,
+                        accessType: e.target.value as FeatureRow["accessType"],
+                      })
+                    }
+                    className="w-full rounded-[6px] border border-galla-line bg-white px-2.5 py-2 text-[12.5px]"
+                  >
+                    <option value="paid_addon">Paid Add-On</option>
+                    <option value="plan_bundled">Plan Bundled</option>
+                    <option value="core_all">Core (All Shops)</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold uppercase text-galla-ink-soft mb-1">
+                    Rollout Stage
+                  </label>
+                  <select
+                    value={featureForm.rolloutStage}
+                    onChange={(e) =>
+                      setFeatureForm({
+                        ...featureForm,
+                        rolloutStage: e.target.value as FeatureRow["rolloutStage"],
+                      })
+                    }
+                    className="w-full rounded-[6px] border border-galla-line bg-white px-2.5 py-2 text-[12.5px]"
+                  >
+                    <option value="live">Live</option>
+                    <option value="beta">Beta</option>
+                    <option value="disabled">Disabled</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold uppercase text-galla-ink-soft mb-1">
+                    Add-On Price (₹)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={featureForm.defaultAddonPriceInr}
+                    onChange={(e) =>
+                      setFeatureForm({
+                        ...featureForm,
+                        defaultAddonPriceInr: e.target.value,
+                      })
+                    }
+                    className="w-full rounded-[6px] border border-galla-line bg-white px-2.5 py-2 font-mono text-[13px]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold uppercase text-galla-ink-soft mb-1">
+                    Billing Cycle
+                  </label>
+                  <select
+                    value={featureForm.billingCycle}
+                    onChange={(e) =>
+                      setFeatureForm({
+                        ...featureForm,
+                        billingCycle: e.target.value as FeatureRow["billingCycle"],
+                      })
+                    }
+                    className="w-full rounded-[6px] border border-galla-line bg-white px-2.5 py-2 text-[12.5px]"
+                  >
+                    <option value="monthly">Monthly</option>
+                    <option value="yearly">Yearly</option>
+                    <option value="one_time">One Time</option>
+                    <option value="included">Included</option>
+                  </select>
+                </div>
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setFeatureForm(null)}
+                  className="rounded-[6px] border border-galla-line px-4 py-2 text-[12.5px]"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingCatalog}
+                  className="rounded-[6px] bg-galla-teal px-4 py-2 text-[12.5px] font-semibold text-white cursor-pointer"
+                >
+                  {savingCatalog ? "Saving..." : "Save Feature"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Recharge & Refund Modals */}
+      <RechargeModal
+        isOpen={rechargeOpen}
+        salon={null}
+        salonsList={salonsList}
+        plansCatalog={plans}
+        featuresCatalog={features}
+        onClose={() => setRechargeOpen(false)}
+        onSuccess={(msg) => {
+          showToast(msg, "success");
+          fetchHubData();
+        }}
+      />
+
+      <RefundEventModal
+        isOpen={Boolean(refundTarget)}
+        event={refundTarget}
+        onClose={() => setRefundTarget(null)}
+        onSuccess={(msg) => {
+          showToast(msg, "success");
+          fetchHubData();
+        }}
+      />
+    </div>
+  );
+}
+
+export default function HqSubscriptionsPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="flex items-center justify-center py-20 text-[13px] text-galla-ink-soft">
+          Loading subscriptions...
+        </div>
+      }
+    >
+      <SubscriptionsHubContent />
+    </Suspense>
+  );
+}

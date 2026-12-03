@@ -3,7 +3,8 @@
 import React, { useState, useEffect, Suspense } from "react";
 import Image from "next/image";
 import { useRouter, useSearchParams } from "next/navigation";
-import { getHqLoginLockStatusAction, hqLoginAction } from "../actions";
+import { getHqLoginLockStatusAction, hqLoginAction } from "@/app/hq/actions";
+import { HqForgotPasswordModal } from "@/components/hq/modals/hq-forgot-password-modal";
 import { formatCooldownTimer } from "@/lib/utils";
 import { Loader2, AlertTriangle, Eye, EyeOff, ShieldAlert, Clock } from "lucide-react";
 
@@ -16,6 +17,8 @@ function HqLoginForm() {
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [infoMessage, setInfoMessage] = useState<string | null>(null);
+  const [showForgotModal, setShowForgotModal] = useState(false);
   const [loading, setLoading] = useState(false);
   const [lockCooldown, setLockCooldown] = useState(0);
   const isSubmittingRef = React.useRef(false);
@@ -59,7 +62,7 @@ function HqLoginForm() {
     try {
       const res = await hqLoginAction(email, password);
       if (res.success) {
-        router.replace("/hq");
+        router.replace("/");
         router.refresh();
       } else {
         if (res.retryAfterSeconds && res.retryAfterSeconds > 0) {
@@ -105,6 +108,11 @@ function HqLoginForm() {
 
       {/* Card */}
       <div className="bg-white border border-galla-line rounded-[10px] p-6 shadow-sm">
+        {infoMessage && !error && (
+          <div className="mb-4 flex items-start gap-2.5 p-3 rounded-[6px] bg-emerald-50 border border-emerald-200 text-[12.5px] text-emerald-900 leading-snug">
+            <span>{infoMessage}</span>
+          </div>
+        )}
         {error && (
           <div className="mb-5 flex items-start gap-2.5 p-3 rounded-[6px] bg-red-50 border border-red-200 text-[13px] text-red-800">
             <AlertTriangle className="h-4 w-4 text-red-500 shrink-0 mt-0.5" />
@@ -129,9 +137,18 @@ function HqLoginForm() {
           </div>
 
           <div>
-            <label className="block text-[12px] font-semibold text-galla-ink-soft uppercase tracking-wide mb-1.5">
-              Password
-            </label>
+            <div className="flex items-center justify-between mb-1.5">
+              <label className="block text-[12px] font-semibold text-galla-ink-soft uppercase tracking-wide">
+                Password
+              </label>
+              <button
+                type="button"
+                onClick={() => setShowForgotModal(true)}
+                className="text-[11.5px] font-semibold text-galla-teal hover:underline cursor-pointer"
+              >
+                Forgot password?
+              </button>
+            </div>
             <div className="relative">
               <input
                 type={showPassword ? "text" : "password"}
@@ -187,6 +204,13 @@ function HqLoginForm() {
       <p className="text-center text-[11px] text-galla-ink-soft/60 mt-6">
         Galla HQ · FourierTech Internal
       </p>
+
+      <HqForgotPasswordModal
+        isOpen={showForgotModal}
+        initialEmail={email}
+        onClose={() => setShowForgotModal(false)}
+        onSuccess={(msg) => setInfoMessage(msg)}
+      />
     </div>
   );
 }

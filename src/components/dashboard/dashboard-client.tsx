@@ -1525,23 +1525,29 @@ export function DashboardClient({
             </span>
           </div>
         </div>
-        {/* HQ Admin Impersonation Top Banner */}
+        {/* FourierTech Support / Impersonation Top Banner */}
         {role === "admin" && (
-          <div className="mb-4 bg-gradient-to-r from-purple-950 via-indigo-950 to-purple-950 text-white px-4 py-2.5 rounded-[8px] text-[13px] flex items-center justify-between shadow-sm border border-purple-800/80 shrink-0">
-            <div className="flex items-center gap-2.5">
+          <div className="mb-4 bg-gradient-to-r from-purple-950 via-indigo-950 to-purple-950 text-white px-4 py-2.5 rounded-[8px] text-[13px] flex flex-wrap items-center justify-between gap-2 shadow-sm border border-purple-800/80 shrink-0">
+            <div className="flex flex-wrap items-center gap-2.5">
               <span className="bg-purple-500/30 text-purple-200 border border-purple-400/40 px-2 py-0.5 rounded text-[11px] font-bold tracking-wider uppercase">
-                HQ Admin Mode
+                FourierTech Support Session
               </span>
               <span className="text-purple-100">
-                Viewing <strong>{salonProfile.name || salonName}</strong> with full Platform Administrator privileges.
+                Viewing <strong>{salonProfile.name || salonName}</strong> in support mode.
               </span>
             </div>
-            <a
-              href="/hq/salons"
-              className="text-[12px] bg-white/10 hover:bg-white/20 text-white font-medium px-3 py-1 rounded-[5px] transition-colors border border-white/20 shrink-0"
+            <button
+              type="button"
+              onClick={() => {
+                const h = window.location.host;
+                window.location.href = h.startsWith("hq.")
+                  ? "/salons"
+                  : `${window.location.protocol}//hq.${h}/salons`;
+              }}
+              className="text-[12px] bg-white/10 hover:bg-white/20 text-white font-medium px-3 py-1 rounded-[5px] transition-colors border border-white/20 shrink-0 cursor-pointer"
             >
               Return to HQ
-            </a>
+            </button>
           </div>
         )}
 

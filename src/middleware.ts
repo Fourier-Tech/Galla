@@ -1,12 +1,28 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
+import {
+  HQ_COOKIE_NAME,
+  getHqCookieName,
+  isHqHostname,
+  isSecureRequestHeaders,
+} from "@/lib/auth/hq-host";
+
+const NEXTAUTH_COOKIES = [
+  "authjs.session-token",
+  "__Secure-authjs.session-token",
+  "next-auth.session-token",
+  "__Secure-next-auth.session-token",
+];
 
 export function middleware(request: NextRequest) {
-  // ==========================================
-  // CANONICAL DOMAIN ENFORCEMENT
-  // ==========================================
-  // Permanently 301-redirect any legacy vercel.app URLs to galla.fouriertech.in
-  const host = (request.headers.get("host") || "").split(":")[0].toLowerCase();
+  const { pathname, searchParams } = request.nextUrl;
+  const hostHeader = request.headers.get("host") || "";
+  const host = hostHeader.split(":")[0].toLowerCase();
+  const proto = request.headers.get("x-forwarded-proto");
+  const isHqHost = isHqHostname(hostHeader);
+  const isSecure = isSecureRequestHeaders(hostHeader, proto);
+
+  // Permanently 301-redirect any legacy vercel.app URLs to canonical app URL
   if (host.endsWith(".vercel.app")) {
     const canonicalHost = (
       process.env.NEXT_PUBLIC_APP_URL || "https://galla.fouriertech.in"
@@ -18,59 +34,118 @@ export function middleware(request: NextRequest) {
     return NextResponse.redirect(targetUrl, 301);
   }
 
-  const { pathname } = request.nextUrl;
-  
-  // ==========================================
-  // SUPER ADMIN (HQ) ROUTING
-  // ==========================================
-  if (pathname.startsWith("/hq")) {
-    const hqToken = request.cookies.get("galla_hq_session")?.value;
-    const isHqLogin = pathname === "/hq/login";
+  // ── Strictly isolate HQ domain (`hq.*`) ───────────────────────────────
+  if (isHqHost) {
+    // Disallow salon/customer paths & salon impersonation exchange on HQ host
+    if (
+      pathname === "/dashboard" ||
+      pathname.startsWith("/dashboard/") ||
+      pathname === "/register" ||
+      pathname === "/api/hq/impersonate"
+    ) {
+      return new NextResponse(null, { status: 404 });
+    }
 
-    if (!hqToken && !isHqLogin) {
+    // API endpoints inside HQ host (handlers enforce getHqSession)
+    if (pathname.startsWith("/api/hq/")) {
+      return NextResponse.next();
+    }
+
+    // Canonicalize `/hq/*` browser paths to clean root-relative URLs on GET
+    const isServerActionPost =
+      request.method === "POST" && request.headers.has("next-action");
+    if (
+      !isServerActionPost &&
+      (pathname === "/hq" || pathname.startsWith("/hq/"))
+    ) {
       const url = request.nextUrl.clone();
-      url.pathname = "/hq/login";
+      url.pathname = pathname === "/hq" ? "/" : pathname.slice(3);
       return NextResponse.redirect(url);
     }
 
-    if (hqToken && isHqLogin) {
-      if (
-        request.nextUrl.searchParams.has("evicted") ||
-        request.nextUrl.searchParams.has("error") ||
-        request.nextUrl.searchParams.has("expired")
-      ) {
-        const response = NextResponse.next();
-        response.cookies.delete("galla_hq_session");
-        return response;
+    const hqCookieName = getHqCookieName(isSecure);
+    const hqToken = request.cookies.get(hqCookieName)?.value;
+    const isLoginPath = pathname === "/login" || pathname === "/hq/login";
+
+    if (isLoginPath) {
+      const hasSessionClearReason =
+        searchParams.has("evicted") ||
+        searchParams.has("error") ||
+        searchParams.has("expired");
+
+      if (hqToken && !hasSessionClearReason) {
+        const url = request.nextUrl.clone();
+        url.pathname = "/";
+        url.search = "";
+        return NextResponse.redirect(url);
       }
-      const url = request.nextUrl.clone();
-      url.pathname = "/hq";
-      return NextResponse.redirect(url);
+
+      const response =
+        pathname === "/login"
+          ? NextResponse.rewrite(
+              Object.assign(request.nextUrl.clone(), { pathname: "/hq/login" }),
+            )
+          : NextResponse.next();
+
+      if (hqToken && hasSessionClearReason) {
+        response.cookies.delete(hqCookieName);
+        response.cookies.delete(HQ_COOKIE_NAME);
+      }
+      return response;
     }
-    
+
+    // Protected HQ routes (`/`, `/salons`, `/subscriptions`, `/settings`)
+    const isHqRoute =
+      pathname === "/" ||
+      pathname === "/salons" ||
+      pathname.startsWith("/salons/") ||
+      pathname === "/subscriptions" ||
+      pathname.startsWith("/subscriptions/") ||
+      pathname === "/settings" ||
+      pathname.startsWith("/settings/") ||
+      pathname === "/hq" ||
+      pathname.startsWith("/hq/");
+
+    if (isHqRoute) {
+      if (!hqToken) {
+        const url = request.nextUrl.clone();
+        url.pathname = "/login";
+        url.search = "";
+        return NextResponse.redirect(url);
+      }
+
+      if (!pathname.startsWith("/hq")) {
+        const url = request.nextUrl.clone();
+        url.pathname = pathname === "/" ? "/hq" : `/hq${pathname}`;
+        return NextResponse.rewrite(url);
+      }
+    }
+
     return NextResponse.next();
   }
 
-  // ==========================================
-  // TENANT (SALON) ROUTING
-  // ==========================================
-  const token =
-    request.cookies.get("authjs.session-token")?.value ||
-    request.cookies.get("__Secure-authjs.session-token")?.value ||
-    request.cookies.get("next-auth.session-token")?.value ||
-    request.cookies.get("__Secure-next-auth.session-token")?.value;
+  // ── Non-HQ (Salon) Hosts: HQ routes are completely hidden (404) ───────
+  if (pathname === "/hq" || pathname.startsWith("/hq/")) {
+    return new NextResponse(null, { status: 404 });
+  }
+
+  if (pathname.startsWith("/api/hq/") && pathname !== "/api/hq/impersonate") {
+    return NextResponse.json({ error: "Not found" }, { status: 404 });
+  }
+
+  const token = NEXTAUTH_COOKIES.map((name) => request.cookies.get(name)?.value).find(
+    Boolean,
+  );
 
   const isLoginPage = pathname.startsWith("/login");
   const isDashboardPage = pathname.startsWith("/dashboard");
 
-  // Galla has no public landing page. Direct to /dashboard if logged in, else /login
   if (pathname === "/") {
     const url = request.nextUrl.clone();
     url.pathname = token ? "/dashboard" : "/login";
     return NextResponse.redirect(url);
   }
 
-  // Redirect any legacy /register requests straight to /login
   if (pathname.startsWith("/register")) {
     const url = request.nextUrl.clone();
     url.pathname = "/login";
@@ -88,16 +163,15 @@ export function middleware(request: NextRequest) {
 
   if (isLoginPage && token) {
     if (
-      request.nextUrl.searchParams.has("error") ||
-      request.nextUrl.searchParams.has("expired") ||
-      request.nextUrl.searchParams.has("password_changed") ||
-      request.nextUrl.searchParams.has("suspended")
+      searchParams.has("error") ||
+      searchParams.has("expired") ||
+      searchParams.has("password_changed") ||
+      searchParams.has("suspended")
     ) {
       const response = NextResponse.next();
-      response.cookies.delete("authjs.session-token");
-      response.cookies.delete("__Secure-authjs.session-token");
-      response.cookies.delete("next-auth.session-token");
-      response.cookies.delete("__Secure-next-auth.session-token");
+      for (const name of NEXTAUTH_COOKIES) {
+        response.cookies.delete(name);
+      }
       response.cookies.delete("galla_role_session");
       return response;
     }
@@ -116,5 +190,15 @@ export function middleware(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/", "/dashboard/:path*", "/login", "/register", "/hq/:path*"],
+  matcher: [
+    "/",
+    "/dashboard/:path*",
+    "/login",
+    "/register",
+    "/hq/:path*",
+    "/salons/:path*",
+    "/subscriptions/:path*",
+    "/settings/:path*",
+    "/api/hq/:path*",
+  ],
 };

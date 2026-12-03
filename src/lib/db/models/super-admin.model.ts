@@ -9,6 +9,9 @@ export interface ISuperAdmin extends Document {
   isActive: boolean;
   activeSessionId?: string | null;
   lastLoginAt?: Date;
+  passwordChangedAt?: Date | null;
+  resetOtpHash?: string | null;
+  resetOtpExpiresAt?: Date | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -46,6 +49,18 @@ const SuperAdminSchema = new Schema<ISuperAdmin>(
       default: null,
     },
     lastLoginAt: {
+      type: Date,
+      default: null,
+    },
+    passwordChangedAt: {
+      type: Date,
+      default: null,
+    },
+    resetOtpHash: {
+      type: String,
+      default: null,
+    },
+    resetOtpExpiresAt: {
       type: Date,
       default: null,
     },

@@ -15,6 +15,10 @@ import {
   EyeOff,
 } from "lucide-react";
 import { updateTenantAction, type PlanType } from "@/app/hq/actions";
+import {
+  BillingLedgerFields,
+  type BillingPaymentMode,
+} from "@/components/hq/billing-ledger-fields";
 import { formatPhoneNumber, formatPhoneInput } from "@/lib/utils";
 
 type Salon = {
@@ -77,6 +81,9 @@ export function ManagePlanModal({ salon, onClose }: Props) {
 
   // Security / PIN & Password reset (optional)
   const [showSecurity, setShowSecurity] = useState(false);
+  const [amountPaid, setAmountPaid] = useState("");
+  const [paymentMode, setPaymentMode] = useState<BillingPaymentMode>("");
+  const [paymentNote, setPaymentNote] = useState("");
   const [resetPassword, setResetPassword] = useState("");
   const [showResetPassword, setShowResetPassword] = useState(false);
   const [resetOwnerPin, setResetOwnerPin] = useState("");
@@ -169,6 +176,9 @@ export function ManagePlanModal({ salon, onClose }: Props) {
         planType,
         status,
         expiresAt: planType !== "lifetime" ? expiresAt : undefined,
+        amountPaid: amountPaid.trim() ? Number(amountPaid) : undefined,
+        paymentMode: paymentMode || undefined,
+        paymentNote: paymentNote.trim() || undefined,
         resetPassword: resetPassword.trim() || undefined,
         resetOwnerPin: resetOwnerPin || undefined,
         resetStaffPin: resetStaffPin || undefined,
@@ -425,6 +435,16 @@ export function ManagePlanModal({ salon, onClose }: Props) {
                   )}
                 </div>
               )}
+
+              {/* Optional SaaS Billing Ledger Entry */}
+              <BillingLedgerFields
+                amountPaid={amountPaid}
+                onAmountPaidChange={setAmountPaid}
+                paymentMode={paymentMode}
+                onPaymentModeChange={setPaymentMode}
+                paymentNote={paymentNote}
+                onPaymentNoteChange={setPaymentNote}
+              />
             </div>
 
             {/* ── Security / Reset PINs (Collapsible) ───── */}

@@ -393,3 +393,53 @@ export const recordFailedForgotPinAsync = (identifier: string) =>
   recordFailurePersistent("forgot_pin", forgotPinAttempts, identifier, FORGOT_PIN_MAX_ATTEMPTS, FORGOT_PIN_WINDOW_MS);
 export const resetForgotPinRateLimitAsync = (identifier: string) =>
   resetPersistent("forgot_pin", forgotPinAttempts, identifier);
+
+/**
+ * Clears all login and PIN rate-limit locks for a specific salon tenant (HQ support action).
+ */
+export async function unlockTenantRateLimitsAsync(
+  tenantId: string,
+  ownerEmail?: string | null,
+): Promise<void> {
+  if (ownerEmail) {
+    const normalized = normalizeAccountKey(ownerEmail);
+    emailAttempts.delete(normalized);
+    passwordResetAttempts.delete(normalized);
+    passwordResetSendAttempts.delete(normalized);
+  }
+  for (const key of pinAttempts.keys()) {
+    if (key.startsWith(`${tenantId}:`) || key === tenantId) {
+      pinAttempts.delete(key);
+    }
+  }
+  for (const key of forgotPinAttempts.keys()) {
+    if (key.startsWith(`${tenantId}:`) || key === tenantId) {
+      forgotPinAttempts.delete(key);
+    }
+  }
+
+  try {
+    const { connectToDatabase } = await import("@/lib/db/mongodb");
+    const { RateLimitEntry } = await import("@/lib/db/models/rate-limit-entry.model");
+    await connectToDatabase();
+    const escapedTenantId = tenantId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const conditions: Record<string, unknown>[] = [
+      { key: { $regex: `^(pin|forgot_pin):${escapedTenantId}(:|$)` } },
+    ];
+    if (ownerEmail) {
+      const normalized = normalizeAccountKey(ownerEmail);
+      conditions.push({
+        key: {
+          $in: [
+            `email:${normalized}`,
+            `pwd_reset:${normalized}`,
+            `pwd_send:${normalized}`,
+          ],
+        },
+      });
+    }
+    await RateLimitEntry.deleteMany({ $or: conditions });
+  } catch (err) {
+    console.error("[unlockTenantRateLimitsAsync] Failed to clear rate limit entries:", err);
+  }
+}
