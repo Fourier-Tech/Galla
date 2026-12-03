@@ -1,10 +1,11 @@
 "use client";
 
 import React, { useState, useMemo, useEffect } from "react";
-import { Plus, AlertTriangle, AlertCircle, Wallet, Check, Loader2, Search, X, ArrowRight, Calendar, Phone, MessageSquare, Truck, CheckCircle2, Package, Pencil, Trash2 } from "lucide-react";
+import { Plus, AlertTriangle, AlertCircle, Wallet, Check, Loader2, Search, X, ArrowRight, Calendar, Phone, MessageSquare, Truck, CheckCircle2, Pencil, Trash2 } from "lucide-react";
 import { DashboardOrder, DashboardProduct, DashboardSupplier, DashboardPurchaseOrder, DashboardCustomerReplacement, DashboardService, DashboardPackage, DashboardCustomer, OrderStatus } from "@/types/dashboard";
 import { StatBlock } from "@/components/dashboard/stat-block";
 import { StatusPill } from "@/components/dashboard/status-pill";
+import { OrderScheduleBadge } from "@/components/dashboard/order-schedule-badge";
 import { formatRupee, calculatePendingAmount, getOrderPendingDue, getOrderEffectiveStatus, getOrderEffectiveBilling, formatBookingDate, formatAppointmentTime, getBookingUrgency, getWhatsAppReminderUrl, formatDisplayNumber, formatNoteDisplay, getBillStatus, canOrderBeRefunded, canOrderBeModified24h, canOrderBeDeleted24h, getOrderRefundBreakdown, checkIsToday } from "@/lib/utils";
 import { RescheduleOrderModal } from "@/components/dashboard/modals/reschedule-order-modal";
 import { OrderDetailsModal } from "@/components/dashboard/modals/order-details-modal";
@@ -374,10 +375,41 @@ export function OverviewTab({
     });
   }, [urgentSupplierItems]);
 
+  const handleStockDeliveriesClick = () => {
+    if (!onNavigateToStockDeliveries) return;
+    const hasUrgentPending = urgentSupplierDues.length > 0;
+    const hasUrgentAdvance = urgentSupplierDeliveries.length > 0;
+
+    let targetFilter: "pending" | "advance" = "pending";
+
+    if (hasUrgentPending && hasUrgentAdvance) {
+      // Both pending and advance are urgent for today/overdue -> redirect to pending, Advance tab shows red dot
+      targetFilter = "pending";
+    } else if (hasUrgentAdvance && !hasUrgentPending) {
+      // Only advance order date matches today -> redirect directly to advance tab
+      targetFilter = "advance";
+    } else if (hasUrgentPending && !hasUrgentAdvance) {
+      // Only pending order date matches today -> redirect to pending tab
+      targetFilter = "pending";
+    } else {
+      // Neither is urgent today: fallback based on available bills
+      const hasAdvanceBills = (purchaseOrders || []).some((po) => getBillStatus(po).statusKey === "advance");
+      const hasPendingBills = (purchaseOrders || []).some((po) => getBillStatus(po).statusKey === "pending");
+
+      if (!hasPendingBills && hasAdvanceBills) {
+        targetFilter = "advance";
+      } else {
+        targetFilter = "pending";
+      }
+    }
+
+    onNavigateToStockDeliveries(targetFilter);
+  };
+
   return (
     <div className="flex flex-col h-full min-h-0 space-y-3.5 w-full">
       {/* Section Header (Fixed) */}
-      <div className="shrink-0 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div className="shrink-0 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         <div>
           <h2 className="font-bold text-[24px] tracking-[-0.01em] text-galla-ink">
             Today&apos;s Counter
@@ -388,7 +420,7 @@ export function OverviewTab({
         </div>
 
         {/* Desktop Header Action Buttons */}
-        <div className="hidden md:flex items-center gap-2.5">
+        <div className="hidden lg:flex items-center gap-2.5">
           {onNavigateToAdvanceOrders && (
             <button
               onClick={onNavigateToAdvanceOrders}
@@ -479,35 +511,7 @@ export function OverviewTab({
           )}
           {onNavigateToStockDeliveries && (
             <button
-              onClick={() => {
-                const hasUrgentPending = urgentSupplierDues.length > 0;
-                const hasUrgentAdvance = urgentSupplierDeliveries.length > 0;
-
-                let targetFilter: "pending" | "advance" = "pending";
-
-                if (hasUrgentPending && hasUrgentAdvance) {
-                  // Both pending and advance are urgent for today/overdue -> redirect to pending, Advance tab shows red dot
-                  targetFilter = "pending";
-                } else if (hasUrgentAdvance && !hasUrgentPending) {
-                  // Only advance order date matches today -> redirect directly to advance tab
-                  targetFilter = "advance";
-                } else if (hasUrgentPending && !hasUrgentAdvance) {
-                  // Only pending order date matches today -> redirect to pending tab
-                  targetFilter = "pending";
-                } else {
-                  // Neither is urgent today: fallback based on available bills
-                  const hasAdvanceBills = (purchaseOrders || []).some((po) => getBillStatus(po).statusKey === "advance");
-                  const hasPendingBills = (purchaseOrders || []).some((po) => getBillStatus(po).statusKey === "pending");
-
-                  if (!hasPendingBills && hasAdvanceBills) {
-                    targetFilter = "advance";
-                  } else {
-                    targetFilter = "pending";
-                  }
-                }
-
-                onNavigateToStockDeliveries(targetFilter);
-              }}
+              onClick={handleStockDeliveriesClick}
               className={`relative inline-flex items-center gap-1.5 font-sans text-[13px] font-medium px-[13px] py-[7px] rounded-[5px] shadow-xs transition-all cursor-pointer border ${supplierItemsToday.length > 0
                   ? "bg-rose-50/90 hover:bg-rose-100 border-rose-300 text-rose-900 ring-2 ring-rose-400/40"
                   : urgentSupplierItems.length > 0
@@ -571,133 +575,170 @@ export function OverviewTab({
           </button>
         </div>
 
-        {/* Mobile Urgent Action Chips Carousel */}
-        {(todayAdvanceOrders.length > 0 || overdueAdvanceOrders.length > 0 || dueOrdersToClear.length > 0 || urgentSupplierItems.length > 0 || urgentDealerReplacements.length > 0) && (
-          <div className="flex md:hidden items-center gap-2 overflow-x-auto pb-1 no-scrollbar w-full">
-            {todayAdvanceOrders.length > 0 && onNavigateToAdvanceOrders && (
-              <button
-                type="button"
-                onClick={onNavigateToAdvanceOrders}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-rose-50 border border-rose-300 text-rose-900 text-[12px] font-semibold shrink-0 active:scale-95 shadow-xs"
-              >
-                <Calendar className="h-3.5 w-3.5 text-rose-700" />
-                <span>
-                  {todayAdvanceOrders.length} Today&apos;s Advance Order{todayAdvanceOrders.length > 1 ? "s" : ""}
-                </span>
-              </button>
-            )}
-
-            {todayAdvanceOrders.length === 0 && overdueAdvanceOrders.length > 0 && onNavigateToAdvanceOrders && (
-              <button
-                type="button"
-                onClick={onNavigateToAdvanceOrders}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-amber-50 border border-amber-300 text-amber-900 text-[12px] font-semibold shrink-0 active:scale-95 shadow-xs"
-              >
-                <Calendar className="h-3.5 w-3.5 text-amber-700" />
-                <span>
-                  {overdueAdvanceOrders.length} Past Booking{overdueAdvanceOrders.length > 1 ? "s" : ""} Pending
-                </span>
-              </button>
-            )}
-
-            {dueOrdersToClear.length > 0 && onNavigateToDueOrders && (
-              <button
-                type="button"
-                onClick={onNavigateToDueOrders}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-rose-50 border border-rose-300 text-rose-900 text-[12px] font-semibold shrink-0 active:scale-95 shadow-xs"
-              >
-                <AlertTriangle className="h-3.5 w-3.5 text-rose-700" />
-                <span>{dueOrdersToClear.length} Dues to Clear</span>
-              </button>
-            )}
-
-            {urgentSupplierItems.length > 0 && onNavigateToStockDeliveries && (
-              <button
-                type="button"
-                onClick={() => onNavigateToStockDeliveries("pending")}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-rose-50 border border-rose-300 text-rose-900 text-[12px] font-semibold shrink-0 active:scale-95 shadow-xs"
-              >
-                <Truck className="h-3.5 w-3.5 text-rose-700" />
-                <span>{urgentSupplierItems.length} Stock Deliver{urgentSupplierItems.length > 1 ? "ies" : "y"}</span>
-              </button>
-            )}
-
-            {urgentDealerReplacements.length > 0 && onNavigateToReplacementOrders && (
-              <button
-                type="button"
-                onClick={onNavigateToReplacementOrders}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-purple-50 border border-purple-300 text-purple-900 text-[12px] font-semibold shrink-0 active:scale-95 shadow-xs"
-              >
-                <ArrowRight className="h-3.5 w-3.5 text-purple-700" />
-                <span>{urgentDealerReplacements.length} Replacement{urgentDealerReplacements.length > 1 ? "s" : ""}</span>
-              </button>
-            )}
+        {/* Mobile Urgent Replacement Pill (only when dealer replacements are pending) */}
+        {urgentDealerReplacements.length > 0 && onNavigateToReplacementOrders && (
+          <div className="flex lg:hidden items-center gap-2 overflow-x-auto pb-0.5 no-scrollbar w-full">
+            <button
+              type="button"
+              onClick={onNavigateToReplacementOrders}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-purple-50 border border-purple-300 text-purple-900 text-[12px] font-semibold shrink-0 active:scale-95 shadow-xs"
+            >
+              <ArrowRight className="h-3.5 w-3.5 text-purple-700" />
+              <span>{urgentDealerReplacements.length} Replacement{urgentDealerReplacements.length > 1 ? "s" : ""}</span>
+            </button>
           </div>
         )}
 
-        {/* Mobile Quick Insight Tiles: Fast human lookup for Stock & Incoming Deliveries */}
-        <div className="grid grid-cols-2 gap-2 pt-0.5 md:hidden w-full">
-          {/* Quick Product Stock Finder */}
-          {onNavigateToInventory && (
+        {/* Mobile Action Grid: Advance Bookings, Dues to Clear, Stock Deliveries & Dues, New Order */}
+        <div className="grid grid-cols-2 gap-2 pt-0.5 lg:hidden w-full">
+          {onNavigateToAdvanceOrders && (
             <button
               type="button"
-              onClick={onNavigateToInventory}
-              className="flex items-center gap-2.5 p-2.5 rounded-[9px] bg-galla-surface border border-galla-line hover:border-galla-teal/40 active:scale-95 transition-all text-left shadow-2xs"
+              onClick={onNavigateToAdvanceOrders}
+              className={`relative flex items-center justify-between gap-2 px-3 py-2.5 rounded-[7px] font-sans text-[12.5px] font-medium shadow-2xs transition-all active:scale-95 cursor-pointer border ${
+                todayAdvanceOrders.length > 0
+                  ? "bg-rose-50/90 border-rose-300 text-rose-900 ring-1 ring-rose-400/40"
+                  : overdueAdvanceOrders.length > 0
+                    ? "bg-amber-50/90 border-amber-300 text-amber-900 ring-1 ring-amber-400/40"
+                    : "bg-galla-surface border-galla-line text-galla-ink"
+              }`}
             >
-              <div className="h-8 w-8 rounded-[7px] bg-teal-50 border border-teal-200 text-galla-teal flex items-center justify-center shrink-0">
-                <Package className="h-4 w-4" />
-              </div>
-              <div className="min-w-0">
-                <span className="font-semibold text-[12.5px] text-galla-ink block leading-tight truncate">
-                  Check Stock
+              <span className="flex items-center gap-1.5 min-w-0">
+                <span className="relative flex items-center justify-center shrink-0">
+                  <Calendar
+                    className={`h-4 w-4 ${
+                      todayAdvanceOrders.length > 0
+                        ? "text-rose-700"
+                        : overdueAdvanceOrders.length > 0
+                          ? "text-amber-700"
+                          : "text-galla-ink-soft"
+                    }`}
+                  />
+                  {(todayAdvanceOrders.length > 0 || overdueAdvanceOrders.length > 0) && (
+                    <span className="absolute -top-1 -right-1 flex h-2 w-2">
+                      <span
+                        className={`animate-ping absolute inline-flex h-full w-full rounded-full opacity-75 ${
+                          todayAdvanceOrders.length > 0 ? "bg-rose-400" : "bg-amber-400"
+                        }`}
+                      />
+                      <span
+                        className={`relative inline-flex rounded-full h-2 w-2 ${
+                          todayAdvanceOrders.length > 0 ? "bg-rose-600" : "bg-amber-600"
+                        }`}
+                      />
+                    </span>
+                  )}
                 </span>
-                <span className="text-[11px] text-galla-ink-soft truncate block mt-0.5">
-                  {products.length} products
+                <span className="truncate">Advance Bookings</span>
+              </span>
+              {(todayAdvanceOrders.length > 0 || overdueAdvanceOrders.length > 0) && (
+                <span
+                  className={`inline-flex items-center justify-center h-5 rounded-full text-[11px] font-bold text-white leading-none shadow-2xs shrink-0 tabular-nums ${
+                    todayAdvanceOrders.length > 0 ? "bg-rose-600" : "bg-amber-600"
+                  } ${(todayAdvanceOrders.length > 0 ? todayAdvanceOrders.length : overdueAdvanceOrders.length) > 9 ? "min-w-5 px-1.5" : "w-5"}`}
+                >
+                  {todayAdvanceOrders.length > 0 ? todayAdvanceOrders.length : overdueAdvanceOrders.length}
                 </span>
-              </div>
+              )}
             </button>
           )}
 
-          {/* Incoming Stock Deliveries */}
+          {onNavigateToDueOrders && (
+            <button
+              type="button"
+              onClick={onNavigateToDueOrders}
+              className={`relative flex items-center justify-between gap-2 px-3 py-2.5 rounded-[7px] font-sans text-[12.5px] font-medium shadow-2xs transition-all active:scale-95 cursor-pointer border ${
+                dueOrdersToClear.length > 0
+                  ? "bg-rose-50/90 border-rose-300 text-rose-900 ring-1 ring-rose-400/40"
+                  : "bg-galla-surface border-galla-line text-galla-ink"
+              }`}
+            >
+              <span className="flex items-center gap-1.5 min-w-0">
+                <span className="relative flex items-center justify-center shrink-0">
+                  <AlertTriangle
+                    className={`h-4 w-4 ${dueOrdersToClear.length > 0 ? "text-rose-700" : "text-galla-ink-soft"}`}
+                  />
+                  {dueOrdersToClear.length > 0 && (
+                    <span className="absolute -top-1 -right-1 flex h-2 w-2">
+                      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-400 opacity-75" />
+                      <span className="relative inline-flex rounded-full h-2 w-2 bg-rose-600" />
+                    </span>
+                  )}
+                </span>
+                <span className="truncate">Dues to Clear</span>
+              </span>
+              {dueOrdersToClear.length > 0 && (
+                <span
+                  className={`inline-flex items-center justify-center h-5 rounded-full text-[11px] font-bold bg-rose-600 text-white leading-none shadow-2xs shrink-0 tabular-nums ${
+                    dueOrdersToClear.length > 9 ? "min-w-5 px-1.5" : "w-5"
+                  }`}
+                >
+                  {dueOrdersToClear.length}
+                </span>
+              )}
+            </button>
+          )}
+
           {onNavigateToStockDeliveries && (
             <button
               type="button"
-              onClick={() => onNavigateToStockDeliveries("advance")}
-              className={`flex items-center gap-2.5 p-2.5 rounded-[9px] border active:scale-95 transition-all text-left shadow-2xs ${
+              onClick={handleStockDeliveriesClick}
+              className={`relative flex items-center justify-between gap-2 px-3 py-2.5 rounded-[7px] font-sans text-[12.5px] font-medium shadow-2xs transition-all active:scale-95 cursor-pointer border ${
                 supplierItemsToday.length > 0
-                  ? "bg-rose-50/90 border-rose-300"
+                  ? "bg-rose-50/90 border-rose-300 text-rose-900 ring-1 ring-rose-400/40"
                   : urgentSupplierItems.length > 0
-                  ? "bg-amber-50/90 border-amber-300"
-                  : "bg-galla-surface border-galla-line hover:border-galla-teal/40"
+                    ? "bg-amber-50/90 border-amber-300 text-amber-900 ring-1 ring-amber-400/40"
+                    : "bg-galla-surface border-galla-line text-galla-ink"
               }`}
             >
-              <div
-                className={`h-8 w-8 rounded-[7px] flex items-center justify-center shrink-0 border ${
-                  supplierItemsToday.length > 0
-                    ? "bg-rose-100 border-rose-300 text-rose-700"
-                    : urgentSupplierItems.length > 0
-                    ? "bg-amber-100 border-amber-300 text-amber-800"
-                    : "bg-amber-50/70 border-amber-200 text-amber-700"
-                }`}
-              >
-                <Truck className="h-4 w-4" />
-              </div>
-              <div className="min-w-0">
-                <span className="font-semibold text-[12.5px] text-galla-ink block leading-tight truncate">
-                  Deliveries
-                </span>
-                <span className="text-[11px] truncate block mt-0.5 font-sans">
-                  {supplierItemsToday.length > 0 ? (
-                    <strong className="text-rose-700 font-semibold">{supplierItemsToday.length} due today</strong>
-                  ) : urgentSupplierDeliveries.length > 0 ? (
-                    <strong className="text-amber-800 font-semibold">{urgentSupplierDeliveries.length} expected</strong>
-                  ) : (
-                    <span className="text-galla-ink-soft">None pending</span>
+              <span className="flex items-center gap-1.5 min-w-0">
+                <span className="relative flex items-center justify-center shrink-0">
+                  <Truck
+                    className={`h-4 w-4 ${
+                      supplierItemsToday.length > 0
+                        ? "text-rose-700"
+                        : urgentSupplierItems.length > 0
+                          ? "text-amber-700"
+                          : "text-galla-ink-soft"
+                    }`}
+                  />
+                  {urgentSupplierItems.length > 0 && (
+                    <span className="absolute -top-1 -right-1 flex h-2 w-2">
+                      <span
+                        className={`animate-ping absolute inline-flex h-full w-full rounded-full opacity-75 ${
+                          supplierItemsToday.length > 0 ? "bg-rose-400" : "bg-amber-400"
+                        }`}
+                      />
+                      <span
+                        className={`relative inline-flex rounded-full h-2 w-2 ${
+                          supplierItemsToday.length > 0 ? "bg-rose-600" : "bg-amber-600"
+                        }`}
+                      />
+                    </span>
                   )}
                 </span>
-              </div>
+                <span className="truncate">Stock Deliveries &amp; Dues</span>
+              </span>
+              {urgentSupplierItems.length > 0 && (
+                <span
+                  className={`inline-flex items-center justify-center h-5 rounded-full text-[11px] font-bold text-white leading-none shadow-2xs shrink-0 tabular-nums ${
+                    supplierItemsToday.length > 0 ? "bg-rose-600" : "bg-amber-600"
+                  } ${urgentSupplierItems.length > 9 ? "min-w-5 px-1.5" : "w-5"}`}
+                >
+                  {urgentSupplierItems.length}
+                </span>
+              )}
             </button>
           )}
+
+          <button
+            type="button"
+            onClick={onOpenNewOrder}
+            className="flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-[7px] bg-galla-teal hover:opacity-95 text-white font-sans text-[12.5px] font-semibold shadow-sm transition-all active:scale-95 cursor-pointer"
+          >
+            <Plus className="h-4 w-4 shrink-0" />
+            <span className="truncate">New Order</span>
+          </button>
         </div>
       </div>
 
@@ -923,10 +964,10 @@ export function OverviewTab({
           </div>
         </div>
 
-        <div className="flex-1 flex flex-col min-h-0 md:bg-galla-surface md:border md:border-galla-line md:rounded-[6px] md:overflow-hidden md:shadow-2xs">
-          <div className="md:overflow-x-auto flex-1 flex flex-col min-h-0">
-            {/* Desktop Table View (Hidden on mobile) */}
-            <div className="hidden md:flex min-w-[900px] flex-1 flex-col">
+        <div className="flex-1 flex flex-col min-h-0 lg:bg-galla-surface lg:border lg:border-galla-line lg:rounded-[6px] lg:overflow-hidden lg:shadow-2xs">
+          <div className="lg:overflow-x-auto flex-1 flex flex-col min-h-0">
+            {/* Desktop Table View (Hidden on mobile & tablet) */}
+            <div className="hidden lg:flex min-w-[900px] flex-1 flex-col">
               {/* Sticky Table Header */}
               <div className="shrink-0 grid grid-cols-[105px_minmax(190px,1fr)_195px_130px_225px] gap-x-5 items-center px-[21px] py-[11px] bg-galla-paper/70 border-b border-galla-line text-[12px] font-medium text-galla-ink-soft z-10">
                 <span>Order</span>
@@ -937,7 +978,7 @@ export function OverviewTab({
               </div>
 
               {/* Scrollable Table Rows */}
-              <div className="flex-1 min-h-0 overflow-y-auto divide-y divide-galla-line">
+              <div data-bg-scroll="true" className="flex-1 min-h-0 overflow-y-auto divide-y divide-galla-line">
                 {recent24hOrders.map((order) => {
                   const refundBreakdown = getOrderRefundBreakdown(order);
                   const isPartialRefund = refundBreakdown.isPartialRefund;
@@ -1591,8 +1632,8 @@ export function OverviewTab({
               </div>
             </div>
 
-            {/* Mobile Card Deck View (Independent Elevated Cards on Phone) */}
-            <div className="block md:hidden overflow-y-auto flex-1 min-h-0 space-y-3 p-1 pb-8">
+            {/* Mobile Card Deck View (Independent Elevated Cards on Phone & Tablet) */}
+            <div data-bg-scroll="true" className="block lg:hidden overflow-y-auto flex-1 min-h-0 space-y-3 p-1 pb-8">
               {recent24hOrders.map((order) => {
                 const refundBreakdown = getOrderRefundBreakdown(order);
                 const isPartialRefund = refundBreakdown.isPartialRefund;
@@ -1612,22 +1653,36 @@ export function OverviewTab({
 
                 const isToday = urgency?.tone === "today";
                 const isTomorrow = urgency?.tone === "tomorrow";
+                const isOverdue = urgency?.tone === "overdue";
+                const isProductSale = order.type === "Product sale";
 
-                const waUrl = getWhatsAppReminderUrl({
-                  phone: order.customerPhone,
-                  customerName: order.customer,
-                  salonName: salonName || "our salon",
-                  bookingDate: order.scheduledFor,
-                  bookingTime: order.scheduledTime,
-                  orderType: order.type,
-                  productName: order.itemsSummary,
-                  orderId: order.id,
-                  pendingAmount: Math.max(0, order.amount - order.paid),
-                  isPaymentDue: isDueOrder,
-                  isReplacement: isReplacementOrder,
-                  isTomorrow: isTomorrow,
-                  isToday: isToday,
-                });
+                const showContactOptions = Boolean(
+                  (isPendingOrder || isDueOrder) &&
+                    order.scheduledFor &&
+                    (isDueOrder
+                      ? isToday || isOverdue
+                      : isReplacementOrder || isProductSale
+                        ? isToday || isOverdue
+                        : isToday || isTomorrow || isOverdue)
+                );
+
+                const waUrl = showContactOptions
+                  ? getWhatsAppReminderUrl({
+                      phone: order.customerPhone,
+                      customerName: order.customer,
+                      salonName: salonName || "our salon",
+                      bookingDate: order.scheduledFor,
+                      bookingTime: order.scheduledTime,
+                      orderType: order.type,
+                      productName: order.itemsSummary,
+                      orderId: order.id,
+                      pendingAmount: Math.max(0, order.amount - order.paid),
+                      isPaymentDue: isDueOrder,
+                      isReplacement: isReplacementOrder,
+                      isTomorrow: isTomorrow,
+                      isToday: isToday,
+                    })
+                  : null;
 
                 return (
                   <div
@@ -1669,6 +1724,14 @@ export function OverviewTab({
                           <span className="truncate">{formatNoteDisplay(order.notes)}</span>
                         </div>
                       )}
+                      <OrderScheduleBadge
+                        order={order}
+                        isPendingOrder={isPendingOrder}
+                        isDueOrder={isDueOrder}
+                        isReplacementOrder={isReplacementOrder}
+                        urgency={urgency}
+                        onReschedule={setReschedulingOrder}
+                      />
                     </div>
 
                     {/* Financial Figures Bar */}
@@ -1698,34 +1761,44 @@ export function OverviewTab({
                     </div>
 
                     {/* Quick Action Buttons Row */}
-                    <div className="flex items-center justify-between gap-2 pt-2.5 border-t border-galla-line/50">
-                      {/* Contact Actions */}
-                      <div className="flex items-center gap-1.5">
-                        {order.customerPhone && (
-                          <a
-                            href={`tel:${order.customerPhone.replace(/\s+/g, "")}`}
-                            onClick={(e) => e.stopPropagation()}
-                            className="inline-flex items-center gap-1 text-[11.5px] font-sans font-medium px-2.5 py-1.5 rounded-[5px] bg-galla-surface hover:bg-galla-paper border border-galla-line text-galla-ink transition-colors shadow-2xs active:scale-95"
-                            title={`Call ${order.customer}`}
-                          >
-                            <Phone className="h-3.5 w-3.5 text-galla-teal" />
-                            <span>Call</span>
-                          </a>
-                        )}
-                        {waUrl && order.customerPhone && (
-                          <a
-                            href={waUrl}
-                            onClick={(e) => e.stopPropagation()}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1 text-[11.5px] font-sans font-medium px-2.5 py-1.5 rounded-[5px] bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 text-emerald-800 transition-colors shadow-2xs active:scale-95"
-                            title="Send WhatsApp update"
-                          >
-                            <MessageSquare className="h-3.5 w-3.5 text-emerald-700" />
-                            <span>WhatsApp</span>
-                          </a>
-                        )}
-                      </div>
+                    {(() => {
+                      const canShowComplete = isAppointmentDue && (effectiveStatus === "advance_paid" || isReplacementOrder);
+                      const canShowSettle = effectiveDue > 0 && Boolean(onOpenSettle);
+                      const canShowRefund = canOrderBeRefunded(order) && Boolean(onOpenRefund) && (effectiveStatus === "completed" || effectiveStatus === "replacement_completed");
+                      const canShowEditDelete = canOrderBeModified24h(order).allowed || canOrderBeDeleted24h(order).allowed;
+                      const hasContactBtns = Boolean(showContactOptions && order.customerPhone);
+                      if (!hasContactBtns && !canShowComplete && !canShowSettle && !canShowRefund && !canShowEditDelete) {
+                        return null;
+                      }
+                      return (
+                        <div className="flex items-center justify-between gap-2 pt-2.5 border-t border-galla-line/50">
+                          {/* Contact Actions */}
+                          <div className="flex items-center gap-1.5">
+                            {showContactOptions && order.customerPhone && (
+                              <a
+                                href={`tel:${order.customerPhone.replace(/\s+/g, "")}`}
+                                onClick={(e) => e.stopPropagation()}
+                                className="inline-flex items-center gap-1 text-[11.5px] font-sans font-medium px-2.5 py-1.5 rounded-[5px] bg-galla-surface hover:bg-galla-paper border border-galla-line text-galla-ink transition-colors shadow-2xs active:scale-95"
+                                title={`Call ${order.customer}`}
+                              >
+                                <Phone className="h-3.5 w-3.5 text-galla-teal" />
+                                <span>Call</span>
+                              </a>
+                            )}
+                            {showContactOptions && waUrl && order.customerPhone && (
+                              <a
+                                href={waUrl}
+                                onClick={(e) => e.stopPropagation()}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 text-[11.5px] font-sans font-medium px-2.5 py-1.5 rounded-[5px] bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 text-emerald-800 transition-colors shadow-2xs active:scale-95"
+                                title="Send WhatsApp update"
+                              >
+                                <MessageSquare className="h-3.5 w-3.5 text-emerald-700" />
+                                <span>WhatsApp</span>
+                              </a>
+                            )}
+                          </div>
 
                       {/* Settlement / Complete Actions */}
                       <div className="flex items-center gap-1.5">
@@ -1821,6 +1894,8 @@ export function OverviewTab({
                         })()}
                       </div>
                     </div>
+                      );
+                    })()}
                   </div>
                 );
               })}

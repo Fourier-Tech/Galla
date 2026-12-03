@@ -38,10 +38,14 @@ import { RoleKeypadModal } from "@/components/auth/role-keypad-modal";
 import { ChangePinModal } from "@/components/dashboard/modals/change-pin-modal";
 import { lockRoleSessionAction } from "@/app/actions/auth-actions";
 import { completeOrderAction } from "@/app/dashboard/actions";
-import { formatPhoneNumber, getPhoneDigits, BillStatusKey, formatDisplayNumber, getOrderPendingDue, applyClearedDueOrderUpdate, performShopSignOut } from "@/lib/utils";
+import { formatPhoneNumber, getPhoneDigits, BillStatusKey, formatDisplayNumber, getOrderPendingDue, applyClearedDueOrderUpdate, performShopSignOut, getOrderEffectiveStatus, getBookingUrgency } from "@/lib/utils";
 import { useTenantSubscription } from "@/lib/realtime/pusher-client";
 import { MobileBottomNav } from "@/components/dashboard/mobile-bottom-nav";
-import { MobileMoreDrawer } from "@/components/dashboard/mobile-more-drawer";
+import {
+  MobileMoreDrawer,
+  getPromotedMoreCount,
+  getVisibleSecondaryItems,
+} from "@/components/dashboard/mobile-more-drawer";
 import { MobileSpeedDialFab } from "@/components/dashboard/mobile-speed-dial-fab";
 
 interface DashboardClientProps {
@@ -239,6 +243,18 @@ export function DashboardClient({
   };
 
   const [isSigningOut, setIsSigningOut] = useState(false);
+  const [viewportWidth, setViewportWidth] = useState(0);
+
+  useEffect(() => {
+    const syncWidth = () => setViewportWidth(window.innerWidth);
+    syncWidth();
+    window.addEventListener("resize", syncWidth);
+    return () => window.removeEventListener("resize", syncWidth);
+  }, []);
+
+  const visibleMoreItems = getVisibleSecondaryItems(role);
+  const promotedMoreCount = getPromotedMoreCount(viewportWidth, visibleMoreItems.length);
+  const promotedTabIds = visibleMoreItems.slice(0, promotedMoreCount).map((item) => item.id);
 
   const handleSignOut = () => {
     if (isSigningOut) return;
@@ -423,12 +439,30 @@ export function DashboardClient({
   const [packages, setPackages] = useState<DashboardPackage[]>(initialPackages);
   const [customerReplacements, setCustomerReplacements] = useState<DashboardCustomerReplacement[]>(initialCustomerReplacements);
 
-  // Urgent counts for mobile bottom navigation badges
+  // Urgent counts for mobile bottom navigation badges (mirrors top Advance Bookings & Dues to Clear highlight conditions)
   const urgentOrdersCount = React.useMemo(() => {
     return orders.filter((o) => {
-      const isDue = (getOrderPendingDue(o) || 0) > 0;
-      const isAdvance = o.status === "advance_paid";
-      return isDue || isAdvance;
+      if (!o.scheduledFor) return false;
+      const effStatus = getOrderEffectiveStatus(o);
+      if (
+        effStatus === "completed" ||
+        effStatus === "replacement_completed" ||
+        effStatus === "fulfilled" ||
+        effStatus === "cancelled_refunded" ||
+        effStatus === "cancelled_converted"
+      ) {
+        return false;
+      }
+      const urgency = getBookingUrgency(o.scheduledFor);
+      if (!urgency || urgency.daysAway > 0) return false;
+
+      const isAdvanceUrgent =
+        effStatus === "advance_paid" ||
+        effStatus === "replacement" ||
+        effStatus === "replacement_pending";
+      const isDueUrgent = getOrderPendingDue(o) > 0 && o.status !== "advance_paid";
+
+      return isAdvanceUrgent || isDueUrgent;
     }).length;
   }, [orders]);
   const [salonProfile, setSalonProfile] = useState<DashboardSalonProfile>(
@@ -1455,13 +1489,14 @@ export function DashboardClient({
 
       {/* Main Tab Canvas (Full screen on mobile, table scrollable on overview, full scroll on other tabs) */}
       <main
-        className={`flex-1 min-w-0 min-h-screen md:h-screen px-3 sm:px-6 md:px-8 lg:px-12 pt-3 sm:pt-5 lg:pt-6 pb-24 md:pb-6 ${activeTab === "overview"
-            ? "overflow-y-auto md:overflow-hidden flex flex-col"
+        data-bg-scroll="true"
+        className={`flex-1 min-w-0 min-h-screen lg:h-screen px-3 sm:px-6 lg:px-12 pt-3 sm:pt-5 lg:pt-6 pb-24 lg:pb-6 ${activeTab === "overview"
+            ? "overflow-y-auto lg:overflow-hidden flex flex-col"
             : "overflow-y-auto"
           }`}
       >
-        {/* Mobile Header Bar (burger button to toggle left panel, shop name, active tab & role) */}
-        <div className="md:hidden flex items-center justify-between bg-galla-surface border border-galla-line rounded-[8px] px-3.5 py-2.5 mb-3 shadow-2xs">
+        {/* Mobile & Tablet Header Bar (burger button to toggle left panel, shop name, active tab & role) */}
+        <div className="lg:hidden flex items-center justify-between bg-galla-surface border border-galla-line rounded-[8px] px-3.5 py-2.5 mb-3 shadow-2xs">
           <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
@@ -1761,6 +1796,8 @@ export function DashboardClient({
         activeTab={activeTab}
         onSelectTab={handleSelectTab}
         onOpenMore={() => setIsMobileMoreOpen(true)}
+        role={role}
+        promotedCount={promotedMoreCount}
         urgentOrdersCount={urgentOrdersCount}
       />
 
@@ -1773,6 +1810,7 @@ export function DashboardClient({
         role={role}
         salonName={salonProfile.name || salonName}
         profileImageUrl={salonProfile.profileImageUrl}
+        promotedTabIds={promotedTabIds}
         onLockCounter={handleLockCounter}
         onOpenChangePins={() => setIsChangePinOpen(true)}
         onSignOut={handleSignOut}

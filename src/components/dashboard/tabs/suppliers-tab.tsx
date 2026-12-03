@@ -257,9 +257,9 @@ export function SuppliersTab({
       </div>
 
       {/* Search Bar & View Switcher Controls (Identical to Services & Packages) */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         {/* Search Bar */}
-        <div className="flex items-center gap-2 px-3 py-2 rounded-[5px] bg-galla-surface border border-galla-line w-full md:w-72 focus-within:border-galla-teal focus-within:ring-1 focus-within:ring-galla-teal transition-all shadow-xs">
+        <div className="flex items-center gap-2 px-3 py-2 rounded-[5px] bg-galla-surface border border-galla-line w-full lg:w-72 focus-within:border-galla-teal focus-within:ring-1 focus-within:ring-galla-teal transition-all shadow-xs">
           <Search className="h-4 w-4 text-galla-ink-soft shrink-0" />
           <input
             type="text"
@@ -291,7 +291,7 @@ export function SuppliersTab({
         </div>
 
         {/* View Switcher Tabs (Aligned at same position as Services & Packages) */}
-        <div className="flex items-center gap-1.5 p-1 bg-galla-surface border border-galla-line rounded-[5px] shadow-xs self-start md:self-auto">
+        <div className="flex items-center gap-1.5 p-1 bg-galla-surface border border-galla-line rounded-[5px] shadow-xs self-start lg:self-auto">
           <button
             type="button"
             onClick={() => {
@@ -354,7 +354,7 @@ export function SuppliersTab({
       {subView === "suppliers" && (
         <div className="space-y-4">
           {/* Suppliers List Card */}
-          <div className="md:bg-galla-surface md:border md:border-galla-line md:rounded-[8px] md:divide-y md:divide-galla-line overflow-hidden md:shadow-2xs bg-transparent border-0 rounded-none shadow-none space-y-3 md:space-y-0">
+          <div className="lg:bg-galla-surface lg:border lg:border-galla-line lg:rounded-[8px] lg:divide-y lg:divide-galla-line overflow-hidden lg:shadow-2xs bg-transparent border-0 rounded-none shadow-none space-y-3 lg:space-y-0">
             {paginatedSuppliers.map((supplier) => {
               const initials = supplier.name
                 ? supplier.name
@@ -373,7 +373,7 @@ export function SuppliersTab({
                 <div
                   key={supplier.id}
                   onClick={() => setSelectedSupplier(supplier)}
-                  className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-[20px] py-[15px] hover:bg-galla-paper/40 transition-all cursor-pointer group bg-galla-surface md:bg-transparent border border-galla-line/80 md:border-0 rounded-[12px] md:rounded-none shadow-xs md:shadow-none"
+                  className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-[20px] py-[15px] hover:bg-galla-paper/40 transition-all cursor-pointer group bg-galla-surface lg:bg-transparent border border-galla-line/80 lg:border-0 rounded-[12px] lg:rounded-none shadow-xs lg:shadow-none"
                 >
                   {/* Left: Avatar & Info */}
                   <div className="flex items-start sm:items-center gap-3.5 min-w-0">

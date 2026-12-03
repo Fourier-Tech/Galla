@@ -16,6 +16,8 @@ import {
 } from "lucide-react";
 import { DashboardOrder, DashboardProduct, DashboardService, DashboardPackage, DashboardCustomer, OrderStatus } from "@/types/dashboard";
 import { StatusPill } from "@/components/dashboard/status-pill";
+import { ThemedFilterDropdown } from "@/components/dashboard/themed-filter-dropdown";
+import { OrderScheduleBadge } from "@/components/dashboard/order-schedule-badge";
 import { ListRowSkeleton, MobileCardSkeleton } from "@/components/ui/skeleton";
 import { RescheduleOrderModal } from "@/components/dashboard/modals/reschedule-order-modal";
 import { OrderDetailsModal } from "@/components/dashboard/modals/order-details-modal";
@@ -486,9 +488,9 @@ export function OrdersTab({
       </div>
 
       {/* Search, Date Picker & Sort Controls */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         {/* Search Bar */}
-        <div className="flex items-center gap-2 px-3 py-2 rounded-[5px] bg-galla-surface border border-galla-line w-full md:w-72 focus-within:border-galla-teal focus-within:ring-1 focus-within:ring-galla-teal transition-all shadow-xs">
+        <div className="flex items-center gap-2 px-3 py-2 rounded-[5px] bg-galla-surface border border-galla-line w-full lg:w-72 focus-within:border-galla-teal focus-within:ring-1 focus-within:ring-galla-teal transition-all shadow-xs">
           <Search className="h-4 w-4 text-galla-ink-soft shrink-0" />
           <input
             type="text"
@@ -609,9 +611,25 @@ export function OrdersTab({
         </div>
       </div>
 
-      {/* Filter Pills & Reset Action */}
+      {/* Order Status Filter (Dropdown on Mobile, Pills on Tablet/Laptop) & Reset Action */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-        <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar w-full sm:w-auto">
+        <ThemedFilterDropdown
+          value={filter}
+          onChange={(val) => handleFilterClick(val as "all" | OrderStatus | "replacement")}
+          allLabel="All Orders"
+          totalCount={statusCounts.all ?? totalCount}
+          options={FILTER_OPTIONS.filter((opt) => opt.id !== "all").map((opt) => ({
+            value: opt.id,
+            label: opt.label,
+            count:
+              opt.id === "replacement"
+                ? (statusCounts.replacement ?? 0)
+                : (statusCounts[opt.id] ?? 0),
+          }))}
+          className="lg:hidden"
+        />
+
+        <div className="hidden lg:flex items-center gap-2 flex-wrap">
           {FILTER_OPTIONS.map((opt) => {
             const isActive = filter === opt.id;
             const count =
@@ -655,10 +673,10 @@ export function OrdersTab({
       </div>
 
       {/* Order List */}
-      <div className="md:bg-galla-surface md:border md:border-galla-line md:rounded-[6px] md:overflow-hidden md:shadow-2xs bg-transparent border-0 rounded-none overflow-visible shadow-none">
+      <div className="lg:bg-galla-surface lg:border lg:border-galla-line lg:rounded-[6px] lg:overflow-hidden lg:shadow-2xs bg-transparent border-0 rounded-none overflow-visible shadow-none">
         <div className="overflow-x-auto">
-          {/* Desktop Table View (Hidden on mobile) */}
-          <div className="hidden md:block min-w-[920px]">
+          {/* Desktop Table View (Hidden on mobile & tablet) */}
+          <div className="hidden lg:block min-w-[920px]">
             {/* Table Header */}
             <div className="grid grid-cols-[105px_minmax(190px,1fr)_195px_130px_225px] gap-x-5 items-center px-[21px] py-[12px] bg-galla-paper/60 border-b border-galla-line text-[12px] font-medium text-galla-ink-soft">
               <span>Order</span>
@@ -1268,8 +1286,8 @@ export function OrdersTab({
           </div>
         </div>
 
-        {/* Mobile Order Cards (Visible on phones only) */}
-        <div className="block md:hidden space-y-3 p-1 pb-8">
+        {/* Mobile Order Cards (Visible on phones & tablets) */}
+        <div className="block lg:hidden space-y-3 p-1 pb-8">
           {isFetching ? (
             <MobileCardSkeleton cards={4} />
           ) : (
@@ -1290,22 +1308,36 @@ export function OrdersTab({
 
             const isToday = urgency?.tone === "today";
             const isTomorrow = urgency?.tone === "tomorrow";
+            const isOverdue = urgency?.tone === "overdue";
+            const isProductSale = order.type === "Product sale";
 
-            const waUrl = getWhatsAppReminderUrl({
-              phone: order.customerPhone,
-              customerName: order.customer,
-              salonName: salonName || "our salon",
-              bookingDate: order.scheduledFor,
-              bookingTime: order.scheduledTime,
-              orderType: order.type,
-              productName: order.itemsSummary,
-              orderId: order.id,
-              pendingAmount: effectiveDue,
-              isPaymentDue: isDueOrder,
-              isReplacement: isReplacementOrder,
-              isTomorrow: isTomorrow,
-              isToday: isToday,
-            });
+            const showContactOptions = Boolean(
+              (isPendingOrder || isDueOrder) &&
+                order.scheduledFor &&
+                (isDueOrder
+                  ? isToday || isOverdue
+                  : isReplacementOrder || isProductSale
+                    ? isToday || isOverdue
+                    : isToday || isTomorrow || isOverdue)
+            );
+
+            const waUrl = showContactOptions
+              ? getWhatsAppReminderUrl({
+                  phone: order.customerPhone,
+                  customerName: order.customer,
+                  salonName: salonName || "our salon",
+                  bookingDate: order.scheduledFor,
+                  bookingTime: order.scheduledTime,
+                  orderType: order.type,
+                  productName: order.itemsSummary,
+                  orderId: order.id,
+                  pendingAmount: effectiveDue,
+                  isPaymentDue: isDueOrder,
+                  isReplacement: isReplacementOrder,
+                  isTomorrow: isTomorrow,
+                  isToday: isToday,
+                })
+              : null;
 
             return (
               <div
@@ -1348,6 +1380,14 @@ export function OrdersTab({
                       <span className="truncate">{formatNoteDisplay(order.notes)}</span>
                     </div>
                   )}
+                  <OrderScheduleBadge
+                    order={order}
+                    isPendingOrder={isPendingOrder}
+                    isDueOrder={isDueOrder}
+                    isReplacementOrder={isReplacementOrder}
+                    urgency={urgency}
+                    onReschedule={setReschedulingOrder}
+                  />
                 </div>
 
                 {/* Financial Figures Bar */}
@@ -1377,34 +1417,43 @@ export function OrdersTab({
                 </div>
 
                 {/* Quick Action Buttons Row */}
-                <div className="flex items-center justify-between gap-2 pt-2.5 border-t border-galla-line/50">
-                  {/* Contact Actions */}
-                  <div className="flex items-center gap-1.5">
-                    {order.customerPhone && (
-                      <a
-                        href={`tel:${order.customerPhone.replace(/\s+/g, "")}`}
-                        onClick={(e) => e.stopPropagation()}
-                        className="inline-flex items-center gap-1 text-[11.5px] font-sans font-medium px-2.5 py-1.5 rounded-[5px] bg-galla-surface hover:bg-galla-paper border border-galla-line text-galla-ink transition-colors shadow-2xs active:scale-95"
-                        title={`Call ${order.customer}`}
-                      >
-                        <Phone className="h-3.5 w-3.5 text-galla-teal" />
-                        <span>Call</span>
-                      </a>
-                    )}
-                    {waUrl && order.customerPhone && (
-                      <a
-                        href={waUrl}
-                        onClick={(e) => e.stopPropagation()}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 text-[11.5px] font-sans font-medium px-2.5 py-1.5 rounded-[5px] bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 text-emerald-800 transition-colors shadow-2xs active:scale-95"
-                        title="Send WhatsApp update"
-                      >
-                        <MessageSquare className="h-3.5 w-3.5 text-emerald-700" />
-                        <span>WhatsApp</span>
-                      </a>
-                    )}
-                  </div>
+                {(() => {
+                  const canShowComplete = isAppointmentDue && (effectiveStatus === "advance_paid" || isReplacementOrder);
+                  const canShowSettle = effectiveDue > 0 && Boolean(onOpenSettle);
+                  const canShowRefund = canOrderBeRefunded(order) && Boolean(onOpenRefund) && (effectiveStatus === "completed" || effectiveStatus === "replacement_completed");
+                  const hasContactBtns = Boolean(showContactOptions && order.customerPhone);
+                  if (!hasContactBtns && !canShowComplete && !canShowSettle && !canShowRefund) {
+                    return null;
+                  }
+                  return (
+                    <div className="flex items-center justify-between gap-2 pt-2.5 border-t border-galla-line/50">
+                      {/* Contact Actions */}
+                      <div className="flex items-center gap-1.5">
+                        {showContactOptions && order.customerPhone && (
+                          <a
+                            href={`tel:${order.customerPhone.replace(/\s+/g, "")}`}
+                            onClick={(e) => e.stopPropagation()}
+                            className="inline-flex items-center gap-1 text-[11.5px] font-sans font-medium px-2.5 py-1.5 rounded-[5px] bg-galla-surface hover:bg-galla-paper border border-galla-line text-galla-ink transition-colors shadow-2xs active:scale-95"
+                            title={`Call ${order.customer}`}
+                          >
+                            <Phone className="h-3.5 w-3.5 text-galla-teal" />
+                            <span>Call</span>
+                          </a>
+                        )}
+                        {showContactOptions && waUrl && order.customerPhone && (
+                          <a
+                            href={waUrl}
+                            onClick={(e) => e.stopPropagation()}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 text-[11.5px] font-sans font-medium px-2.5 py-1.5 rounded-[5px] bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 text-emerald-800 transition-colors shadow-2xs active:scale-95"
+                            title="Send WhatsApp update"
+                          >
+                            <MessageSquare className="h-3.5 w-3.5 text-emerald-700" />
+                            <span>WhatsApp</span>
+                          </a>
+                        )}
+                      </div>
 
                   {/* Settlement / Complete Actions */}
                   <div className="flex items-center gap-1.5">
@@ -1462,6 +1511,8 @@ export function OrdersTab({
                     )}
                   </div>
                 </div>
+                  );
+                })()}
               </div>
             );
           })

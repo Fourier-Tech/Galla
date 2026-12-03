@@ -42,6 +42,7 @@ import { PurchaseBillDetailsModal } from "./modals/purchase-bill-details-modal";
 import { SettlePurchaseBillModal } from "./modals/settle-purchase-bill-modal";
 import { ReschedulePurchaseOrderModal } from "./modals/reschedule-purchase-order-modal";
 import { StatusPill } from "@/components/dashboard/status-pill";
+import { ThemedFilterDropdown } from "@/components/dashboard/themed-filter-dropdown";
 import { ListRowSkeleton, MobileCardSkeleton } from "@/components/ui/skeleton";
 
 
@@ -448,10 +449,10 @@ export function PurchaseOrdersView({
       )}
 
       {/* Top Search & Filter Bar (Matching Orders Tab) */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         {/* Search Input (Shown when not controlled externally) */}
         {externalSearchQuery === undefined ? (
-          <div className="flex items-center gap-2 px-3 py-1.5 rounded-[5px] bg-galla-surface border border-galla-line w-full md:w-72 focus-within:border-galla-teal focus-within:ring-1 focus-within:ring-galla-teal transition-all shadow-2xs">
+          <div className="flex items-center gap-2 px-3 py-1.5 rounded-[5px] bg-galla-surface border border-galla-line w-full lg:w-72 focus-within:border-galla-teal focus-within:ring-1 focus-within:ring-galla-teal transition-all shadow-2xs">
             <Search className="h-3.5 w-3.5 text-galla-ink-soft shrink-0" />
             <input
               type="text"
@@ -598,46 +599,64 @@ export function PurchaseOrdersView({
         </div>
       </div>
 
-      {/* Filter Pills & Reset Action (Matching Orders Tab) */}
+      {/* Filter Controls (Dropdown on Mobile & Tablet, Pills on Laptop) & Reset Action */}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-2">
-          {BILL_FILTER_OPTIONS.map((opt) => {
-            const isActive = activeFilter === opt.id;
-            const count = statusCounts[opt.id] ?? 0;
-            const isAdvanceTab = opt.id === "advance";
-            const showAdvanceNotification = isAdvanceTab && hasUrgentAdvance && count > 0;
+        <div className="w-full lg:w-auto flex flex-wrap items-center gap-2">
+          <ThemedFilterDropdown
+            value={activeFilter}
+            onChange={(val) => {
+              setActiveFilter(val as PurchaseBillFilterKey);
+              setPage(1);
+            }}
+            allLabel="All Bills"
+            totalCount={statusCounts.all ?? 0}
+            options={BILL_FILTER_OPTIONS.filter((opt) => opt.id !== "all").map((opt) => ({
+              value: opt.id,
+              label: opt.label,
+              count: statusCounts[opt.id] ?? 0,
+            }))}
+            className="lg:hidden"
+          />
 
-            return (
-              <button
-                key={opt.id}
-                type="button"
-                onClick={() => {
-                  setActiveFilter(opt.id);
-                  setPage(1);
-                }}
-                className={`relative inline-flex items-center gap-1.5 px-[13px] py-[6px] rounded-[5px] text-[13px] font-sans font-medium transition-all cursor-pointer border ${
-                  isActive
-                    ? "bg-galla-teal text-white border-galla-teal shadow-xs"
-                    : showAdvanceNotification
-                    ? "bg-rose-50/90 hover:bg-rose-100 text-rose-900 border-rose-300 ring-2 ring-rose-400/40 shadow-xs"
-                    : "bg-galla-surface text-galla-ink-soft border-galla-line hover:text-galla-ink hover:border-galla-ink-soft/40"
-                }`}
-                title={
-                  showAdvanceNotification
-                    ? `${count} advance order(s) scheduled for today or overdue`
-                    : undefined
-                }
-              >
-                <span>{opt.label} ({count})</span>
-                {showAdvanceNotification && (
-                  <span className="relative flex h-2 w-2 ml-0.5">
-                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-400 opacity-75"></span>
-                    <span className="relative inline-flex rounded-full h-2 w-2 bg-rose-600"></span>
-                  </span>
-                )}
-              </button>
-            );
-          })}
+          <div className="hidden lg:flex flex-wrap items-center gap-2">
+            {BILL_FILTER_OPTIONS.map((opt) => {
+              const isActive = activeFilter === opt.id;
+              const count = statusCounts[opt.id] ?? 0;
+              const isAdvanceTab = opt.id === "advance";
+              const showAdvanceNotification = isAdvanceTab && hasUrgentAdvance && count > 0;
+
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => {
+                    setActiveFilter(opt.id);
+                    setPage(1);
+                  }}
+                  className={`relative inline-flex items-center gap-1.5 px-[13px] py-[6px] rounded-[5px] text-[13px] font-sans font-medium transition-all cursor-pointer border ${
+                    isActive
+                      ? "bg-galla-teal text-white border-galla-teal shadow-xs"
+                      : showAdvanceNotification
+                      ? "bg-rose-50/90 hover:bg-rose-100 text-rose-900 border-rose-300 ring-2 ring-rose-400/40 shadow-xs"
+                      : "bg-galla-surface text-galla-ink-soft border-galla-line hover:text-galla-ink hover:border-galla-ink-soft/40"
+                  }`}
+                  title={
+                    showAdvanceNotification
+                      ? `${count} advance order(s) scheduled for today or overdue`
+                      : undefined
+                  }
+                >
+                  <span>{opt.label} ({count})</span>
+                  {showAdvanceNotification && (
+                    <span className="relative flex h-2 w-2 ml-0.5">
+                      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-400 opacity-75"></span>
+                      <span className="relative inline-flex rounded-full h-2 w-2 bg-rose-600"></span>
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
 
           {/* Small Pending / Credit Balance Badge */}
           {stats.totalPending > 0 ? (
@@ -669,7 +688,7 @@ export function PurchaseOrdersView({
       </div>
 
       {/* Bills / Returns Container */}
-      <div className="md:bg-galla-surface md:border md:border-galla-line md:rounded-[6px] md:overflow-hidden md:shadow-2xs bg-transparent border-0 rounded-none overflow-visible shadow-none">
+      <div className="lg:bg-galla-surface lg:border lg:border-galla-line lg:rounded-[6px] lg:overflow-hidden lg:shadow-2xs bg-transparent border-0 rounded-none overflow-visible shadow-none">
         {isReturnsFilter ? (
           /* Returns List View - matching Expenses Tab style */
           <div className="divide-y divide-galla-line">
@@ -808,8 +827,8 @@ export function PurchaseOrdersView({
         ) : (
           /* Desktop Table View - All Bills */
           <div className="overflow-x-auto">
-            {/* Desktop Table View (Hidden on mobile) */}
-            <div className="hidden md:block min-w-[920px]">
+            {/* Desktop Table View (Hidden on mobile & tablet) */}
+            <div className="hidden lg:block min-w-[920px]">
               {/* Desktop Table Header - Matching Orders Tab Layout */}
               <div className="grid grid-cols-[115px_minmax(240px,1.5fr)_175px_140px_140px] gap-x-6 items-center px-[21px] py-[12px] bg-galla-paper/60 border-b border-galla-line text-[12px] font-medium text-galla-ink-soft">
                 <span>Order / Bill</span>
@@ -1250,8 +1269,8 @@ export function PurchaseOrdersView({
             </div>
           </div>
 
-          {/* Mobile Purchase Bill Cards (Visible on phones only) */}
-          <div className="block md:hidden space-y-3 p-1 pb-8">
+          {/* Mobile Purchase Bill Cards (Visible on phones & tablets) */}
+          <div className="block lg:hidden space-y-3 p-1 pb-8">
             {isLoading ? (
               <MobileCardSkeleton cards={4} />
             ) : paginatedOrders.length === 0 ? (
@@ -1268,6 +1287,25 @@ export function PurchaseOrdersView({
                 const targetDeliveryDate = hasPendingDelivery ? po.expectedDeliveryDate : undefined;
                 const targetDueDate = isPendingPayment ? po.dueDate : undefined;
 
+                const deliveryUrgency = targetDeliveryDate ? getBookingUrgency(targetDeliveryDate) : null;
+                const isDeliveryToday = hasPendingDelivery && deliveryUrgency?.tone === "today";
+                const isDeliveryOverdue = hasPendingDelivery && deliveryUrgency?.tone === "overdue";
+
+                const dueUrgency = isPendingPayment && targetDueDate ? getBookingUrgency(targetDueDate) : null;
+                const isPaymentDueToday = isPendingPayment && dueUrgency?.tone === "today";
+                const isPaymentOverdue = isPendingPayment && dueUrgency?.tone === "overdue";
+
+                const showContactOptions = Boolean(
+                  !isCompleted &&
+                    (isDeliveryToday || isDeliveryOverdue || isPaymentDueToday || isPaymentOverdue)
+                );
+
+                const isAdvancePurchase =
+                  hasPendingDelivery &&
+                  (po.settlementMode === "advance" ||
+                    Boolean(po.expectedDeliveryDate) ||
+                    Boolean(po.notes && /advance/i.test(po.notes)));
+
                 const itemsSummary =
                   po.items && po.items.length > 0
                     ? po.items
@@ -1278,19 +1316,25 @@ export function PurchaseOrdersView({
                         .join(", ")
                     : undefined;
 
-                const waUrl = getSupplierWhatsAppReminderUrl({
-                  phone: po.supplierPhone,
-                  supplierName: po.supplierName,
-                  salonName: salonName,
-                  poNumber: po.purchaseOrderNumber,
-                  dealerInvoiceNumber: po.dealerInvoiceNumber,
-                  deliveryDate: targetDeliveryDate,
-                  deliveryTime: po.deliveryTime,
-                  dueDate: targetDueDate,
-                  totalAmount: po.totalAmount,
-                  amountPaid: po.amountPaid,
-                  amountPending: po.amountPending,
-                });
+                const waUrl = showContactOptions
+                  ? getSupplierWhatsAppReminderUrl({
+                      phone: po.supplierPhone,
+                      supplierName: po.supplierName,
+                      salonName: salonName,
+                      poNumber: po.purchaseOrderNumber,
+                      dealerInvoiceNumber: po.dealerInvoiceNumber,
+                      deliveryDate: targetDeliveryDate,
+                      deliveryTime: po.deliveryTime,
+                      dueDate: targetDueDate,
+                      totalAmount: po.totalAmount,
+                      amountPaid: po.amountPaid,
+                      amountPending: po.amountPending,
+                      itemsSummary,
+                      items: po.items,
+                      mode: isAdvancePurchase ? "advance" : isPendingPayment ? "payment_due" : "delivery",
+                      isAdvance: isAdvancePurchase,
+                    })
+                  : null;
 
                 return (
                   <div
@@ -1311,13 +1355,107 @@ export function PurchaseOrdersView({
                       <StatusPill status={billStatus.pillStatus} customLabel={billStatus.label} />
                     </div>
 
-                    {/* Pending Delivery Highlight */}
-                    {hasPendingDelivery && (
-                      <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-[6px] bg-amber-50 border border-amber-200 text-amber-900 text-[11.5px] font-sans font-medium">
-                        <Truck className="h-3.5 w-3.5 text-amber-700 shrink-0" />
-                        <span>Delivery Expected: <strong>{targetDeliveryDate || "Pending from supplier"}</strong></span>
-                      </div>
-                    )}
+                    {/* Pending Delivery / Payment Due Date Interactive Badges */}
+                    {!isCompleted && (hasPendingDelivery || targetDeliveryDate || isPendingPayment || targetDueDate) && (() => {
+                      const isPendingBill = billStatus.statusKey === "pending";
+                      const deliveryDateStr = targetDeliveryDate ? formatBookingDate(targetDeliveryDate) : "";
+                      const deliveryTimeStr = po.deliveryTime ? formatAppointmentTime(po.deliveryTime) : null;
+                      const fullDeliverySlot = deliveryTimeStr ? `${deliveryDateStr}, ${deliveryTimeStr}` : deliveryDateStr;
+                      const deliveryBadgeStyle = isDeliveryToday
+                        ? "text-rose-800 bg-rose-50 border-rose-300 font-semibold shadow-xs"
+                        : isDeliveryOverdue
+                          ? "text-red-900 bg-red-100 border-red-300 font-semibold"
+                          : "text-galla-ink-soft bg-galla-paper border-galla-line/80 font-normal";
+                      const deliveryBadgeLabel = isDeliveryToday
+                        ? `Delivery Today (${fullDeliverySlot})`
+                        : isDeliveryOverdue
+                          ? `Delivery Overdue (${fullDeliverySlot})`
+                          : `Expected: ${fullDeliverySlot}`;
+
+                      const dueDateStr = targetDueDate ? formatBookingDate(targetDueDate) : "";
+                      const dueBadgeStyle = isPaymentDueToday
+                        ? "text-rose-800 bg-rose-50 border-rose-300 font-semibold"
+                        : isPaymentOverdue
+                          ? "text-red-900 bg-red-100 border-red-300 font-semibold"
+                          : "text-galla-ink-soft bg-galla-paper border-galla-line/80 font-normal";
+                      const dueBadgeLabel = isPaymentDueToday
+                        ? `Payment Due Today (${dueDateStr})`
+                        : isPaymentOverdue
+                          ? `Payment Overdue (${dueDateStr})`
+                          : `Due: ${dueDateStr}`;
+
+                      return (
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {targetDeliveryDate ? (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleOpenReschedule(po, "delivery");
+                              }}
+                              className={`inline-flex items-center gap-1 font-sans text-[11px] border px-2 py-0.5 rounded-[4px] shadow-2xs hover:opacity-85 transition-all cursor-pointer group ${deliveryBadgeStyle}`}
+                            >
+                              <Calendar className="h-3 w-3 shrink-0" />
+                              <span>{deliveryBadgeLabel}</span>
+                              <span className="text-[10px] opacity-75 underline ml-0.5 font-normal">
+                                Reschedule
+                              </span>
+                            </button>
+                          ) : hasPendingDelivery ? (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleOpenReschedule(po, "delivery");
+                              }}
+                              className="inline-flex items-center gap-1 font-sans text-[11px] text-amber-800 bg-amber-50/90 border border-amber-200/80 px-2 py-0.5 rounded-[4px] font-medium hover:bg-amber-100 transition-all cursor-pointer group"
+                            >
+                              <Calendar className="h-3 w-3 text-amber-700 shrink-0" />
+                              <span>Set Delivery Date</span>
+                              <span className="text-[10px] opacity-75 underline ml-0.5 font-normal">
+                                + Add
+                              </span>
+                            </button>
+                          ) : null}
+
+                          {isPendingPayment && (
+                            po.dueDate ? (
+                              targetDueDate !== targetDeliveryDate && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleOpenReschedule(po, "due_date");
+                                  }}
+                                  className={`inline-flex items-center gap-1 font-sans text-[11px] border px-2 py-0.5 rounded-[4px] shadow-2xs hover:opacity-85 transition-all cursor-pointer group ${dueBadgeStyle}`}
+                                >
+                                  <Clock className="h-3 w-3 shrink-0" />
+                                  <span>{dueBadgeLabel}</span>
+                                  <span className="text-[10px] opacity-75 underline ml-0.5 font-normal">
+                                    Reschedule
+                                  </span>
+                                </button>
+                              )
+                            ) : isPendingBill ? (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleOpenReschedule(po, "due_date");
+                                }}
+                                className="inline-flex items-center gap-1 font-sans text-[11px] text-amber-800 bg-amber-50/90 border border-amber-200/80 px-2 py-0.5 rounded-[4px] font-medium hover:bg-amber-100 transition-all cursor-pointer group"
+                              >
+                                <Clock className="h-3 w-3 text-amber-700 shrink-0" />
+                                <span>Set Due Date</span>
+                                <span className="text-[10px] opacity-75 underline ml-0.5 font-normal">
+                                  + Add
+                                </span>
+                              </button>
+                            ) : null
+                          )}
+                        </div>
+                      );
+                    })()}
 
                     {/* Supplier & Items */}
                     <div className="min-w-0">
@@ -1374,7 +1512,7 @@ export function PurchaseOrdersView({
                     {/* Actions Row */}
                     <div className="flex items-center justify-between gap-2 pt-2.5 border-t border-galla-line/50">
                       <div className="flex items-center gap-1.5">
-                        {po.supplierPhone && (
+                        {showContactOptions && po.supplierPhone && (
                           <a
                             href={`tel:${po.supplierPhone.replace(/\s+/g, "")}`}
                             onClick={(e) => e.stopPropagation()}
@@ -1385,7 +1523,7 @@ export function PurchaseOrdersView({
                             <span>Call</span>
                           </a>
                         )}
-                        {waUrl && po.supplierPhone && (
+                        {showContactOptions && waUrl && po.supplierPhone && (
                           <a
                             href={waUrl}
                             onClick={(e) => e.stopPropagation()}

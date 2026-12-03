@@ -390,9 +390,9 @@ export function ExpensesTab({
       </div>
 
       {/* Search, Date Picker & Sort Controls */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         {/* Search Bar */}
-        <div className="flex items-center gap-2 px-3 py-2 rounded-[5px] bg-galla-surface border border-galla-line w-full md:w-72 focus-within:border-galla-teal focus-within:ring-1 focus-within:ring-galla-teal transition-all shadow-xs">
+        <div className="flex items-center gap-2 px-3 py-2 rounded-[5px] bg-galla-surface border border-galla-line w-full lg:w-72 focus-within:border-galla-teal focus-within:ring-1 focus-within:ring-galla-teal transition-all shadow-xs">
           <Search className="h-4 w-4 text-galla-ink-soft shrink-0" />
           <input
             type="text"
@@ -520,7 +520,7 @@ export function ExpensesTab({
 
       {/* Filter Pills & Reset Action */}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar flex-nowrap md:flex-wrap pb-1 max-w-full">
+        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar flex-nowrap lg:flex-wrap pb-1 max-w-full">
           {FILTER_OPTIONS.map((opt) => {
             const isActive = filter === opt.id;
             const count = categoryCounts[opt.id] ?? 0;
@@ -575,10 +575,10 @@ export function ExpensesTab({
       )}
 
       {/* Expenses List */}
-      <div className="md:bg-galla-surface md:border md:border-galla-line md:rounded-[6px] md:overflow-hidden md:shadow-2xs bg-transparent border-0 rounded-none overflow-visible shadow-none">
+      <div className="lg:bg-galla-surface lg:border lg:border-galla-line lg:rounded-[6px] lg:overflow-hidden lg:shadow-2xs bg-transparent border-0 rounded-none overflow-visible shadow-none">
         <div className="overflow-x-auto">
-          {/* Desktop Table View (Hidden on mobile) */}
-          <div className="hidden md:block min-w-[920px]">
+          {/* Desktop Table View (Hidden on mobile & tablet) */}
+          <div className="hidden lg:block min-w-[920px]">
             {/* Table Header */}
             <div className="grid grid-cols-[115px_minmax(260px,1fr)_150px_155px_135px] gap-x-5 items-center px-[21px] py-[12px] bg-galla-paper/60 border-b border-galla-line text-[12px] font-medium text-galla-ink-soft">
               <span>Expense</span>
@@ -676,7 +676,7 @@ export function ExpensesTab({
         </div>
 
         {/* Mobile Card View (Hidden on desktop) */}
-        <div className="md:hidden space-y-2.5">
+        <div className="lg:hidden space-y-2.5">
           {isFetching ? (
             <MobileCardSkeleton cards={4} />
           ) : (
