@@ -158,7 +158,7 @@ function RefundOrderModalContent({
       aria-modal="true"
       className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/40 backdrop-blur-[2px]"
     >
-      <div className={`w-full ${isProductOrder ? "max-w-[460px]" : "max-w-[420px]"} bg-galla-surface border border-galla-line rounded-[8px] p-5 shadow-2xl transition-all max-h-[90vh] overflow-y-auto`}>
+      <div className={`w-full ${isProductOrder ? "max-w-[460px]" : "max-w-[420px]"} bg-galla-surface border border-galla-line rounded-[8px] p-5 shadow-2xl transition-all max-h-[90dvh] overflow-y-auto`}>
         {/* Header */}
         <div className="flex items-center justify-between gap-3 pb-3 border-b border-galla-line/60 mb-3">
           <div>

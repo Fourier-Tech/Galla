@@ -170,7 +170,7 @@ function SettlePurchaseBillModalContent({
       aria-modal="true"
       className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-[2px] overscroll-contain"
     >
-      <div className="w-full max-w-[460px] bg-galla-surface border border-galla-line rounded-[8px] p-5 shadow-xl animate-in fade-in zoom-in-95 duration-150">
+      <div className="w-full max-w-[460px] max-h-[90dvh] overflow-y-auto bg-galla-surface border border-galla-line rounded-[8px] p-5 shadow-xl animate-in fade-in zoom-in-95 duration-150">
         {/* Header */}
         <div className="flex items-center justify-between gap-3 mb-4">
           <div className="flex items-center gap-2.5">

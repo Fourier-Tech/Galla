@@ -728,7 +728,7 @@ export function ProductDetailsView({
       {/* Modal: Mark In-Use Unit Defective Confirmation */}
       {unitToMarkDefective && (
         <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/50 backdrop-blur-[2px] animate-in fade-in duration-100">
-          <div className="w-full max-w-[400px] bg-galla-surface border border-galla-line rounded-[6px] p-5 shadow-2xl space-y-4">
+          <div className="w-full max-w-[400px] max-h-[90dvh] overflow-y-auto bg-galla-surface border border-galla-line rounded-[6px] p-5 shadow-2xl space-y-4">
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-center gap-2.5">
                 <div className="p-2 rounded-full bg-red-50 text-red-600 border border-red-200 shrink-0">
@@ -793,7 +793,7 @@ export function ProductDetailsView({
       {/* Modal: Mark Sealed Stock Defective */}
       {isSealedDefectiveModalOpen && (
         <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/50 backdrop-blur-[2px] animate-in fade-in duration-100">
-          <div className="w-full max-w-[400px] bg-galla-surface border border-galla-line rounded-[6px] p-5 shadow-2xl space-y-4">
+          <div className="w-full max-w-[400px] max-h-[90dvh] overflow-y-auto bg-galla-surface border border-galla-line rounded-[6px] p-5 shadow-2xl space-y-4">
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-center gap-2.5">
                 <div className="p-2 rounded-full bg-red-50 text-red-600 border border-red-200 shrink-0">

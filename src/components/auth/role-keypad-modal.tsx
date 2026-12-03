@@ -319,7 +319,7 @@ export function RoleKeypadModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/40 backdrop-blur-xs p-0 sm:p-4 animate-in fade-in duration-150">
-      <div className="w-full max-w-[390px] bg-white border-t sm:border border-galla-line rounded-t-[20px] sm:rounded-[8px] p-5 sm:p-6 shadow-2xl space-y-4 sm:space-y-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] animate-in slide-in-from-bottom-4 sm:slide-in-from-bottom-0 duration-200">
+      <div className="w-full max-w-[390px] max-h-[90dvh] overflow-y-auto bg-white border-t sm:border border-galla-line rounded-t-[20px] sm:rounded-[8px] p-5 sm:p-6 shadow-2xl space-y-4 sm:space-y-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] animate-in slide-in-from-bottom-4 sm:slide-in-from-bottom-0 duration-200">
         {/* Eviction Warning */}
         {isEvicted && (
           <div className="p-3 rounded-[6px] bg-amber-50 border border-amber-200 text-amber-900 text-[12.5px] flex items-start gap-2 leading-snug">

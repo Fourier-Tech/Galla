@@ -359,7 +359,7 @@ export function ResetMainPasswordModal({
 
   return (
     <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 backdrop-blur-xs p-4 animate-in fade-in duration-150">
-      <div className="w-full max-w-md bg-galla-surface border border-galla-line rounded-[8px] p-6 shadow-xl space-y-4">
+      <div className="w-full max-w-md max-h-[90dvh] overflow-y-auto bg-galla-surface border border-galla-line rounded-[8px] p-6 shadow-xl space-y-4">
         {/* Header */}
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-2.5">

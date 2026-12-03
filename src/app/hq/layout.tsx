@@ -132,7 +132,7 @@ export default function HqLayout({ children }: { children: React.ReactNode }) {
       </aside>
 
       {/* ── Main content ────────────────────────────────────────── */}
-      <main className="flex-1 ml-56 min-h-screen">{children}</main>
+      <main data-bg-scroll="true" className="flex-1 ml-56 min-h-screen">{children}</main>
     </div>
   );
 }

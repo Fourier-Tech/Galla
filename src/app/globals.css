@@ -78,3 +78,19 @@ textarea:-webkit-autofill:active {
   transition: background-color 5000s ease-in-out 0s;
 }
 
+/* ponytail: Global CSS scroll lock assumes every active overlay uses .fixed.inset-0 without .pointer-events-none; non-modal overlays must set pointer-events-none when closed. */
+html:has(.fixed.inset-0:not(.pointer-events-none)),
+body:has(.fixed.inset-0:not(.pointer-events-none)) {
+  overflow: hidden !important;
+  overscroll-behavior: none;
+}
+
+body:has(.fixed.inset-0:not(.pointer-events-none)) [data-bg-scroll="true"] {
+  overflow-y: hidden !important;
+  overscroll-behavior: none;
+}
+
+.fixed.inset-0:not(.pointer-events-none) {
+  overscroll-behavior: contain;
+}
+

@@ -105,7 +105,7 @@ export function ConsumptionDetailsModal({
       className="fixed inset-0 z-[70] flex items-center justify-center p-3 sm:p-5 bg-black/55 backdrop-blur-[2px] animate-in fade-in duration-150"
     >
       <div
-        className="w-full max-w-4xl max-h-[85vh] bg-galla-surface border border-galla-line rounded-[6px] shadow-2xl flex flex-col overflow-hidden animate-in zoom-in-95 duration-150"
+        className="w-full max-w-4xl max-h-[85dvh] bg-galla-surface border border-galla-line rounded-[6px] shadow-2xl flex flex-col overflow-hidden animate-in zoom-in-95 duration-150"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Modal Header */}
@@ -156,7 +156,7 @@ export function ConsumptionDetailsModal({
         </div>
 
         {/* Modal Body */}
-        <div className="flex-1 overflow-y-auto p-5">
+        <div className="flex-1 min-h-0 overflow-y-auto p-5">
           {isLoading && (
             <div className="border border-galla-line rounded-[5px] overflow-hidden">
               <div className="px-4 py-2.5 bg-galla-paper/70 border-b border-galla-line flex justify-between">

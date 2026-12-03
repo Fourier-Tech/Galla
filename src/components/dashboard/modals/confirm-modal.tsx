@@ -37,7 +37,7 @@ export function ConfirmModal({
       aria-labelledby="confirm-modal-title"
       className={`fixed inset-0 ${zIndex} flex items-center justify-center p-4 bg-black/50 backdrop-blur-[2px] overscroll-contain animate-in fade-in duration-100`}
     >
-      <div className="w-full max-w-[400px] bg-galla-surface border border-galla-line rounded-[6px] p-5 shadow-2xl animate-in zoom-in-95 duration-150">
+      <div className="w-full max-w-[400px] max-h-[90dvh] overflow-y-auto bg-galla-surface border border-galla-line rounded-[6px] p-5 shadow-2xl animate-in zoom-in-95 duration-150">
         <div className="flex items-start justify-between gap-3 mb-3">
           <div className="flex items-center gap-2.5">
             <div

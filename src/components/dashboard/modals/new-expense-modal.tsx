@@ -119,7 +119,7 @@ export function NewExpenseModal({
       aria-modal="true"
       className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-[2px]"
     >
-      <div className="w-full max-w-[390px] bg-galla-surface border border-galla-line rounded-[5px] p-[21px] shadow-xl">
+      <div className="w-full max-w-[390px] max-h-[90dvh] overflow-y-auto bg-galla-surface border border-galla-line rounded-[5px] p-[21px] shadow-xl">
         <div className="flex items-center justify-between gap-3 mb-4">
           <h3 className="text-[15px] font-bold text-galla-ink">
             Record Expense

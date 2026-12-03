@@ -198,7 +198,7 @@ export function ManagePlanModal({ salon, onClose }: Props) {
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-galla-ink/40 backdrop-blur-sm font-sans">
-      <div className="bg-white rounded-[12px] shadow-2xl w-full max-w-[540px] flex flex-col max-h-[92vh] overflow-hidden border border-galla-line animate-in fade-in zoom-in-95 duration-150">
+      <div className="bg-white rounded-[12px] shadow-2xl w-full max-w-[540px] flex flex-col max-h-[90dvh] overflow-hidden border border-galla-line animate-in fade-in zoom-in-95 duration-150">
         {/* Header */}
         <div className="flex items-center justify-between gap-3 px-6 py-4 border-b border-galla-line bg-white shrink-0">
           <div className="flex items-center gap-3">
@@ -222,7 +222,7 @@ export function ManagePlanModal({ salon, onClose }: Props) {
         </div>
 
         {/* Scrollable Form Body */}
-        <div className="overflow-y-auto px-6 py-5 space-y-5">
+        <div className="flex-1 min-h-0 overflow-y-auto px-6 py-5 space-y-5">
           {error && (
             <div className="p-3 bg-red-50 border border-red-200 text-red-700 text-[13px] rounded-[6px] flex items-center gap-2">
               <span className="font-semibold">Error:</span> {error}
