@@ -31,9 +31,11 @@ if (!fs.existsSync(envExamplePath)) {
 if (!fs.existsSync(envLocalPath)) {
   let envContent = fs.readFileSync(envExamplePath, "utf8");
   const randomSecret = crypto.randomBytes(32).toString("base64");
+  const randomCronSecret = crypto.randomBytes(32).toString("hex");
   envContent = envContent
     .replace('AUTH_SECRET="replace-with-a-secure-random-secret-key-at-least-32-chars"', `AUTH_SECRET="${randomSecret}"`)
-    .replace('NEXTAUTH_SECRET="replace-with-a-secure-random-secret-key-at-least-32-chars"', `NEXTAUTH_SECRET="${randomSecret}"`);
+    .replace('NEXTAUTH_SECRET="replace-with-a-secure-random-secret-key-at-least-32-chars"', `NEXTAUTH_SECRET="${randomSecret}"`)
+    .replace('CRON_SECRET="replace-with-a-secure-random-cron-secret"', `CRON_SECRET="${randomCronSecret}"`);
 
   fs.writeFileSync(envLocalPath, envContent, "utf8");
   console.log("✅ Created .env.local from .env.example with auto-generated secure AUTH_SECRET.");
