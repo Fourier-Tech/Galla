@@ -159,7 +159,7 @@ export function SettleReplacementModal({
       onClick={onClose}
     >
       <div
-        className="w-full max-w-[660px] max-h-[90vh] flex flex-col bg-galla-surface border border-galla-line rounded-[10px] shadow-2xl overflow-hidden animate-in zoom-in-95 duration-150"
+        className="w-full max-w-[660px] max-h-[90dvh] flex flex-col bg-galla-surface border border-galla-line rounded-[10px] shadow-2xl overflow-hidden animate-in zoom-in-95 duration-150"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -189,7 +189,7 @@ export function SettleReplacementModal({
         </div>
 
         {/* Scrollable Form Body */}
-        <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto px-6 py-5 space-y-4 custom-scrollbar">
+        <form onSubmit={handleSubmit} className="flex-1 min-h-0 overflow-y-auto px-6 py-5 space-y-4 custom-scrollbar">
           {/* Product Summary Header Banner */}
           <div className="p-3.5 bg-galla-paper/50 border border-galla-line/80 rounded-[8px] flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs">
             <div className="flex items-start sm:items-center gap-3 min-w-0">

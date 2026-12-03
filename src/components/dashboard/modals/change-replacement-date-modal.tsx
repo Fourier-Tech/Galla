@@ -118,7 +118,7 @@ function ChangeReplacementDateModalContent({
       onClick={onClose}
     >
       <div
-        className="w-full max-w-[440px] bg-galla-surface border border-galla-line rounded-[6px] shadow-xl overflow-hidden animate-in zoom-in-95 duration-150"
+        className="w-full max-w-[440px] max-h-[90dvh] overflow-y-auto bg-galla-surface border border-galla-line rounded-[6px] shadow-xl animate-in zoom-in-95 duration-150"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-galla-line bg-galla-paper/30">

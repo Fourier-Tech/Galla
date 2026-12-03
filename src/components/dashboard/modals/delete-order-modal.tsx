@@ -70,7 +70,7 @@ export function DeleteOrderModal({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-xs animate-in fade-in duration-150">
       <div
-        className="w-full max-w-[480px] bg-galla-surface border border-galla-line rounded-[8px] shadow-lg flex flex-col overflow-hidden"
+        className="w-full max-w-[480px] max-h-[90dvh] bg-galla-surface border border-galla-line rounded-[8px] shadow-lg flex flex-col overflow-hidden"
         role="dialog"
         aria-modal="true"
       >
@@ -100,7 +100,7 @@ export function DeleteOrderModal({
         </div>
 
         {/* Body */}
-        <div className="p-5 space-y-4 overflow-y-auto">
+        <div className="p-5 space-y-4 flex-1 min-h-0 overflow-y-auto">
           {/* 24-hour Window Badge */}
           <div className={`flex items-center justify-between px-3 py-2 rounded-[5px] text-[12px] font-medium border ${
             isWindowExpired

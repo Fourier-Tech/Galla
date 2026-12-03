@@ -141,7 +141,7 @@ export function CustomerModal({
       aria-modal="true"
       className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-[2px] overscroll-contain"
     >
-      <div className="w-full max-w-[460px] max-h-[90vh] flex flex-col bg-galla-surface border border-galla-line rounded-[8px] shadow-xl overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+      <div className="w-full max-w-[460px] max-h-[90dvh] flex flex-col bg-galla-surface border border-galla-line rounded-[8px] shadow-xl overflow-hidden animate-in fade-in zoom-in-95 duration-150">
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-4 border-b border-galla-line bg-galla-paper/30 shrink-0">
           <div className="flex items-center gap-2.5">
@@ -170,7 +170,7 @@ export function CustomerModal({
         </div>
 
         {/* Scrollable Form Body */}
-        <form onSubmit={handleSubmit} className="overflow-y-auto p-5 space-y-4">
+        <form onSubmit={handleSubmit} className="flex-1 min-h-0 overflow-y-auto p-5 space-y-4">
           {errorMsg && (
             <div className="flex items-start gap-2 p-3 rounded-[5px] bg-red-50 border border-red-200 text-red-800 text-[12.5px] font-sans">
               <AlertCircle className="h-4 w-4 shrink-0 mt-0.5 text-red-600" />

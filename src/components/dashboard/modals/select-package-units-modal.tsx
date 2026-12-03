@@ -296,7 +296,7 @@ export function SelectPackageUnitsModal({
 
   return (
     <div className="fixed inset-0 z-[85] flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in-50">
-      <div className="w-full max-w-xl bg-galla-surface border border-galla-line rounded-[8px] shadow-2xl flex flex-col max-h-[90vh] overflow-hidden">
+      <div className="w-full max-w-xl bg-galla-surface border border-galla-line rounded-[8px] shadow-2xl flex flex-col max-h-[90dvh] overflow-hidden">
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-galla-line bg-galla-paper/50">
           <div className="flex items-center gap-2.5">

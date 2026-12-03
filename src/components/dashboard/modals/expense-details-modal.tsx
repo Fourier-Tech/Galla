@@ -80,7 +80,7 @@ export function ExpenseDetailsModal({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="w-full max-w-[420px] bg-galla-surface border border-galla-line rounded-[8px] p-6 shadow-xl space-y-5 animate-in fade-in zoom-in-95 duration-150">
+      <div className="w-full max-w-[420px] max-h-[90dvh] overflow-y-auto bg-galla-surface border border-galla-line rounded-[8px] p-6 shadow-xl space-y-5 animate-in fade-in zoom-in-95 duration-150">
         {/* Header */}
         <div className="flex items-start justify-between gap-3 border-b border-galla-line/60 pb-3.5">
           <div className="space-y-1 min-w-0 flex-1">

@@ -181,7 +181,7 @@ function BaseRescheduleModalContent({
       style={{ zIndex: computedZIndex }}
       className={`fixed inset-0 ${zIndex} flex items-center justify-center bg-black/40 backdrop-blur-xs p-4 animate-in fade-in duration-150`}
     >
-      <div className="bg-galla-surface border border-galla-line rounded-[8px] shadow-xl w-full max-w-md overflow-hidden animate-in zoom-in-95 duration-150">
+      <div className="bg-galla-surface border border-galla-line rounded-[8px] shadow-xl w-full max-w-md max-h-[90dvh] overflow-y-auto animate-in zoom-in-95 duration-150">
         {/* Header */}
         <div className="flex items-center justify-between gap-3 px-5 py-4 border-b border-galla-line bg-galla-paper/40">
           <div>

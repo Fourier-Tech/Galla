@@ -1931,7 +1931,7 @@ export function NewOrderModal({
         <aside
           className={`${
             isMobileBillOpen
-              ? "fixed inset-x-0 bottom-0 z-50 max-h-[92vh] rounded-t-[18px] border-t border-galla-line shadow-2xl animate-in slide-in-from-bottom duration-200"
+              ? "fixed inset-x-0 bottom-0 z-50 max-h-[92dvh] rounded-t-[18px] border-t border-galla-line shadow-2xl animate-in slide-in-from-bottom duration-200"
               : "hidden lg:flex"
           } flex flex-col bg-galla-surface overflow-hidden lg:border lg:border-galla-line lg:rounded-[8px] lg:shadow-xs lg:sticky lg:top-[68px] lg:max-h-[calc(100vh-92px)] order-2`}
         >

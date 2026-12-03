@@ -240,10 +240,10 @@ export function PackageModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-xs p-4 overflow-y-auto">
-      <div className="w-full max-w-2xl bg-galla-surface border border-galla-line rounded-[8px] shadow-xl my-8 overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-xs p-4">
+      <div className="w-full max-w-2xl max-h-[90dvh] flex flex-col bg-galla-surface border border-galla-line rounded-[8px] shadow-xl overflow-hidden animate-in fade-in zoom-in-95 duration-150">
         {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-galla-line">
+        <div className="flex items-center justify-between px-6 py-4 border-b border-galla-line shrink-0">
           <div className="flex items-center gap-2.5">
             <div className="p-2 rounded-[5px] bg-galla-teal-soft text-galla-teal">
               <Package className="h-4 w-4" />
@@ -266,7 +266,7 @@ export function PackageModal({
         </div>
 
         {/* Form Body */}
-        <form onSubmit={handleFormSubmit} className="p-6 space-y-5 max-h-[80vh] overflow-y-auto overflow-x-hidden">
+        <form onSubmit={handleFormSubmit} className="p-6 space-y-5 flex-1 min-h-0 overflow-y-auto overflow-x-hidden">
           {errorMsg && (
             <div className="flex items-center gap-2 p-3 bg-red-50 border border-red-200 text-red-700 text-[12.5px] rounded-[5px]">
               <AlertCircle className="h-4 w-4 shrink-0" />
