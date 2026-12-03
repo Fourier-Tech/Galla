@@ -3248,7 +3248,9 @@ export async function editOrderAction(rawInput: unknown): Promise<{
       }
 
       // Update payment record without ever creating negative/refund entries for 24h edits
-      if (order.payments && order.payments.length > 0) {
+      if (newPaidAmount <= 0) {
+        order.payments = [];
+      } else if (order.payments && order.payments.length > 0) {
         if (order.payments.length === 1) {
           order.payments[0].amount = newPaidAmount;
           order.payments[0].mode = input.paymentMode || order.payments[0].mode;
@@ -3271,7 +3273,7 @@ export async function editOrderAction(rawInput: unknown): Promise<{
             },
           ];
         }
-      } else if (newPaidAmount > 0) {
+      } else {
         order.payments = [
           {
             amount: newPaidAmount,
@@ -3287,8 +3289,6 @@ export async function editOrderAction(rawInput: unknown): Promise<{
             notes: "Settled on order edit",
           },
         ];
-      } else {
-        order.payments = [];
       }
 
       if (order.refundDetails && !order.refundDetails.refundedAt) {

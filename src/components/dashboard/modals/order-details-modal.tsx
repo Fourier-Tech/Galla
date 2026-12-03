@@ -330,7 +330,7 @@ export function OrderDetailsModal({
         }
       }
     }
-    return list;
+    return list.filter((p) => (Number(p.amount) || 0) !== 0);
   })();
 
   const totalCollected = originalAmountPaid;
@@ -1311,7 +1311,7 @@ export function OrderDetailsModal({
             </div>
 
             {/* Payment History Log */}
-            {(() => {
+            {combinedPayments.length > 0 && (() => {
               const getPaymentBadge = (p: typeof combinedPayments[number], idx: number, total: number) => {
                 if (p.type === "refund" || p.amount < 0) {
                   return { label: "Refund", style: "bg-rose-50 text-rose-800 border-rose-200/90" };
@@ -1362,63 +1362,57 @@ export function OrderDetailsModal({
                   <span className="block text-[13px] font-semibold text-galla-ink-soft uppercase tracking-wider">
                     Payment History ({combinedPayments.length})
                   </span>
-                  {combinedPayments.length === 0 ? (
-                    <div className="px-3 py-2.5 rounded-[5px] border border-galla-line/60 bg-galla-paper/30 text-[13px] text-galla-ink-soft">
-                      No payments recorded yet
-                    </div>
-                  ) : (
-                    <div className="space-y-2">
-                      {combinedPayments.map((p, pIdx) => {
-                        const badge = getPaymentBadge(p, pIdx, combinedPayments.length);
-                        const isRefund = p.type === "refund" || p.amount < 0;
-                        return (
-                          <div
-                            key={pIdx}
-                            className="bg-galla-paper/30 rounded-[6px] border border-galla-line/60 px-3 py-2.5 space-y-1 text-[13px]"
-                          >
-                            <div className="flex items-center justify-between gap-2">
-                              <div className="flex items-center gap-2 min-w-0">
-                                <span
-                                  className={`font-semibold px-2 py-0.5 rounded-[4px] border shrink-0 ${badge.style}`}
-                                >
-                                  {badge.label}
-                                </span>
-                                <span className="uppercase font-medium text-galla-ink truncate">
-                                  {p.mode}
-                                </span>
-                              </div>
+                  <div className="space-y-2">
+                    {combinedPayments.map((p, pIdx) => {
+                      const badge = getPaymentBadge(p, pIdx, combinedPayments.length);
+                      const isRefund = p.type === "refund" || p.amount < 0;
+                      return (
+                        <div
+                          key={pIdx}
+                          className="bg-galla-paper/30 rounded-[6px] border border-galla-line/60 px-3 py-2.5 space-y-1 text-[13px]"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 min-w-0">
                               <span
-                                className={`tabular-nums font-semibold shrink-0 ${
-                                  isRefund ? "text-rose-700" : "text-galla-ink"
-                                }`}
+                                className={`font-semibold px-2 py-0.5 rounded-[4px] border shrink-0 ${badge.style}`}
                               >
-                                {isRefund ? formatRupee(-Math.abs(p.amount)) : formatRupee(p.amount)}
+                                {badge.label}
+                              </span>
+                              <span className="uppercase font-medium text-galla-ink truncate">
+                                {p.mode}
                               </span>
                             </div>
-
-                            {(p.recordedBy || p.recordedAt) && (
-                              <div className="flex items-center justify-between gap-2 text-galla-ink-soft">
-                                <span>
-                                  {p.recordedBy ? (
-                                    <span className="capitalize">By {p.recordedBy}</span>
-                                  ) : null}
-                                </span>
-                                <span className="tabular-nums shrink-0">
-                                  {formatDateTime(p.recordedAt)}
-                                </span>
-                              </div>
-                            )}
-
-                            {p.notes && (
-                              <div className="pt-1 border-t border-galla-line/50 text-galla-ink-soft whitespace-pre-wrap break-words">
-                                {formatNoteDisplay(p.notes)}
-                              </div>
-                            )}
+                            <span
+                              className={`tabular-nums font-semibold shrink-0 ${
+                                isRefund ? "text-rose-700" : "text-galla-ink"
+                              }`}
+                            >
+                              {isRefund ? formatRupee(-Math.abs(p.amount)) : formatRupee(p.amount)}
+                            </span>
                           </div>
-                        );
-                      })}
-                    </div>
-                  )}
+
+                          {(p.recordedBy || p.recordedAt) && (
+                            <div className="flex items-center justify-between gap-2 text-galla-ink-soft">
+                              <span>
+                                {p.recordedBy ? (
+                                  <span className="capitalize">By {p.recordedBy}</span>
+                                ) : null}
+                              </span>
+                              <span className="tabular-nums shrink-0">
+                                {formatDateTime(p.recordedAt)}
+                              </span>
+                            </div>
+                          )}
+
+                          {p.notes && (
+                            <div className="pt-1 border-t border-galla-line/50 text-galla-ink-soft whitespace-pre-wrap break-words">
+                              {formatNoteDisplay(p.notes)}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
                 </div>
               );
             })()}

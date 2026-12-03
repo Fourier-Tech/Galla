@@ -209,7 +209,7 @@ export function PurchaseBillDetailsModal({
       }
     });
 
-    return payments;
+    return payments.filter((p) => (Number(p.amount) || 0) !== 0);
   }, [bill, returnEvents]);
 
   const waUrl = useMemo(() => {
