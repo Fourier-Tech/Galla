@@ -35,7 +35,7 @@ export function renderBaseLayout(options: BaseEmailLayoutOptions): string {
     previewText,
     salonName,
     contentHtml,
-    supportEmail = process.env.EMAIL_REPLY_TO_ADDRESS || "contact@fouriertech.in",
+    supportEmail = process.env.EMAIL_REPLY_TO_ADDRESS || "galla.contact@fouriertech.in",
     year = new Date().getFullYear(),
   } = options;
   const safeTitle = escapeHtml(title);

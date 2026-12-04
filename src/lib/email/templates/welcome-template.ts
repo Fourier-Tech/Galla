@@ -1,4 +1,5 @@
 import { escapeHtml, renderBaseLayout, sanitizeEmailUrl } from "./base-layout";
+import { getCanonicalAppOrigin } from "@/lib/auth/hq-host";
 
 export interface WelcomeTemplateOptions {
   salonName: string;
@@ -8,7 +9,7 @@ export interface WelcomeTemplateOptions {
 }
 
 export function renderWelcomeEmail(options: WelcomeTemplateOptions): { html: string; text: string } {
-  const appBaseUrl = process.env.NEXT_PUBLIC_APP_URL || "https://galla.fouriertech.in";
+  const appBaseUrl = getCanonicalAppOrigin();
   const {
     salonName,
     ownerName,
@@ -73,7 +74,7 @@ export function renderWelcomeEmail(options: WelcomeTemplateOptions): { html: str
     </ul>
 
     <p style="margin: 20px 0 0 0; padding-top: 16px; border-top: 1px solid #f0efe9; font-size: 12px; color: #78716c; line-height: 1.4;">
-      Need assistance onboarding your staff? Contact our support team at <a href="mailto:contact@fouriertech.in" style="color: #8B4A5E; text-decoration: underline;">contact@fouriertech.in</a>.
+      Need assistance onboarding your staff? Contact our support team at <a href="mailto:galla.contact@fouriertech.in" style="color: #8B4A5E; text-decoration: underline;">galla.contact@fouriertech.in</a>.
     </p>
   `;
 
@@ -84,7 +85,7 @@ export function renderWelcomeEmail(options: WelcomeTemplateOptions): { html: str
     contentHtml,
   });
 
-  const text = `Welcome to Galla Platform\n\n${greeting} Your account for ${salonName} has been provisioned.\n\nAccess Portal: ${loginUrl}\n${tempPassword ? `Initial Password: ${tempPassword}\n` : ""}\nLog in to begin managing your salon counter, catalog, and inventory.\n\nSupport: contact@fouriertech.in\n— Galla Platform | FourierTech`;
+  const text = `Welcome to Galla Platform\n\n${greeting} Your account for ${salonName} has been provisioned.\n\nAccess Portal: ${loginUrl}\n${tempPassword ? `Initial Password: ${tempPassword}\n` : ""}\nLog in to begin managing your salon counter, catalog, and inventory.\n\nSupport: galla.contact@fouriertech.in\n— Galla Platform | FourierTech`;
 
   return { html, text };
 }

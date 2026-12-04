@@ -1,6 +1,18 @@
 export const HQ_COOKIE_NAME = "galla_hq_session";
 export const HQ_SECURE_COOKIE_NAME = "__Host-galla_hq_session";
 
+export const CANONICAL_LANDING_ORIGIN = (
+  process.env.NEXT_PUBLIC_SITE_URL || "https://galla.fouriertech.in"
+).replace(/\/+$/, "");
+
+// ponytail: Static host mapping keeps prod/dev/local domain isolation synchronous without DB lookups. Upgrade path: move to tenant/domain config if custom partner domains are added.
+const LANDING_TO_APP_HOST: Record<string, string> = {
+  "galla.fouriertech.in": "app.galla.fouriertech.in",
+  "www.galla.fouriertech.in": "app.galla.fouriertech.in",
+  "development.galla.fouriertech.in": "app.development.galla.fouriertech.in",
+  "development.fouriertech.in": "app.development.galla.fouriertech.in",
+};
+
 export function normalizeHost(hostHeader: string | null | undefined): string {
   return (hostHeader || "").split(",")[0].trim().toLowerCase();
 }
@@ -13,6 +25,40 @@ export function isHqHostname(hostHeader: string | null | undefined): boolean {
   const hostname = stripPort(hostHeader);
   if (!hostname) return false;
   return hostname === "hq.localhost" || hostname.startsWith("hq.");
+}
+
+export function isProductionLandingHostname(
+  hostHeader: string | null | undefined,
+): boolean {
+  const hostname = stripPort(hostHeader);
+  return hostname === "galla.fouriertech.in" || hostname === "www.galla.fouriertech.in";
+}
+
+export function isLandingHostname(hostHeader: string | null | undefined): boolean {
+  const hostname = stripPort(hostHeader);
+  if (!hostname) return false;
+  return (
+    isProductionLandingHostname(hostname) ||
+    hostname === "development.galla.fouriertech.in" ||
+    hostname === "landing.localhost"
+  );
+}
+
+/**
+ * Returns the canonical software portal origin (`https://app.galla.fouriertech.in` in prod,
+ * `https://app.development.galla.fouriertech.in` in preview). Prevents legacy landing-domain
+ * `NEXT_PUBLIC_APP_URL` values from sending software users/emails to landing pages.
+ */
+export function getCanonicalAppOrigin(): string {
+  const configured = process.env.NEXT_PUBLIC_APP_URL?.trim().replace(/\/+$/, "");
+  if (!configured) return "https://app.galla.fouriertech.in";
+  try {
+    const mappedHost = LANDING_TO_APP_HOST[stripPort(new URL(configured).host)];
+    if (mappedHost) return `https://${mappedHost}`;
+  } catch {
+    return "https://app.galla.fouriertech.in";
+  }
+  return configured;
 }
 
 export function isLocalHost(hostHeader: string | null | undefined): boolean {
@@ -40,9 +86,9 @@ export function getHqCookieName(isSecure: boolean): string {
 }
 
 /**
- * Resolves the sibling salon origin from an HQ host header.
- * e.g. hq.galla.fouriertech.in -> https://galla.fouriertech.in
- *      hq.development.galla.fouriertech.in -> https://development.galla.fouriertech.in
+ * Resolves the sibling salon portal origin from an HQ host header.
+ * e.g. hq.galla.fouriertech.in -> https://app.galla.fouriertech.in
+ *      hq.development.galla.fouriertech.in -> https://app.development.galla.fouriertech.in
  *      hq.localhost:3000 -> http://localhost:3000
  */
 export function resolveSalonOriginFromHost(
@@ -53,18 +99,13 @@ export function resolveSalonOriginFromHost(
   const proto = isSecureRequestHeaders(hostHeader, protoHeader) ? "https" : "http";
 
   if (host.startsWith("hq.")) {
-    const salonHost = host.slice(3);
+    const stripped = host.slice(3);
+    const salonHost = LANDING_TO_APP_HOST[stripPort(stripped)] || stripped;
     const salonProto = isLocalHost(salonHost) ? "http" : proto;
     return `${salonProto}://${salonHost}`;
   }
 
-  if (process.env.NEXT_PUBLIC_APP_URL) {
-    return process.env.NEXT_PUBLIC_APP_URL.replace(/\/+$/, "");
-  }
-
-  const fallbackHost = host || "localhost:3000";
-  const fallbackProto = isLocalHost(fallbackHost) ? "http" : proto;
-  return `${fallbackProto}://${fallbackHost}`;
+  return getCanonicalAppOrigin();
 }
 
 /**

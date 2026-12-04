@@ -5,6 +5,7 @@ import { renderOtpEmail } from "@/lib/email/templates/otp-template";
 import { renderWelcomeEmail } from "@/lib/email/templates/welcome-template";
 import { renderOrderReceiptEmail } from "@/lib/email/templates/order-receipt-template";
 import { verifyCronSecretRequest } from "@/lib/auth/admin-auth";
+import { getCanonicalAppOrigin } from "@/lib/auth/hq-host";
 
 export const dynamic = "force-dynamic";
 
@@ -22,7 +23,7 @@ async function dispatchTestEmail(to: string, type: "otp" | "welcome" | "receipt"
     const res = renderWelcomeEmail({
       salonName: "Aashika Beauty Care (Test)",
       ownerName: "Salon Owner",
-      loginUrl: "https://galla.fouriertech.in/login",
+      loginUrl: `${getCanonicalAppOrigin()}/login`,
       tempPassword: "demo-password-123",
     });
     html = res.html;

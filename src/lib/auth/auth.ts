@@ -11,6 +11,7 @@ import {
   recordFailedEmailLoginAsync,
   resetEmailLoginRateLimitAsync,
 } from "@/lib/auth/rate-limiter";
+import { getCanonicalAppOrigin } from "@/lib/auth/hq-host";
 
 export class RateLimitedError extends CredentialsSignin {
   code = "rate_limited";
@@ -45,9 +46,7 @@ if (!isProdDeployment) {
     isInvalidProdUrl(process.env.AUTH_URL) ||
     !process.env.NEXTAUTH_URL
   ) {
-    const canonicalHost = (
-      process.env.NEXT_PUBLIC_APP_URL || "https://galla.fouriertech.in"
-    ).replace(/^https?:\/\//, "");
+    const canonicalHost = getCanonicalAppOrigin().replace(/^https?:\/\//, "");
     process.env.NEXTAUTH_URL = `https://${canonicalHost}`;
     process.env.AUTH_URL = `https://${canonicalHost}`;
   }
@@ -234,8 +233,7 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
       return session;
     },
     async redirect({ url, baseUrl }) {
-      const canonicalBase =
-        process.env.NEXT_PUBLIC_APP_URL || "https://galla.fouriertech.in";
+      const canonicalBase = getCanonicalAppOrigin();
       let resolvedBase = baseUrl;
 
       if (!isProdDeployment) {

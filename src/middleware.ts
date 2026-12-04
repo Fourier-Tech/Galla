@@ -2,8 +2,11 @@ import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import {
   HQ_COOKIE_NAME,
+  getCanonicalAppOrigin,
   getHqCookieName,
   isHqHostname,
+  isLandingHostname,
+  isProductionLandingHostname,
   isSecureRequestHeaders,
 } from "@/lib/auth/hq-host";
 
@@ -14,24 +17,51 @@ const NEXTAUTH_COOKIES = [
   "__Secure-next-auth.session-token",
 ];
 
+function withNoIndex(response: NextResponse): NextResponse {
+  response.headers.set("X-Robots-Tag", "noindex, nofollow");
+  return response;
+}
+
 export function middleware(request: NextRequest) {
   const { pathname, searchParams } = request.nextUrl;
   const hostHeader = request.headers.get("host") || "";
   const host = hostHeader.split(":")[0].toLowerCase();
   const proto = request.headers.get("x-forwarded-proto");
   const isHqHost = isHqHostname(hostHeader);
+  const isLandingHost = isLandingHostname(hostHeader);
   const isSecure = isSecureRequestHeaders(hostHeader, proto);
 
-  // Permanently 301-redirect any legacy vercel.app URLs to canonical app URL
+  // Permanently 301-redirect any legacy vercel.app URLs to canonical app portal URL
   if (host.endsWith(".vercel.app")) {
-    const canonicalHost = (
-      process.env.NEXT_PUBLIC_APP_URL || "https://galla.fouriertech.in"
-    ).replace(/^https?:\/\//, "");
+    const canonicalHost = getCanonicalAppOrigin().replace(/^https?:\/\//, "");
     const targetUrl = new URL(request.url);
     targetUrl.protocol = "https:";
     targetUrl.host = canonicalHost;
     targetUrl.port = "";
     return NextResponse.redirect(targetUrl, 301);
+  }
+
+  // ── Marketing Landing Host (`galla.fouriertech.in`): Never expose login, dashboard, or HQ ─
+  if (isLandingHost) {
+    if (pathname === "/hq" || pathname.startsWith("/hq/") || pathname.startsWith("/api/hq/")) {
+      return new NextResponse(null, { status: 404 });
+    }
+    if (
+      pathname === "/login" ||
+      pathname.startsWith("/login/") ||
+      pathname === "/register" ||
+      pathname.startsWith("/register/") ||
+      pathname === "/dashboard" ||
+      pathname.startsWith("/dashboard/")
+    ) {
+      const landingRoot = request.nextUrl.clone();
+      landingRoot.pathname = "/";
+      landingRoot.search = "";
+      return NextResponse.redirect(landingRoot);
+    }
+    return isProductionLandingHostname(hostHeader)
+      ? NextResponse.next()
+      : withNoIndex(NextResponse.next());
   }
 
   // ── Strictly isolate HQ domain (`hq.*`) ───────────────────────────────
@@ -91,7 +121,7 @@ export function middleware(request: NextRequest) {
         response.cookies.delete(hqCookieName);
         response.cookies.delete(HQ_COOKIE_NAME);
       }
-      return response;
+      return withNoIndex(response);
     }
 
     // Protected HQ routes (`/`, `/salons`, `/subscriptions`, `/settings`)
@@ -117,11 +147,11 @@ export function middleware(request: NextRequest) {
       if (!pathname.startsWith("/hq")) {
         const url = request.nextUrl.clone();
         url.pathname = pathname === "/" ? "/hq" : `/hq${pathname}`;
-        return NextResponse.rewrite(url);
+        return withNoIndex(NextResponse.rewrite(url));
       }
     }
 
-    return NextResponse.next();
+    return withNoIndex(NextResponse.next());
   }
 
   // ── Non-HQ (Salon) Hosts: HQ routes are completely hidden (404) ───────
@@ -173,7 +203,7 @@ export function middleware(request: NextRequest) {
         response.cookies.delete(name);
       }
       response.cookies.delete("galla_role_session");
-      return response;
+      return withNoIndex(response);
     }
     const dashboardUrl = request.nextUrl.clone();
     dashboardUrl.pathname = "/dashboard";
@@ -183,18 +213,18 @@ export function middleware(request: NextRequest) {
   if (isLoginPage && !token) {
     const response = NextResponse.next();
     response.cookies.delete("galla_role_session");
-    return response;
+    return withNoIndex(response);
   }
 
-  return NextResponse.next();
+  return withNoIndex(NextResponse.next());
 }
 
 export const config = {
   matcher: [
     "/",
     "/dashboard/:path*",
-    "/login",
-    "/register",
+    "/login/:path*",
+    "/register/:path*",
     "/hq/:path*",
     "/salons/:path*",
     "/subscriptions/:path*",
