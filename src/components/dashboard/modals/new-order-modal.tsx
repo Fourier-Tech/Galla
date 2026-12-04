@@ -42,9 +42,11 @@ import {
   formatDisplayNumber,
   getPhoneDigits,
   getOrderPendingDue,
+  isFutureTimestamp,
   toLocalDateTimeInputString,
 } from "@/lib/utils";
 import { ConfirmModal } from "./confirm-modal";
+import { DateTimeAutoField } from "./date-time-auto-field";
 import { OrderDetailsModal } from "./order-details-modal";
 import { PaymentModeSelect } from "../payment-mode-select";
 import { type SelectedPartialUnit } from "./select-partial-units-modal";
@@ -1489,6 +1491,15 @@ export function NewOrderModal({
       return;
     }
 
+    if (
+      isCustomOrderDate &&
+      customOrderDateTime &&
+      isFutureTimestamp(customOrderDateTime)
+    ) {
+      setErrorMsg("Order date & time cannot be in the future.");
+      return;
+    }
+
     setShowConfirm(true);
   };
 
@@ -2799,61 +2810,17 @@ export function NewOrderModal({
               </div>
 
               {/* Order Date & Time (Editable via Edit button, auto current time by default) */}
-              <div>
-                <div className="flex items-center justify-between mb-1.5">
-                  <label className="block text-[12px] font-medium text-galla-ink">
-                    Order Date &amp; Time
-                  </label>
-                  <div className="flex items-center gap-2">
-                    {isCustomOrderDate && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setIsCustomOrderDate(false);
-                          setCustomOrderDateTime("");
-                        }}
-                        className="text-[11px] text-galla-teal hover:underline font-medium cursor-pointer"
-                        title="Reset to current time at placement"
-                      >
-                        Reset to Auto
-                      </button>
-                    )}
-                    <span className="text-[10.5px] text-galla-teal font-medium">
-                      IST
-                    </span>
-                  </div>
-                </div>
-
-                {isCustomOrderDate ? (
-                  <input
-                    type="datetime-local"
-                    value={customOrderDateTime}
-                    onChange={(e) => setCustomOrderDateTime(e.target.value)}
-                    className="w-full bg-galla-surface border border-galla-teal rounded-[5px] px-3 py-2 font-sans text-[13px] font-medium text-galla-ink focus:outline-none focus:ring-1 focus:ring-galla-teal transition-all shadow-2xs"
-                  />
-                ) : (
-                  <div
-                    onClick={() => {
-                      const now = new Date();
-                      const tzOffset = now.getTimezoneOffset() * 60000;
-                      const currentIso = new Date(now.getTime() - tzOffset)
-                        .toISOString()
-                        .slice(0, 16);
-                      setCustomOrderDateTime(currentIso);
-                      setIsCustomOrderDate(true);
-                    }}
-                    className="w-full bg-galla-paper/60 border border-galla-line rounded-[5px] px-3 py-2 font-sans text-[13px] font-medium text-galla-ink flex items-center justify-between cursor-pointer hover:border-galla-teal/50 hover:bg-galla-paper transition-all shadow-2xs select-none"
-                    title="Click to edit date and time"
-                  >
-                    <span className="text-galla-ink">
-                      Current Date &amp; Time (at placement)
-                    </span>
-                    <span className="text-[11.5px] text-galla-teal font-medium hover:underline">
-                      Edit
-                    </span>
-                  </div>
-                )}
-              </div>
+              <DateTimeAutoField
+                label="Order Date & Time"
+                autoLabel="Current Date & Time (at placement)"
+                resetTitle="Reset to current time at placement"
+                isCustom={isCustomOrderDate}
+                value={customOrderDateTime}
+                onChange={(custom, val) => {
+                  setIsCustomOrderDate(custom);
+                  setCustomOrderDateTime(val);
+                }}
+              />
             </div>
 
             {/* Phone conflict banner */}
