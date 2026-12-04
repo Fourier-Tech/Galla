@@ -28,7 +28,12 @@ import {
   formatDisplayNumber,
   getLocalDateString,
   getOrderPendingDue,
+  toLocalDateTimeInputString,
+  isSameCalendarDayIST,
+  formatISTDateTimeLabel,
+  validateBoundedRefundTimestamp,
 } from "@/lib/utils";
+import { DateTimeAutoField } from "./date-time-auto-field";
 import {
   returnCustomerOrderItemAction,
   getProductBatchesForReturnAction,
@@ -75,6 +80,16 @@ export function ReturnCustomerOrderItemModal({
   const [refundMode, setRefundMode] = useState<"cash" | "upi" | "card" | "reduce_due">("cash");
   const [customAmountStr, setCustomAmountStr] = useState<string>("");
   const [notes, setNotes] = useState("");
+  const [isCustomReturnDate, setIsCustomReturnDate] = useState(false);
+  const [customReturnDateTime, setCustomReturnDateTime] = useState("");
+
+  const purchaseDateRaw = order.orderDate || order.createdAt;
+  const minReturnDateTime = purchaseDateRaw ? toLocalDateTimeInputString(purchaseDateRaw) : "";
+  const purchaseTimeLabel = purchaseDateRaw ? formatISTDateTimeLabel(purchaseDateRaw) : "";
+  const customReturnValidation = isCustomReturnDate
+    ? validateBoundedRefundTimestamp(customReturnDateTime, purchaseDateRaw)
+    : { valid: true };
+  const hasInvalidReturnDate = isCustomReturnDate && !customReturnValidation.valid;
 
   // Product Stock & Batches resolution
   const [matchedProduct, setMatchedProduct] = useState<DashboardProduct | null>(() => {
@@ -159,6 +174,8 @@ export function ReturnCustomerOrderItemModal({
       setRefundMode("cash");
       setError(null);
       setNotes("");
+      setIsCustomReturnDate(false);
+      setCustomReturnDateTime("");
     }
   }, [isOpen, lineItem, order, unitPrice, pendingAmount]);
 
@@ -404,6 +421,14 @@ export function ReturnCustomerOrderItemModal({
       return;
     }
 
+    if (isCustomReturnDate) {
+      const dateCheck = validateBoundedRefundTimestamp(customReturnDateTime, purchaseDateRaw);
+      if (!dateCheck.valid) {
+        setError(dateCheck.reason || "Invalid return / refund date & time.");
+        return;
+      }
+    }
+
     const returnCondition: "restocked" | "defective_dealer_claim" = isGoodCondition
       ? "restocked"
       : "defective_dealer_claim";
@@ -447,6 +472,10 @@ export function ReturnCustomerOrderItemModal({
         finalReturnAmount,
         customerResolution,
         {
+          returnDate:
+            isCustomReturnDate && customReturnDateTime
+              ? new Date(customReturnDateTime).toISOString()
+              : undefined,
           restockLocation: isGoodCondition ? "sellStock" : undefined,
           replacementOption:
             !isGoodCondition && customerResolution === "replacement"
@@ -1164,18 +1193,52 @@ export function ReturnCustomerOrderItemModal({
                 )}
               </div>
 
-              {/* Step 4: Reason / Notes */}
-              <div className="p-4 sm:p-5 bg-galla-surface border border-galla-line rounded-[8px] space-y-2 shadow-2xs">
-                <label className="block text-[12px] font-semibold text-galla-ink">
-                  Reason &amp; Return Notes (Optional)
-                </label>
-                <input
-                  type="text"
-                  value={notes}
-                  onChange={(e) => setNotes(e.target.value)}
-                  placeholder="e.g. Defective nozzle, client preference change, damaged box during transit..."
-                  className="w-full h-10 px-3 bg-white border border-galla-line rounded-[6px] font-sans text-[13.5px] font-medium text-galla-ink placeholder:text-galla-ink-soft/40 focus:outline-none focus:border-galla-teal focus:ring-1 focus:ring-galla-teal transition-colors shadow-2xs"
+              {/* Step 4: Return / Refund Date & Time + Notes */}
+              <div className="p-4 sm:p-5 bg-galla-surface border border-galla-line rounded-[8px] space-y-3 shadow-2xs">
+                <DateTimeAutoField
+                  label="Return / Refund Date & Time"
+                  autoLabel="Current Date & Time (Today)"
+                  resetTitle="Reset to current date & time"
+                  isCustom={isCustomReturnDate}
+                  value={customReturnDateTime}
+                  minDateTime={minReturnDateTime}
+                  minViolationMessage={
+                    purchaseTimeLabel
+                      ? `Must be after purchase time (${purchaseTimeLabel}).`
+                      : "Return date cannot be before purchase date & time."
+                  }
+                  onChange={(custom, val) => {
+                    setIsCustomReturnDate(custom);
+                    setCustomReturnDateTime(val);
+                  }}
                 />
+                {purchaseDateRaw && (
+                  <p className="text-[11px] text-galla-ink-soft leading-snug">
+                    {purchaseTimeLabel && (
+                      <span className="block text-[10.5px] text-galla-ink-soft/85 mb-0.5">
+                        Allowed range: {purchaseTimeLabel} &ndash; Now
+                      </span>
+                    )}
+                    {isSameCalendarDayIST(
+                      purchaseDateRaw,
+                      isCustomReturnDate && customReturnDateTime ? new Date(customReturnDateTime) : new Date()
+                    )
+                      ? "Same day as purchase — refund reduces purchase-day income directly."
+                      : "Different day from purchase — purchase-day income stays intact and refund logs as an expense on the return date."}
+                  </p>
+                )}
+                <div>
+                  <label className="block text-[12px] font-semibold text-galla-ink mb-1.5">
+                    Reason &amp; Return Notes (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    value={notes}
+                    onChange={(e) => setNotes(e.target.value)}
+                    placeholder="e.g. Defective nozzle, client preference change, damaged box during transit..."
+                    className="w-full h-10 px-3 bg-white border border-galla-line rounded-[6px] font-sans text-[13.5px] font-medium text-galla-ink placeholder:text-galla-ink-soft/40 focus:outline-none focus:border-galla-teal focus:ring-1 focus:ring-galla-teal transition-colors shadow-2xs"
+                  />
+                </div>
               </div>
             </div>
 
@@ -1316,7 +1379,7 @@ export function ReturnCustomerOrderItemModal({
                 <div className="space-y-2 pt-2">
                   <button
                     type="submit"
-                    disabled={isSubmitting || !isValidQty || (defectiveResolution === "replacement" && !isGoodCondition && isLoadingStock)}
+                    disabled={isSubmitting || !isValidQty || hasInvalidReturnDate || (defectiveResolution === "replacement" && !isGoodCondition && isLoadingStock)}
                     className="w-full py-2.5 px-4 rounded-[6px] bg-rose-700 hover:bg-rose-800 font-sans text-[13px] font-bold text-white transition-colors cursor-pointer flex items-center justify-center gap-2 shadow-xs disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     {isSubmitting && <Loader2 className="h-4 w-4 animate-spin" />}

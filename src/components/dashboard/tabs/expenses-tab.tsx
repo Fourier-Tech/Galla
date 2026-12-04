@@ -23,6 +23,7 @@ import {
   formatDisplayDate,
   formatDisplayNumber,
   formatNoteDisplay,
+  handleUnauthorizedResponse,
 } from "@/lib/utils";
 import { ExpenseDetailsModal } from "@/components/dashboard/modals/expense-details-modal";
 import { ListRowSkeleton, MobileCardSkeleton } from "@/components/ui/skeleton";
@@ -206,6 +207,9 @@ export function ExpensesTab({
           signal: controller.signal,
         });
 
+        if (await handleUnauthorizedResponse(res)) {
+          return;
+        }
         if (!res.ok) {
           throw new Error(`HTTP error ${res.status}`);
         }
@@ -646,6 +650,11 @@ export function ExpensesTab({
                       >
                         {expense.category}
                       </span>
+                      {expense.isSameDay && (
+                        <div className="text-[10.5px] text-galla-ink-soft/80 mt-0.5">
+                          Same-day &bull; adjusted in income
+                        </div>
+                      )}
                     </div>
 
                     {/* Column 4: Date & Time */}
@@ -719,6 +728,11 @@ export function ExpensesTab({
                     >
                       {expense.category}
                     </span>
+                    {expense.isSameDay && (
+                      <span className="text-[10.5px] text-galla-ink-soft/80">
+                        Same-day &bull; adjusted in income
+                      </span>
+                    )}
                     <span>{expense.time}</span>
                   </div>
                   {expense.notes && (
