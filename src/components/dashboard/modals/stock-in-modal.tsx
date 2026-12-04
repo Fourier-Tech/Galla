@@ -43,8 +43,10 @@ import {
   formatPhoneInput,
   formatBookingDate,
   formatAppointmentTime,
+  formatOrderTime,
   getLocalDateString,
   formatDisplayNumber,
+  isFutureTimestamp,
   computeGstPurchasePricing,
   extractGstStateCode,
   getGstStateInfo,
@@ -53,6 +55,7 @@ import {
   round2,
 } from "@/lib/utils";
 import { ConfirmModal } from "./confirm-modal";
+import { DateTimeAutoField } from "./date-time-auto-field";
 import { PaymentModeSelect } from "../payment-mode-select";
 import { GstBreakdownCard } from "../gst-breakdown-card";
 
@@ -280,7 +283,8 @@ export function StockInModal({
   const dropdownRef = useRef<HTMLDivElement | null>(null);
   const supplierInputRef = useRef<HTMLInputElement | null>(null);
   const [dealerInvoiceNumber, setDealerInvoiceNumber] = useState("");
-  const [billDate, setBillDate] = useState(() => getLocalDateString());
+  const [isCustomBillDate, setIsCustomBillDate] = useState(false);
+  const [customBillDateTime, setCustomBillDateTime] = useState("");
 
   // Settlement Mode & Payment states
   const [settlementMode, setSettlementMode] = useState<
@@ -584,7 +588,8 @@ export function StockInModal({
       setSupplierGstin(advancePO.supplierGstin || matchedSup?.gstin || "");
       setSelectedSupplierId(advancePO.supplierId || null);
       setDealerInvoiceNumber(advancePO.dealerInvoiceNumber || "");
-      setBillDate(getLocalDateString());
+      setIsCustomBillDate(false);
+      setCustomBillDateTime("");
       setSettlementMode("completed");
       setDueDate(
         advancePO.dueDate ? String(advancePO.dueDate).slice(0, 10) : "",
@@ -643,7 +648,8 @@ export function StockInModal({
       setSupplierGstin("");
       setSelectedSupplierId(null);
       setDealerInvoiceNumber("");
-      setBillDate(getLocalDateString());
+      setIsCustomBillDate(false);
+      setCustomBillDateTime("");
       setSettlementMode("completed");
       setDueDate("");
       setExpectedDeliveryDate("");
@@ -1140,6 +1146,15 @@ export function StockInModal({
       return;
     }
 
+    if (
+      isCustomBillDate &&
+      customBillDateTime &&
+      isFutureTimestamp(customBillDateTime)
+    ) {
+      setErrorMsg("Bill date & time cannot be in the future.");
+      return;
+    }
+
     setShowConfirm(true);
   };
 
@@ -1180,8 +1195,8 @@ export function StockInModal({
       });
 
       const invoiceDateIso =
-        billDate && billDate !== getLocalDateString()
-          ? `${billDate}T12:00:00+05:30`
+        isCustomBillDate && customBillDateTime
+          ? new Date(customBillDateTime).toISOString()
           : new Date().toISOString();
 
       const res =
@@ -1403,9 +1418,9 @@ export function StockInModal({
             </h2>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3.5">
             {/* Supplier Name with Autocomplete */}
-            <div className="relative">
+            <div className="relative lg:col-span-3">
               <label className="block text-[12px] font-medium text-galla-ink mb-1.5">
                 Supplier Name <span className="text-red-600">*</span>
               </label>
@@ -1487,7 +1502,7 @@ export function StockInModal({
             </div>
 
             {/* Dealer Phone */}
-            <div>
+            <div className="lg:col-span-2">
               <label className="block text-[12px] font-medium text-galla-ink mb-1.5">
                 Dealer Phone
               </label>
@@ -1535,7 +1550,7 @@ export function StockInModal({
             </div>
 
             {/* Supplier GSTIN (Optional) */}
-            <div>
+            <div className="lg:col-span-2">
               <label className="block text-[12px] font-medium text-galla-ink mb-1.5">
                 Supplier GSTIN{" "}
                 <span className="text-galla-ink-soft/70 font-normal">
@@ -1560,7 +1575,7 @@ export function StockInModal({
             </div>
 
             {/* Invoice / Bill Number */}
-            <div>
+            <div className="lg:col-span-2">
               <label className="block text-[12px] font-medium text-galla-ink mb-1.5">
                 Invoice / Bill #
               </label>
@@ -1573,19 +1588,19 @@ export function StockInModal({
               />
             </div>
 
-            {/* Date of Bill */}
-            <div>
-              <label className="block text-[12px] font-medium text-galla-ink mb-1.5">
-                Date of Bill
-              </label>
-              <input
-                type="date"
-                value={billDate}
-                max={getLocalDateString()}
-                onChange={(e) => setBillDate(e.target.value)}
-                className="w-full bg-galla-surface border border-galla-line rounded-[5px] px-3 py-2 text-[13px] font-medium text-galla-ink focus:outline-none focus:border-galla-teal transition-all cursor-pointer shadow-2xs"
-              />
-            </div>
+            {/* Bill Date & Time (Editable via Edit button, auto current time by default) */}
+            <DateTimeAutoField
+              className="sm:col-span-2 lg:col-span-3"
+              label="Bill Date & Time"
+              autoLabel="Current Date & Time (at entry)"
+              resetTitle="Reset to current time at entry"
+              isCustom={isCustomBillDate}
+              value={customBillDateTime}
+              onChange={(custom, val) => {
+                setIsCustomBillDate(custom);
+                setCustomBillDateTime(val);
+              }}
+            />
           </div>
 
           {/* Pending Dealer Replacements Card */}
@@ -2843,8 +2858,8 @@ export function StockInModal({
                         } ${formatRupee(gstSummaryBreakdown.totalSgstAmount)}`
                   }) `
                 : ""}
-              {billDate && billDate !== getLocalDateString()
-                ? `dated ${formatBookingDate(billDate)} `
+              {isCustomBillDate && customBillDateTime
+                ? `dated ${formatOrderTime(customBillDateTime)} `
                 : ""}
               with{" "}
               {enteredPayLaterPaid > 0 ? (
@@ -2919,8 +2934,8 @@ export function StockInModal({
                         } ${formatRupee(gstSummaryBreakdown.totalSgstAmount)}`
                   }) `
                 : ""}
-              {billDate && billDate !== getLocalDateString()
-                ? `dated ${formatBookingDate(billDate)} `
+              {isCustomBillDate && customBillDateTime
+                ? `dated ${formatOrderTime(customBillDateTime)} `
                 : ""}
               {creditUsed > 0 && (
                 <>
