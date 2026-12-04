@@ -196,6 +196,7 @@ export interface DashboardExpense {
   category: "Inventory purchase" | "Day-to-day" | "Salary" | "Rent" | "Refund";
   time: string;
   isToday?: boolean;
+  isSameDay?: boolean;
   notes?: string;
   createdAt?: string;
   paymentMode?: string;

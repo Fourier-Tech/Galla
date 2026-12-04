@@ -108,6 +108,7 @@ export const refundOrderSchema = z.object({
   orderId: z.string().min(1, "Order ID is required"),
   refundAmount: z.number().positive("Refund amount must be greater than 0"),
   refundMode: z.enum(["cash", "upi", "card"]).default("cash"),
+  refundDate: z.string().optional(),
   refundReason: z.string().optional(),
 });
 

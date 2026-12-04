@@ -613,6 +613,7 @@ const OrderSchema = new Schema<IOrder>(
 OrderSchema.index({ tenantId: 1, orderNumber: 1 }, { unique: true });
 OrderSchema.index({ tenantId: 1, isDeleted: 1, createdAt: -1 });
 OrderSchema.index({ tenantId: 1, createdAt: -1 });
+OrderSchema.index({ tenantId: 1, orderDate: -1 });
 OrderSchema.index({ tenantId: 1, status: 1 });
 OrderSchema.index({ tenantId: 1, customerId: 1 });
 OrderSchema.index({ tenantId: 1, "payments.recordedAt": -1 });

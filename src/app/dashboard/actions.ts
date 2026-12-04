@@ -93,6 +93,8 @@ import {
   resolveGstSupplyContext,
   computeGstItemBreakdown,
   isFutureTimestamp,
+  isSameCalendarDayIST,
+  validateBoundedRefundTimestamp,
   round2,
 } from "@/lib/utils";
 
@@ -1008,10 +1010,12 @@ async function revertOrderEffects(params: {
   revertedClearedDueAmount: number;
   revertedClearedOrderIds: string[];
   deletedExpenseIds: string[];
+  deletedExpenseDates: Date[];
 }> {
   const { order, tenantId, dbSession, revertVisit } = params;
   const affectedProductNames = new Set<string>();
   const deletedExpenseIds: string[] = [];
+  const deletedExpenseDates: Date[] = [];
 
   // 1. Restore fulfilled retail product inventory
   if (order.lineItems && order.lineItems.length > 0) {
@@ -1054,6 +1058,9 @@ async function revertOrderEffects(params: {
       }
     }
     deletedExpenseIds.push(exp._id.toString());
+    if (exp.expenseDate || exp.createdAt) {
+      deletedExpenseDates.push(new Date(exp.expenseDate || exp.createdAt));
+    }
     await Expense.deleteOne({ _id: exp._id, tenantId }, { session: dbSession });
   }
 
@@ -1192,6 +1199,7 @@ async function revertOrderEffects(params: {
     revertedClearedDueAmount,
     revertedClearedOrderIds,
     deletedExpenseIds,
+    deletedExpenseDates,
   };
 }
 
@@ -1699,13 +1707,17 @@ export async function createOrderAction(rawInput: unknown): Promise<{
 
     broadcastUpdate(tenantId, "order_created");
     broadcastUpdate(tenantId, "customer_updated");
-    await triggerLiveRollupSync(tenantId);
-
     const newOrderDoc = newDoc.createdOrder;
+    await triggerLiveRollupSync(tenantId, [newOrderDoc.orderDate || newOrderDoc.createdAt]);
+
     await saveTenantStaffNames(
       tenantId,
       extractStaffNamesFromLineItems(newOrderDoc.lineItems || []),
     );
+
+    const effectiveCreatedOrderDate = newOrderDoc.orderDate || newOrderDoc.createdAt;
+    const isCreatedOrderToday = checkIsToday(effectiveCreatedOrderDate);
+    const createdTodayPaid = computeOrderTodayPaid(newOrderDoc);
 
     return {
       success: true,
@@ -1718,10 +1730,10 @@ export async function createOrderAction(rawInput: unknown): Promise<{
         amount: newOrderDoc.totalAmount,
         paid: newOrderDoc.amountPaid,
         status: newOrderDoc.status,
-        time: "Today, Just now",
-        isToday: true,
-        isLast24Hours: true,
-        todayPaid: newOrderDoc.amountPaid,
+        time: isCreatedOrderToday ? "Today, Just now" : formatOrderTime(effectiveCreatedOrderDate),
+        isToday: isCreatedOrderToday,
+        isLast24Hours: checkIsLast24Hours(newOrderDoc.createdAt),
+        todayPaid: createdTodayPaid,
         createdAt: newOrderDoc.createdAt
           ? new Date(newOrderDoc.createdAt).toISOString()
           : new Date().toISOString(),
@@ -2255,7 +2267,11 @@ export async function completeOrderAction(rawInput: unknown): Promise<{
     if (isReplacementOrder) {
       broadcastUpdate(tenantId, "customer_replacement_updated");
     }
-    await triggerLiveRollupSync(tenantId);
+    await triggerLiveRollupSync(tenantId, [
+      order.orderDate || order.createdAt,
+      order.completedAt,
+      ...(order.payments || []).map((p: any) => p.recordedAt),
+    ]);
     await saveTenantStaffNames(
       tenantId,
       extractStaffNamesFromLineItems(order.lineItems || []),
@@ -2275,8 +2291,9 @@ export async function completeOrderAction(rawInput: unknown): Promise<{
     const hasLast24hPayment = Boolean(
       order.payments && Array.isArray(order.payments) && order.payments.some((p: any) => p.recordedAt && checkIsLast24Hours(p.recordedAt)),
     );
+    const effectiveSettleOrderDate = order.orderDate || order.createdAt;
     const orderIsToday =
-      checkIsToday(order.createdAt) ||
+      checkIsToday(effectiveSettleOrderDate) ||
       Boolean(order.completedAt && checkIsToday(order.completedAt)) ||
       hasTodayPayment;
     const orderIsLast24h =
@@ -2293,11 +2310,14 @@ export async function completeOrderAction(rawInput: unknown): Promise<{
         amount: order.totalAmount,
         paid: order.amountPaid,
         status: order.status,
-        time: formatOrderTime(order.createdAt),
+        time: formatOrderTime(effectiveSettleOrderDate),
         lastUpdatedTime: "Today, Just now",
         isToday: orderIsToday,
         isLast24Hours: orderIsLast24h,
         canEditOrDelete: canOrderBeModified24h(order).allowed,
+        orderDate: order.orderDate
+          ? new Date(order.orderDate).toISOString()
+          : undefined,
         clearedDues: serializeClearedDues(order.clearedDues),
         todayPaid: calculatedTodayPaid,
         completedAt: order.completedAt
@@ -2449,7 +2469,10 @@ export async function rescheduleOrderAction(rawInput: unknown): Promise<{
         amount: order.totalAmount,
         paid: order.amountPaid,
         status: order.status,
-        time: formatOrderTime(order.createdAt),
+        time: formatOrderTime(order.orderDate || order.createdAt),
+        orderDate: (order.orderDate || order.createdAt)
+          ? new Date(order.orderDate || order.createdAt).toISOString()
+          : undefined,
         lastUpdatedTime: "Today, Just now",
         isToday: true,
         isLast24Hours: true,
@@ -2499,7 +2522,7 @@ export async function refundOrderAction(rawInput: unknown): Promise<{
       return { success: false, error: parseResult.error.issues[0].message };
     }
 
-    const { orderId, refundAmount, refundMode, refundReason } =
+    const { orderId, refundAmount, refundMode, refundDate: rawRefundDate, refundReason } =
       parseResult.data;
     await connectToDatabase();
 
@@ -2522,14 +2545,23 @@ export async function refundOrderAction(rawInput: unknown): Promise<{
       };
     }
 
+    const initialPurchaseDate = initialOrder.orderDate || initialOrder.createdAt;
+    const refundDateCheck = rawRefundDate
+      ? validateBoundedRefundTimestamp(rawRefundDate, initialPurchaseDate, { futureToleranceMs: 5_000 })
+      : { valid: true, clampedDate: new Date() };
+    if (!refundDateCheck.valid || !refundDateCheck.clampedDate) {
+      return { success: false, error: refundDateCheck.reason || "Invalid Refund date & time." };
+    }
+    const effectiveRefundDate = refundDateCheck.clampedDate;
+
     const {
       order,
       newExpense,
       updatedProductsList,
       updatedLinkedOrders,
-      isSameDay,
       remainingPaid,
       advancePaidAmount,
+      purchaseDate,
     } = await withTransaction(async (dbSession) => {
       const order = await Order.findOne(query).session(dbSession);
       if (!order) {
@@ -2542,26 +2574,17 @@ export async function refundOrderAction(rawInput: unknown): Promise<{
 
       const wasCompleted = order.status === "completed";
       const prevPending = order.amountPending || 0;
+      const purchaseDate = order.orderDate || order.createdAt || effectiveRefundDate;
 
-      // Determine if refund happened on the same calendar day the order was created
-      const isSameDay = order.createdAt
-        ? (() => {
-          const d = new Date(order.createdAt);
-          const now = new Date();
-          return (
-            d.getDate() === now.getDate() &&
-            d.getMonth() === now.getMonth() &&
-            d.getFullYear() === now.getFullYear()
-          );
-        })()
-        : true;
+      // Strict IST calendar day comparison: only purchaseDay === refundDay reduces purchase-day income.
+      const isSameDay = isSameCalendarDayIST(purchaseDate, effectiveRefundDate);
 
       // Record formal refund details in order
       order.refundDetails = {
         refundAmount,
         refundMode,
         refundReason: refundReason?.trim() || undefined,
-        refundedAt: new Date(),
+        refundedAt: effectiveRefundDate,
         refundedBy: userRole === "staff" ? "staff" : "owner",
       };
 
@@ -2587,6 +2610,7 @@ export async function refundOrderAction(rawInput: unknown): Promise<{
         const { fullNumber: expenseNumber } = await Counter.getNextSequence({
           tenantId,
           type: "expense",
+          date: effectiveRefundDate,
           session: dbSession,
         });
         const [expenseDoc] = await Expense.create(
@@ -2602,7 +2626,7 @@ export async function refundOrderAction(rawInput: unknown): Promise<{
               recipient: order.customerSnapshot?.name || undefined,
               notes:
                 refundReason || `Refund processed for order ${formatDisplayNumber(order.orderNumber)}`,
-              expenseDate: new Date(),
+              expenseDate: effectiveRefundDate,
               recordedBy: userRole === "staff" ? "staff" : "owner",
               isSameDay,
             },
@@ -2610,20 +2634,20 @@ export async function refundOrderAction(rawInput: unknown): Promise<{
           { session: dbSession },
         );
 
+        const expDate = expenseDoc.expenseDate ? new Date(expenseDoc.expenseDate) : effectiveRefundDate;
         newExpense = {
           id: expenseDoc._id.toString(),
           expenseNumber: expenseDoc.expenseNumber,
           desc: expenseDoc.title,
           amount: expenseDoc.amount,
           category: "Refund",
-          time: "Today, Just now",
-          isToday: true,
+          time: formatOrderTime(expDate),
+          isToday: checkIsToday(expDate),
+          isSameDay,
           paymentMode: refundMode,
           recordedBy: userRole === "staff" ? "staff" : "owner",
           linkedOrderId: order._id.toString(),
-          createdAt: expenseDoc.expenseDate
-            ? new Date(expenseDoc.expenseDate).toISOString()
-            : new Date().toISOString(),
+          createdAt: expDate.toISOString(),
         };
       }
 
@@ -2680,7 +2704,7 @@ export async function refundOrderAction(rawInput: unknown): Promise<{
                 isSameDayReturn: isSameDay,
                 notes: refundReason || "Full order refund restock",
                 recordedBy: userRole === "staff" ? "staff" : "owner",
-                returnedAt: new Date(),
+                returnedAt: effectiveRefundDate,
               });
             }
           }
@@ -2704,7 +2728,7 @@ export async function refundOrderAction(rawInput: unknown): Promise<{
         notes: `Order refund: ${refundReason || "Full refund & items restocked"}`,
         recordedBy: userRole === "staff" ? "staff" : "owner",
         type: "refund",
-        recordedAt: new Date(),
+        recordedAt: effectiveRefundDate,
       });
 
       order.markModified("lineItems");
@@ -2763,7 +2787,7 @@ export async function refundOrderAction(rawInput: unknown): Promise<{
             refundAmount: 0,
             refundMode: refundMode,
             refundReason: `Auto-refunded: Original Order #${orderNumDisplay} was refunded.`,
-            refundedAt: new Date(),
+            refundedAt: effectiveRefundDate,
             refundedBy: userRole === "staff" ? "staff" : "owner",
           };
           if (repOrder.lineItems) {
@@ -2778,13 +2802,14 @@ export async function refundOrderAction(rawInput: unknown): Promise<{
           await repOrder.save({ session: dbSession });
 
           const mappedRepType = mapOrderType(repOrder.orderType);
+          const repEffectiveDate = repOrder.orderDate || repOrder.createdAt;
           updatedLinkedOrders.push({
             id: repOrder.orderNumber,
             customer: repOrder.customerSnapshot?.name || (repOrder as any).customer || "Walk-in Customer",
             customerPhone: repOrder.customerSnapshot?.phone || (repOrder as any).customerPhone,
             type: mappedRepType,
-            time: formatOrderTime(repOrder.createdAt),
-            lastUpdatedTime: "Today, Just now",
+            time: formatOrderTime(repEffectiveDate),
+            lastUpdatedTime: formatOrderTime(effectiveRefundDate),
             amount: repOrder.totalAmount,
             paid: repOrder.amountPaid,
             todayPaid: 0,
@@ -2795,11 +2820,12 @@ export async function refundOrderAction(rawInput: unknown): Promise<{
             refundAmount: 0,
             refundMode: refundMode,
             refundReason: repOrder.refundDetails?.refundReason,
-            isToday: checkIsToday(repOrder.createdAt),
-            isLast24Hours: true,
+            isToday: checkIsToday(repEffectiveDate) || checkIsToday(effectiveRefundDate),
+            isLast24Hours: checkIsLast24Hours(repOrder.createdAt) || checkIsLast24Hours(effectiveRefundDate),
             createdAt: repOrder.createdAt ? new Date(repOrder.createdAt).toISOString() : new Date().toISOString(),
-            refundedAt: new Date().toISOString(),
-            latestActivityAt: new Date().toISOString(),
+            orderDate: repEffectiveDate ? new Date(repEffectiveDate).toISOString() : undefined,
+            refundedAt: effectiveRefundDate.toISOString(),
+            latestActivityAt: effectiveRefundDate.toISOString(),
           });
         }
 
@@ -2857,6 +2883,7 @@ export async function refundOrderAction(rawInput: unknown): Promise<{
         isSameDay,
         remainingPaid,
         advancePaidAmount,
+        purchaseDate,
       };
     });
 
@@ -2867,12 +2894,28 @@ export async function refundOrderAction(rawInput: unknown): Promise<{
         broadcastUpdate(tenantId, "inventory_updated");
         broadcastUpdate(tenantId, "order_returned");
       }
-      await triggerLiveRollupSync(tenantId);
+      await triggerLiveRollupSync(tenantId, [
+        purchaseDate,
+        effectiveRefundDate,
+        order.createdAt,
+        ...(order.payments || []).map((p: any) => p.recordedAt),
+      ]);
     } catch (revalErr) {
       console.warn("revalidatePath warning:", revalErr);
     }
 
     const mappedType = mapOrderType(order.orderType);
+    const hasTodayPayment = Boolean(
+      order.payments && Array.isArray(order.payments) && order.payments.some((p: any) => p.recordedAt && checkIsToday(p.recordedAt)),
+    );
+    const hasLast24hPayment = Boolean(
+      order.payments && Array.isArray(order.payments) && order.payments.some((p: any) => p.recordedAt && checkIsLast24Hours(p.recordedAt)),
+    );
+    const computedTodayPaid = computeOrderTodayPaid(order);
+    const refundedOrderIsToday =
+      checkIsToday(purchaseDate) || checkIsToday(effectiveRefundDate) || hasTodayPayment;
+    const refundedOrderIsLast24h =
+      checkIsLast24Hours(order.createdAt) || checkIsLast24Hours(effectiveRefundDate) || hasLast24hPayment;
 
     const result: {
       success: boolean;
@@ -2888,19 +2931,22 @@ export async function refundOrderAction(rawInput: unknown): Promise<{
         type: mappedType,
         amount: order.totalAmount,
         paid: order.amountPaid,
-        todayPaid: Math.max(0, order.amountPaid),
+        todayPaid: computedTodayPaid,
         status: "cancelled_refunded",
-        time: formatOrderTime(order.createdAt),
-        lastUpdatedTime: "Today, Just now",
-        isToday: isSameDay,
-        isLast24Hours: true,
+        time: formatOrderTime(purchaseDate),
+        lastUpdatedTime: formatOrderTime(effectiveRefundDate),
+        isToday: refundedOrderIsToday,
+        isLast24Hours: refundedOrderIsLast24h,
         createdAt: order.createdAt
           ? new Date(order.createdAt).toISOString()
           : new Date().toISOString(),
+        orderDate: purchaseDate
+          ? new Date(purchaseDate).toISOString()
+          : undefined,
         refundedAt: order.refundDetails?.refundedAt
           ? new Date(order.refundDetails.refundedAt).toISOString()
-          : new Date().toISOString(),
-        latestActivityAt: new Date().toISOString(),
+          : effectiveRefundDate.toISOString(),
+        latestActivityAt: effectiveRefundDate.toISOString(),
         refundAmount: refundAmount,
         refundReason:
           order.refundDetails?.refundReason ||
@@ -3045,6 +3091,13 @@ export async function deleteOrderAction(rawInput: unknown): Promise<{
         dbSession,
       );
 
+      const deletedOrderDates = [
+        order.orderDate || order.createdAt,
+        order.refundDetails?.refundedAt,
+        ...(revertRes.deletedExpenseDates || []),
+        ...(order.payments || []).map((p: any) => p.recordedAt),
+      ];
+
       // Permanently remove the order document so no ghost "cancelled_refunded" records leak anywhere
       await Order.deleteOne({ _id: order._id, tenantId }, { session: dbSession });
 
@@ -3052,6 +3105,7 @@ export async function deleteOrderAction(rawInput: unknown): Promise<{
         updatedProducts,
         revertedClearedOrderIds: revertRes.revertedClearedOrderIds,
         deletedExpenseIds: revertRes.deletedExpenseIds,
+        deletedOrderDates,
       };
     });
 
@@ -3059,7 +3113,7 @@ export async function deleteOrderAction(rawInput: unknown): Promise<{
       revalidatePath("/dashboard");
       broadcastUpdate(tenantId, "order_deleted");
       broadcastUpdate(tenantId, "inventory_updated");
-      await triggerLiveRollupSync(tenantId);
+      await triggerLiveRollupSync(tenantId, txResult.deletedOrderDates);
     } catch (e) {
       console.warn("revalidate error:", e);
     }
@@ -3145,6 +3199,10 @@ export async function editOrderAction(rawInput: unknown): Promise<{
         customerName: order.customerSnapshot?.name,
       };
       const previousPaidAmount = order.amountPaid || 0;
+      const previousOrderDates = [
+        order.orderDate || order.createdAt,
+        ...(order.payments || []).map((p: any) => p.recordedAt),
+      ];
 
       // 1. REVERT OLD INVENTORY, EXPENSES, DABBA ATTRIBUTION, CLEARED DUES & CUSTOMER SPEND/DUE
       const revertRes = await revertOrderEffects({
@@ -3381,6 +3439,9 @@ export async function editOrderAction(rawInput: unknown): Promise<{
         if (order.payments.length === 1) {
           order.payments[0].amount = newPaidAmount;
           order.payments[0].mode = input.paymentMode || order.payments[0].mode;
+          if (orderDateCheck.date) {
+            order.payments[0].recordedAt = orderDateCheck.date;
+          }
           order.payments[0].type =
             newPaidAmount >= newTotalAmount
               ? "full_payment"
@@ -3544,6 +3605,11 @@ export async function editOrderAction(rawInput: unknown): Promise<{
         updatedProducts,
         clearedDueOrderIds: settledDuesRes.settledList.map((s) => s.orderNumber),
         revertedClearedOrderIds: actuallyRevertedIds,
+        affectedDates: [
+          ...previousOrderDates,
+          order.orderDate || order.createdAt,
+          ...(order.payments || []).map((p: any) => p.recordedAt),
+        ],
       };
     });
 
@@ -3551,7 +3617,7 @@ export async function editOrderAction(rawInput: unknown): Promise<{
       revalidatePath("/dashboard");
       broadcastUpdate(tenantId, "order_updated");
       broadcastUpdate(tenantId, "inventory_updated");
-      await triggerLiveRollupSync(tenantId);
+      await triggerLiveRollupSync(tenantId, txResult.affectedDates);
     } catch (e) {
       console.warn("revalidate error:", e);
     }
@@ -3562,17 +3628,23 @@ export async function editOrderAction(rawInput: unknown): Promise<{
       extractStaffNamesFromLineItems(updatedOrderDoc.lineItems || []),
     );
     const mappedType = mapOrderType(updatedOrderDoc.orderType);
+    const effectiveEditedOrderDate = updatedOrderDoc.orderDate || updatedOrderDoc.createdAt;
+    const editedHasTodayPayment = Boolean(
+      updatedOrderDoc.payments &&
+        Array.isArray(updatedOrderDoc.payments) &&
+        updatedOrderDoc.payments.some((p: any) => p.recordedAt && checkIsToday(p.recordedAt)),
+    );
     const updatedDashboardOrder: DashboardOrder = {
       id: updatedOrderDoc.orderNumber,
       customer: updatedOrderDoc.customerSnapshot?.name || "Walk-in Guest",
       type: mappedType,
       amount: updatedOrderDoc.totalAmount,
       paid: updatedOrderDoc.amountPaid,
-      todayPaid: checkIsToday(updatedOrderDoc.createdAt) ? updatedOrderDoc.amountPaid : 0,
+      todayPaid: computeOrderTodayPaid(updatedOrderDoc),
       status: updatedOrderDoc.status,
-      time: formatOrderTime(updatedOrderDoc.createdAt),
+      time: formatOrderTime(effectiveEditedOrderDate),
       lastUpdatedTime: formatOrderTime(new Date()),
-      isToday: checkIsToday(updatedOrderDoc.createdAt),
+      isToday: checkIsToday(effectiveEditedOrderDate) || editedHasTodayPayment,
       isLast24Hours: checkIsLast24Hours(updatedOrderDoc.createdAt),
       itemsSummary: (updatedOrderDoc.lineItems || []).map((li: any) => li.name).join(", "),
       lineItems: resolveOrderLineItems(updatedOrderDoc.lineItems, updatedOrderDoc.returns),
@@ -3680,7 +3752,7 @@ export async function createExpenseAction(rawInput: unknown): Promise<{
 
     revalidatePath("/dashboard");
     broadcastUpdate(tenantId, "expense_created");
-    triggerLiveRollupSync(tenantId);
+    await triggerLiveRollupSync(tenantId, [expenseDate]);
 
     return {
       success: true,
@@ -4368,7 +4440,7 @@ export async function consumeUseStockAction(rawInput: unknown): Promise<{
 
     revalidatePath("/dashboard");
     broadcastUpdate(tenantId, "stock_consumed");
-    triggerLiveRollupSync(tenantId);
+    await triggerLiveRollupSync(tenantId);
 
     return {
       success: true,
@@ -5964,7 +6036,7 @@ export async function createPurchaseOrderAction(rawInput: unknown): Promise<{
       broadcastUpdate(tenantId, "stock_in_created");
     }
     if (result.createdExpenseDoc) {
-      triggerLiveRollupSync(tenantId);
+      await triggerLiveRollupSync(tenantId, [result.createdExpenseDoc.expenseDate]);
     }
 
     const serialized = serializeStockInResult(
@@ -6302,7 +6374,7 @@ export async function completeAdvancePurchaseOrderAction(
       broadcastUpdate(tenantId, "customer_replacement_updated");
     }
     if (result.createdExpenseDoc) {
-      triggerLiveRollupSync(tenantId);
+      await triggerLiveRollupSync(tenantId, [result.createdExpenseDoc.expenseDate]);
     }
 
     const serialized = serializeStockInResult(
@@ -6607,7 +6679,7 @@ export async function recordPurchaseOrderPaymentAction(
       broadcastUpdate(tenantId, "inventory_updated");
     }
     if (result.createdExp) {
-      triggerLiveRollupSync(tenantId);
+      await triggerLiveRollupSync(tenantId, [result.createdExp.expenseDate]);
     }
 
     return {
@@ -8125,8 +8197,15 @@ export async function getCustomerOrdersAction(input: {
     const rawOrders = await Order.find(query).sort({ createdAt: -1 }).lean();
 
     const mappedOrders: DashboardOrder[] = rawOrders.map((o: any) => {
-      const isToday = checkIsToday(o.createdAt);
-      const isLast24Hours = checkIsLast24Hours(o.createdAt);
+      const effectiveOrderDate = o.orderDate || o.createdAt;
+      const isToday =
+        checkIsToday(effectiveOrderDate) ||
+        Boolean(o.refundDetails?.refundedAt && checkIsToday(o.refundDetails.refundedAt)) ||
+        Boolean(o.payments?.some((p: any) => p.recordedAt && checkIsToday(p.recordedAt)));
+      const isLast24Hours =
+        checkIsLast24Hours(o.createdAt) ||
+        Boolean(o.refundDetails?.refundedAt && checkIsLast24Hours(o.refundDetails.refundedAt)) ||
+        Boolean(o.payments?.some((p: any) => p.recordedAt && checkIsLast24Hours(p.recordedAt)));
 
       const latestPaymentDate =
         o.payments && Array.isArray(o.payments) && o.payments.length > 0
@@ -8183,14 +8262,17 @@ export async function getCustomerOrdersAction(input: {
           typeof o.amountPaid === "number" && !isNaN(o.amountPaid)
             ? o.amountPaid
             : 0,
-        todayPaid: Math.max(0, o.amountPaid || 0),
+        todayPaid: computeOrderTodayPaid(o),
         status: o.status,
-        time: formatOrderTime(o.createdAt),
+        time: formatOrderTime(effectiveOrderDate),
         lastUpdatedTime,
         isToday,
         isLast24Hours,
         createdAt: o.createdAt
           ? new Date(o.createdAt).toISOString()
+          : undefined,
+        orderDate: effectiveOrderDate
+          ? new Date(effectiveOrderDate).toISOString()
           : undefined,
         completedAt: o.completedAt
           ? new Date(o.completedAt).toISOString()
@@ -8924,7 +9006,10 @@ export async function getOrderByIdAction(idOrNumber: string): Promise<{
         amount: order.totalAmount,
         paid: order.amountPaid,
         status: order.status,
-        time: formatOrderTime(order.createdAt),
+        time: formatOrderTime(order.orderDate || order.createdAt),
+        orderDate: (order.orderDate || order.createdAt)
+          ? new Date(order.orderDate || order.createdAt).toISOString()
+          : undefined,
         itemsSummary: (order.lineItems || [])
           .map((li: any) => li.name)
           .join(", "),
@@ -9391,6 +9476,7 @@ export async function returnCustomerOrderItemAction(
   overrideRefundAmount?: number,
   customerResolution: "refund" | "replacement" = "refund",
   options?: {
+    returnDate?: string;
     restockLocation?: "sellStock" | "useStock";
     replaceFromUseStock?: boolean;
     replacementOption?: "immediate_full" | "immediate_partial" | "wait_all";
@@ -9465,7 +9551,15 @@ export async function returnCustomerOrderItemAction(
           : unitFinalPrice * quantityToReturn
       );
 
-      const isSameDay = checkIsToday(order.createdAt);
+      const purchaseDate = order.orderDate || order.createdAt;
+      const returnDateCheck = options?.returnDate
+        ? validateBoundedRefundTimestamp(options.returnDate, purchaseDate, { futureToleranceMs: 5_000 })
+        : { valid: true, clampedDate: new Date() };
+      if (!returnDateCheck.valid || !returnDateCheck.clampedDate) {
+        throw new Error(returnDateCheck.reason || "Invalid Return / refund date & time.");
+      }
+      const effectiveReturnDate = returnDateCheck.clampedDate;
+      const isSameDay = isSameCalendarDayIST(purchaseDate, effectiveReturnDate);
       let customerReplacementId: Types.ObjectId | undefined = undefined;
 
       let product = await Product.findOne({
@@ -9532,6 +9626,7 @@ export async function returnCustomerOrderItemAction(
           const { fullNumber: expenseNumber } = await Counter.getNextSequence({
             tenantId: new Types.ObjectId(tenantId),
             type: "expense",
+            date: effectiveReturnDate,
             session: dbSession,
           });
 
@@ -9553,7 +9648,7 @@ export async function returnCustomerOrderItemAction(
                 recipient: order.customerSnapshot?.name || undefined,
                 notes: `Refunded customer for returned product. ${restockNote} ${notes || ""}`.trim(),
                 recordedBy: userRole === "staff" ? "staff" : "owner",
-                expenseDate: new Date(),
+                expenseDate: effectiveReturnDate,
                 isSameDay,
               },
             ],
@@ -9566,7 +9661,7 @@ export async function returnCustomerOrderItemAction(
             notes: `Return refund: ${quantityToReturn}x ${item.name}`,
             recordedBy: userRole === "staff" ? "staff" : "owner",
             type: "refund",
-            recordedAt: new Date(),
+            recordedAt: effectiveReturnDate,
           });
         }
 
@@ -9679,10 +9774,38 @@ export async function returnCustomerOrderItemAction(
             notes: `Replacement price difference refund (${targetReplacementProduct?.name || item.name} vs ${item.name})`,
             recordedBy: userRole === "staff" ? "staff" : "owner",
             type: "refund",
-            recordedAt: new Date(),
+            recordedAt: effectiveReturnDate,
           });
-          order.totalAmount = Math.max(0, (order.totalAmount || 0) - refundDiff);
-          order.amountPaid = Math.max(0, (order.amountPaid || 0) - refundDiff);
+          if (!isSameDay) {
+            const { fullNumber: diffExpenseNumber } = await Counter.getNextSequence({
+              tenantId: new Types.ObjectId(tenantId),
+              type: "expense",
+              date: effectiveReturnDate,
+              session: dbSession,
+            });
+            await Expense.create(
+              [
+                {
+                  tenantId: new Types.ObjectId(tenantId),
+                  expenseNumber: diffExpenseNumber,
+                  title: `Replacement Refund Difference — Order ${formatDisplayNumber(order.orderNumber)}`,
+                  category: "refund",
+                  amount: refundDiff,
+                  paymentMode: payMode,
+                  linkedOrderId: order._id,
+                  recipient: order.customerSnapshot?.name || undefined,
+                  notes: `Price difference refunded on item replacement (${targetReplacementProduct?.name || item.name} vs ${item.name}).`,
+                  recordedBy: userRole === "staff" ? "staff" : "owner",
+                  expenseDate: effectiveReturnDate,
+                  isSameDay: false,
+                },
+              ],
+              { session: dbSession }
+            );
+          } else {
+            order.totalAmount = Math.max(0, (order.totalAmount || 0) - refundDiff);
+            order.amountPaid = Math.max(0, (order.amountPaid || 0) - refundDiff);
+          }
         }
 
         const replacementUnitPrice =
@@ -9954,7 +10077,7 @@ export async function returnCustomerOrderItemAction(
         isSameDayReturn: isSameDay,
         notes: notes?.trim() || undefined,
         recordedBy: userRole === "staff" ? "staff" : "owner",
-        returnedAt: new Date(),
+        returnedAt: effectiveReturnDate,
       });
 
       // If all items in the order have been refunded or remaining amount is 0, mark order as cancelled_refunded
@@ -9971,7 +10094,7 @@ export async function returnCustomerOrderItemAction(
           refundAmount: totalRefundedSum,
           refundMode: (refundMode === "reduce_due" ? "cash" : refundMode) as any,
           refundReason: notes?.trim() || "All items returned",
-          refundedAt: new Date(),
+          refundedAt: effectiveReturnDate,
           refundedBy: userRole === "staff" ? "staff" : "owner",
         };
         order.markModified("status");
@@ -9986,11 +10109,16 @@ export async function returnCustomerOrderItemAction(
       return {
         success: true,
         customerReplacementId: customerReplacementId?.toString(),
+        affectedDates: [
+          order.orderDate || order.createdAt,
+          effectiveReturnDate,
+          ...(order.payments || []).map((p: any) => p.recordedAt),
+        ],
       };
     });
 
     if (result.success) {
-      await triggerLiveRollupSync(tenantId);
+      await triggerLiveRollupSync(tenantId, (result as any).affectedDates);
       revalidatePath("/dashboard");
       broadcastUpdate(tenantId, "order_returned");
       broadcastUpdate(tenantId, "inventory_updated");
@@ -10002,7 +10130,10 @@ export async function returnCustomerOrderItemAction(
     return result;
   } catch (error: any) {
     console.error("Failed to return order item:", error);
-    return { success: false, error: "An unexpected error occurred. Please try again." };
+    return {
+      success: false,
+      error: error instanceof Error && error.message ? error.message : "An unexpected error occurred. Please try again.",
+    };
   }
 }
 
@@ -11142,7 +11273,10 @@ export async function getAdvanceBookingsForMonthAction(year: number, month: numb
       amount: order.totalAmount,
       paid: order.amountPaid,
       status: order.status,
-      time: formatOrderTime(order.createdAt),
+      time: formatOrderTime(order.orderDate || order.createdAt),
+      orderDate: (order.orderDate || order.createdAt)
+        ? new Date(order.orderDate || order.createdAt).toISOString()
+        : undefined,
       itemsSummary: (order.lineItems || []).map((li: any) => li.name).join(", "),
       lineItems: resolveOrderLineItems(order.lineItems, order.returns),
       payments: (order.payments || []).map((p: any) => ({

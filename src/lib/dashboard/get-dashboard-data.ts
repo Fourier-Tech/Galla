@@ -359,7 +359,8 @@ export async function getDashboardInitialData(
     const hasLast24hRefund = Boolean(o.refundDetails?.refundedAt && checkIsLast24Hours(o.refundDetails.refundedAt));
     const hasTodayReturn = Boolean(o.returns && Array.isArray(o.returns) && o.returns.some((r: any) => r.returnedAt && checkIsToday(r.returnedAt)));
     const hasLast24hReturn = Boolean(o.returns && Array.isArray(o.returns) && o.returns.some((r: any) => r.returnedAt && checkIsLast24Hours(r.returnedAt)));
-    const isToday = checkIsToday(o.createdAt) || Boolean(o.completedAt && checkIsToday(o.completedAt)) || hasTodayPayment || hasTodayRefund || hasTodayReturn;
+    const effectiveOrderDate = o.orderDate || o.createdAt;
+    const isToday = checkIsToday(effectiveOrderDate) || Boolean(o.completedAt && checkIsToday(o.completedAt)) || hasTodayPayment || hasTodayRefund || hasTodayReturn;
     const isLast24Hours = checkIsLast24Hours(o.createdAt) || Boolean(o.completedAt && checkIsLast24Hours(o.completedAt)) || hasLast24hPayment || hasLast24hRefund || hasLast24hReturn;
 
     const todayPaid = computeOrderTodayPaid(o);
@@ -403,7 +404,7 @@ export async function getDashboardInitialData(
       paid: typeof o.amountPaid === "number" && !isNaN(o.amountPaid) ? o.amountPaid : 0,
       todayPaid,
       status: ((o.status as any) === "paid_full" ? "completed" : o.status) as OrderStatus,
-      time: formatOrderTime(o.createdAt),
+      time: formatOrderTime(effectiveOrderDate),
       lastUpdatedTime,
       isToday,
       isLast24Hours,
@@ -718,6 +719,7 @@ export async function getDashboardInitialData(
     category: mapExpenseCategory(e.category, e.title),
     time: formatOrderTime(e.expenseDate || e.createdAt),
     isToday: checkIsToday(e.expenseDate || e.createdAt),
+    isSameDay: Boolean(e.isSameDay),
     notes: e.notes ? formatNoteDisplay(e.notes) : undefined,
     createdAt: (e.expenseDate || e.createdAt)
       ? new Date(e.expenseDate || e.createdAt).toISOString()

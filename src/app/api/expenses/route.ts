@@ -112,12 +112,12 @@ export async function GET(request: Request) {
       if (startDate && endDate) {
         const from = startDate <= endDate ? startDate : endDate;
         const to = startDate <= endDate ? endDate : startDate;
-        dateFilter.$gte = new Date(`${from}T00:00:00`);
-        dateFilter.$lte = new Date(`${to}T23:59:59.999`);
+        dateFilter.$gte = new Date(`${from}T00:00:00.000+05:30`);
+        dateFilter.$lte = new Date(`${to}T23:59:59.999+05:30`);
       } else if (startDate) {
-        dateFilter.$gte = new Date(`${startDate}T00:00:00`);
+        dateFilter.$gte = new Date(`${startDate}T00:00:00.000+05:30`);
       } else if (endDate) {
-        dateFilter.$lte = new Date(`${endDate}T23:59:59.999`);
+        dateFilter.$lte = new Date(`${endDate}T23:59:59.999+05:30`);
       }
       query.expenseDate = dateFilter;
     }
@@ -187,6 +187,7 @@ export async function GET(request: Request) {
       category: mapExpenseCategory(e.category, e.title),
       time: formatOrderTime(e.expenseDate || e.createdAt),
       isToday: checkIsToday(e.expenseDate || e.createdAt),
+      isSameDay: Boolean(e.isSameDay),
       notes: e.notes || undefined,
       createdAt: (e.expenseDate || e.createdAt)
         ? new Date(e.expenseDate || e.createdAt).toISOString()
