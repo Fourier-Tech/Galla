@@ -772,9 +772,15 @@ export async function verifyProvisionOtpAndCreateAction(rawInput: unknown): Prom
 
     let welcomeEmailSent = false;
     try {
+      const hdrs = await headers();
+      const salonOrigin = resolveSalonOriginFromHost(
+        hdrs.get("host"),
+        hdrs.get("x-forwarded-proto"),
+      );
       const welcomeRes = await sendWelcomeEmail({
         to: cleanEmail,
         salonName: tenant.name,
+        loginUrl: `${salonOrigin}/login`,
         tempPassword: rawPassword,
       });
       welcomeEmailSent = welcomeRes.success;

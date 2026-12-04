@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { ROLE_SESSION_COOKIE } from "@/lib/auth/role-session";
+import { getCanonicalAppOrigin } from "@/lib/auth/hq-host";
 
 const AUTH_COOKIE_NAMES = [
   ROLE_SESSION_COOKIE,
@@ -14,10 +15,7 @@ function resolveLogoutOrigin(request: NextRequest): string {
     process.env.VERCEL || process.env.NODE_ENV === "production",
   );
   if (isProd && request.nextUrl.hostname.includes("vercel.app")) {
-    const canonicalHost = (
-      process.env.NEXT_PUBLIC_APP_URL || "https://galla.fouriertech.in"
-    ).replace(/^https?:\/\//, "");
-    return `https://${canonicalHost}`;
+    return getCanonicalAppOrigin();
   }
   return request.nextUrl.origin;
 }
