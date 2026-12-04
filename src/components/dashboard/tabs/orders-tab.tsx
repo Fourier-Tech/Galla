@@ -244,11 +244,13 @@ export function OrdersTab({
     setLoadingId(id);
     try {
       await onCompleteOrder(id);
-      setDisplayedOrders((prev) =>
-        prev.map((o) =>
-          o.id === id ? { ...o, status: "completed", paid: o.amount } : o
-        )
-      );
+      if (!orders.some((o) => o.id === id)) {
+        setDisplayedOrders((prev) =>
+          prev.map((o) =>
+            o.id === id ? { ...o, status: "completed", paid: o.amount } : o
+          )
+        );
+      }
       setStatusCounts((prev) => {
         const order = displayedOrders.find((o) => o.id === id);
         const prevStatus = order?.status;
