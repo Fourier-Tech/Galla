@@ -6,7 +6,7 @@ import { DashboardOrder, DashboardProduct, DashboardSupplier, DashboardPurchaseO
 import { StatBlock } from "@/components/dashboard/stat-block";
 import { StatusPill } from "@/components/dashboard/status-pill";
 import { OrderScheduleBadge } from "@/components/dashboard/order-schedule-badge";
-import { formatRupee, calculatePendingAmount, getOrderPendingDue, getOrderEffectiveStatus, getOrderEffectiveBilling, formatBookingDate, formatAppointmentTime, getBookingUrgency, getWhatsAppReminderUrl, formatDisplayNumber, formatNoteDisplay, getBillStatus, canOrderBeRefunded, canOrderBeModified24h, canOrderBeDeleted24h, getOrderRefundBreakdown, checkIsToday } from "@/lib/utils";
+import { formatRupee, calculatePendingAmount, getOrderPendingDue, getOrderEffectiveStatus, getOrderEffectiveBilling, formatBookingDate, formatAppointmentTime, getBookingUrgency, getWhatsAppReminderUrl, formatDisplayNumber, formatNoteDisplay, getBillStatus, canOrderBeRefunded, canOrderBeModified24h, canOrderBeDeleted24h, getOrderRefundBreakdown, checkIsToday, computeOrderTodayPaid } from "@/lib/utils";
 import { RescheduleOrderModal } from "@/components/dashboard/modals/reschedule-order-modal";
 import { OrderDetailsModal } from "@/components/dashboard/modals/order-details-modal";
 import { ChangeReplacementDateModal } from "@/components/dashboard/modals/change-replacement-date-modal";
@@ -157,13 +157,7 @@ export function OverviewTab({
   const todayIncome =
     typeof propsTodayIncome === "number"
       ? propsTodayIncome
-      : orders.reduce((sum, o) => {
-          if (o.status === "cancelled_refunded") {
-            const breakdown = getOrderRefundBreakdown(o);
-            return sum + (o.isToday ? breakdown.retainedAmount : 0);
-          }
-          return sum + (o.todayPaid ?? (o.isToday ? o.paid : 0));
-        }, 0) +
+      : orders.reduce((sum, o) => sum + (o.todayPaid ?? computeOrderTodayPaid(o)), 0) +
         (purchaseOrders || []).reduce((sum, po) => {
           if (!po.payments || !Array.isArray(po.payments)) return sum;
           const poRefunds = po.payments.reduce((pSum: number, p: any) => {

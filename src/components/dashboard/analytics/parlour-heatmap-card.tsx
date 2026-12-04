@@ -9,7 +9,7 @@ import {
   TrafficAnalyticsData,
   WeekdayAnalyticsData,
 } from "@/types/analytics";
-import { formatRupee } from "@/lib/utils";
+import { formatRupee, handleUnauthorizedResponse } from "@/lib/utils";
 import { Clock, CalendarDays, Loader2, AlertCircle } from "lucide-react";
 
 interface ParlourHeatmapCardProps {
@@ -37,6 +37,7 @@ export function ParlourHeatmapCard({}: ParlourHeatmapCardProps) {
       const res = await fetch(`/api/analytics?section=traffic&preset=${preset}`, {
         signal: controller.signal,
       });
+      if (await handleUnauthorizedResponse(res)) return;
       if (!res.ok) throw new Error("Failed to load hourly density");
       const json = await res.json();
       if (json.success && json.data) {
@@ -80,6 +81,7 @@ export function ParlourHeatmapCard({}: ParlourHeatmapCardProps) {
       const res = await fetch(`/api/analytics?section=weekday&preset=${preset}`, {
         signal: controller.signal,
       });
+      if (await handleUnauthorizedResponse(res)) return;
       if (!res.ok) throw new Error("Failed to load weekday pattern");
       const json = await res.json();
       if (json.success && json.data) {

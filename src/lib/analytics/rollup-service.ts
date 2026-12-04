@@ -94,6 +94,233 @@ export function getPeriodKey(date: Date, periodType: AnalyticsPeriodType): {
   };
 }
 
+/**
+ * Order statuses that never generate standalone sales revenue.
+ * Cancelled/refunded orders ("cancelled_refunded") are evaluated by net same-day cash retained
+ * vs. cross-day refund expenses so prior purchase-day revenue stays intact.
+ */
+export const NON_REVENUE_ORDER_STATUSES = [
+  "cancelled_converted",
+  "replacement_pending",
+  "replacement",
+  "replacement_completed",
+];
+
+/**
+ * Matches orders whose effective business date (orderDate ?? createdAt) falls within [startDate, endDate].
+ */
+export function buildEffectiveOrderDateMatch(startDate: Date, endDate: Date) {
+  return {
+    $or: [
+      { orderDate: { $gte: startDate, $lte: endDate } },
+      { orderDate: null, createdAt: { $gte: startDate, $lte: endDate } },
+    ],
+  };
+}
+
+/**
+ * Builds MongoDB $addFields pipeline stages computing effectiveDate, purchaseDayKey (IST),
+ * periodPaid (positive payments in window), sameDayRefundDeduction (refunds on the same IST
+ * calendar day as purchaseDayKey within window), netPaid, and isSameDayFullyRefunded.
+ */
+export function buildPeriodOrderIncomeStages(startDate: Date, endDate: Date) {
+  const istDayOf = (dateExpr: unknown) => ({
+    $dateToString: {
+      format: "%Y-%m-%d",
+      date: dateExpr,
+      timezone: "+05:30",
+    },
+  });
+
+  return [
+    {
+      $addFields: {
+        effectiveDate: { $ifNull: ["$orderDate", "$createdAt"] },
+        purchaseDayKey: istDayOf({ $ifNull: ["$orderDate", "$createdAt"] }),
+        periodPaid: {
+          $cond: [
+            {
+              $and: [
+                { $isArray: "$payments" },
+                { $gt: [{ $size: "$payments" }, 0] },
+              ],
+            },
+            {
+              $reduce: {
+                input: "$payments",
+                initialValue: 0,
+                in: {
+                  $add: [
+                    "$$value",
+                    {
+                      $cond: [
+                        {
+                          $and: [
+                            { $gte: ["$$this.recordedAt", startDate] },
+                            { $lte: ["$$this.recordedAt", endDate] },
+                            { $gt: ["$$this.amount", 0] },
+                            { $ne: ["$$this.type", "refund"] },
+                            {
+                              $not: [
+                                {
+                                  $regexMatch: {
+                                    input: { $ifNull: ["$$this.notes", ""] },
+                                    regex: "^Cleared via Order\\b",
+                                    options: "i",
+                                  },
+                                },
+                              ],
+                            },
+                          ],
+                        },
+                        "$$this.amount",
+                        0,
+                      ],
+                    },
+                  ],
+                },
+              },
+            },
+            {
+              $cond: [
+                {
+                  $and: [
+                    { $gte: [{ $ifNull: ["$orderDate", "$createdAt"] }, startDate] },
+                    { $lte: [{ $ifNull: ["$orderDate", "$createdAt"] }, endDate] },
+                  ],
+                },
+                { $ifNull: ["$amountPaid", 0] },
+                0,
+              ],
+            },
+          ],
+        },
+        refundPaymentEntries: {
+          $filter: {
+            input: { $ifNull: ["$payments", []] },
+            as: "p",
+            cond: {
+              $and: [
+                { $eq: ["$$p.type", "refund"] },
+                { $lt: ["$$p.amount", 0] },
+              ],
+            },
+          },
+        },
+      },
+    },
+    {
+      $addFields: {
+        sameDayRefundDeduction: {
+          $cond: [
+            { $gt: [{ $size: "$refundPaymentEntries" }, 0] },
+            {
+              $reduce: {
+                input: "$refundPaymentEntries",
+                initialValue: 0,
+                in: {
+                  $add: [
+                    "$$value",
+                    {
+                      $cond: [
+                        {
+                          $and: [
+                            { $ne: ["$$this.recordedAt", null] },
+                            { $gte: ["$$this.recordedAt", startDate] },
+                            { $lte: ["$$this.recordedAt", endDate] },
+                            { $eq: [istDayOf("$$this.recordedAt"), "$purchaseDayKey"] },
+                          ],
+                        },
+                        { $abs: "$$this.amount" },
+                        0,
+                      ],
+                    },
+                  ],
+                },
+              },
+            },
+            {
+              $cond: [
+                {
+                  $and: [
+                    { $eq: ["$status", "cancelled_refunded"] },
+                    { $ne: ["$refundDetails.refundedAt", null] },
+                    { $gte: ["$refundDetails.refundedAt", startDate] },
+                    { $lte: ["$refundDetails.refundedAt", endDate] },
+                    { $eq: [istDayOf("$refundDetails.refundedAt"), "$purchaseDayKey"] },
+                  ],
+                },
+                { $ifNull: ["$refundDetails.refundAmount", { $ifNull: ["$amountPaid", 0] }] },
+                {
+                  $reduce: {
+                    input: { $ifNull: ["$returns", []] },
+                    initialValue: 0,
+                    in: {
+                      $add: [
+                        "$$value",
+                        {
+                          $cond: [
+                            {
+                              $and: [
+                                { $ne: ["$$this.returnedAt", null] },
+                                { $gte: ["$$this.returnedAt", startDate] },
+                                { $lte: ["$$this.returnedAt", endDate] },
+                                {
+                                  $or: [
+                                    { $eq: ["$$this.isSameDayReturn", true] },
+                                    { $eq: [istDayOf("$$this.returnedAt"), "$purchaseDayKey"] },
+                                  ],
+                                },
+                              ],
+                            },
+                            {
+                              $cond: [
+                                { $gt: ["$$this.cashRefund", 0] },
+                                "$$this.cashRefund",
+                                {
+                                  $cond: [
+                                    {
+                                      $and: [
+                                        { $eq: ["$$this.customerResolution", "refund"] },
+                                        { $ne: ["$$this.refundMode", "reduce_due"] },
+                                      ],
+                                    },
+                                    { $ifNull: ["$$this.refundAmount", 0] },
+                                    0,
+                                  ],
+                                },
+                              ],
+                            },
+                            0,
+                          ],
+                        },
+                      ],
+                    },
+                  },
+                },
+              ],
+            },
+          ],
+        },
+      },
+    },
+    {
+      $addFields: {
+        netPaid: {
+          $max: [0, { $subtract: ["$periodPaid", "$sameDayRefundDeduction"] }],
+        },
+        isSameDayFullyRefunded: {
+          $and: [
+            { $eq: ["$status", "cancelled_refunded"] },
+            { $gt: ["$sameDayRefundDeduction", 0] },
+            { $lte: [{ $subtract: ["$periodPaid", "$sameDayRefundDeduction"] }, 0] },
+          ],
+        },
+      },
+    },
+  ];
+}
+
 // Compute & Upsert Rollup for a specific time window
 export async function syncRollupForPeriod(
   tenantId: Types.ObjectId,
@@ -110,129 +337,14 @@ export async function syncRollupForPeriod(
           $match: {
             tenantId,
             $or: [
-              { createdAt: { $gte: startDate, $lte: endDate } },
+              { orderDate: { $gte: startDate, $lte: endDate } },
+              { orderDate: null, createdAt: { $gte: startDate, $lte: endDate } },
               { "payments.recordedAt": { $gte: startDate, $lte: endDate } },
             ],
-            status: {
-              $nin: [
-                "cancelled_refunded",
-                "cancelled_converted",
-                "replacement_pending",
-                "replacement",
-                "replacement_completed",
-              ],
-            },
+            status: { $nin: NON_REVENUE_ORDER_STATUSES },
           },
         },
-        {
-          $addFields: {
-            periodPaid: {
-              $cond: [
-                {
-                  $and: [
-                    { $isArray: "$payments" },
-                    { $gt: [{ $size: "$payments" }, 0] },
-                  ],
-                },
-                {
-                  $reduce: {
-                    input: "$payments",
-                    initialValue: 0,
-                    in: {
-                      $add: [
-                        "$$value",
-                        {
-                          $cond: [
-                            {
-                              $and: [
-                                { $gte: ["$$this.recordedAt", startDate] },
-                                { $lte: ["$$this.recordedAt", endDate] },
-                                { $gt: ["$$this.amount", 0] },
-                                { $ne: ["$$this.type", "refund"] },
-                                {
-                                  $not: [
-                                    {
-                                      $regexMatch: {
-                                        input: { $ifNull: ["$$this.notes", ""] },
-                                        regex: "^Cleared via Order\\b",
-                                        options: "i",
-                                      },
-                                    },
-                                  ],
-                                },
-                              ],
-                            },
-                            "$$this.amount",
-                            0,
-                          ],
-                        },
-                      ],
-                    },
-                  },
-                },
-                {
-                  $cond: [
-                    {
-                      $and: [
-                        { $gte: ["$createdAt", startDate] },
-                        { $lte: ["$createdAt", endDate] },
-                      ],
-                    },
-                    { $ifNull: ["$amountPaid", 0] },
-                    0,
-                  ],
-                },
-              ],
-            },
-            orderCashRefunds: {
-              $reduce: {
-                input: { $ifNull: ["$returns", []] },
-                initialValue: 0,
-                in: {
-                  $add: [
-                    "$$value",
-                    {
-                      $cond: [
-                        {
-                          $and: [
-                            { $gte: ["$$this.returnedAt", startDate] },
-                            { $lte: ["$$this.returnedAt", endDate] },
-                          ],
-                        },
-                        {
-                          $cond: [
-                            { $gt: ["$$this.cashRefund", 0] },
-                            "$$this.cashRefund",
-                            {
-                              $cond: [
-                                {
-                                  $and: [
-                                    { $eq: ["$$this.customerResolution", "refund"] },
-                                    { $ne: ["$$this.refundMode", "reduce_due"] },
-                                  ],
-                                },
-                                { $ifNull: ["$$this.refundAmount", 0] },
-                                0,
-                              ],
-                            },
-                          ],
-                        },
-                        0,
-                      ],
-                    },
-                  ],
-                },
-              },
-            },
-          },
-        },
-        {
-          $addFields: {
-            netPaid: {
-              $max: [0, { $subtract: ["$periodPaid", "$orderCashRefunds"] }],
-            },
-          },
-        },
+        ...buildPeriodOrderIncomeStages(startDate, endDate),
         {
           $facet: {
             orderLevel: [
@@ -245,8 +357,9 @@ export async function syncRollupForPeriod(
                       $cond: [
                         {
                           $and: [
-                            { $gte: ["$createdAt", startDate] },
-                            { $lte: ["$createdAt", endDate] },
+                            { $gte: ["$effectiveDate", startDate] },
+                            { $lte: ["$effectiveDate", endDate] },
+                            { $ne: ["$isSameDayFullyRefunded", true] },
                           ],
                         },
                         1,
@@ -256,13 +369,40 @@ export async function syncRollupForPeriod(
                   },
                   completedOrders: {
                     $sum: {
-                      $cond: [{ $eq: ["$status", "completed"] }, 1, 0],
+                      $cond: [
+                        {
+                          $and: [
+                            { $gte: ["$effectiveDate", startDate] },
+                            { $lte: ["$effectiveDate", endDate] },
+                            { $ne: ["$isSameDayFullyRefunded", true] },
+                            {
+                              $or: [
+                                { $eq: ["$status", "completed"] },
+                                {
+                                  $and: [
+                                    { $eq: ["$status", "cancelled_refunded"] },
+                                    { $eq: ["$sameDayRefundDeduction", 0] },
+                                  ],
+                                },
+                              ],
+                            },
+                          ],
+                        },
+                        1,
+                        0,
+                      ],
                     },
                   },
                   advancePayment: {
                     $sum: {
                       $cond: [
-                        { $eq: ["$status", "advance_paid"] },
+                        {
+                          $and: [
+                            { $eq: ["$status", "advance_paid"] },
+                            { $gte: ["$effectiveDate", startDate] },
+                            { $lte: ["$effectiveDate", endDate] },
+                          ],
+                        },
                         { $ifNull: ["$advanceAmount", "$netPaid"] },
                         0,
                       ],
@@ -284,30 +424,121 @@ export async function syncRollupForPeriod(
               },
             ],
             lineItemLevel: [
-              { $unwind: "$lineItems" },
+              {
+                $match: {
+                  $expr: {
+                    $and: [
+                      { $gte: ["$effectiveDate", startDate] },
+                      { $lte: ["$effectiveDate", endDate] },
+                      { $ne: ["$isSameDayFullyRefunded", true] },
+                    ],
+                  },
+                },
+              },
+              {
+                $addFields: {
+                  retentionFactor: {
+                    $cond: [
+                      {
+                        $and: [
+                          { $gt: ["$sameDayRefundDeduction", 0] },
+                          { $gt: ["$periodPaid", 0] },
+                        ],
+                      },
+                      { $divide: ["$netPaid", "$periodPaid"] },
+                      1,
+                    ],
+                  },
+                },
+              },
+              { $unwind: { path: "$lineItems", includeArrayIndex: "lineItemIdx" } },
+              {
+                $addFields: {
+                  sameDayReturnedQty: {
+                    $reduce: {
+                      input: { $ifNull: ["$returns", []] },
+                      initialValue: 0,
+                      in: {
+                        $add: [
+                          "$$value",
+                          {
+                            $cond: [
+                              {
+                                $and: [
+                                  {
+                                    $or: [
+                                      { $eq: ["$$this.lineItemIndex", "$lineItemIdx"] },
+                                      {
+                                        $and: [
+                                          { $ne: ["$$this.productId", null] },
+                                          { $eq: ["$$this.productId", "$lineItems.itemId"] },
+                                        ],
+                                      },
+                                    ],
+                                  },
+                                  {
+                                    $or: [
+                                      { $eq: ["$$this.isSameDayReturn", true] },
+                                      {
+                                        $and: [
+                                          { $ne: ["$$this.returnedAt", null] },
+                                          {
+                                            $eq: [
+                                              {
+                                                $dateToString: {
+                                                  format: "%Y-%m-%d",
+                                                  date: "$$this.returnedAt",
+                                                  timezone: "+05:30",
+                                                },
+                                              },
+                                              "$purchaseDayKey",
+                                            ],
+                                          },
+                                        ],
+                                      },
+                                    ],
+                                  },
+                                ],
+                              },
+                              { $ifNull: ["$$this.quantity", 0] },
+                              0,
+                            ],
+                          },
+                        ],
+                      },
+                    },
+                  },
+                },
+              },
               {
                 $group: {
                   _id: "$lineItems.itemType",
                   amount: {
                     $sum: {
-                      $multiply: [
-                        { $ifNull: ["$lineItems.unitPrice", 0] },
+                      $round: [
                         {
-                          $max: [
-                            0,
+                          $multiply: [
+                            { $ifNull: ["$lineItems.unitPrice", 0] },
                             {
-                              $subtract: [
-                                { $ifNull: ["$lineItems.quantity", 1] },
+                              $max: [
+                                0,
                                 {
-                                  $add: [
-                                    { $ifNull: ["$lineItems.returnedQuantity", 0] },
-                                    { $ifNull: ["$lineItems.replacedQuantity", 0] },
+                                  $subtract: [
+                                    { $ifNull: ["$lineItems.quantity", 1] },
+                                    {
+                                      $add: [
+                                        "$sameDayReturnedQty",
+                                        { $ifNull: ["$lineItems.replacedQuantity", 0] },
+                                      ],
+                                    },
                                   ],
                                 },
                               ],
                             },
+                            "$retentionFactor",
                           ],
                         },
+                        0,
                       ],
                     },
                   },
@@ -396,7 +627,7 @@ export async function syncRollupForPeriod(
         {
           $match: {
             tenantId,
-            createdAt: { $gte: startDate, $lte: endDate },
+            ...buildEffectiveOrderDateMatch(startDate, endDate),
             amountPending: { $gt: 0 },
             status: { $nin: ["cancelled_refunded", "cancelled_converted", "completed"] },
           },
@@ -414,16 +645,14 @@ export async function syncRollupForPeriod(
         {
           $match: {
             tenantId,
-            createdAt: { $gte: startDate, $lte: endDate },
-            status: {
-              $nin: [
-                "cancelled_refunded",
-                "cancelled_converted",
-                "replacement_pending",
-                "replacement",
-                "replacement_completed",
-              ],
-            },
+            ...buildEffectiveOrderDateMatch(startDate, endDate),
+            status: { $nin: NON_REVENUE_ORDER_STATUSES },
+          },
+        },
+        ...buildPeriodOrderIncomeStages(startDate, endDate),
+        {
+          $match: {
+            isSameDayFullyRefunded: { $ne: true },
           },
         },
         {
@@ -433,7 +662,7 @@ export async function syncRollupForPeriod(
               {
                 $group: {
                   _id: "$customerId",
-                  orderCount: { $sum: 1 },
+                  firstOrderInWindow: { $min: { $ifNull: ["$orderDate", "$createdAt"] } },
                 },
               },
               // ponytail: Checks for prior completed orders before window startDate via a single limit(1) lookup. Upgrade path: indexed customer.firstOrderAt field if order history exceeds millions.
@@ -448,18 +677,12 @@ export async function syncRollupForPeriod(
                           $and: [
                             { $eq: ["$tenantId", tenantId] },
                             { $eq: ["$customerId", "$$cId"] },
-                            { $lt: ["$createdAt", startDate] },
+                            { $lt: [{ $ifNull: ["$orderDate", "$createdAt"] }, startDate] },
                             {
                               $not: {
                                 $in: [
                                   "$status",
-                                  [
-                                    "cancelled_refunded",
-                                    "cancelled_converted",
-                                    "replacement_pending",
-                                    "replacement",
-                                    "replacement_completed",
-                                  ],
+                                  NON_REVENUE_ORDER_STATUSES,
                                 ],
                               },
                             },
@@ -683,8 +906,10 @@ export async function ensureDailyRollupsForRange(
           $match: {
             tenantId,
             $or: [
-              { createdAt: { $gte: startDate, $lte: endDate } },
+              { orderDate: { $gte: startDate, $lte: endDate } },
+              { orderDate: null, createdAt: { $gte: startDate, $lte: endDate } },
               { "payments.recordedAt": { $gte: startDate, $lte: endDate } },
+              { "refundDetails.refundedAt": { $gte: startDate, $lte: endDate } },
             ],
           },
         },
@@ -692,7 +917,7 @@ export async function ensureDailyRollupsForRange(
           $project: {
             dates: {
               $concatArrays: [
-                ["$createdAt"],
+                [{ $ifNull: ["$orderDate", "$createdAt"] }],
                 {
                   $map: {
                     input: { $ifNull: ["$payments", []] },
@@ -700,6 +925,7 @@ export async function ensureDailyRollupsForRange(
                     in: "$$p.recordedAt",
                   },
                 },
+                [{ $ifNull: ["$refundDetails.refundedAt", null] }],
               ],
             },
           },
@@ -875,12 +1101,50 @@ export async function getOrSyncTodayRollup(
 }
 
 // Live write-through trigger: immediately updates today's persistent rollup document
+// and invalidates any cached rollups covering historical/affected dates so Analytics stays exact.
 export async function triggerLiveRollupSync(
-  tenantId: Types.ObjectId
+  tenantId: Types.ObjectId,
+  affectedDates?: Array<Date | string | null | undefined>
 ): Promise<void> {
   try {
     const now = new Date();
-    await syncRollupForPeriod(tenantId, "daily", now);
+    const todayDailyKey = getPeriodKey(now, "daily").periodKey;
+
+    const invalidationFilters: Array<{ periodType: AnalyticsPeriodType; periodKey: string }> = [];
+    const seen = new Set<string>();
+
+    for (const rawDate of [now, ...(affectedDates || [])]) {
+      if (!rawDate) continue;
+      const d = typeof rawDate === "string" ? new Date(rawDate) : rawDate;
+      if (isNaN(d.getTime())) continue;
+
+      const dKey = getPeriodKey(d, "daily").periodKey;
+      const mKey = getPeriodKey(d, "monthly").periodKey;
+      const yKey = getPeriodKey(d, "yearly").periodKey;
+
+      if (dKey !== todayDailyKey && !seen.has(`daily:${dKey}`)) {
+        seen.add(`daily:${dKey}`);
+        invalidationFilters.push({ periodType: "daily", periodKey: dKey });
+      }
+      if (!seen.has(`monthly:${mKey}`)) {
+        seen.add(`monthly:${mKey}`);
+        invalidationFilters.push({ periodType: "monthly", periodKey: mKey });
+      }
+      if (!seen.has(`yearly:${yKey}`)) {
+        seen.add(`yearly:${yKey}`);
+        invalidationFilters.push({ periodType: "yearly", periodKey: yKey });
+      }
+    }
+
+    await Promise.all([
+      syncRollupForPeriod(tenantId, "daily", now),
+      invalidationFilters.length > 0
+        ? AnalyticsRollup.deleteMany({
+            tenantId,
+            $or: invalidationFilters,
+          })
+        : Promise.resolve(),
+    ]);
   } catch (err) {
     console.error("[LiveRollupSync Error]:", err);
   }

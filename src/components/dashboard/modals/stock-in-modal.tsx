@@ -1124,10 +1124,6 @@ export function StockInModal({
 
     // Settlement validations
     if (!isFulfillingAdvance && settlementMode === "advance") {
-      if (enteredAdvance <= 0) {
-        setErrorMsg("Please enter an advance deposit amount greater than 0");
-        return;
-      }
       if (!expectedDeliveryDate) {
         setErrorMsg(
           "Please select expected arrival date for this advance order",
@@ -2260,9 +2256,11 @@ export function StockInModal({
                       <div className="flex items-center justify-between mb-1.5">
                         <label className="block text-[12px] font-medium text-galla-ink">
                           Advance Paid (₹){" "}
-                          <span className="text-red-500">*</span>
+                          <span className="text-galla-ink-soft/70 font-normal">
+                            (Optional)
+                          </span>
                         </label>
-                        {advance.trim() !== "" && Number(advance) > 0 && (
+                        {effectivePayable > 0 && (
                           <span className="text-[11px] font-sans text-galla-ink-soft">
                             Pending:{" "}
                             <strong className="text-red-700">
@@ -2277,7 +2275,11 @@ export function StockInModal({
                         onChange={(e) =>
                           setAdvance(e.target.value.replace(/\D/g, ""))
                         }
-                        placeholder="e.g. 500"
+                        placeholder={
+                          effectivePayable > 0
+                            ? `0 (treat as ₹0, full ${formatRupee(orderRemainingAfterCredit)} pending)`
+                            : "0 (Optional)"
+                        }
                         className="w-full bg-galla-surface border border-galla-line rounded-[5px] px-3 py-2 text-[13px] font-medium tabular-nums text-galla-ink placeholder:text-galla-ink-soft/50 focus:outline-none focus:border-galla-brass transition-all shadow-2xs"
                       />
                     </div>
@@ -2353,20 +2355,18 @@ export function StockInModal({
                     </span>
                   </span>
                   {settlementMode === "advance" ? (
-                    advance.trim() !== "" && Number(advance) > 0 ? (
-                      effectivePayable > 0 ? (
-                        <span>
-                          Est. remaining due:{" "}
-                          <strong className="text-rose-700 font-semibold">
-                            {formatRupee(amountPending)}
-                          </strong>
-                        </span>
-                      ) : (
-                        <span className="text-galla-ink-soft font-medium">
-                          Final prices &amp; GST will be entered on delivery
-                        </span>
-                      )
-                    ) : null
+                    effectivePayable > 0 ? (
+                      <span>
+                        Est. remaining due:{" "}
+                        <strong className="text-rose-700 font-semibold">
+                          {formatRupee(amountPending)}
+                        </strong>
+                      </span>
+                    ) : (
+                      <span className="text-galla-ink-soft font-medium">
+                        Final prices &amp; GST will be entered on delivery
+                      </span>
+                    )
                   ) : (
                     <span className="text-galla-teal font-semibold">
                       Paid in Full ({formatRupee(totalCalculatedCost)})

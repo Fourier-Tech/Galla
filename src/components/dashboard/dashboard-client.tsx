@@ -133,6 +133,9 @@ export function DashboardClient({
   const [role, setRole] = useState<UserRole>(initialRole);
   const [isRoleLocked, setIsRoleLocked] = useState<boolean>(initialRole === "admin" ? false : initialIsRoleLocked);
   const [isEvicted, setIsEvicted] = useState<boolean>(initialRole === "admin" ? false : initialIsEvicted);
+  const [isRoleSessionChecked, setIsRoleSessionChecked] = useState<boolean>(
+    initialRole === "admin" || initialIsRoleLocked || initialIsEvicted
+  );
   const [currentSessionId, setCurrentSessionId] = useState<string | undefined>(initialActiveSessionId);
   const [isChangePinOpen, setIsChangePinOpen] = useState(false);
   const [isMobileNavOpen, setIsMobileNavOpen] = useState(false);
@@ -214,8 +217,33 @@ export function DashboardClient({
       lockRoleSessionAction().catch(() => {});
     } catch {
       // Fallback to server props
+    } finally {
+      setIsRoleSessionChecked(true);
     }
   }, [initialIsEvicted, initialIsRoleLocked, initialRole, initialActiveSessionId]);
+
+  // Gracefully lock counter (or redirect if shop login expired) when any API route responds 401
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const handleRoleUnauthorized = (event: Event) => {
+      const detail = (event as CustomEvent<{ error?: string }>).detail;
+      const errMsg = detail?.error || "";
+      sessionStorage.removeItem("galla_role_session");
+      if (errMsg === "Unauthorized session") {
+        window.location.assign("/login?error=session_expired");
+        return;
+      }
+      if (errMsg.toLowerCase().includes("displaced")) {
+        setIsEvicted(true);
+      }
+      setIsRoleLocked(true);
+      isRoleLockedRef.current = true;
+    };
+    window.addEventListener("galla:role-unauthorized", handleRoleUnauthorized);
+    return () => {
+      window.removeEventListener("galla:role-unauthorized", handleRoleUnauthorized);
+    };
+  }, []);
 
   const handleLockCounter = async () => {
     if (roleRef.current === "admin") {
@@ -803,11 +831,19 @@ export function DashboardClient({
       return [enrichedOrder, ...updated];
     });
 
-    if (order.paid > 0) {
-      setTodayIncome((prev) => prev + order.paid);
+    const todayCollected =
+      typeof order.todayPaid === "number"
+        ? order.todayPaid
+        : order.isToday
+          ? (order.paid || 0)
+          : 0;
+    if (todayCollected > 0) {
+      setTodayIncome((prev) => prev + todayCollected);
     }
     if (order.status === "advance_paid") {
-      setTodayAdvance((prev) => prev + (order.advanceAmount ?? order.paid));
+      if (order.isToday) {
+        setTodayAdvance((prev) => prev + (order.advanceAmount ?? order.paid));
+      }
       setLastCreatedAdvanceOrder(enrichedOrder);
     }
     const orderDue = Math.max(0, order.amount - order.paid);
@@ -888,6 +924,20 @@ export function DashboardClient({
     updatedProducts?: DashboardProduct[],
     linkedOrders?: DashboardOrder[]
   ) => {
+    const prevOrder = orders.find((o) => o.id === updatedOrder.id);
+    if (prevOrder) {
+      const prevTodayPaid = prevOrder.todayPaid ?? (prevOrder.isToday ? prevOrder.paid : 0);
+      const nextTodayPaid = updatedOrder.todayPaid ?? 0;
+      const incomeDelta = prevTodayPaid - nextTodayPaid;
+      if (incomeDelta !== 0) {
+        setTodayIncome((prev) => Math.max(0, prev - incomeDelta));
+      }
+      const clearedPending = getOrderPendingDue(prevOrder);
+      if (clearedPending > 0) {
+        setCustomerDues((prev) => Math.max(0, prev - clearedPending));
+      }
+    }
+
     const linkedIds = new Set(
       (linkedOrders || []).flatMap((lo) => [lo.id, formatDisplayNumber(lo.id)].filter(Boolean))
     );
@@ -914,11 +964,13 @@ export function DashboardClient({
     );
     setOrderStatusCounts((prev) => {
       if (!prev) return prev;
-      return {
-        ...prev,
-        cancelled_refunded: (prev.cancelled_refunded || 0) + 1 + (linkedOrders?.length || 0),
-        replacement: Math.max(0, (prev.replacement || 0) - (linkedOrders?.length || 0)),
-      };
+      const next = { ...prev };
+      if (prevOrder?.status && next[prevOrder.status] !== undefined) {
+        next[prevOrder.status] = Math.max(0, (next[prevOrder.status] || 0) - 1);
+      }
+      next.cancelled_refunded = (next.cancelled_refunded || 0) + 1 + (linkedOrders?.length || 0);
+      next.replacement = Math.max(0, (next.replacement || 0) - (linkedOrders?.length || 0));
+      return next;
     });
     if (updatedProducts && updatedProducts.length > 0) {
       setProducts((prev) => {
@@ -930,17 +982,23 @@ export function DashboardClient({
       });
     }
     if (newExpense) {
-      setExpenses((prev) => [newExpense, ...prev]);
-      setTotalExpensesCount((prev) => prev + 1);
-      setExpensesTotalAmount((prev) => prev + (newExpense.amount || 0));
-      setTodayExpense((prev) => prev + (newExpense.amount || 0));
-      setExpenseCategoryCounts((prev) => {
-        const counts = { ...(prev || {}) };
-        counts.all = (counts.all || 0) + 1;
-        const cat = newExpense.category || "Refund";
-        counts[cat] = (counts[cat] || 0) + 1;
-        return counts;
-      });
+      const shouldShowInList = role !== "staff" || Boolean(newExpense.isToday);
+      if (shouldShowInList) {
+        setExpenses((prev) => [newExpense, ...prev]);
+        setTotalExpensesCount((prev) => prev + 1);
+        setExpensesTotalAmount((prev) => prev + (newExpense.amount || 0));
+        setExpenseCategoryCounts((prev) => {
+          const counts = { ...(prev || {}) };
+          counts.all = (counts.all || 0) + 1;
+          const cat = newExpense.category || "Refund";
+          counts[cat] = (counts[cat] || 0) + 1;
+          return counts;
+        });
+      }
+      // Same-day refunds reduce purchase-day income directly instead of double-counting into Today's Expense.
+      if (newExpense.isToday && !newExpense.isSameDay) {
+        setTodayExpense((prev) => prev + (newExpense.amount || 0));
+      }
     }
   };
 
@@ -1028,8 +1086,9 @@ export function DashboardClient({
           const removedToday = removed.reduce(
             (s, e) =>
               s +
+              (!e.isSameDay &&
               (e.isToday ||
-              (e.createdAt ? new Date(e.createdAt).toDateString() === todayStr : false)
+                (e.createdAt ? new Date(e.createdAt).toDateString() === todayStr : false))
                 ? e.amount || 0
                 : 0),
             0,
@@ -1625,7 +1684,9 @@ export function DashboardClient({
           className={`w-full max-w-7xl mx-auto ${activeTab === "overview" ? "h-full flex flex-col min-h-0" : "space-y-6"
             }`}
         >
-          {activeTab === "overview" && (
+          {!isRoleLocked && isRoleSessionChecked && (
+            <>
+              {activeTab === "overview" && (
             <OverviewTab
               orders={orders}
               products={products}
@@ -1781,27 +1842,31 @@ export function DashboardClient({
               onUpdateProfile={setSalonProfile}
             />
           )}
+            </>
+          )}
         </div>
       </main>
 
       {/* Action Modals */}
-      <AdvanceBookingsModal
-        isOpen={isAdvanceBookingsOpen}
-        onClose={() => setIsAdvanceBookingsOpen(false)}
-        salonName={salonProfile.name || salonName}
-        onOpenSettle={(order) => setSettleOrder(order)}
-        onOpenReschedule={(order) => setRescheduleOrder(order)}
-        onOpenRefund={(order) => setRefundOrder(order)}
-        onOpenNewAdvanceOrder={(dateStr) => {
-          setNewOrderDefaults({
-            settlementMode: "advance",
-            bookingDate: dateStr,
-          });
-          setIsNewOrderOpen(true);
-        }}
-        lastSettledOrder={lastSettledOrder}
-        lastCreatedAdvanceOrder={lastCreatedAdvanceOrder}
-      />
+      {!isRoleLocked && isRoleSessionChecked && (
+        <AdvanceBookingsModal
+          isOpen={isAdvanceBookingsOpen}
+          onClose={() => setIsAdvanceBookingsOpen(false)}
+          salonName={salonProfile.name || salonName}
+          onOpenSettle={(order) => setSettleOrder(order)}
+          onOpenReschedule={(order) => setRescheduleOrder(order)}
+          onOpenRefund={(order) => setRefundOrder(order)}
+          onOpenNewAdvanceOrder={(dateStr) => {
+            setNewOrderDefaults({
+              settlementMode: "advance",
+              bookingDate: dateStr,
+            });
+            setIsNewOrderOpen(true);
+          }}
+          lastSettledOrder={lastSettledOrder}
+          lastCreatedAdvanceOrder={lastCreatedAdvanceOrder}
+        />
+      )}
 
       <NewOrderModal
         isOpen={isNewOrderOpen}

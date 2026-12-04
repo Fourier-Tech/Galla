@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useCallback, useRef } from "react";
 import { AnalyticsRangePreset, MainAnalyticsData } from "@/types/analytics";
-import { getLocalDateString } from "@/lib/utils";
+import { getLocalDateString, handleUnauthorizedResponse } from "@/lib/utils";
 import { DashboardOrder, DashboardExpense } from "@/types/dashboard";
 import { AnalyticsHeader } from "@/components/dashboard/analytics/analytics-header";
 import { ExecutiveMetricsGrid } from "@/components/dashboard/analytics/executive-metrics-grid";
@@ -25,7 +25,11 @@ interface AnalyticsTabProps {
   pendingAmount?: number;
 }
 
-export function AnalyticsTab({}: AnalyticsTabProps) {
+export function AnalyticsTab({
+  orders = [],
+  expenses = [],
+  pendingAmount = 0,
+}: AnalyticsTabProps) {
   // Main Global Filter State (Controls Top Executive/Procurement metrics, Cashflow, Revenue Mix, Tender Split, Internal Consumption, and Retention)
   const [range, setRange] = useState<AnalyticsRangePreset>("today");
   const [customStart, setCustomStart] = useState<string>("");
@@ -37,6 +41,8 @@ export function AnalyticsTab({}: AnalyticsTabProps) {
   const [error, setError] = useState<string | null>(null);
 
   const abortControllerRef = useRef<AbortController | null>(null);
+  const dataMutationSignature = `${orders.length}:${orders.reduce((s, o) => s + (o.paid || 0) + (o.amount || 0), 0)}:${expenses.length}:${expenses.reduce((s, e) => s + (e.amount || 0), 0)}:${pendingAmount}`;
+  const prevSignatureRef = useRef<string>(dataMutationSignature);
 
   const fetchMainAnalytics = useCallback(async () => {
     if (abortControllerRef.current) {
@@ -69,6 +75,10 @@ export function AnalyticsTab({}: AnalyticsTabProps) {
         signal: controller.signal,
       });
 
+      if (await handleUnauthorizedResponse(res)) {
+        return;
+      }
+
       if (!res.ok) {
         const errJson = await res.json().catch(() => ({}));
         throw new Error(errJson.error || `HTTP ${res.status}: Failed to fetch analytics`);
@@ -99,6 +109,13 @@ export function AnalyticsTab({}: AnalyticsTabProps) {
       }
     };
   }, [fetchMainAnalytics]);
+
+  useEffect(() => {
+    if (prevSignatureRef.current !== dataMutationSignature) {
+      prevSignatureRef.current = dataMutationSignature;
+      fetchMainAnalytics();
+    }
+  }, [dataMutationSignature, fetchMainAnalytics]);
 
   const rangeLabels: Record<AnalyticsRangePreset, string> = {
     today: "Today",

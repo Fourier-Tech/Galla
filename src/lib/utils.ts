@@ -152,16 +152,37 @@ export function formatCustomerName(name?: string | null): string {
     .join(" ");
 }
 
+const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
+
+/**
+ * Returns the YYYY-MM-DD calendar key in IST (+05:30) for any Date/ISO string.
+ */
+export function getISTDateKey(date: Date | string | undefined | null): string | null {
+  if (!date) return null;
+  const d = typeof date === "string" ? new Date(date) : date;
+  if (isNaN(d.getTime())) return null;
+  const ist = new Date(d.getTime() + IST_OFFSET_MS);
+  const yyyy = ist.getUTCFullYear();
+  const mm = String(ist.getUTCMonth() + 1).padStart(2, "0");
+  const dd = String(ist.getUTCDate()).padStart(2, "0");
+  return `${yyyy}-${mm}-${dd}`;
+}
+
+/**
+ * Returns true if two dates fall on the same IST (+05:30) calendar day.
+ */
+export function isSameCalendarDayIST(
+  a: Date | string | undefined | null,
+  b: Date | string | undefined | null,
+): boolean {
+  const keyA = getISTDateKey(a);
+  const keyB = getISTDateKey(b);
+  return Boolean(keyA && keyB && keyA === keyB);
+}
+
 export function checkIsToday(date: Date | string | undefined): boolean {
   if (!date) return false;
-  const d = new Date(date);
-  if (isNaN(d.getTime())) return false;
-  const now = new Date();
-  return (
-    d.getDate() === now.getDate() &&
-    d.getMonth() === now.getMonth() &&
-    d.getFullYear() === now.getFullYear()
-  );
+  return isSameCalendarDayIST(date, new Date());
 }
 
 export function checkIsLast24Hours(date: Date | string | undefined): boolean {
@@ -2068,52 +2089,76 @@ export function applyClearedDueOrderUpdate<
 
 /**
  * Computes net cash/digital collection recorded today for an order doc,
- * excluding refunds and cross-order settlement memos already billed on the settling order.
+ * subtracting ONLY same-day refunds (where purchase day and refund day are both today).
+ * Cross-day refunds leave purchase-day income untouched and log an expense on the refund day instead.
  */
 export function computeOrderTodayPaid(o: {
   createdAt?: Date | string;
+  orderDate?: Date | string;
   amountPaid?: number;
   status?: string;
   payments?: Array<{ amount?: number; type?: string; recordedAt?: Date | string; notes?: string }>;
-  refundDetails?: { refundAmount?: number };
-  returns?: Array<{ cashRefund?: number; refundMode?: string; customerResolution?: string; refundAmount?: number }>;
+  refundDetails?: { refundAmount?: number; refundedAt?: Date | string };
+  returns?: Array<{
+    cashRefund?: number;
+    refundMode?: string;
+    customerResolution?: string;
+    refundAmount?: number;
+    isSameDayReturn?: boolean;
+    returnedAt?: Date | string;
+  }>;
 }): number {
+  const effectiveOrderDate = o.orderDate || o.createdAt;
+  const todayKey = getISTDateKey(new Date());
+  const purchaseDayKey = getISTDateKey(effectiveOrderDate);
+  const isPurchasedToday = Boolean(todayKey && purchaseDayKey && todayKey === purchaseDayKey);
+
   let rawTodayPaid = 0;
   if (o.payments && Array.isArray(o.payments) && o.payments.length > 0) {
     rawTodayPaid = o.payments
       .filter((p) => {
         if (!p.recordedAt || !checkIsToday(p.recordedAt)) return false;
         if (isCrossOrderSettlementPayment(p)) return false;
-        if (o.createdAt && checkIsToday(o.createdAt)) return true;
         return p.type !== "refund" && (p.amount || 0) > 0;
       })
       .reduce((sum, p) => sum + (typeof p.amount === "number" && !isNaN(p.amount) ? p.amount : 0), 0);
   } else {
     rawTodayPaid =
-      o.createdAt && checkIsToday(o.createdAt)
-        ? typeof o.amountPaid === "number" && !isNaN(o.amountPaid)
-          ? o.amountPaid
-          : 0
+      isPurchasedToday && typeof o.amountPaid === "number" && !isNaN(o.amountPaid)
+        ? o.amountPaid
         : 0;
   }
 
-  const totalCashRefunds =
-    o.returns && Array.isArray(o.returns)
-      ? o.returns.reduce(
-          (sum, r) =>
-            sum +
-            (r.cashRefund ||
-              (r.refundMode !== "reduce_due" && r.customerResolution === "refund" ? r.refundAmount || 0 : 0)),
-          0,
-        )
-      : o.refundDetails?.refundAmount || 0;
+  // Only deduct refunds occurring today when purchase day is ALSO today (same-day rule).
+  if (!isPurchasedToday) {
+    return Math.max(0, rawTodayPaid);
+  }
 
-  const netRetained = Math.max(
-    0,
-    (o.amountPaid || 0) -
-      (o.status === "cancelled_refunded" ? o.refundDetails?.refundAmount || o.amountPaid || 0 : totalCashRefunds),
-  );
-  return Math.max(0, Math.min(rawTodayPaid, netRetained));
+  const refundPayments =
+    o.payments && Array.isArray(o.payments)
+      ? o.payments.filter((p) => p.type === "refund" && (p.amount || 0) < 0)
+      : [];
+
+  let todaySameDayRefunds = 0;
+  if (refundPayments.length > 0) {
+    todaySameDayRefunds = refundPayments
+      .filter((p) => p.recordedAt && getISTDateKey(p.recordedAt) === todayKey)
+      .reduce((sum, p) => sum + Math.abs(p.amount || 0), 0);
+  } else if (o.status === "cancelled_refunded" && o.refundDetails?.refundedAt && getISTDateKey(o.refundDetails.refundedAt) === todayKey) {
+    todaySameDayRefunds = o.refundDetails.refundAmount ?? o.amountPaid ?? 0;
+  } else if (o.returns && Array.isArray(o.returns)) {
+    todaySameDayRefunds = o.returns
+      .filter((r) => r.returnedAt && getISTDateKey(r.returnedAt) === todayKey)
+      .reduce(
+        (sum, r) =>
+          sum +
+          (r.cashRefund ??
+            (r.refundMode !== "reduce_due" && r.customerResolution === "refund" ? r.refundAmount || 0 : 0)),
+        0,
+      );
+  }
+
+  return Math.max(0, rawTodayPaid - todaySameDayRefunds);
 }
 
 /**
@@ -2219,6 +2264,91 @@ export function performShopSignOut(): void {
  */
 export function escapeRegex(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
+ * Formats a Date/ISO timestamp cleanly in IST for user-facing time-range messages.
+ */
+export function formatISTDateTimeLabel(dateInput: Date | string | undefined | null): string {
+  if (!dateInput) return "";
+  const d = typeof dateInput === "string" ? new Date(dateInput) : dateInput;
+  if (isNaN(d.getTime())) return "";
+  return d.toLocaleString("en-IN", {
+    timeZone: "Asia/Kolkata",
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+    hour12: true,
+  });
+}
+
+/**
+ * Validates that a selected refund/return timestamp falls within [purchaseDate, now].
+ * Compares full epoch time (date + hour + minute) so same-day times before purchase
+ * and times past current time are rejected.
+ */
+export function validateBoundedRefundTimestamp(
+  chosenInput: Date | string | undefined | null,
+  purchaseInput: Date | string | undefined | null,
+  options?: { futureToleranceMs?: number; nowMs?: number }
+): { valid: boolean; reason?: string; clampedDate?: Date } {
+  if (!chosenInput) {
+    return { valid: false, reason: "Please select a valid date & time." };
+  }
+  const chosen = typeof chosenInput === "string" ? new Date(chosenInput) : chosenInput;
+  if (isNaN(chosen.getTime())) {
+    return { valid: false, reason: "Invalid date & time." };
+  }
+
+  const nowMs = options?.nowMs ?? Date.now();
+  const futureTol = options?.futureToleranceMs ?? 0;
+  if (chosen.getTime() > nowMs + futureTol) {
+    return {
+      valid: false,
+      reason: "Refund date & time cannot be after current date & time.",
+    };
+  }
+
+  if (purchaseInput) {
+    const purchase = typeof purchaseInput === "string" ? new Date(purchaseInput) : purchaseInput;
+    if (!isNaN(purchase.getTime())) {
+      const purchaseMs = purchase.getTime();
+      const purchaseMinuteFloor = Math.floor(purchaseMs / 60_000) * 60_000;
+      if (chosen.getTime() < purchaseMinuteFloor) {
+        return {
+          valid: false,
+          reason: `Refund date & time must be after purchase time (${formatISTDateTimeLabel(purchase)}).`,
+        };
+      }
+      // If user selected the exact purchase minute (e.g. 14:30 when purchase was 14:30:25),
+      // clamp to purchaseMs..nowMs so DB refund timestamp is never earlier than purchaseDate.
+      const clampedMs = Math.min(nowMs, Math.max(chosen.getTime(), purchaseMs));
+      return { valid: true, clampedDate: new Date(clampedMs) };
+    }
+  }
+
+  return { valid: true, clampedDate: chosen };
+}
+
+/**
+ * Handles 401 responses from role-gated API routes by notifying DashboardClient
+ * to prompt for PIN unlock (or re-login) instead of surfacing console errors.
+ */
+export async function handleUnauthorizedResponse(res: Response): Promise<boolean> {
+  if (res.status !== 401) return false;
+  let errorMsg = "";
+  try {
+    const errJson = await res.clone().json();
+    errorMsg = typeof errJson?.error === "string" ? errJson.error : "";
+  } catch {}
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(
+      new CustomEvent("galla:role-unauthorized", { detail: { error: errorMsg } })
+    );
+  }
+  return true;
 }
 
 /**

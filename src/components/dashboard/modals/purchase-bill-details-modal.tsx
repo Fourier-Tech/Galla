@@ -438,10 +438,10 @@ export function PurchaseBillDetailsModal({
         style: "bg-rose-50 text-rose-800 border-rose-200/90",
       };
     }
-    if (p.type === "initial") {
+    if (p.type === "full_payment") {
       return {
-        label: "Initial / Stock In",
-        style: "bg-amber-50 text-amber-800 border-amber-200/90",
+        label: "Full Payment",
+        style: "bg-galla-teal/10 text-galla-teal border-galla-teal/20",
       };
     }
     if (p.type === "settlement") {
@@ -451,9 +451,33 @@ export function PurchaseBillDetailsModal({
       };
     }
 
+    const isAdvanceOrder =
+      bill.settlementMode === "advance" ||
+      bill.stockAllocated === false ||
+      Boolean(bill.expectedDeliveryDate);
+
+    if (p.type === "initial") {
+      return {
+        label: isAdvanceOrder ? "Advance" : "Partial Paid",
+        style: "bg-amber-50 text-amber-800 border-amber-200/90",
+      };
+    }
+
+    if (
+      idx === 0 &&
+      total === 1 &&
+      isPaid &&
+      !isAdvanceOrder
+    ) {
+      return {
+        label: "Full Payment",
+        style: "bg-galla-teal/10 text-galla-teal border-galla-teal/20",
+      };
+    }
+
     if (idx === 0) {
       return {
-        label: "Advance / Initial",
+        label: isAdvanceOrder ? "Advance" : "Initial / Stock In",
         style: "bg-amber-50 text-amber-800 border-amber-200/90",
       };
     }
