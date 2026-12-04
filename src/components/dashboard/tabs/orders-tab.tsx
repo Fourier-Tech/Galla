@@ -80,6 +80,26 @@ const FILTER_OPTIONS: { id: "all" | OrderStatus | "replacement"; label: string }
   { id: "cancelled_refunded", label: "Refunded" },
 ];
 
+function filterOrdersInMemory(
+  list: DashboardOrder[],
+  targetFilter: "all" | OrderStatus | "replacement"
+): DashboardOrder[] {
+  if (targetFilter === "all") return list;
+  if (targetFilter === "advance_paid") {
+    return list.filter((o) => o.status === "advance_paid");
+  }
+  if (targetFilter === "replacement") {
+    return list.filter(
+      (o) =>
+        o.status === "replacement" ||
+        o.status === "replacement_pending" ||
+        o.status === "replacement_completed" ||
+        Boolean(o.returns?.some((r) => r.customerResolution === "replacement"))
+    );
+  }
+  return list.filter((o) => o.status === targetFilter);
+}
+
 
 export function OrdersTab({
   orders,
@@ -99,7 +119,8 @@ export function OrdersTab({
   onDeleteOrder,
   onEditOrder,
 }: OrdersTabProps) {
-  const [filter, setFilter] = useState<"all" | OrderStatus | "replacement">(initialFilter || "all");
+  const effectiveInitialFilter = initialFilter || "all";
+  const [filter, setFilter] = useState<"all" | OrderStatus | "replacement">(effectiveInitialFilter);
   const [prevInitialFilter, setPrevInitialFilter] = useState(initialFilter);
   const [reschedulingOrder, setReschedulingOrder] = useState<DashboardOrder | null>(null);
   const [selectedOrderDetails, setSelectedOrderDetails] = useState<DashboardOrder | null>(null);
@@ -115,10 +136,18 @@ export function OrdersTab({
   // Pagination state (20 per page)
   const pageSize = 20;
   const [page, setPage] = useState(1);
-  const [displayedOrders, setDisplayedOrders] = useState<DashboardOrder[]>(orders);
-  const [totalCount, setTotalCount] = useState<number>(
-    initialTotalCount !== undefined ? initialTotalCount : orders.length
+  const [displayedOrders, setDisplayedOrders] = useState<DashboardOrder[]>(() =>
+    filterOrdersInMemory(orders, effectiveInitialFilter)
   );
+  const [totalCount, setTotalCount] = useState<number>(() => {
+    if (effectiveInitialFilter !== "all") {
+      return (
+        initialStatusCounts?.[effectiveInitialFilter] ??
+        filterOrdersInMemory(orders, effectiveInitialFilter).length
+      );
+    }
+    return initialTotalCount !== undefined ? initialTotalCount : orders.length;
+  });
   const [statusCounts, setStatusCounts] = useState<Record<string, number>>(
     initialStatusCounts || {
       all: initialTotalCount !== undefined ? initialTotalCount : orders.length,
@@ -142,24 +171,7 @@ export function OrdersTab({
     setPrevInitialFilter(initialFilter);
     setFilter(initialFilter);
     if (!searchQuery && !startDate && !endDate) {
-      if (initialFilter === "all") {
-        setDisplayedOrders(orders);
-      } else if (initialFilter === "advance_paid") {
-        const inMemory = orders.filter((o) => o.status === "advance_paid");
-        setDisplayedOrders(inMemory);
-      } else if (initialFilter === "replacement") {
-        const inMemory = orders.filter(
-          (o) =>
-            o.status === "replacement" ||
-            o.status === "replacement_pending" ||
-            o.status === "replacement_completed" ||
-            o.returns?.some((r) => r.customerResolution === "replacement")
-        );
-        setDisplayedOrders(inMemory);
-      } else {
-        const inMemory = orders.filter((o) => o.status === initialFilter);
-        setDisplayedOrders(inMemory);
-      }
+      setDisplayedOrders(filterOrdersInMemory(orders, initialFilter));
     }
   }
 
@@ -172,20 +184,7 @@ export function OrdersTab({
     setPrevOrders(orders);
 
     if (newOrders.length > 0) {
-      // Find new orders that match current view filter
-      const matchingNew = newOrders.filter((no) => {
-        if (filter === "all") return true;
-        if (filter === "advance_paid") return no.status === "advance_paid";
-        if (filter === "replacement") {
-          return (
-            no.status === "replacement" ||
-            no.status === "replacement_pending" ||
-            no.status === "replacement_completed" ||
-            Boolean(no.returns?.some((r) => r.customerResolution === "replacement"))
-          );
-        }
-        return no.status === filter;
-      });
+      const matchingNew = filterOrdersInMemory(newOrders, filter);
 
       if (matchingNew.length > 0) {
         setTotalCount((prev) => prev + matchingNew.length);
@@ -232,7 +231,7 @@ export function OrdersTab({
 
   if (initialTotalCount !== undefined && initialTotalCount !== prevInitialTotalCount) {
     setPrevInitialTotalCount(initialTotalCount);
-    setTotalCount(initialTotalCount);
+    if (isDefaultView) setTotalCount(initialTotalCount);
   }
 
   if (initialStatusCounts !== undefined && initialStatusCounts !== prevInitialStatusCounts) {
@@ -360,7 +359,15 @@ export function OrdersTab({
   useEffect(() => {
     if (isInitialMount.current) {
       isInitialMount.current = false;
-      return;
+      if (
+        filter === "all" &&
+        !debouncedSearch &&
+        !startDate &&
+        !endDate &&
+        sortOrder === "newest"
+      ) {
+        return;
+      }
     }
 
     fetchPage(1, filter, debouncedSearch, startDate, endDate, sortOrder);
@@ -370,23 +377,7 @@ export function OrdersTab({
   const handleFilterClick = (newFilter: "all" | OrderStatus | "replacement") => {
     setFilter(newFilter);
     if (!searchQuery && !startDate && !endDate) {
-      if (newFilter === "all") {
-        setDisplayedOrders(orders);
-      } else if (newFilter === "advance_paid") {
-        const inMemory = orders.filter((o) => o.status === "advance_paid");
-        setDisplayedOrders(inMemory);
-      } else if (newFilter === "replacement") {
-        const inMemory = orders.filter(
-          (o) =>
-            o.status === "replacement" ||
-            o.status === "replacement_pending" ||
-            o.status === "replacement_completed"
-        );
-        setDisplayedOrders(inMemory);
-      } else {
-        const inMemory = orders.filter((o) => o.status === newFilter);
-        setDisplayedOrders(inMemory);
-      }
+      setDisplayedOrders(filterOrdersInMemory(orders, newFilter));
     }
   };
 
