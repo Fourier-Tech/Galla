@@ -1,6 +1,5 @@
 import type { Metadata, Viewport } from "next";
 import { Inter, Instrument_Serif } from "next/font/google";
-import { Providers } from "@/components/shared/providers";
 import { CANONICAL_LANDING_ORIGIN } from "@/lib/auth/hq-host";
 import "./globals.css";
 
@@ -73,7 +72,7 @@ export default function RootLayout({
   return (
     <html lang="en" className="h-full antialiased">
       <body className={`${inter.variable} ${instrumentSerif.variable} min-h-full flex flex-col bg-galla-paper text-galla-ink font-sans`}>
-        <Providers>{children}</Providers>
+        {children}
       </body>
     </html>
   );
