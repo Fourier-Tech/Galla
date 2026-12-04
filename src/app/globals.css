@@ -2,6 +2,7 @@
 
 @theme {
   --font-sans: var(--font-sans), system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-display: var(--font-display), Georgia, serif;
 
   --color-galla-paper: #FAF8F9;
   --color-galla-surface: #FFFFFF;
@@ -92,5 +93,43 @@ body:has(.fixed.inset-0:not(.pointer-events-none)) [data-bg-scroll="true"] {
 
 .fixed.inset-0:not(.pointer-events-none) {
   overscroll-behavior: contain;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html {
+    scroll-behavior: smooth;
+  }
+
+  .galla-marquee-track {
+    animation: galla-marquee 38s linear infinite;
+  }
+
+  .galla-marquee-wrap:hover .galla-marquee-track {
+    animation-play-state: paused;
+  }
+
+  .galla-panel-enter {
+    animation: galla-panel-enter 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+}
+
+@keyframes galla-marquee {
+  from {
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+@keyframes galla-panel-enter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
