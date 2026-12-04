@@ -1059,7 +1059,7 @@ export function OrdersTab({
                           </div>
                           {effectiveStatus === "cancelled_refunded" || order.status === "cancelled_refunded" ? (
                             <div className="space-y-0.5 mt-0.5">
-                              {order.advanceAmount && order.advanceAmount > 0 && (
+                              {typeof order.advanceAmount === "number" && order.advanceAmount > 0 && (
                                 <div className="font-sans text-[12px] text-galla-ink-soft font-medium flex items-center justify-end gap-1 tabular-nums">
                                   <span>{formatRupee(order.advanceAmount)} adv. paid</span>
                                   {(order.advancePaymentMode || order.paymentMode) && (
