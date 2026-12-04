@@ -1916,7 +1916,7 @@ export async function completeOrderAction(rawInput: unknown): Promise<{
           order.paymentMode = paymentMode;
         }
 
-        const remainingPending = Math.max(0, order.totalAmount - order.amountPaid);
+        const remainingPending = Math.max(0, order.totalAmount - order.amountPaid - totalDueDeduction);
         if (remainingPending > 0) {
           order.amountPending = remainingPending;
           order.status = "created"; // In Galla, pending payment due orders use status 'created'
@@ -1935,13 +1935,46 @@ export async function completeOrderAction(rawInput: unknown): Promise<{
         }
       } else {
         // Standard "Complete" settlement
-        // If counter adjusted the remaining price (e.g. concession discount or add-on)
+        // If counter adjusted the remaining price (e.g. concession discount or extra charge)
         if (remainingAmount !== undefined && remainingAmount !== defaultRemaining) {
           if (amountToCollect < defaultRemaining) {
             const concession = defaultRemaining - amountToCollect;
             order.discountAmount = (order.discountAmount || 0) + concession;
+            order.discountType = "flat";
+            order.discountValue = order.discountAmount;
+            order.totalAmount = Math.max(0, (order.totalAmount || 0) - concession);
+
+            if (Array.isArray(order.lineItems) && order.lineItems.length > 0 && concession > 0) {
+              const totalLineFinal = order.lineItems.reduce(
+                (sum: number, li: any) =>
+                  sum +
+                  (typeof li.finalPrice === "number"
+                    ? li.finalPrice
+                    : (li.unitPrice || 0) * (li.quantity || 1)),
+                0,
+              );
+              let remConcession = concession;
+              order.lineItems.forEach((li: any, idx: number) => {
+                const curFinal =
+                  typeof li.finalPrice === "number"
+                    ? li.finalPrice
+                    : (li.unitPrice || 0) * (li.quantity || 1);
+                const share =
+                  idx === order.lineItems.length - 1
+                    ? Math.min(curFinal, remConcession)
+                    : totalLineFinal > 0
+                      ? Math.min(curFinal, Math.round(concession * (curFinal / totalLineFinal)))
+                      : 0;
+                remConcession = Math.max(0, remConcession - share);
+                li.discount = (li.discount || 0) + share;
+                li.finalPrice = Math.max(0, curFinal - share);
+              });
+              order.markModified("lineItems");
+            }
+          } else {
+            const extraAdded = amountToCollect - defaultRemaining;
+            order.totalAmount = (order.totalAmount || 0) + extraAdded;
           }
-          order.totalAmount = order.amountPaid + amountToCollect;
         }
 
         if (amountToCollect > 0) {
@@ -1968,20 +2001,30 @@ export async function completeOrderAction(rawInput: unknown): Promise<{
       }
 
       // Update customer stats
-      if (order.customerSnapshot?.phone) {
-        const cleanPhone = formatPhoneNumber(order.customerSnapshot.phone);
-        const rawDigits = cleanPhone.replace(/\D/g, "").slice(-10);
-        const balanceReduction = isPendingDue ? amountToCollect : defaultRemaining;
+      const custFilter = order.customerId
+        ? { _id: order.customerId, tenantId }
+        : order.customerSnapshot?.phone
+          ? (() => {
+              const cleanPhone = formatPhoneNumber(order.customerSnapshot.phone);
+              const rawDigits = cleanPhone.replace(/\D/g, "").slice(-10);
+              return {
+                tenantId,
+                $or: [
+                  { phone: cleanPhone },
+                  ...(rawDigits.length === 10
+                    ? [{ phone: rawDigits }, { phone: order.customerSnapshot.phone }]
+                    : [{ phone: order.customerSnapshot.phone }]),
+                ],
+              };
+            })()
+          : null;
+
+      if (custFilter) {
+        const balanceReduction = isPendingDue
+          ? Math.min(amountToCollect, defaultRemaining)
+          : defaultRemaining;
         await Customer.findOneAndUpdate(
-          {
-            tenantId,
-            $or: [
-              { phone: cleanPhone },
-              ...(rawDigits.length === 10
-                ? [{ phone: rawDigits }, { phone: order.customerSnapshot.phone }]
-                : [{ phone: order.customerSnapshot.phone }]),
-            ],
-          },
+          custFilter,
           {
             $inc: {
               "stats.totalSpend": amountToCollect,
@@ -2199,6 +2242,20 @@ export async function completeOrderAction(rawInput: unknown): Promise<{
       order.payments[0].amount < order.totalAmount,
     );
     const calculatedTodayPaid = computeOrderTodayPaid(order);
+    const hasTodayPayment = Boolean(
+      order.payments && Array.isArray(order.payments) && order.payments.some((p: any) => p.recordedAt && checkIsToday(p.recordedAt)),
+    );
+    const hasLast24hPayment = Boolean(
+      order.payments && Array.isArray(order.payments) && order.payments.some((p: any) => p.recordedAt && checkIsLast24Hours(p.recordedAt)),
+    );
+    const orderIsToday =
+      checkIsToday(order.createdAt) ||
+      Boolean(order.completedAt && checkIsToday(order.completedAt)) ||
+      hasTodayPayment;
+    const orderIsLast24h =
+      checkIsLast24Hours(order.createdAt) ||
+      Boolean(order.completedAt && checkIsLast24Hours(order.completedAt)) ||
+      hasLast24hPayment;
 
     return {
       success: true,
@@ -2211,12 +2268,14 @@ export async function completeOrderAction(rawInput: unknown): Promise<{
         status: order.status,
         time: formatOrderTime(order.createdAt),
         lastUpdatedTime: "Today, Just now",
-        isToday: true,
-        isLast24Hours: true,
+        isToday: orderIsToday,
+        isLast24Hours: orderIsLast24h,
+        canEditOrDelete: canOrderBeModified24h(order).allowed,
+        clearedDues: serializeClearedDues(order.clearedDues),
         todayPaid: calculatedTodayPaid,
         completedAt: order.completedAt
           ? new Date(order.completedAt).toISOString()
-          : new Date().toISOString(),
+          : undefined,
         createdAt: order.createdAt
           ? new Date(order.createdAt).toISOString()
           : new Date().toISOString(),
@@ -2230,6 +2289,7 @@ export async function completeOrderAction(rawInput: unknown): Promise<{
           : undefined,
         scheduledTime: order.scheduledTime || undefined,
         customerPhone: order.customerSnapshot?.phone || undefined,
+        customerAddress: order.customerSnapshot?.address || undefined,
         itemsSummary:
           (order.lineItems || []).map((li: any) => li.name).join(", ") ||
           undefined,
@@ -2252,6 +2312,34 @@ export async function completeOrderAction(rawInput: unknown): Promise<{
           type: p.type || undefined,
         })),
         lineItems: resolveOrderLineItems(order.lineItems, order.returns),
+        returns: Array.isArray(order.returns)
+          ? order.returns.map((r: any) => ({
+              returnNumber: r.returnNumber,
+              lineItemId: r.lineItemId ? r.lineItemId.toString() : undefined,
+              lineItemIndex: typeof r.lineItemIndex === "number" ? r.lineItemIndex : 0,
+              productId: r.productId ? r.productId.toString() : undefined,
+              productName: r.productName,
+              quantity: r.quantity,
+              unitPrice: r.unitPrice,
+              refundAmount: r.refundAmount,
+              dueDeduction:
+                typeof r.dueDeduction === "number"
+                  ? r.dueDeduction
+                  : r.refundMode === "reduce_due"
+                    ? r.refundAmount || 0
+                    : 0,
+              cashRefund:
+                typeof r.cashRefund === "number"
+                  ? r.cashRefund
+                  : r.refundMode !== "reduce_due" && r.customerResolution === "refund"
+                    ? r.refundAmount || 0
+                    : 0,
+              returnCondition: r.returnCondition,
+              customerResolution: r.customerResolution,
+              refundMode: r.refundMode,
+              returnedAt: r.returnedAt ? new Date(r.returnedAt).toISOString() : undefined,
+            }))
+          : undefined,
       },
     };
   } catch (error) {
@@ -9325,8 +9413,15 @@ export async function returnCustomerOrderItemAction(
         throw new Error("Invalid return quantity");
       }
 
+      const isReplacementStatus =
+        order.status === "replacement_pending" ||
+        order.status === "replacement" ||
+        order.status === "replacement_completed";
       const unitFinalPrice =
-        item.finalPrice > 0 && item.quantity > 0
+        !isReplacementStatus &&
+        typeof item.finalPrice === "number" &&
+        item.finalPrice >= 0 &&
+        item.quantity > 0
           ? Math.floor(item.finalPrice / item.quantity)
           : Math.floor(item.unitPrice || 0);
       const refundAmount = Math.floor(
