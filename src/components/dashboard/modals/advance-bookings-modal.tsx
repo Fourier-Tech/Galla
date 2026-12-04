@@ -18,6 +18,7 @@ import {
   RefreshCw,
   CheckCircle2,
   MessageCircle,
+  Plus,
   X,
 } from "lucide-react";
 import { DashboardOrder } from "@/types/dashboard";
@@ -143,7 +144,9 @@ interface AdvanceBookingsModalProps {
   onOpenSettle?: (order: DashboardOrder) => void;
   onOpenReschedule?: (order: DashboardOrder) => void;
   onOpenRefund?: (order: DashboardOrder) => void;
+  onOpenNewAdvanceOrder?: (selectedDate?: string) => void;
   lastSettledOrder?: DashboardOrder | null;
+  lastCreatedAdvanceOrder?: DashboardOrder | null;
 }
 
 export function AdvanceBookingsModal({
@@ -153,7 +156,9 @@ export function AdvanceBookingsModal({
   onOpenSettle,
   onOpenReschedule,
   onOpenRefund,
+  onOpenNewAdvanceOrder,
   lastSettledOrder,
+  lastCreatedAdvanceOrder,
 }: AdvanceBookingsModalProps) {
   const todayIST = useMemo(() => getISTDateString(new Date()), []);
   const todayYear = useMemo(() => {
@@ -265,6 +270,23 @@ export function AdvanceBookingsModal({
     },
     [todayYear, todayMonth, todayIST, updateUrlParams],
   );
+
+  const lastCreatedOrderIdRef = React.useRef<string | null>(null);
+  useEffect(() => {
+    if (!isOpen || !lastCreatedAdvanceOrder) return;
+    if (lastCreatedOrderIdRef.current === lastCreatedAdvanceOrder.id) return;
+    lastCreatedOrderIdRef.current = lastCreatedAdvanceOrder.id;
+
+    const scheduledKey = getISTDateString(lastCreatedAdvanceOrder.scheduledFor);
+    if (scheduledKey && /^\d{4}-\d{2}-\d{2}$/.test(scheduledKey)) {
+      const [y, m] = scheduledKey.split("-").map(Number);
+      setCurrentYear(y);
+      setCurrentMonth(m);
+      fetchMonthData(y, m, scheduledKey);
+    } else {
+      fetchMonthData(currentYear, currentMonth, selectedDate);
+    }
+  }, [isOpen, lastCreatedAdvanceOrder, currentYear, currentMonth, selectedDate, fetchMonthData]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -673,6 +695,22 @@ export function AdvanceBookingsModal({
         </div>
 
         <div className="flex items-center gap-2">
+          {onOpenNewAdvanceOrder && (
+            <button
+              type="button"
+              onClick={() =>
+                onOpenNewAdvanceOrder(
+                  selectedDate >= todayIST ? selectedDate : todayIST,
+                )
+              }
+              className="px-3 py-1.5 rounded-[5px] bg-galla-teal hover:opacity-95 text-white text-[12.5px] font-semibold flex items-center gap-1.5 shadow-2xs transition-all cursor-pointer shrink-0"
+              title="Create a new advance booking order"
+            >
+              <Plus className="h-3.5 w-3.5 shrink-0" />
+              <span className="hidden sm:inline">New Advance Booking</span>
+              <span className="sm:hidden">New</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => fetchMonthData(currentYear, currentMonth)}
@@ -996,6 +1034,20 @@ export function AdvanceBookingsModal({
                   <p className="text-[11.5px] text-galla-ink-soft mt-0.5">
                     Select another date from the calendar or take a new order.
                   </p>
+                  {onOpenNewAdvanceOrder && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onOpenNewAdvanceOrder(
+                          selectedDate >= todayIST ? selectedDate : todayIST,
+                        )
+                      }
+                      className="mt-3 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[5px] bg-galla-teal text-white text-[12px] font-semibold hover:opacity-95 transition-opacity cursor-pointer shadow-2xs"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      <span>Add Advance Booking</span>
+                    </button>
+                  )}
                 </div>
               ) : (
                 <div className="space-y-4">
