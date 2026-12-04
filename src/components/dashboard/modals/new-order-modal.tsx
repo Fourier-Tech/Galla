@@ -19,6 +19,7 @@ import {
   Plus,
   TrendingUp,
   Edit2,
+  Scissors,
 } from "lucide-react";
 import {
   DashboardCustomer,
@@ -46,11 +47,11 @@ import {
 import { ConfirmModal } from "./confirm-modal";
 import { OrderDetailsModal } from "./order-details-modal";
 import { PaymentModeSelect } from "../payment-mode-select";
+import { type SelectedPartialUnit } from "./select-partial-units-modal";
 import {
-  SelectPartialUnitsModal,
-  type SelectedPartialUnit,
-} from "./select-partial-units-modal";
-import { SelectPackageUnitsModal } from "./select-package-units-modal";
+  SelectPackageUnitsModal,
+  SelectServicesUnitsModal,
+} from "./select-package-units-modal";
 
 export interface RequiredProductItem {
   productId?: string;
@@ -528,6 +529,8 @@ interface NewOrderModalProps {
   packages?: DashboardPackage[];
   initialProducts?: DashboardProduct[];
   orders?: DashboardOrder[];
+  defaultSettlementMode?: "completed" | "pay_later" | "advance";
+  defaultBookingDate?: string;
 }
 
 export function NewOrderModal({
@@ -541,6 +544,8 @@ export function NewOrderModal({
   packages = [],
   initialProducts = [],
   orders = [],
+  defaultSettlementMode = "completed",
+  defaultBookingDate,
 }: NewOrderModalProps) {
   // Customer State
   const [customer, setCustomer] = useState("");
@@ -561,6 +566,7 @@ export function NewOrderModal({
   const [isMobileBillOpen, setIsMobileBillOpen] = useState(false);
   const [liveProducts, setLiveProducts] =
     useState<DashboardProduct[]>(initialProducts);
+  const [savedStaffNames, setSavedStaffNames] = useState<string[]>([]);
 
   useEffect(() => {
     if (initialProducts && initialProducts.length > 0) {
@@ -568,12 +574,15 @@ export function NewOrderModal({
     }
   }, [initialProducts]);
 
-  // Fetch live products on open to ensure live stock accurate
+  // Fetch live products & saved staff suggestions on open
   const fetchLiveProducts = React.useCallback(async () => {
     try {
       const res = await getLiveProductsAction();
       if (res.success && res.products) {
         setLiveProducts(res.products);
+      }
+      if (res.success && res.staffNames) {
+        setSavedStaffNames(res.staffNames);
       }
     } catch (err) {
       console.error("Failed to fetch live products:", err);
@@ -600,12 +609,8 @@ export function NewOrderModal({
   const [settlementMode, setSettlementMode] = useState<
     "completed" | "pay_later" | "advance"
   >("completed");
-  const [partialUnitsModalTarget, setPartialUnitsModalTarget] = useState<{
-    service: DashboardService;
-    quantity: number;
-    initialSelection?: SelectedPartialUnit[];
-    initialStaffName?: string;
-  } | null>(null);
+  const [isServicesUnitsModalOpen, setIsServicesUnitsModalOpen] =
+    useState(false);
   const [packageUnitsModalTarget, setPackageUnitsModalTarget] = useState<{
     pkg: DashboardPackage;
     quantity: number;
@@ -754,6 +759,11 @@ export function NewOrderModal({
       0,
     );
   }, [effectiveSelectedDueOrders, getEffectiveOrderDue]);
+
+  const selectedServiceItems = useMemo(
+    () => selectedItems.filter((i) => i.type === "service"),
+    [selectedItems],
+  );
 
   // Financial calculations
   const calculatedSubtotal = useMemo(() => {
@@ -1052,22 +1062,24 @@ export function NewOrderModal({
     setTotalInput("");
     setIsEditingTotal(false);
     setPaymentMode("cash");
-    setSettlementMode("completed");
+    setSettlementMode(defaultSettlementMode);
     setPayLaterPaid("");
     setAdvance("");
     setDueDate("");
     setSelectedDueOrderIds([]);
-    setBookingDate(getLocalDateString());
+    setBookingDate(defaultBookingDate || getLocalDateString());
     setBookingTime("");
     setNotes("");
     setAllowSellStockUsage(false);
+    setIsServicesUnitsModalOpen(false);
+    setPackageUnitsModalTarget(null);
     setShowConfirm(false);
     setErrorMsg(null);
     setShowSuggestions(false);
     setInspectingOrder(null);
     setCreatedOrderResult(null);
     setIsMobileBillOpen(false);
-  }, []);
+  }, [defaultSettlementMode, defaultBookingDate]);
 
   // 24-hour window countdown when editing
   const createdTime = editingOrder?.createdAt
@@ -1299,42 +1311,23 @@ export function NewOrderModal({
     );
   };
 
-  const handleConfirmPartialUnits = (
-    units: SelectedPartialUnit[],
-    staffName?: string
+  const handleConfirmServicesUnits = (
+    unitsByKey: Record<string, SelectedPartialUnit[]>,
+    staffByKey: Record<string, string>,
   ) => {
-    if (!partialUnitsModalTarget) return;
-    const targetService = partialUnitsModalTarget.service;
-    const targetQty = partialUnitsModalTarget.quantity;
-
-    setSelectedItems((prev) => {
-      const existingIdx = prev.findIndex(
-        (i) => i.id === targetService.id && i.type === "service",
-      );
-      if (existingIdx >= 0) {
-        const copy = [...prev];
-        copy[existingIdx] = {
-          ...copy[existingIdx],
-          selectedUnits: units,
+    setSelectedItems((prev) =>
+      prev.map((item) => {
+        if (item.type !== "service") return item;
+        const staffName = staffByKey[item.id]?.trim();
+        const itemUnits = unitsByKey[item.id] || [];
+        return {
+          ...item,
           staffName: staffName || undefined,
+          selectedUnits: itemUnits.length > 0 ? itemUnits : undefined,
         };
-        return copy;
-      } else {
-        return [
-          ...prev,
-          {
-            id: targetService.id,
-            type: "service",
-            name: targetService.name,
-            price: targetService.price,
-            quantity: targetQty,
-            selectedUnits: units,
-            staffName: staffName,
-          },
-        ];
-      }
-    });
-    setPartialUnitsModalTarget(null);
+      }),
+    );
+    setIsServicesUnitsModalOpen(false);
   };
 
   const handleConfirmPackageUnits = (
@@ -1840,7 +1833,7 @@ export function NewOrderModal({
     <div
       role="region"
       aria-label="New Order"
-      className="fixed inset-0 z-50 bg-galla-paper flex flex-col overflow-y-auto"
+      className="fixed inset-0 z-[55] bg-galla-paper flex flex-col overflow-y-auto"
     >
       {/* ======================================================== */}
       {/* TOP HEADER (Sticky, covers sidebar, cancel button)       */}
@@ -1975,6 +1968,76 @@ export function NewOrderModal({
             </div>
           </div>
 
+          {/* Single Bill-Level Staff & Product Selection for All Selected Services */}
+          {selectedServiceItems.length > 0 && (() => {
+            const assignedStaffCount = selectedServiceItems.filter((s) =>
+              Boolean(s.staffName?.trim()),
+            ).length;
+            const uniqueStaff = Array.from(
+              new Set(
+                selectedServiceItems
+                  .map((s) => s.staffName?.trim())
+                  .filter(Boolean) as string[],
+              ),
+            );
+            const totalUnitsCount =
+              settlementMode === "advance"
+                ? 0
+                : selectedServiceItems.reduce(
+                    (sum, s) => sum + (s.selectedUnits?.length || 0),
+                    0,
+                  );
+            const anyPartial = selectedServiceItems.some((s) => {
+              const srv = services.find((sv) => sv.id === s.id);
+              return Boolean(
+                srv?.products?.some((p) => p.usageType === "partial"),
+              );
+            });
+            const hasMeta = assignedStaffCount > 0 || totalUnitsCount > 0;
+            const staffSummary =
+              uniqueStaff.length === 1 &&
+              assignedStaffCount === selectedServiceItems.length
+                ? `Staff: ${uniqueStaff[0]}`
+                : assignedStaffCount > 0
+                  ? `${assignedStaffCount}/${selectedServiceItems.length} staff`
+                  : null;
+            const unitSummary =
+              totalUnitsCount > 0
+                ? `${totalUnitsCount} ${totalUnitsCount === 1 ? "unit" : "units"}`
+                : null;
+            const summaryText = [staffSummary, unitSummary]
+              .filter(Boolean)
+              .join(" • ");
+
+            return (
+              <div className="px-3 py-2 border-b border-galla-line/60 bg-galla-paper/30 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setIsServicesUnitsModalOpen(true)}
+                  className="w-full flex items-center justify-between gap-2 px-3 py-1.5 rounded-[5px] border border-galla-teal/25 bg-galla-teal-soft/50 hover:bg-galla-teal-soft text-[12px] font-medium text-galla-teal transition-colors cursor-pointer text-left"
+                >
+                  <span className="flex items-center gap-1.5 min-w-0 truncate">
+                    <Scissors className="h-3.5 w-3.5 shrink-0" />
+                    <span className="truncate">
+                      {hasMeta
+                        ? settlementMode !== "advance" &&
+                          anyPartial &&
+                          totalUnitsCount === 0
+                          ? `${summaryText} • + Add Product Used`
+                          : `${summaryText} (Edit)`
+                        : settlementMode === "advance" || !anyPartial
+                          ? `+ Services & Staff (${selectedServiceItems.length})`
+                          : `+ Services, Staff & Units (${selectedServiceItems.length})`}
+                    </span>
+                  </span>
+                  <span className="text-[11px] font-semibold shrink-0">
+                    {hasMeta ? "Configure" : "Select"}
+                  </span>
+                </button>
+              </div>
+            );
+          })()}
+
           {/* Selected Items List */}
           <div className="flex-1 overflow-y-auto p-3 divide-y divide-galla-line/40 min-h-[140px] max-h-[300px] lg:max-h-[360px]">
             {selectedItems.length === 0 ? (
@@ -2022,46 +2085,30 @@ export function NewOrderModal({
                             )}
                         </div>
 
-                        {/* Service Optional Staff & Units Link */}
+                        {/* Service Assigned Staff / Units Read-Only Summary (configured via bill-level Services button) */}
                         {item.type === "service" && (() => {
                           const srv = services.find((s) => s.id === item.id);
                           const unitCount = settlementMode === "advance" ? 0 : (item.selectedUnits?.length || 0);
                           const hasPartialProducts = (srv?.products || []).some((p) => p.usageType === "partial");
-                          const hasMeta = Boolean(item.staffName) || unitCount > 0;
                           const summaryParts = [
                             item.staffName ? `Staff: ${item.staffName}` : null,
                             unitCount > 0 ? `${unitCount} ${unitCount === 1 ? "unit" : "units"}` : null,
                           ].filter(Boolean);
 
+                          if (summaryParts.length === 0 && !(settlementMode === "advance" && hasPartialProducts)) {
+                            return null;
+                          }
+
                           return (
                             <div className="mt-0.5 flex items-center gap-2 flex-wrap">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  if (srv) {
-                                    setPartialUnitsModalTarget({
-                                      service: srv,
-                                      quantity: item.quantity || 1,
-                                      initialSelection: item.selectedUnits,
-                                      initialStaffName: item.staffName,
-                                    });
-                                  }
-                                }}
-                                className="text-[11.5px] font-medium text-galla-teal hover:underline cursor-pointer text-left"
-                              >
-                                {hasMeta
-                                  ? settlementMode !== "advance" && hasPartialProducts && unitCount === 0
-                                    ? `${summaryParts.join(" • ")} • + Add Product Used`
-                                    : `${summaryParts.join(" • ")} (Edit)`
-                                  : settlementMode === "advance"
-                                    ? "+ Staff (Optional)"
-                                    : hasPartialProducts
-                                      ? "+ Staff & Units"
-                                      : "+ Staff (Optional)"}
-                              </button>
+                              {summaryParts.length > 0 && (
+                                <span className="text-[11px] font-medium text-galla-teal">
+                                  {summaryParts.join(" • ")}
+                                </span>
+                              )}
                               {settlementMode === "advance" && hasPartialProducts && (
                                 <span className="text-[10.5px] text-amber-800">
-                                  &bull; Units at completion
+                                  {summaryParts.length > 0 ? "• " : ""}Units at completion
                                 </span>
                               )}
                             </div>
@@ -3635,19 +3682,25 @@ export function NewOrderModal({
         </div>
       )}
 
-      {/* Select Partial Product Units Modal */}
-      {partialUnitsModalTarget && (
-        <SelectPartialUnitsModal
-          key={`${partialUnitsModalTarget.service.id}-${partialUnitsModalTarget.quantity}-${settlementMode}`}
+      {/* Unified Services Staff & Product Units Modal */}
+      {isServicesUnitsModalOpen && selectedServiceItems.length > 0 && (
+        <SelectServicesUnitsModal
+          key={`${selectedServiceItems.map((s) => s.id).join("-")}-${settlementMode}`}
           isOpen={true}
-          onClose={() => setPartialUnitsModalTarget(null)}
-          service={partialUnitsModalTarget.service}
-          quantity={partialUnitsModalTarget.quantity}
-          initialSelection={partialUnitsModalTarget.initialSelection}
-          initialStaffName={partialUnitsModalTarget.initialStaffName}
+          onClose={() => setIsServicesUnitsModalOpen(false)}
+          items={selectedServiceItems.map((s) => ({
+            key: s.id,
+            serviceId: s.id,
+            name: s.name,
+            quantity: s.quantity || 1,
+            service: services.find((sv) => sv.id === s.id),
+            initialStaffName: s.staffName,
+            initialUnits: s.selectedUnits,
+          }))}
           availableProducts={liveProducts}
+          staffSuggestions={savedStaffNames}
           staffOnly={settlementMode === "advance"}
-          onConfirm={handleConfirmPartialUnits}
+          onConfirm={handleConfirmServicesUnits}
           onRefreshProducts={fetchLiveProducts}
         />
       )}
@@ -3667,6 +3720,7 @@ export function NewOrderModal({
             packageUnitsModalTarget.initialStaffAssignments
           }
           availableProducts={liveProducts}
+          staffSuggestions={savedStaffNames}
           staffOnly={settlementMode === "advance"}
           onConfirm={handleConfirmPackageUnits}
           onRefreshProducts={fetchLiveProducts}

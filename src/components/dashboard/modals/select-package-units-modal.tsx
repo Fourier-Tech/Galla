@@ -10,6 +10,7 @@ import {
   Loader2,
   User,
   Layers,
+  Scissors,
 } from "lucide-react";
 import {
   DashboardService,
@@ -20,151 +21,248 @@ import {
 import { openProductUnitAction } from "@/app/dashboard/actions";
 import { SelectedPartialUnit } from "./select-partial-units-modal";
 
-interface SelectPackageUnitsModalProps {
+export interface ServiceUnitsItem {
+  key: string;
+  serviceId: string;
+  name: string;
+  quantity?: number;
+  service?: DashboardService;
+  initialStaffName?: string;
+  initialUnits?: SelectedPartialUnit[];
+}
+
+interface ResolvedServiceEntry {
+  key: string;
+  serviceId: string;
+  name: string;
+  quantity: number;
+  fullService?: DashboardService;
+  partialProducts: Array<{
+    productId: string;
+    name: string;
+    usageType?: "one_time" | "partial";
+  }>;
+}
+
+interface InternalSelectedUnit {
+  entryKey: string;
+  unit: SelectedPartialUnit;
+}
+
+interface StaffNameInputProps {
+  value: string;
+  onChange: (val: string) => void;
+  placeholder: string;
+  suggestions: string[];
+  showLeadingIcon?: boolean;
+  inputClassName: string;
+  wrapperClassName?: string;
+}
+
+function StaffNameInput({
+  value,
+  onChange,
+  placeholder,
+  suggestions,
+  showLeadingIcon = false,
+  inputClassName,
+  wrapperClassName = "",
+}: StaffNameInputProps) {
+  const [isFocused, setIsFocused] = useState(false);
+
+  const normalizedQuery = value.trim().toLowerCase();
+  const filteredSuggestions = suggestions.filter((name) =>
+    normalizedQuery ? name.toLowerCase().includes(normalizedQuery) : true
+  );
+  const isExactSingleMatch =
+    filteredSuggestions.length === 1 &&
+    filteredSuggestions[0].toLowerCase() === normalizedQuery;
+  const showDropdown =
+    isFocused && filteredSuggestions.length > 0 && !isExactSingleMatch;
+
+  return (
+    <div className={`relative ${wrapperClassName}`}>
+      {showLeadingIcon && (
+        <div className="absolute inset-y-0 left-0 pl-2.5 flex items-center pointer-events-none text-galla-ink-soft">
+          <User className="h-3.5 w-3.5" />
+        </div>
+      )}
+      <input
+        type="text"
+        value={value}
+        onFocus={() => setIsFocused(true)}
+        onBlur={() => setIsFocused(false)}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") {
+            setIsFocused(false);
+          }
+        }}
+        onChange={(e) => {
+          onChange(e.target.value);
+          setIsFocused(true);
+        }}
+        placeholder={placeholder}
+        autoComplete="off"
+        className={inputClassName}
+      />
+
+      {showDropdown && (
+        <div className="absolute left-0 right-0 top-full mt-1 z-30 bg-galla-surface border border-galla-line rounded-[5px] shadow-lg max-h-40 overflow-y-auto py-1">
+          <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-galla-ink-soft border-b border-galla-line/50">
+            Saved Staff Suggestions
+          </div>
+          {filteredSuggestions.map((name) => (
+            <button
+              key={name}
+              type="button"
+              onMouseDown={(e) => {
+                e.preventDefault();
+                onChange(name);
+                setIsFocused(false);
+              }}
+              className="w-full px-2.5 py-1.5 text-left text-[12px] text-galla-ink hover:bg-galla-teal-soft/60 hover:text-galla-teal flex items-center gap-2 transition-colors cursor-pointer"
+            >
+              <User className="h-3 w-3 text-galla-ink-soft shrink-0" />
+              <span className="truncate font-medium">{name}</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+interface ServiceGroupUnitsCoreProps {
   isOpen: boolean;
   onClose: () => void;
-  pkg: DashboardPackage;
-  services: DashboardService[];
-  quantity: number;
-  initialSelection?: SelectedPartialUnit[];
-  initialStaffName?: string;
-  initialStaffAssignments?: Record<string, string>;
+  mode: "package" | "services";
+  title: string;
+  badgeLabel: string;
+  subtitle: React.ReactNode;
+  confirmLabel: string;
+  entries: ResolvedServiceEntry[];
+  initialEntries: InternalSelectedUnit[];
+  initialAssignments: Record<string, string>;
+  initialCommonStaffName: string;
+  initialApplySameStaff: boolean;
+  resetTriggerKey: string;
   availableProducts: DashboardProduct[];
+  staffSuggestions?: string[];
   staffOnly?: boolean;
-  onConfirm: (
-    selectedUnits: SelectedPartialUnit[],
-    primaryStaffName: string,
-    staffAssignments: Record<string, string>
-  ) => void;
+  onConfirmResult: (result: {
+    finalUnits: SelectedPartialUnit[];
+    unitsByKey: Record<string, SelectedPartialUnit[]>;
+    staffAssignments: Record<string, string>;
+    primaryStaff: string;
+  }) => void;
   onRefreshProducts: () => Promise<void>;
 }
 
-const EMPTY_SELECTION: SelectedPartialUnit[] = [];
-const EMPTY_ASSIGNMENTS: Record<string, string> = {};
-
-export function SelectPackageUnitsModal({
+function ServiceGroupUnitsModalCore({
   isOpen,
   onClose,
-  pkg,
-  services,
-  quantity,
-  initialSelection = EMPTY_SELECTION,
-  initialStaffName = "",
-  initialStaffAssignments = EMPTY_ASSIGNMENTS,
+  mode,
+  title,
+  badgeLabel,
+  subtitle,
+  confirmLabel,
+  entries,
+  initialEntries,
+  initialAssignments,
+  initialCommonStaffName,
+  initialApplySameStaff,
+  resetTriggerKey,
   availableProducts,
+  staffSuggestions = [],
   staffOnly = false,
-  onConfirm,
+  onConfirmResult,
   onRefreshProducts,
-}: SelectPackageUnitsModalProps) {
-  const initialUniqueStaff = Array.from(
-    new Set(Object.values(initialStaffAssignments || {}).filter(Boolean))
+}: ServiceGroupUnitsCoreProps) {
+  const uniqueSuggestions = Array.from(
+    new Set(staffSuggestions.map((s) => s.trim()).filter(Boolean))
   );
-  const initialHasComma = Boolean(initialStaffName && initialStaffName.includes(","));
-  const initialHasMultiple = initialUniqueStaff.length > 1 || initialHasComma;
-
-  const buildInitialAssignments = () => {
-    if (initialStaffAssignments && Object.keys(initialStaffAssignments).length > 0) {
-      return initialStaffAssignments;
-    }
-    if (initialStaffName && initialStaffName.includes(",")) {
-      const parts = initialStaffName.split(",").map((s) => s.trim()).filter(Boolean);
-      const res: Record<string, string> = {};
-      (pkg.services || []).forEach((s, idx) => {
-        if (parts[idx]) res[s.serviceId] = parts[idx];
-      });
-      return res;
-    }
-    return EMPTY_ASSIGNMENTS;
-  };
-
-  const [commonStaffName, setCommonStaffName] = useState(
-    () => (initialHasComma ? "" : (initialStaffName || (initialUniqueStaff.length === 1 ? initialUniqueStaff[0] : "")))
-  );
-  const [applySameStaff, setApplySameStaff] = useState(!initialHasMultiple);
-  const [staffAssignments, setStaffAssignments] = useState<Record<string, string>>(
-    buildInitialAssignments
-  );
-  const [selectedUnits, setSelectedUnits] = useState<SelectedPartialUnit[]>(
-    () => initialSelection || EMPTY_SELECTION
-  );
+  const [commonStaffName, setCommonStaffName] = useState(initialCommonStaffName);
+  const [applySameStaff, setApplySameStaff] = useState(initialApplySameStaff);
+  const [staffAssignments, setStaffAssignments] =
+    useState<Record<string, string>>(initialAssignments);
+  const [selectedEntries, setSelectedEntries] =
+    useState<InternalSelectedUnit[]>(initialEntries);
   const [openingProductId, setOpeningProductId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  // Sync state if modal reopens
   const prevOpenRef = React.useRef(isOpen);
   useEffect(() => {
     if (isOpen && !prevOpenRef.current) {
-      const hasComma = Boolean(initialStaffName && initialStaffName.includes(","));
-      const unique = Array.from(
-        new Set(Object.values(initialStaffAssignments || {}).filter(Boolean))
-      );
-      const hasMultiple = unique.length > 1 || hasComma;
-      setCommonStaffName(hasComma ? "" : (initialStaffName || (unique.length === 1 ? unique[0] : "")));
-      
-      let initAssignments = initialStaffAssignments || EMPTY_ASSIGNMENTS;
-      if (hasComma && Object.keys(initAssignments).length === 0) {
-        const parts = (initialStaffName || "").split(",").map((s) => s.trim()).filter(Boolean);
-        const map: Record<string, string> = {};
-        (pkg.services || []).forEach((s, idx) => {
-          if (parts[idx]) map[s.serviceId] = parts[idx];
-        });
-        initAssignments = map;
-      }
-      setStaffAssignments(initAssignments);
-      setSelectedUnits(initialSelection || EMPTY_SELECTION);
-      setApplySameStaff(!hasMultiple);
+      setCommonStaffName(initialCommonStaffName);
+      setApplySameStaff(initialApplySameStaff);
+      setStaffAssignments(initialAssignments);
+      setSelectedEntries(initialEntries);
       setErrorMsg(null);
     }
     prevOpenRef.current = isOpen;
-  }, [isOpen, initialStaffName, initialStaffAssignments, initialSelection, pkg.services]);
+  }, [
+    isOpen,
+    resetTriggerKey,
+    initialCommonStaffName,
+    initialApplySameStaff,
+    initialAssignments,
+    initialEntries,
+  ]);
 
   if (!isOpen) return null;
 
-  // Resolve bundled full services from catalog
-  const bundledServices = (pkg.services || []).map((sItem, index) => {
-    const full = services.find((s) => s.id === sItem.serviceId);
-    const partialProducts = (full?.products || []).filter(
-      (p) => p.usageType === "partial"
-    );
-    return {
-      index,
-      serviceId: sItem.serviceId,
-      name: sItem.name || full?.name || `Service #${index + 1}`,
-      fullService: full,
-      partialProducts,
-    };
-  });
+  const handleToggleSameStaff = (checked: boolean) => {
+    if (!checked && commonStaffName.trim()) {
+      const trimmed = commonStaffName.trim();
+      setStaffAssignments((prev) => {
+        const next = { ...prev };
+        for (const entry of entries) {
+          if (!next[entry.key]?.trim()) {
+            next[entry.key] = trimmed;
+          }
+        }
+        return next;
+      });
+    } else if (checked && !commonStaffName.trim()) {
+      const firstAssigned = entries
+        .map((entry) => staffAssignments[entry.key]?.trim())
+        .find(Boolean);
+      if (firstAssigned) {
+        setCommonStaffName(firstAssigned);
+      }
+    }
+    setApplySameStaff(checked);
+  };
 
-  const getEffectiveStaff = (serviceId: string) => {
+  const getEffectiveStaff = (entryKey: string) => {
     if (applySameStaff) {
       return commonStaffName.trim();
     }
-    return (staffAssignments[serviceId] || "").trim();
+    return (staffAssignments[entryKey] || "").trim();
   };
 
-  const handleStaffChangeForService = (serviceId: string, val: string) => {
+  const handleStaffChangeForService = (entryKey: string, val: string) => {
     setStaffAssignments((prev) => ({
       ...prev,
-      [serviceId]: val,
+      [entryKey]: val,
     }));
   };
 
   const isUnitSelected = (
-    serviceId: string,
+    entryKey: string,
     productId: string,
     unitId: string
   ) => {
-    return selectedUnits.some(
-      (u) =>
-        u.productId === productId &&
-        u.unitId === unitId &&
-        (!u.serviceId || u.serviceId === serviceId)
+    return selectedEntries.some(
+      (item) =>
+        item.entryKey === entryKey &&
+        item.unit.productId === productId &&
+        item.unit.unitId === unitId
     );
   };
 
   const handleToggleUnit = (
-    serviceId: string,
-    serviceName: string,
+    entry: ResolvedServiceEntry,
     prod: DashboardProduct,
     unit: DashboardOpenUnit
   ) => {
@@ -172,45 +270,46 @@ export function SelectPackageUnitsModal({
     const prodId = String(prod.id);
     const unitId = unit.id;
 
-    setSelectedUnits((prev) => {
+    setSelectedEntries((prev) => {
       const exists = prev.some(
-        (u) =>
-          u.productId === prodId &&
-          u.unitId === unitId &&
-          u.serviceId === serviceId
+        (item) =>
+          item.entryKey === entry.key &&
+          item.unit.productId === prodId &&
+          item.unit.unitId === unitId
       );
 
       if (exists) {
         return prev.filter(
-          (u) =>
+          (item) =>
             !(
-              u.productId === prodId &&
-              u.unitId === unitId &&
-              u.serviceId === serviceId
+              item.entryKey === entry.key &&
+              item.unit.productId === prodId &&
+              item.unit.unitId === unitId
             )
         );
-      } else {
-        const staff = getEffectiveStaff(serviceId);
-        return [
-          ...prev,
-          {
+      }
+      const staff = getEffectiveStaff(entry.key);
+      return [
+        ...prev,
+        {
+          entryKey: entry.key,
+          unit: {
             qtyIndex: 0,
-            serviceId,
-            serviceName,
+            serviceId: entry.serviceId,
+            serviceName: entry.name,
             productId: prodId,
             productName: prod.name,
             unitId,
             unitNumber: unit.unitNumber,
             staffName: staff || undefined,
           },
-        ];
-      }
+        },
+      ];
     });
   };
 
   const handleOpenNewUnit = async (
-    serviceId: string,
-    serviceName: string,
+    entry: ResolvedServiceEntry,
     product: DashboardProduct
   ) => {
     const prodId = String(product.id);
@@ -231,21 +330,21 @@ export function SelectPackageUnitsModal({
 
       if (res.success && res.newUnit) {
         await onRefreshProducts();
-        const newUnitId = res.newUnit.id;
-        const newUnitNum = res.newUnit.unitNumber;
-        const staff = getEffectiveStaff(serviceId);
-
-        setSelectedUnits((prev) => [
+        const staff = getEffectiveStaff(entry.key);
+        setSelectedEntries((prev) => [
           ...prev,
           {
-            qtyIndex: 0,
-            serviceId,
-            serviceName,
-            productId: prodId,
-            productName: product.name,
-            unitId: newUnitId,
-            unitNumber: newUnitNum,
-            staffName: staff || undefined,
+            entryKey: entry.key,
+            unit: {
+              qtyIndex: 0,
+              serviceId: entry.serviceId,
+              serviceName: entry.name,
+              productId: prodId,
+              productName: product.name,
+              unitId: res.newUnit!.id,
+              unitNumber: res.newUnit!.unitNumber,
+              staffName: staff || undefined,
+            },
           },
         ]);
       } else {
@@ -261,28 +360,34 @@ export function SelectPackageUnitsModal({
   const handleConfirm = () => {
     setErrorMsg(null);
 
-    // Build finalized assignments and attach staff to each unit (all optional)
     const finalAssignments: Record<string, string> = {};
-    for (const bSvc of bundledServices) {
-      const staff = getEffectiveStaff(bSvc.serviceId);
+    for (const entry of entries) {
+      const staff = getEffectiveStaff(entry.key);
       if (staff) {
-        finalAssignments[bSvc.serviceId] = staff;
+        finalAssignments[entry.key] = staff;
       }
     }
 
     const trimmedCommonStaff = commonStaffName.trim();
-    const finalUnits = staffOnly
-      ? []
-      : selectedUnits.map((u) => {
-          const sId = u.serviceId || "";
-          const unitStaff = finalAssignments[sId] || trimmedCommonStaff || undefined;
-          return {
-            ...u,
-            staffName: unitStaff,
-          };
-        });
+    const unitsByKey: Record<string, SelectedPartialUnit[]> = {};
+    const finalUnits: SelectedPartialUnit[] = [];
 
-    // Primary staff label: if common staff entered, use it; otherwise join unique staff
+    if (!staffOnly) {
+      for (const item of selectedEntries) {
+        const unitStaff =
+          finalAssignments[item.entryKey] || trimmedCommonStaff || undefined;
+        const cleanUnit: SelectedPartialUnit = {
+          ...item.unit,
+          staffName: unitStaff,
+        };
+        finalUnits.push(cleanUnit);
+        if (!unitsByKey[item.entryKey]) {
+          unitsByKey[item.entryKey] = [];
+        }
+        unitsByKey[item.entryKey].push(cleanUnit);
+      }
+    }
+
     const uniqueStaff = Array.from(
       new Set(Object.values(finalAssignments).filter(Boolean))
     );
@@ -290,7 +395,12 @@ export function SelectPackageUnitsModal({
       trimmedCommonStaff ||
       (uniqueStaff.length > 0 ? uniqueStaff.join(", ") : "");
 
-    onConfirm(finalUnits, primaryStaff, finalAssignments);
+    onConfirmResult({
+      finalUnits,
+      unitsByKey,
+      staffAssignments: finalAssignments,
+      primaryStaff,
+    });
     onClose();
   };
 
@@ -299,25 +409,35 @@ export function SelectPackageUnitsModal({
       <div className="w-full max-w-xl bg-galla-surface border border-galla-line rounded-[8px] shadow-2xl flex flex-col max-h-[90dvh] overflow-hidden">
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-galla-line bg-galla-paper/50">
-          <div className="flex items-center gap-2.5">
-            <div className="h-8 w-8 rounded-[6px] bg-amber-50 text-amber-800 border border-amber-200 flex items-center justify-center shadow-2xs">
-              <Layers className="h-4.5 w-4.5" />
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div
+              className={`h-8 w-8 rounded-[6px] border flex items-center justify-center shadow-2xs shrink-0 ${
+                mode === "package"
+                  ? "bg-amber-50 text-amber-800 border-amber-200"
+                  : "bg-galla-teal-soft text-galla-teal border-galla-teal/25"
+              }`}
+            >
+              {mode === "package" ? (
+                <Layers className="h-4.5 w-4.5" />
+              ) : (
+                <Scissors className="h-4 w-4" />
+              )}
             </div>
-            <div>
-              <h3 className="font-semibold text-[14.5px] text-galla-ink flex items-center gap-2">
-                <span>
-                  {staffOnly
-                    ? "Package Services & Staff (Optional)"
-                    : "Configure Package Services, Units & Staff (Optional)"}
-                </span>
-                <span className="text-[10px] uppercase font-bold tracking-wider px-1.5 py-0.2 rounded-[4px] bg-amber-100 text-amber-900 border border-amber-300">
-                  Package
+            <div className="min-w-0">
+              <h3 className="font-semibold text-[14.5px] text-galla-ink flex items-center gap-2 flex-wrap">
+                <span>{title}</span>
+                <span
+                  className={`text-[10px] uppercase font-bold tracking-wider px-1.5 py-0.2 rounded-[4px] border ${
+                    mode === "package"
+                      ? "bg-amber-100 text-amber-900 border-amber-300"
+                      : "bg-galla-teal-soft text-galla-teal border-galla-teal/30"
+                  }`}
+                >
+                  {badgeLabel}
                 </span>
               </h3>
-              <p className="text-[11.5px] text-galla-ink-soft">
-                <span className="font-medium text-galla-ink">{pkg.name}</span>
-                <span> &bull; {bundledServices.length} Bundled Services</span>
-                {quantity > 1 && ` (Qty: ${quantity})`}
+              <p className="text-[11.5px] text-galla-ink-soft truncate">
+                {subtitle}
               </p>
             </div>
           </div>
@@ -331,7 +451,7 @@ export function SelectPackageUnitsModal({
         </div>
 
         {/* Global Staff Assignment Bar */}
-        <div className="px-5 py-3 bg-galla-paper/30 border-b border-galla-line space-y-2 shrink-0">
+        <div className="px-5 py-3 bg-galla-paper/30 border-b border-galla-line space-y-2 shrink-0 relative z-20">
           <div className="flex items-center justify-between flex-wrap gap-2">
             <label className="text-[12px] font-semibold text-galla-ink flex items-center gap-1.5">
               <User className="h-3.5 w-3.5 text-galla-teal" />
@@ -341,7 +461,7 @@ export function SelectPackageUnitsModal({
               <input
                 type="checkbox"
                 checked={applySameStaff}
-                onChange={(e) => setApplySameStaff(e.target.checked)}
+                onChange={(e) => handleToggleSameStaff(e.target.checked)}
                 className="h-3.5 w-3.5 rounded-[3px] border-galla-line text-galla-teal focus:ring-galla-teal"
               />
               <span>Same staff for all services</span>
@@ -349,23 +469,20 @@ export function SelectPackageUnitsModal({
           </div>
 
           {applySameStaff && (
-            <div className="relative animate-in fade-in-50">
-              <div className="absolute inset-y-0 left-0 pl-2.5 flex items-center pointer-events-none text-galla-ink-soft">
-                <User className="h-3.5 w-3.5" />
-              </div>
-              <input
-                type="text"
-                value={commonStaffName}
-                onChange={(e) => setCommonStaffName(e.target.value)}
-                placeholder="e.g. Pooja, Sneha (applies to all services)..."
-                className="w-full pl-8 pr-3 py-1.5 text-[12.5px] rounded-[5px] border border-galla-line bg-galla-surface text-galla-ink placeholder:text-galla-ink-soft focus:outline-none focus:ring-1.5 focus:ring-galla-teal focus:border-galla-teal transition-all"
-              />
-            </div>
+            <StaffNameInput
+              value={commonStaffName}
+              onChange={setCommonStaffName}
+              placeholder="e.g. Pooja, Sneha (applies to all services)..."
+              suggestions={uniqueSuggestions}
+              showLeadingIcon={true}
+              wrapperClassName="animate-in fade-in-50"
+              inputClassName="w-full pl-8 pr-3 py-1.5 text-[12.5px] rounded-[5px] border border-galla-line bg-galla-surface text-galla-ink placeholder:text-galla-ink-soft focus:outline-none focus:ring-1.5 focus:ring-galla-teal focus:border-galla-teal transition-all"
+            />
           )}
         </div>
 
         {/* Scrollable Services & Products Body */}
-        <div className="p-5 overflow-y-auto space-y-5 text-[13px] flex-1">
+        <div className="p-5 pb-12 overflow-y-auto space-y-5 text-[13px] flex-1">
           {errorMsg && (
             <div className="p-2.5 rounded-[5px] bg-rose-50 border border-rose-200 text-rose-800 text-[12px] flex items-center gap-2">
               <AlertCircle className="h-4 w-4 shrink-0 text-rose-600" />
@@ -380,15 +497,15 @@ export function SelectPackageUnitsModal({
           )}
 
           <div className="space-y-4">
-            {bundledServices.map((bSvc, sIdx) => {
+            {entries.map((bSvc, sIdx) => {
               const hasPartial = bSvc.partialProducts.length > 0;
               const currentStaff = applySameStaff
                 ? commonStaffName
-                : staffAssignments[bSvc.serviceId] || "";
+                : staffAssignments[bSvc.key] || "";
 
               return (
                 <div
-                  key={bSvc.serviceId || sIdx}
+                  key={bSvc.key || sIdx}
                   className="p-3.5 bg-galla-surface border border-galla-line rounded-[7px] space-y-3 shadow-2xs"
                 >
                   {/* Service Header */}
@@ -400,6 +517,11 @@ export function SelectPackageUnitsModal({
                       <span className="font-semibold text-galla-ink text-[13.5px] truncate">
                         {bSvc.name}
                       </span>
+                      {bSvc.quantity > 1 && (
+                        <span className="text-[11px] font-semibold px-1.5 py-0.2 rounded-[4px] bg-galla-paper border border-galla-line text-galla-ink shrink-0">
+                          ×{bSvc.quantity}
+                        </span>
+                      )}
                     </div>
 
                     {bSvc.fullService?.category && (
@@ -447,12 +569,11 @@ export function SelectPackageUnitsModal({
                               </div>
                             </div>
 
-                            {/* Open Units Buttons */}
                             {openUnits.length > 0 ? (
                               <div className="flex flex-wrap gap-1.5 pt-0.5">
                                 {openUnits.map((unit) => {
                                   const selected = isUnitSelected(
-                                    bSvc.serviceId,
+                                    bSvc.key,
                                     String(prod?.id),
                                     unit.id
                                   );
@@ -461,13 +582,7 @@ export function SelectPackageUnitsModal({
                                       key={unit.id}
                                       type="button"
                                       onClick={() =>
-                                        prod &&
-                                        handleToggleUnit(
-                                          bSvc.serviceId,
-                                          bSvc.name,
-                                          prod,
-                                          unit
-                                        )
+                                        prod && handleToggleUnit(bSvc, prod, unit)
                                       }
                                       className={`px-2.5 py-1 rounded-[4px] text-[11.5px] font-medium border flex items-center gap-1.5 transition-all cursor-pointer ${
                                         selected
@@ -491,13 +606,7 @@ export function SelectPackageUnitsModal({
                                 {sealedStock > 0 && prod && (
                                   <button
                                     type="button"
-                                    onClick={() =>
-                                      handleOpenNewUnit(
-                                        bSvc.serviceId,
-                                        bSvc.name,
-                                        prod
-                                      )
-                                    }
+                                    onClick={() => handleOpenNewUnit(bSvc, prod)}
                                     disabled={isOpening}
                                     className="px-2 py-1 rounded-[4px] text-[11px] font-medium border border-dashed border-purple-300 text-purple-700 hover:bg-purple-50 transition-colors flex items-center gap-1 cursor-pointer disabled:opacity-50"
                                   >
@@ -517,13 +626,7 @@ export function SelectPackageUnitsModal({
                                 </span>
                                 <button
                                   type="button"
-                                  onClick={() =>
-                                    handleOpenNewUnit(
-                                      bSvc.serviceId,
-                                      bSvc.name,
-                                      prod
-                                    )
-                                  }
+                                  onClick={() => handleOpenNewUnit(bSvc, prod)}
                                   disabled={isOpening}
                                   className="px-2 py-0.5 bg-galla-teal text-white rounded-[3px] text-[11px] font-medium hover:opacity-95 transition-opacity flex items-center gap-1 cursor-pointer disabled:opacity-50 shrink-0"
                                 >
@@ -557,17 +660,15 @@ export function SelectPackageUnitsModal({
                       <span className="text-[11.5px] font-medium text-galla-ink-soft shrink-0">
                         Staff for this service:
                       </span>
-                      <input
-                        type="text"
+                      <StaffNameInput
                         value={currentStaff}
-                        onChange={(e) =>
-                          handleStaffChangeForService(
-                            bSvc.serviceId,
-                            e.target.value
-                          )
+                        onChange={(val) =>
+                          handleStaffChangeForService(bSvc.key, val)
                         }
                         placeholder="e.g. Pooja, Sneha..."
-                        className="flex-1 px-2.5 py-1 text-[12px] rounded-[4px] border border-galla-line bg-galla-surface text-galla-ink placeholder:text-galla-ink-soft focus:outline-none focus:ring-1 focus:ring-galla-teal"
+                        suggestions={uniqueSuggestions}
+                        wrapperClassName="flex-1"
+                        inputClassName="w-full px-2.5 py-1 text-[12px] rounded-[4px] border border-galla-line bg-galla-surface text-galla-ink placeholder:text-galla-ink-soft focus:outline-none focus:ring-1 focus:ring-galla-teal"
                       />
                     </div>
                   )}
@@ -578,7 +679,7 @@ export function SelectPackageUnitsModal({
         </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-between px-5 py-3 border-t border-galla-line bg-galla-paper/30 shrink-0">
+        <div className="flex items-center justify-between gap-2 px-5 py-3 border-t border-galla-line bg-galla-paper/30 shrink-0">
           <button
             type="button"
             onClick={onClose}
@@ -588,10 +689,10 @@ export function SelectPackageUnitsModal({
           </button>
 
           <div className="flex items-center gap-3">
-            {selectedUnits.length > 0 && (
+            {selectedEntries.length > 0 && (
               <span className="text-[11.5px] text-galla-ink-soft">
-                {selectedUnits.length}{" "}
-                {selectedUnits.length === 1 ? "unit" : "units"} selected
+                {selectedEntries.length}{" "}
+                {selectedEntries.length === 1 ? "unit" : "units"} selected
               </span>
             )}
             <button
@@ -599,11 +700,246 @@ export function SelectPackageUnitsModal({
               onClick={handleConfirm}
               className="px-4 py-1.5 bg-galla-teal text-white rounded-[5px] text-[12.5px] font-semibold hover:opacity-95 transition-opacity cursor-pointer shadow-2xs"
             >
-              Confirm Package Selection
+              {confirmLabel}
             </button>
           </div>
         </div>
       </div>
     </div>
+  );
+}
+
+interface SelectPackageUnitsModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  pkg: DashboardPackage;
+  services: DashboardService[];
+  quantity: number;
+  initialSelection?: SelectedPartialUnit[];
+  initialStaffName?: string;
+  initialStaffAssignments?: Record<string, string>;
+  availableProducts: DashboardProduct[];
+  staffSuggestions?: string[];
+  staffOnly?: boolean;
+  onConfirm: (
+    selectedUnits: SelectedPartialUnit[],
+    primaryStaffName: string,
+    staffAssignments: Record<string, string>
+  ) => void;
+  onRefreshProducts: () => Promise<void>;
+}
+
+const EMPTY_SELECTION: SelectedPartialUnit[] = [];
+const EMPTY_ASSIGNMENTS: Record<string, string> = {};
+
+export function SelectPackageUnitsModal({
+  isOpen,
+  onClose,
+  pkg,
+  services,
+  quantity,
+  initialSelection = EMPTY_SELECTION,
+  initialStaffName = "",
+  initialStaffAssignments = EMPTY_ASSIGNMENTS,
+  availableProducts,
+  staffSuggestions,
+  staffOnly = false,
+  onConfirm,
+  onRefreshProducts,
+}: SelectPackageUnitsModalProps) {
+  const entries: ResolvedServiceEntry[] = (pkg.services || []).map((sItem, index) => {
+    const full = services.find((s) => s.id === sItem.serviceId);
+    const partialProducts = (full?.products || []).filter(
+      (p) => p.usageType === "partial"
+    );
+    return {
+      key: sItem.serviceId || String(index),
+      serviceId: sItem.serviceId,
+      name: sItem.name || full?.name || `Service #${index + 1}`,
+      quantity,
+      fullService: full,
+      partialProducts,
+    };
+  });
+
+  const initialUniqueStaff = Array.from(
+    new Set(Object.values(initialStaffAssignments || {}).filter(Boolean))
+  );
+  const initialHasComma = Boolean(initialStaffName && initialStaffName.includes(","));
+  const initialHasMultiple = initialUniqueStaff.length > 1 || initialHasComma;
+
+  const initAssignments = (() => {
+    if (initialStaffAssignments && Object.keys(initialStaffAssignments).length > 0) {
+      return initialStaffAssignments;
+    }
+    if (initialHasComma && initialStaffName) {
+      const parts = initialStaffName.split(",").map((s) => s.trim()).filter(Boolean);
+      const res: Record<string, string> = {};
+      entries.forEach((s, idx) => {
+        if (parts[idx]) res[s.key] = parts[idx];
+      });
+      return res;
+    }
+    return EMPTY_ASSIGNMENTS;
+  })();
+
+  const defaultEntryKey = entries[0]?.key || "";
+  const initialEntries: InternalSelectedUnit[] = (initialSelection || EMPTY_SELECTION).map(
+    (unit) => {
+      const matchingEntry = entries.find((e) => e.serviceId === unit.serviceId);
+      return {
+        entryKey: matchingEntry?.key || unit.serviceId || defaultEntryKey,
+        unit,
+      };
+    }
+  );
+
+  return (
+    <ServiceGroupUnitsModalCore
+      isOpen={isOpen}
+      onClose={onClose}
+      mode="package"
+      title={
+        staffOnly
+          ? "Package Services & Staff (Optional)"
+          : "Configure Package Services, Units & Staff (Optional)"
+      }
+      badgeLabel="Package"
+      subtitle={
+        <>
+          <span className="font-medium text-galla-ink">{pkg.name}</span>
+          <span> &bull; {entries.length} Bundled Services</span>
+          {quantity > 1 && ` (Qty: ${quantity})`}
+        </>
+      }
+      confirmLabel="Confirm Package Selection"
+      entries={entries}
+      initialEntries={initialEntries}
+      initialAssignments={initAssignments}
+      initialCommonStaffName={
+        initialHasComma
+          ? ""
+          : initialStaffName ||
+            (initialUniqueStaff.length === 1 ? initialUniqueStaff[0] : "")
+      }
+      initialApplySameStaff={!initialHasMultiple}
+      resetTriggerKey={`pkg-${pkg.id}`}
+      availableProducts={availableProducts}
+      staffSuggestions={staffSuggestions}
+      staffOnly={staffOnly}
+      onConfirmResult={({ finalUnits, primaryStaff, staffAssignments }) => {
+        onConfirm(finalUnits, primaryStaff, staffAssignments);
+      }}
+      onRefreshProducts={onRefreshProducts}
+    />
+  );
+}
+
+interface SelectServicesUnitsModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  items: ServiceUnitsItem[];
+  availableProducts: DashboardProduct[];
+  staffSuggestions?: string[];
+  staffOnly?: boolean;
+  onConfirm: (
+    unitsByKey: Record<string, SelectedPartialUnit[]>,
+    staffByKey: Record<string, string>
+  ) => void;
+  onRefreshProducts: () => Promise<void>;
+}
+
+export function SelectServicesUnitsModal({
+  isOpen,
+  onClose,
+  items,
+  availableProducts,
+  staffSuggestions,
+  staffOnly = false,
+  onConfirm,
+  onRefreshProducts,
+}: SelectServicesUnitsModalProps) {
+  const entries: ResolvedServiceEntry[] = items.map((item) => {
+    const partialProducts = (item.service?.products || []).filter(
+      (p) => p.usageType === "partial"
+    );
+    return {
+      key: item.key,
+      serviceId: item.serviceId,
+      name: item.name,
+      quantity: item.quantity || 1,
+      fullService: item.service,
+      partialProducts,
+    };
+  });
+
+  const initAssignments: Record<string, string> = {};
+  for (const item of items) {
+    if (item.initialStaffName?.trim()) {
+      initAssignments[item.key] = item.initialStaffName.trim();
+    }
+  }
+
+  const assignedValues = items
+    .map((item) => item.initialStaffName?.trim() || "")
+    .filter(Boolean);
+  const uniqueStaff = Array.from(new Set(assignedValues));
+  const everyServiceSharesOneStaff =
+    entries.length > 0 &&
+    assignedValues.length === entries.length &&
+    uniqueStaff.length === 1;
+  const anyServiceUnassignedWithDifferent =
+    uniqueStaff.length > 1 ||
+    (assignedValues.length > 0 && assignedValues.length < entries.length);
+
+  const initialCommonStaff = everyServiceSharesOneStaff ? uniqueStaff[0] : "";
+  const initialApplySameStaff =
+    assignedValues.length === 0 ? true : !anyServiceUnassignedWithDifferent;
+
+  const initialEntries: InternalSelectedUnit[] = items.flatMap((item) =>
+    (item.initialUnits || []).map((unit) => ({
+      entryKey: item.key,
+      unit: {
+        ...unit,
+        serviceId: unit.serviceId || item.serviceId,
+        serviceName: unit.serviceName || item.name,
+      },
+    }))
+  );
+
+  return (
+    <ServiceGroupUnitsModalCore
+      isOpen={isOpen}
+      onClose={onClose}
+      mode="services"
+      title={
+        staffOnly
+          ? "Services & Staff (Optional)"
+          : "Configure Services, Units & Staff (Optional)"
+      }
+      badgeLabel="Services"
+      subtitle={
+        <>
+          <span className="font-medium text-galla-ink">
+            {entries.length} {entries.length === 1 ? "Service" : "Services"}
+          </span>
+          <span> on bill &bull; Assign staff together or individually</span>
+        </>
+      }
+      confirmLabel="Confirm Services Selection"
+      entries={entries}
+      initialEntries={initialEntries}
+      initialAssignments={initAssignments}
+      initialCommonStaffName={initialCommonStaff}
+      initialApplySameStaff={initialApplySameStaff}
+      resetTriggerKey={`services-${items.map((i) => i.key).join(",")}`}
+      availableProducts={availableProducts}
+      staffSuggestions={staffSuggestions}
+      staffOnly={staffOnly}
+      onConfirmResult={({ unitsByKey, staffAssignments }) => {
+        onConfirm(unitsByKey, staffAssignments);
+      }}
+      onRefreshProducts={onRefreshProducts}
+    />
   );
 }
