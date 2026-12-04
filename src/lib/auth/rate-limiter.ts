@@ -27,6 +27,10 @@ const PASSWORD_RESET_WINDOW_MS = 15 * 60 * 1000;
 const FORGOT_PIN_MAX_ATTEMPTS = 5;
 const FORGOT_PIN_WINDOW_MS = 15 * 60 * 1000;
 
+// Public Landing: Book Demo Inquiry Rate Limiting (5 requests per 15 minutes per IP)
+const DEMO_REQUEST_MAX_ATTEMPTS = 5;
+const DEMO_REQUEST_WINDOW_MS = 15 * 60 * 1000;
+
 interface RateLimitStoreSet {
   emailAttempts: Map<string, RateLimitRecord>;
   pinAttempts: Map<string, RateLimitRecord>;
@@ -35,6 +39,7 @@ interface RateLimitStoreSet {
   passwordResetAttempts: Map<string, RateLimitRecord>;
   passwordResetSendAttempts: Map<string, RateLimitRecord>;
   forgotPinAttempts: Map<string, RateLimitRecord>;
+  demoRequestAttempts: Map<string, RateLimitRecord>;
 }
 
 const globalForRateLimit = globalThis as unknown as {
@@ -51,6 +56,7 @@ const stores: RateLimitStoreSet =
     passwordResetAttempts: new Map<string, RateLimitRecord>(),
     passwordResetSendAttempts: new Map<string, RateLimitRecord>(),
     forgotPinAttempts: new Map<string, RateLimitRecord>(),
+    demoRequestAttempts: new Map<string, RateLimitRecord>(),
   });
 
 const {
@@ -61,6 +67,7 @@ const {
   passwordResetAttempts,
   passwordResetSendAttempts,
   forgotPinAttempts,
+  demoRequestAttempts,
 } = stores;
 
 function normalizeAccountKey(identifier: string): string {
@@ -393,6 +400,25 @@ export const recordFailedForgotPinAsync = (identifier: string) =>
   recordFailurePersistent("forgot_pin", forgotPinAttempts, identifier, FORGOT_PIN_MAX_ATTEMPTS, FORGOT_PIN_WINDOW_MS);
 export const resetForgotPinRateLimitAsync = (identifier: string) =>
   resetPersistent("forgot_pin", forgotPinAttempts, identifier);
+
+function raceWithTimeout<T>(promise: Promise<T>, fallback: () => T, ms = 1500): Promise<T> {
+  // ponytail: Caps MongoDB lookup at 1.5s with in-memory fallback so slow DB DNS never stalls public demo requests.
+  return Promise.race([
+    promise,
+    new Promise<T>((resolve) => setTimeout(() => resolve(fallback()), ms)),
+  ]);
+}
+
+export const checkDemoRequestRateLimitAsync = (identifier: string) =>
+  raceWithTimeout(
+    checkPersistent("demo_req", demoRequestAttempts, identifier, DEMO_REQUEST_MAX_ATTEMPTS),
+    () => checkStore(demoRequestAttempts, identifier, DEMO_REQUEST_MAX_ATTEMPTS),
+  );
+export const recordDemoRequestAsync = (identifier: string) =>
+  raceWithTimeout(
+    recordFailurePersistent("demo_req", demoRequestAttempts, identifier, DEMO_REQUEST_MAX_ATTEMPTS, DEMO_REQUEST_WINDOW_MS),
+    () => recordFailInStore(demoRequestAttempts, identifier, DEMO_REQUEST_MAX_ATTEMPTS, DEMO_REQUEST_WINDOW_MS),
+  );
 
 /**
  * Clears all login and PIN rate-limit locks for a specific salon tenant (HQ support action).
