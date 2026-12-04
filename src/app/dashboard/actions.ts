@@ -92,8 +92,25 @@ import {
   getGstStateInfo,
   resolveGstSupplyContext,
   computeGstItemBreakdown,
+  isFutureTimestamp,
   round2,
 } from "@/lib/utils";
+
+// ponytail: 60s server grace prevents valid local "now" submissions from failing on minor device clock skew.
+const FUTURE_DATE_CLOCK_SKEW_MS = 60_000;
+
+function validatePastOrPresentDate(
+  raw: string | undefined,
+  label: string,
+): { date?: Date; error?: string } {
+  if (!raw) return {};
+  const parsed = new Date(raw);
+  if (isNaN(parsed.getTime())) return { error: `Invalid ${label}.` };
+  if (isFutureTimestamp(parsed, FUTURE_DATE_CLOCK_SKEW_MS)) {
+    return { error: `${label} cannot be in the future.` };
+  }
+  return { date: parsed };
+}
 
 interface SessionLike {
   user?: {
@@ -1199,6 +1216,10 @@ export async function createOrderAction(rawInput: unknown): Promise<{
     }
 
     const input = parseResult.data;
+    const orderDateCheck = validatePastOrPresentDate(input.orderDate, "Order date & time");
+    if (orderDateCheck.error) {
+      return { success: false, error: orderDateCheck.error };
+    }
     input.customerName = formatCustomerName(input.customerName);
     await connectToDatabase();
 
@@ -1443,7 +1464,7 @@ export async function createOrderAction(rawInput: unknown): Promise<{
         }
       }
 
-      const orderDateObj = input.orderDate ? new Date(input.orderDate) : new Date();
+      const orderDateObj = orderDateCheck.date ?? new Date();
 
       const [createdOrder] = await Order.create(
         [
@@ -1786,6 +1807,13 @@ export async function completeOrderAction(rawInput: unknown): Promise<{
     }
 
     const { orderId, remainingAmount, paymentMode, notes, allowSellStockUsage, allowUseStockUsage, settlementType, dueDate, dueTime, completionDateTime, lineItemFulfillments } = parseResult.data;
+    const completionDateCheck = validatePastOrPresentDate(
+      completionDateTime,
+      settlementType === "pending_due" ? "Settlement date & time" : "Completion date & time",
+    );
+    if (completionDateCheck.error) {
+      return { success: false, error: completionDateCheck.error };
+    }
     await connectToDatabase();
 
     const tenantId = await resolveTenantId(session);
@@ -1896,8 +1924,7 @@ export async function completeOrderAction(rawInput: unknown): Promise<{
       const amountToCollect =
         remainingAmount !== undefined ? remainingAmount : defaultRemaining;
 
-      const effectiveCompletionDate = completionDateTime ? new Date(completionDateTime) : new Date();
-      const validCompletionDate = !isNaN(effectiveCompletionDate.getTime()) ? effectiveCompletionDate : new Date();
+      const validCompletionDate = completionDateCheck.date ?? new Date();
 
       const isPendingDue = settlementType === "pending_due";
 
@@ -2987,6 +3014,10 @@ export async function editOrderAction(rawInput: unknown): Promise<{
     }
 
     const input = parseResult.data;
+    const orderDateCheck = validatePastOrPresentDate(input.orderDate, "Order date & time");
+    if (orderDateCheck.error) {
+      return { success: false, error: orderDateCheck.error };
+    }
     input.customerName = formatCustomerName(input.customerName);
     await connectToDatabase();
 
@@ -3237,8 +3268,8 @@ export async function editOrderAction(rawInput: unknown): Promise<{
       if (input.notes !== undefined) {
         order.notes = input.notes.trim() || undefined;
       }
-      if (input.orderDate) {
-        order.orderDate = new Date(input.orderDate);
+      if (orderDateCheck.date) {
+        order.orderDate = orderDateCheck.date;
       }
       if (input.bookingDate) {
         order.scheduledFor = new Date(input.bookingDate);
@@ -5482,6 +5513,10 @@ export async function createPurchaseOrderAction(rawInput: unknown): Promise<{
     }
 
     const input = parseResult.data;
+    const invoiceDateCheck = validatePastOrPresentDate(input.invoiceDate, "Bill date & time");
+    if (invoiceDateCheck.error) {
+      return { success: false, error: invoiceDateCheck.error };
+    }
     await connectToDatabase();
 
     const tenantId = await resolveTenantId(session);
@@ -5769,9 +5804,7 @@ export async function createPurchaseOrderAction(rawInput: unknown): Promise<{
               ? new Date(input.expectedDeliveryDate)
               : undefined,
             deliveryTime: input.deliveryTime?.trim() || undefined,
-            invoiceDate: input.invoiceDate
-              ? new Date(input.invoiceDate)
-              : new Date(),
+            invoiceDate: invoiceDateCheck.date ?? new Date(),
             dealerInvoiceNumber: input.dealerInvoiceNumber || undefined,
             notes: input.notes || undefined,
             recordedBy: (userRole === "staff" ? "staff" : "owner") as "owner" | "staff",
@@ -5807,9 +5840,7 @@ export async function createPurchaseOrderAction(rawInput: unknown): Promise<{
                   ? effectivePaymentMode
                   : "cash",
               linkedPurchaseOrderId: createdPO._id,
-              expenseDate: input.invoiceDate
-                ? new Date(input.invoiceDate)
-                : new Date(),
+              expenseDate: invoiceDateCheck.date ?? new Date(),
               recordedBy: userRole === "staff" ? "staff" : "owner",
             },
           ],
@@ -5896,6 +5927,10 @@ export async function completeAdvancePurchaseOrderAction(
     }
 
     const input = parseResult.data;
+    const invoiceDateCheck = validatePastOrPresentDate(input.invoiceDate, "Bill date & time");
+    if (invoiceDateCheck.error) {
+      return { success: false, error: invoiceDateCheck.error };
+    }
     await connectToDatabase();
 
     const tenantId = await resolveTenantId(session);
@@ -6101,7 +6136,7 @@ export async function completeAdvancePurchaseOrderAction(
         input.settlementMode === "pending" && input.dueDate
           ? new Date(input.dueDate)
           : undefined;
-      po.invoiceDate = input.invoiceDate ? new Date(input.invoiceDate) : new Date();
+      po.invoiceDate = invoiceDateCheck.date ?? new Date();
       po.dealerInvoiceNumber =
         input.dealerInvoiceNumber?.trim() || po.dealerInvoiceNumber || undefined;
       if (overpaidCreditAdded > 0) {
@@ -6142,7 +6177,7 @@ export async function completeAdvancePurchaseOrderAction(
               amount: totalCashPaid,
               paymentMode: expMode,
               linkedPurchaseOrderId: po._id,
-              expenseDate: input.invoiceDate ? new Date(input.invoiceDate) : new Date(),
+              expenseDate: invoiceDateCheck.date ?? new Date(),
               recordedBy: userRole === "staff" ? "staff" : "owner",
             },
           ],

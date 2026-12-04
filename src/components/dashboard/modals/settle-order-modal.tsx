@@ -9,8 +9,9 @@ import {
   DashboardProduct,
 } from "@/types/dashboard";
 import { completeOrderAction, getLiveProductsAction } from "@/app/dashboard/actions";
-import { formatRupee, formatBookingDate, formatDisplayNumber, getLocalDateString } from "@/lib/utils";
+import { formatRupee, formatBookingDate, formatDisplayNumber, getLocalDateString, isFutureTimestamp } from "@/lib/utils";
 import { ConfirmModal } from "./confirm-modal";
+import { DateTimeAutoField } from "./date-time-auto-field";
 import { PaymentModeSelect } from "../payment-mode-select";
 import { type SelectedPartialUnit } from "./select-partial-units-modal";
 import {
@@ -187,6 +188,17 @@ function SettleOrderModalContent({
 
     if (isPendingDue && enteredNum > defaultDue) {
       setErrorMsg(`Payment collected today cannot exceed the balance due (${formatRupee(defaultDue)})`);
+      return;
+    }
+
+    if (
+      isCustomCompletionDate &&
+      customCompletionDateTime &&
+      isFutureTimestamp(customCompletionDateTime)
+    ) {
+      setErrorMsg(
+        `${isPendingDue ? "Settlement" : "Completion"} date & time cannot be in the future.`,
+      );
       return;
     }
 
@@ -381,61 +393,17 @@ function SettleOrderModalContent({
   const datesAndNotesSection = (
     <>
       {/* Settlement / Completion Date & Time (available for both Complete and Pending Due) */}
-      <div>
-        <div className="flex items-center justify-between mb-1.5">
-          <label className="block text-[12px] font-medium text-galla-ink">
-            {isPendingDue ? "Settlement Date & Time" : "Completion Date & Time"}
-          </label>
-          <div className="flex items-center gap-2">
-            {isCustomCompletionDate && (
-              <button
-                type="button"
-                onClick={() => {
-                  setIsCustomCompletionDate(false);
-                  setCustomCompletionDateTime("");
-                }}
-                className="text-[11px] text-galla-teal hover:underline font-medium cursor-pointer"
-                title="Reset to current time at completion"
-              >
-                Reset to Auto
-              </button>
-            )}
-            <span className="text-[10.5px] text-galla-teal font-medium">
-              IST
-            </span>
-          </div>
-        </div>
-
-        {isCustomCompletionDate ? (
-          <input
-            type="datetime-local"
-            value={customCompletionDateTime}
-            onChange={(e) => setCustomCompletionDateTime(e.target.value)}
-            className="w-full bg-galla-surface border border-galla-teal rounded-[5px] px-3 py-2 font-sans text-[13px] font-medium text-galla-ink focus:outline-none focus:ring-1 focus:ring-galla-teal transition-all shadow-2xs"
-          />
-        ) : (
-          <div
-            onClick={() => {
-              const now = new Date();
-              const tzOffset = now.getTimezoneOffset() * 60000;
-              const currentIso = new Date(now.getTime() - tzOffset)
-                .toISOString()
-                .slice(0, 16);
-              setCustomCompletionDateTime(currentIso);
-              setIsCustomCompletionDate(true);
-            }}
-            className="w-full bg-galla-paper/60 border border-galla-line rounded-[5px] px-3 py-2 font-sans text-[13px] font-medium text-galla-ink flex items-center justify-between cursor-pointer hover:border-galla-teal/50 hover:bg-galla-paper transition-all shadow-2xs select-none"
-            title="Click to edit date and time"
-          >
-            <span className="text-galla-ink">
-              Current Date &amp; Time (at completion)
-            </span>
-            <span className="text-[11.5px] text-galla-teal font-medium hover:underline">
-              Edit
-            </span>
-          </div>
-        )}
-      </div>
+      <DateTimeAutoField
+        label={isPendingDue ? "Settlement Date & Time" : "Completion Date & Time"}
+        autoLabel="Current Date & Time (at completion)"
+        resetTitle="Reset to current time at completion"
+        isCustom={isCustomCompletionDate}
+        value={customCompletionDateTime}
+        onChange={(custom, val) => {
+          setIsCustomCompletionDate(custom);
+          setCustomCompletionDateTime(val);
+        }}
+      />
 
       {/* Payment Due Reminder Date & Time (When Pending Due) */}
       {isPendingDue && (

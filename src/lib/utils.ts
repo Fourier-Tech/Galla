@@ -1478,6 +1478,19 @@ export function toLocalDateTimeInputString(dateInput: Date | string = new Date()
   return new Date(d.getTime() - tzOffsetMs).toISOString().slice(0, 16);
 }
 
+/**
+ * Returns true if the given date/datetime string resolves strictly after the current time (+ optional skew tolerance).
+ */
+export function isFutureTimestamp(
+  dateInput: Date | string | undefined | null,
+  toleranceMs: number = 0,
+): boolean {
+  if (!dateInput) return false;
+  const d = typeof dateInput === "string" ? new Date(dateInput) : dateInput;
+  if (isNaN(d.getTime())) return false;
+  return d.getTime() > Date.now() + toleranceMs;
+}
+
 export type BillRowTone = "default" | "muted" | "emerald" | "amber" | "rose";
 
 export interface BillBreakdownRow {
