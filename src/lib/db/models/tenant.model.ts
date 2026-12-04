@@ -36,6 +36,7 @@ export interface ITenant extends Document {
   stateCode?: string | null;
   profileImageUrl?: string | null;
   profileImagePublicId?: string | null;
+  staffNames?: string[];
   settings: ITenantSettings;
   createdAt: Date;
   updatedAt: Date;
@@ -155,6 +156,10 @@ const TenantSchema = new Schema<ITenant>(
       type: String,
       trim: true,
       default: null,
+    },
+    staffNames: {
+      type: [String],
+      default: [],
     },
     settings: {
       allowBackorders: {

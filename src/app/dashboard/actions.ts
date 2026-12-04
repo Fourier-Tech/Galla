@@ -1681,6 +1681,10 @@ export async function createOrderAction(rawInput: unknown): Promise<{
     await triggerLiveRollupSync(tenantId);
 
     const newOrderDoc = newDoc.createdOrder;
+    await saveTenantStaffNames(
+      tenantId,
+      extractStaffNamesFromLineItems(newOrderDoc.lineItems || []),
+    );
 
     return {
       success: true,
@@ -2182,6 +2186,10 @@ export async function completeOrderAction(rawInput: unknown): Promise<{
       broadcastUpdate(tenantId, "customer_replacement_updated");
     }
     await triggerLiveRollupSync(tenantId);
+    await saveTenantStaffNames(
+      tenantId,
+      extractStaffNamesFromLineItems(order.lineItems || []),
+    );
 
     const mappedType = mapOrderType(order.orderType);
 
@@ -3430,6 +3438,10 @@ export async function editOrderAction(rawInput: unknown): Promise<{
     }
 
     const updatedOrderDoc = txResult.order;
+    await saveTenantStaffNames(
+      tenantId,
+      extractStaffNamesFromLineItems(updatedOrderDoc.lineItems || []),
+    );
     const mappedType = mapOrderType(updatedOrderDoc.orderType);
     const updatedDashboardOrder: DashboardOrder = {
       id: updatedOrderDoc.orderNumber,
@@ -7773,9 +7785,77 @@ export async function deletePackageAction(packageId: string): Promise<{
   }
 }
 
+function extractStaffNamesFromLineItems(lineItems: any[]): string[] {
+  const rawNames: string[] = [];
+  const pushName = (val?: string | null) => {
+    if (!val || typeof val !== "string") return;
+    for (const part of val.split(",")) {
+      const cleaned = part.trim();
+      if (cleaned && cleaned.length <= 60) {
+        rawNames.push(cleaned);
+      }
+    }
+  };
+
+  for (const li of lineItems) {
+    if (!li) continue;
+    pushName(li.staffName);
+    if (Array.isArray(li.packageDetails?.components)) {
+      for (const comp of li.packageDetails.components) {
+        pushName(comp?.staffName);
+      }
+    }
+    if (Array.isArray(li.selectedUnits)) {
+      for (const unit of li.selectedUnits) {
+        pushName(unit?.staffName);
+      }
+    }
+  }
+  return rawNames;
+}
+
+async function saveTenantStaffNames(
+  tenantId: Types.ObjectId | string,
+  candidateNames: string[],
+): Promise<void> {
+  if (!candidateNames || candidateNames.length === 0) return;
+  try {
+    const tenantDoc = await Tenant.findById(tenantId)
+      .select("staffNames")
+      .lean();
+    const existing = Array.isArray(tenantDoc?.staffNames)
+      ? tenantDoc.staffNames
+      : [];
+    const seenLower = new Set(
+      existing.map((n) => n.trim().toLowerCase()).filter(Boolean),
+    );
+
+    const toAdd: string[] = [];
+    for (const raw of candidateNames) {
+      const cleaned = raw.trim();
+      if (!cleaned) continue;
+      const lower = cleaned.toLowerCase();
+      if (!seenLower.has(lower)) {
+        seenLower.add(lower);
+        toAdd.push(cleaned);
+      }
+    }
+
+    if (toAdd.length > 0) {
+      await Tenant.updateOne(
+        { _id: tenantId },
+        { $addToSet: { staffNames: { $each: toAdd } } },
+      );
+    }
+  } catch (err) {
+    console.warn("Failed to persist tenant staff names:", err);
+  }
+}
+
 export async function getLiveProductsAction(): Promise<{
   success: boolean;
   products?: DashboardProduct[];
+  staffNames?: string[];
   error?: string;
 }> {
   try {
@@ -7792,9 +7872,10 @@ export async function getLiveProductsAction(): Promise<{
       return { success: false, error: "Tenant not found for current session" };
     }
 
-    const [rawProducts, rawOpenUnits] = await Promise.all([
+    const [rawProducts, rawOpenUnits, tenantDoc] = await Promise.all([
       Product.find({ tenantId, isActive: true }).sort({ name: 1 }).lean(),
       ProductUnit.find({ tenantId, status: "open" }).sort({ unitNumber: 1 }).lean(),
+      Tenant.findById(tenantId).select("staffNames").lean(),
     ]);
 
     const openUnitsByProduct = new Map<string, any[]>();
@@ -7837,7 +7918,14 @@ export async function getLiveProductsAction(): Promise<{
       })
       .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
 
-    return { success: true, products };
+    const staffNames = Array.isArray(tenantDoc?.staffNames)
+      ? tenantDoc.staffNames
+          .map((n) => (typeof n === "string" ? n.trim() : ""))
+          .filter(Boolean)
+          .sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" }))
+      : [];
+
+    return { success: true, products, staffNames };
   } catch (error) {
     console.error("Failed to fetch live products:", error);
     return { success: false, error: "Failed to fetch live products" };

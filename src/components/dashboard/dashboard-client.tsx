@@ -731,7 +731,12 @@ export function DashboardClient({
   }, []);
 
   const [isNewOrderOpen, setIsNewOrderOpen] = useState(false);
+  const [newOrderDefaults, setNewOrderDefaults] = useState<{
+    settlementMode?: "completed" | "pay_later" | "advance";
+    bookingDate?: string;
+  }>({});
   const [isAdvanceBookingsOpen, setIsAdvanceBookingsOpen] = useState(false);
+  const [lastCreatedAdvanceOrder, setLastCreatedAdvanceOrder] = useState<DashboardOrder | null>(null);
   const [isNewExpenseOpen, setIsNewExpenseOpen] = useState(false);
   const [refundOrder, setRefundOrder] = useState<DashboardOrder | null>(null);
   const [settleOrder, setSettleOrder] = useState<DashboardOrder | null>(null);
@@ -803,6 +808,7 @@ export function DashboardClient({
     }
     if (order.status === "advance_paid") {
       setTodayAdvance((prev) => prev + (order.advanceAmount ?? order.paid));
+      setLastCreatedAdvanceOrder(enrichedOrder);
     }
     const orderDue = Math.max(0, order.amount - order.paid);
     const clearedDuesTotal = (order.clearedDues || []).reduce(
@@ -1583,7 +1589,10 @@ export function DashboardClient({
               pendingAmount={customerDues}
               salonName={salonProfile.name || salonName}
               customerReplacements={customerReplacements}
-              onOpenNewOrder={() => setIsNewOrderOpen(true)}
+              onOpenNewOrder={() => {
+                setNewOrderDefaults({});
+                setIsNewOrderOpen(true);
+              }}
               onOpenNewExpense={() => setIsNewExpenseOpen(true)}
               onNavigateToAdvanceOrders={handleNavigateToAdvanceOrders}
               onNavigateToDueOrders={handleNavigateToDueOrders}
@@ -1619,7 +1628,10 @@ export function DashboardClient({
               initialStatusCounts={orderStatusCounts}
               initialFilter={ordersFilter}
               salonName={salonProfile.name}
-              onOpenNewOrder={() => setIsNewOrderOpen(true)}
+              onOpenNewOrder={() => {
+                setNewOrderDefaults({});
+                setIsNewOrderOpen(true);
+              }}
               onCompleteOrder={handleCompleteOrder}
               onOpenRefund={(order) => setRefundOrder(order)}
               onRescheduleOrder={handleRescheduleOrder}
@@ -1729,18 +1741,31 @@ export function DashboardClient({
         onOpenSettle={(order) => setSettleOrder(order)}
         onOpenReschedule={(order) => setRescheduleOrder(order)}
         onOpenRefund={(order) => setRefundOrder(order)}
+        onOpenNewAdvanceOrder={(dateStr) => {
+          setNewOrderDefaults({
+            settlementMode: "advance",
+            bookingDate: dateStr,
+          });
+          setIsNewOrderOpen(true);
+        }}
         lastSettledOrder={lastSettledOrder}
+        lastCreatedAdvanceOrder={lastCreatedAdvanceOrder}
       />
 
       <NewOrderModal
         isOpen={isNewOrderOpen}
-        onClose={() => setIsNewOrderOpen(false)}
+        onClose={() => {
+          setIsNewOrderOpen(false);
+          setNewOrderDefaults({});
+        }}
         onAddOrder={handleAddOrder}
         customers={customers}
         services={services}
         packages={packages}
         initialProducts={products}
         orders={orders}
+        defaultSettlementMode={newOrderDefaults.settlementMode}
+        defaultBookingDate={newOrderDefaults.bookingDate}
       />
 
       <NewExpenseModal
@@ -1821,7 +1846,10 @@ export function DashboardClient({
 
       {/* Mobile Context-Aware Speed Dial FAB */}
       <MobileSpeedDialFab
-        onOpenNewOrder={() => setIsNewOrderOpen(true)}
+        onOpenNewOrder={() => {
+          setNewOrderDefaults({});
+          setIsNewOrderOpen(true);
+        }}
         onOpenNewExpense={() => setIsNewExpenseOpen(true)}
         onOpenStockIn={() => {
           handleSelectTab("inventory");
