@@ -22,7 +22,7 @@ import {
 } from "lucide-react";
 import { DashboardCustomer, DashboardOrder } from "@/types/dashboard";
 import { getCustomerOrdersAction } from "@/app/dashboard/actions";
-import { formatRupee, formatDisplayNumber, formatNoteDisplay, calculatePendingAmount, getBookingUrgency, canOrderBeRefunded } from "@/lib/utils";
+import { formatRupee, formatDisplayNumber, formatNoteDisplay, calculatePendingAmount, getOrderEffectiveBilling, getOrderPendingDue, getBookingUrgency, canOrderBeRefunded } from "@/lib/utils";
 import { StatusPill } from "@/components/dashboard/status-pill";
 import { ListRowSkeleton } from "@/components/ui/skeleton";
 import { OrderDetailsModal } from "@/components/dashboard/modals/order-details-modal";
@@ -608,17 +608,8 @@ export function CustomerDetailsView({
           ) : filteredOrders.length > 0 ? (
             <div className="lg:divide-y lg:divide-galla-line space-y-3 lg:space-y-0">
               {filteredOrders.map((order) => {
-                const returnEvents = Array.isArray(order.returns) ? order.returns : [];
-                const returnRefundTotal = returnEvents
-                  .filter((r) => r.customerResolution === "refund")
-                  .reduce((sum, r) => sum + (r.refundAmount || 0), 0);
-                const cashRefundTotal = returnEvents.reduce((sum, r) => {
-                  if (typeof r.cashRefund === "number") return sum + r.cashRefund;
-                  return sum + (r.refundMode !== "reduce_due" && r.customerResolution === "refund" ? r.refundAmount || 0 : 0);
-                }, 0);
-                const effectiveOrderAmount = Math.max(0, order.amount - returnRefundTotal);
-                const effectivePaid = Math.max(0, order.paid - cashRefundTotal);
-                const pendingBalance = Math.max(0, effectiveOrderAmount - effectivePaid);
+                const { effectiveOrderAmount, effectivePaid } = getOrderEffectiveBilling(order);
+                const pendingBalance = getOrderPendingDue(order);
                 const isPaidFull = pendingBalance === 0 || effectivePaid >= effectiveOrderAmount;
 
                 return (

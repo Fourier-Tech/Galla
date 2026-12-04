@@ -1171,8 +1171,25 @@ export function NewOrderModal({
           : [];
       setSelectedItems(prefilledItems);
 
-      const discVal = editingOrder.discountValue ?? editingOrder.discountAmount ?? 0;
-      const discType = editingOrder.discountType || "flat";
+      const preSubtotal = prefilledItems.reduce(
+        (sum, it) => sum + (it.customPrice ?? it.price) * (it.quantity || 1),
+        0,
+      );
+      let discType: "percentage" | "flat" = editingOrder.discountType || "flat";
+      let discVal =
+        discType === "flat"
+          ? (editingOrder.discountAmount ?? editingOrder.discountValue ?? 0)
+          : (editingOrder.discountValue ?? editingOrder.discountAmount ?? 0);
+
+      // Recover flat discount if percentage discount no longer matches actual discountAmount (e.g. after settlement concession)
+      if (discType === "percentage" && typeof editingOrder.discountAmount === "number") {
+        const calcPct = Math.round((preSubtotal * Math.min(100, discVal)) / 100);
+        if (Math.abs(calcPct - editingOrder.discountAmount) > 1) {
+          discType = "flat";
+          discVal = editingOrder.discountAmount;
+        }
+      }
+
       setDiscount(discVal ? String(discVal) : "");
       setDiscountType(discType);
       setPaymentMode(
@@ -1198,10 +1215,6 @@ export function NewOrderModal({
       setSelectedDueOrderIds(clearedList.map((c) => c.id));
       const clearedSum = clearedList.reduce((sum, c) => sum + (c.amount || 0), 0);
 
-      const preSubtotal = prefilledItems.reduce(
-        (sum, it) => sum + (it.customPrice ?? it.price) * (it.quantity || 1),
-        0,
-      );
       const preDiscount =
         discVal > 0
           ? discType === "percentage"

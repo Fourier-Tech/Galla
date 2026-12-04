@@ -9,7 +9,14 @@ import {
   DashboardProduct,
 } from "@/types/dashboard";
 import { completeOrderAction, getLiveProductsAction } from "@/app/dashboard/actions";
-import { formatRupee, formatBookingDate, formatDisplayNumber, getLocalDateString } from "@/lib/utils";
+import {
+  formatRupee,
+  formatBookingDate,
+  formatDisplayNumber,
+  getLocalDateString,
+  getOrderEffectiveBilling,
+  getOrderPendingDue,
+} from "@/lib/utils";
 import { ConfirmModal } from "./confirm-modal";
 import { PaymentModeSelect } from "../payment-mode-select";
 import { type SelectedPartialUnit } from "./select-partial-units-modal";
@@ -75,11 +82,8 @@ function SettleOrderModalContent({
 }) {
   const isReplacement =
     order.status === "replacement_pending" || order.status === "replacement";
-  const totalDueDeduction = (order.returns || []).reduce((sum, r) => {
-    if (typeof r.dueDeduction === "number") return sum + r.dueDeduction;
-    return sum + (r.refundMode === "reduce_due" ? (r.refundAmount || 0) : 0);
-  }, 0);
-  const defaultDue = isReplacement ? 0 : Math.max(0, order.amount - order.paid - totalDueDeduction);
+  const { effectiveOrderAmount, effectivePaid } = getOrderEffectiveBilling(order);
+  const defaultDue = isReplacement ? 0 : getOrderPendingDue(order);
 
   const [settlementType, setSettlementType] = useState<"complete" | "pending_due">("complete");
   const [dueDate, setDueDate] = useState("");
@@ -174,7 +178,9 @@ function SettleOrderModalContent({
   const isPendingDue = settlementType === "pending_due";
   const enteredNum = remainingAmount === "" ? 0 : Number(remainingAmount);
   const remainingPendingDue = isPendingDue ? Math.max(0, defaultDue - enteredNum) : 0;
-  const finalCalculatedTotal = isPendingDue ? order.amount : order.paid + enteredNum;
+  const finalCalculatedTotal = isPendingDue
+    ? effectiveOrderAmount
+    : effectivePaid + enteredNum;
 
   const handleFormSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -786,11 +792,11 @@ function SettleOrderModalContent({
             <div className="grid grid-cols-3 gap-2 text-center divide-x divide-galla-line/60">
               <div>
                 <div className="text-[10.5px] text-galla-ink-soft uppercase tracking-wider">Total Bill</div>
-                <div className="text-[13px] font-semibold text-galla-ink tabular-nums mt-0.5">{formatRupee(order.amount)}</div>
+                <div className="text-[13px] font-semibold text-galla-ink tabular-nums mt-0.5">{formatRupee(effectiveOrderAmount)}</div>
               </div>
               <div className="pl-2">
                 <div className="text-[10.5px] text-galla-ink-soft uppercase tracking-wider">Paid So Far</div>
-                <div className="text-[13px] font-semibold text-galla-teal tabular-nums mt-0.5">{formatRupee(order.paid)}</div>
+                <div className="text-[13px] font-semibold text-galla-teal tabular-nums mt-0.5">{formatRupee(effectivePaid)}</div>
               </div>
               <div className="pl-2">
                 <div className="text-[10.5px] text-galla-ink-soft uppercase tracking-wider">Balance Due</div>

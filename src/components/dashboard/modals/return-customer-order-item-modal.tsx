@@ -27,6 +27,7 @@ import {
   formatRupee,
   formatDisplayNumber,
   getLocalDateString,
+  getOrderPendingDue,
 } from "@/lib/utils";
 import {
   returnCustomerOrderItemAction,
@@ -95,14 +96,20 @@ export function ReturnCustomerOrderItemModal({
   const isSubmittingRef = React.useRef(false);
   const [error, setError] = useState<string | null>(null);
 
-  const isReplacementOrder =
+  const isReplacementStatus =
     order.status === "replacement_completed" ||
     order.status === "replacement_pending" ||
-    order.status === "replacement" ||
+    order.status === "replacement";
+
+  const isReplacementOrder =
+    isReplacementStatus ||
     (lineItem.finalPrice === 0 && lineItem.unitPrice > 0);
 
   const unitPrice =
-    lineItem.finalPrice > 0 && lineItem.quantity > 0
+    !isReplacementStatus &&
+    typeof lineItem.finalPrice === "number" &&
+    lineItem.finalPrice >= 0 &&
+    lineItem.quantity > 0
       ? Math.floor(lineItem.finalPrice / lineItem.quantity)
       : Math.floor(lineItem.unitPrice || 0);
 
@@ -111,11 +118,7 @@ export function ReturnCustomerOrderItemModal({
     typeof lineItem.unitPrice === "number" && lineItem.unitPrice > 0
       ? Math.floor(lineItem.unitPrice)
       : Math.floor(matchedProduct?.price || unitPrice);
-  const totalDueDeduction = (order.returns || []).reduce((sum, r) => {
-    if (typeof r.dueDeduction === "number") return sum + r.dueDeduction;
-    return sum + (r.refundMode === "reduce_due" ? (r.refundAmount || 0) : 0);
-  }, 0);
-  const pendingAmount = Math.max(0, order.amount - order.paid - totalDueDeduction);
+  const pendingAmount = getOrderPendingDue(order);
 
   // Fetch product stock and related batches from server
   useEffect(() => {

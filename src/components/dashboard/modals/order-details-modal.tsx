@@ -181,21 +181,6 @@ export function OrderDetailsModal({
 
   const originalDiscountAmount = order.discountAmount || 0;
 
-  const originalBillAmount =
-    order.lineItems && order.lineItems.length > 0
-      ? Math.max(
-        order.lineItems.reduce(
-          (sum, item) =>
-            sum +
-            (typeof item.finalPrice === "number"
-              ? item.finalPrice
-              : item.unitPrice * (item.quantity || 1)),
-          0
-        ),
-        order.amount
-      )
-      : order.amount;
-
   const replacementUpgradeTotal = returnEvents
     .filter((r) => r.customerResolution === "replacement" && (r.priceDifference || 0) > 0)
     .reduce((sum, r) => sum + (r.priceDifference || 0), 0);
@@ -203,6 +188,10 @@ export function OrderDetailsModal({
   const replacementDowngradeTotal = returnEvents
     .filter((r) => r.customerResolution === "replacement" && (r.priceDifference || 0) < 0)
     .reduce((sum, r) => sum + Math.abs(r.priceDifference || 0), 0);
+
+  // Use authoritative order.amount (plus any replacement downgrade already subtracted from totalAmount)
+  // rather than Math.max(sum(lineItems.finalPrice), order.amount), so post-checkout concessions stay accurate.
+  const originalBillAmount = Math.max(0, (order.amount || 0) + replacementDowngradeTotal);
 
   const positivePayments = (order.payments || [])
     .filter((p) => p.amount > 0 && p.type !== "refund")
@@ -227,16 +216,16 @@ export function OrderDetailsModal({
           positivePayments - Math.max(negativePayments, totalCashRefund + replacementDowngradeTotal)
         )
       : Math.max(0, originalAmountPaid - totalCashRefund);
-  const balanceDue = Math.max(0, netBillAmount - netAmountPaid);
-
-  const dueAmount = balanceDue;
-  const isDue = dueAmount > 0 && order.status !== "cancelled_refunded" && order.status !== "cancelled_converted";
   const effectiveStatus: OrderStatus = getOrderEffectiveStatus(order) as OrderStatus;
   const isAdvance = effectiveStatus === "advance_paid";
   const isCompleted = effectiveStatus === "completed" || effectiveStatus === "replacement_completed";
   const isReplacement = effectiveStatus === "replacement_pending" || effectiveStatus === "replacement";
   const isRefunded = effectiveStatus === "cancelled_refunded";
   const isConverted = order.status === "cancelled_converted";
+
+  const balanceDue = Math.max(0, netBillAmount - netAmountPaid);
+  const dueAmount = isCompleted || isRefunded || isConverted ? 0 : balanceDue;
+  const isDue = dueAmount > 0;
   const hasPendingDelivery = Boolean(
     (order.lineItems && order.lineItems.some((li) => !li.fulfilled)) || isReplacement
   );
@@ -346,11 +335,21 @@ export function OrderDetailsModal({
   const previousDuesOnBill = settledDuesTotal > 0 ? Math.min(otherExtraOnBill, settledDuesTotal) : 0;
   const extraPaidOnBill = Math.max(0, otherExtraOnBill - previousDuesOnBill);
 
+  const matchesPercentageDiscount =
+    order.discountType === "percentage" &&
+    typeof order.discountValue === "number" &&
+    originalSubtotal > 0 &&
+    Math.abs(
+      Math.round((originalSubtotal * Math.min(100, order.discountValue)) / 100) -
+        originalDiscountAmount,
+    ) <= 1;
+
   const billBreakdown = buildOrderBillBreakdown({
     subtotal: originalSubtotal,
     discountAmount: originalDiscountAmount,
-    discountLabel:
-      order.discountType === "percentage" ? `Discount (${order.discountValue}%)` : "Discount",
+    discountLabel: matchesPercentageDiscount
+      ? `Discount (${order.discountValue}%)`
+      : "Discount",
     previousDuesAdded: previousDuesOnBill,
     extraPaid: extraPaidOnBill,
     originalBillAmount,
@@ -1358,54 +1357,40 @@ export function OrderDetailsModal({
               };
 
               return (
-                <div className="pt-3 border-t border-galla-line/60 space-y-2.5 text-[13px]">
-                  <span className="block text-[13px] font-semibold text-galla-ink-soft uppercase tracking-wider">
+                <div className="pt-2 border-t border-galla-line/60 space-y-2">
+                  <span className="text-[11.5px] font-semibold text-galla-ink-soft block uppercase tracking-wider">
                     Payment History ({combinedPayments.length})
                   </span>
-                  <div className="space-y-2">
+                  <div className="space-y-1.5">
                     {combinedPayments.map((p, pIdx) => {
                       const badge = getPaymentBadge(p, pIdx, combinedPayments.length);
                       const isRefund = p.type === "refund" || p.amount < 0;
                       return (
                         <div
                           key={pIdx}
-                          className="bg-galla-paper/30 rounded-[6px] border border-galla-line/60 px-3 py-2.5 space-y-1 text-[13px]"
+                          className="bg-galla-paper/30 rounded-[5px] border border-galla-line/60 flex flex-col overflow-hidden"
                         >
-                          <div className="flex items-center justify-between gap-2">
-                            <div className="flex items-center gap-2 min-w-0">
+                          <div className="flex items-center justify-between gap-2 text-[12px] px-2.5 py-1.5 text-galla-ink-soft">
+                            <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
                               <span
-                                className={`font-semibold px-2 py-0.5 rounded-[4px] border shrink-0 ${badge.style}`}
+                                className={`text-[10.5px] font-semibold px-1.5 py-0.2 rounded-[4px] border shrink-0 ${badge.style}`}
                               >
                                 {badge.label}
                               </span>
-                              <span className="uppercase font-medium text-galla-ink truncate">
-                                {p.mode}
+                              <span className="truncate">
+                                <strong className={isRefund ? "text-rose-700 font-semibold" : "text-galla-ink font-semibold"}>
+                                  {isRefund ? formatRupee(-Math.abs(p.amount)) : formatRupee(p.amount)}
+                                </strong>{" "}
+                                via <span className="uppercase font-medium text-galla-ink">{p.mode}</span>
+                                {p.recordedBy ? ` (${p.recordedBy})` : ""}
                               </span>
                             </div>
-                            <span
-                              className={`tabular-nums font-semibold shrink-0 ${
-                                isRefund ? "text-rose-700" : "text-galla-ink"
-                              }`}
-                            >
-                              {isRefund ? formatRupee(-Math.abs(p.amount)) : formatRupee(p.amount)}
+                            <span className="tabular-nums text-[10.5px] text-galla-ink-soft/75 shrink-0">
+                              {formatDateTime(p.recordedAt)}
                             </span>
                           </div>
-
-                          {(p.recordedBy || p.recordedAt) && (
-                            <div className="flex items-center justify-between gap-2 text-galla-ink-soft">
-                              <span>
-                                {p.recordedBy ? (
-                                  <span className="capitalize">By {p.recordedBy}</span>
-                                ) : null}
-                              </span>
-                              <span className="tabular-nums shrink-0">
-                                {formatDateTime(p.recordedAt)}
-                              </span>
-                            </div>
-                          )}
-
                           {p.notes && (
-                            <div className="pt-1 border-t border-galla-line/50 text-galla-ink-soft whitespace-pre-wrap break-words">
+                            <div className="px-2.5 pb-1.5 pt-0.5 text-[11px] text-galla-ink-soft/80 bg-galla-paper/50 whitespace-pre-wrap break-words">
                               {formatNoteDisplay(p.notes)}
                             </div>
                           )}

@@ -1160,16 +1160,77 @@ export function DashboardClient({
   );
 
   const handleSettleSuccess = (updatedOrder: DashboardOrder) => {
+    const oldOrder = orders.find((o) => o.id === updatedOrder.id);
     setLastSettledOrder(updatedOrder);
     setOrders((prev) =>
       prev.map((o) => (o.id === updatedOrder.id ? { ...o, ...updatedOrder } : o))
     );
+
+    if (oldOrder) {
+      const oldTodayPaid = oldOrder.isToday ? (oldOrder.todayPaid ?? oldOrder.paid ?? 0) : 0;
+      const newTodayPaid = updatedOrder.isToday ? (updatedOrder.todayPaid ?? updatedOrder.paid ?? 0) : 0;
+      if (newTodayPaid !== oldTodayPaid) {
+        setTodayIncome((prev) => Math.max(0, prev + (newTodayPaid - oldTodayPaid)));
+      }
+
+      const oldTodayAdv =
+        oldOrder.isToday && oldOrder.status === "advance_paid"
+          ? (oldOrder.advanceAmount ?? oldOrder.paid ?? 0)
+          : 0;
+      const newTodayAdv =
+        updatedOrder.isToday && updatedOrder.status === "advance_paid"
+          ? (updatedOrder.advanceAmount ?? updatedOrder.paid ?? 0)
+          : 0;
+      if (newTodayAdv !== oldTodayAdv) {
+        setTodayAdvance((prev) => Math.max(0, prev + (newTodayAdv - oldTodayAdv)));
+      }
+
+      const oldDue = getOrderPendingDue(oldOrder);
+      const newDue = getOrderPendingDue(updatedOrder);
+      const dueDelta = newDue - oldDue;
+      if (dueDelta !== 0) {
+        setCustomerDues((prev) => Math.max(0, prev + dueDelta));
+      }
+
+      const collectedDelta = (updatedOrder.paid || 0) - (oldOrder.paid || 0);
+      if (collectedDelta !== 0 || dueDelta !== 0) {
+        const targetPhoneDigits = updatedOrder.customerPhone
+          ? getPhoneDigits(updatedOrder.customerPhone)
+          : oldOrder.customerPhone
+            ? getPhoneDigits(oldOrder.customerPhone)
+            : "";
+        setCustomers((prev) =>
+          prev.map((c) => {
+            const cDigits = c.phone ? getPhoneDigits(c.phone) : "";
+            const isMatch = targetPhoneDigits
+              ? cDigits === targetPhoneDigits
+              : c.name.toLowerCase() === updatedOrder.customer.toLowerCase();
+            if (!isMatch) return c;
+            return {
+              ...c,
+              totalSpent: Math.max(0, (c.totalSpent || 0) + collectedDelta),
+              outstandingDue: Math.max(0, (c.outstandingDue || 0) + dueDelta),
+            };
+          }),
+        );
+      }
+    }
+
     setOrderStatusCounts((prev) => {
-      if (!prev) return prev;
+      if (!prev || !oldOrder || oldOrder.status === updatedOrder.status) return prev;
+      const mapCountKey = (s?: string) => {
+        if (!s) return "";
+        if (s === "paid_full") return "completed";
+        if (s === "replacement_pending" || s === "replacement_completed") return "replacement";
+        return s;
+      };
+      const oldKey = mapCountKey(oldOrder.status);
+      const newKey = mapCountKey(updatedOrder.status);
+      if (!oldKey || !newKey || oldKey === newKey) return prev;
       return {
         ...prev,
-        created: Math.max(0, (prev.created || 0) - 1),
-        completed: (prev.completed || 0) + 1,
+        ...(prev[oldKey] !== undefined ? { [oldKey]: Math.max(0, prev[oldKey] - 1) } : {}),
+        ...(prev[newKey] !== undefined ? { [newKey]: (prev[newKey] || 0) + 1 } : {}),
       };
     });
   };
@@ -1333,17 +1394,7 @@ export function DashboardClient({
     try {
       const res = await completeOrderAction({ orderId });
       if (res.success && res.order) {
-        setOrders((prev) =>
-          prev.map((o) => (o.id === orderId ? { ...o, ...res.order } : o))
-        );
-        setOrderStatusCounts((prev) => {
-          if (!prev) return prev;
-          return {
-            ...prev,
-            created: Math.max(0, (prev.created || 0) - 1),
-            completed: (prev.completed || 0) + 1,
-          };
-        });
+        handleSettleSuccess(res.order);
       }
     } catch (err) {
       console.error("Failed to complete order:", err);
