@@ -29,6 +29,7 @@ import {
   formatDisplayNumber,
   getBillStatus,
   computeInventoryValuation,
+  handleUnauthorizedResponse,
 } from "@/lib/utils";
 import { ProductDetailsView } from "@/components/dashboard/product-details-view";
 import { TableRowSkeleton, MobileCardSkeleton } from "@/components/ui/skeleton";
@@ -416,6 +417,9 @@ export function InventoryTab({
           signal: controller.signal,
         });
 
+        if (await handleUnauthorizedResponse(res)) {
+          return;
+        }
         if (!res.ok) {
           throw new Error(`HTTP error ${res.status}`);
         }

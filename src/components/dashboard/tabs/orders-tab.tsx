@@ -40,6 +40,7 @@ import {
   getOrderEffectiveStatus,
   getOrderEffectiveBilling,
   applyClearedDueOrderUpdate,
+  handleUnauthorizedResponse,
 } from "@/lib/utils";
 
 interface OrdersTabProps {
@@ -322,6 +323,9 @@ export function OrdersTab({
           signal: controller.signal,
         });
 
+        if (await handleUnauthorizedResponse(res)) {
+          return;
+        }
         if (!res.ok) {
           throw new Error(`HTTP error ${res.status}`);
         }

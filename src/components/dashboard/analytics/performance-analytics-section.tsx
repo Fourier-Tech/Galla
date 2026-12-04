@@ -8,6 +8,7 @@ import {
 import { ServiceIntelligenceCard } from "./service-intelligence-card";
 import { InventoryIntelligenceCard } from "./inventory-intelligence-card";
 import { RangePresetDropdown, RangePresetOption } from "./analytics-header";
+import { handleUnauthorizedResponse } from "@/lib/utils";
 import {
   Sparkles,
   Loader2,
@@ -64,6 +65,10 @@ export function PerformanceAnalyticsSection() {
       const res = await fetch(`/api/analytics?${params.toString()}`, {
         signal: controller.signal,
       });
+
+      if (await handleUnauthorizedResponse(res)) {
+        return;
+      }
 
       if (!res.ok) {
         const errJson = await res.json().catch(() => ({}));

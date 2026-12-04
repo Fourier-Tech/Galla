@@ -8,7 +8,7 @@ import {
   AlertCircle,
   FileText,
 } from "lucide-react";
-import { formatRupee } from "@/lib/utils";
+import { formatRupee, handleUnauthorizedResponse } from "@/lib/utils";
 import { ListRowSkeleton } from "@/components/ui/skeleton";
 import {
   AnalyticsRangePreset,
@@ -62,6 +62,9 @@ export function ConsumptionDetailsModal({
       }
 
       const res = await fetch(`/api/analytics?${params.toString()}`);
+      if (await handleUnauthorizedResponse(res)) {
+        return;
+      }
       if (!res.ok) {
         const errJson = await res.json().catch(() => ({}));
         throw new Error(errJson.error || `HTTP ${res.status}: Failed to load details`);
