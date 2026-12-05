@@ -692,6 +692,19 @@ export async function verifyProvisionOtpAndCreateAction(rawInput: unknown): Prom
     const ownerPinHash = await bcrypt.hash(rawOwnerPin, 10);
     const staffPinHash = await bcrypt.hash(rawStaffPin, 10);
 
+    await ensureCatalogSeeded();
+    const paidPlanExists =
+      data.planType === "active"
+        ? await PlanCatalog.findOne({ key: { $in: ["yearly", "active"] } })
+            .select("key")
+            .sort({ key: -1 })
+            .lean()
+        : null;
+    const resolvedPlanKey =
+      data.planType === "active"
+        ? paidPlanExists?.key || "active"
+        : data.planType;
+
     const tenant: any = await Tenant.create({
       name: data.name.trim(),
       slug,
@@ -702,7 +715,7 @@ export async function verifyProvisionOtpAndCreateAction(rawInput: unknown): Prom
       address: data.address?.trim() || null,
       status: data.planType === "trial" ? "trial" : "active",
       planType: data.planType,
-      planKey: data.planType,
+      planKey: resolvedPlanKey,
       planExpiresAt,
       ownerPinHash,
       staffPinHash,

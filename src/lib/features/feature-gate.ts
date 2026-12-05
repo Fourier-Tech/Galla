@@ -167,6 +167,7 @@ export function resolveEffectivePlanKey(options: {
   if (rawKey) {
     if (!keySet || keySet.has(rawKey)) return rawKey;
     if (rawKey === "yearly" && keySet.has("active")) return "active";
+    if (rawKey === "active" && keySet.has("yearly")) return "yearly";
   }
 
   if (keySet) {
