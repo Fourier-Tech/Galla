@@ -53,7 +53,7 @@ async function getClientIp(): Promise<string> {
     ?.split(",")
     .map((s) => s.trim())
     .filter(Boolean);
-  return (forwarded && forwarded.length > 0 ? forwarded[forwarded.length - 1] : null) || "127.0.0.1";
+  return (forwarded && forwarded.length > 0 ? forwarded[0] : null) || "127.0.0.1";
 }
 
 function maskEmail(email: string): string {

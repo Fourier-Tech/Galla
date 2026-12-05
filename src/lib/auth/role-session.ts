@@ -1,10 +1,11 @@
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { SignJWT, jwtVerify } from "jose";
 import { Types } from "mongoose";
 import { connectToDatabase } from "@/lib/db/mongodb";
 import { User } from "@/lib/db/models/user.model";
 import { Tenant } from "@/lib/db/models/tenant.model";
 import { auth } from "@/lib/auth/auth";
+import { isSecureRequestHeaders } from "@/lib/auth/hq-host";
 
 export const ROLE_SESSION_COOKIE = "galla_role_session";
 
@@ -47,8 +48,10 @@ export async function setRoleSessionCookie(payload: Omit<RoleSessionPayload, "is
     .setExpirationTime("30d")
     .sign(getJwtSecret());
 
-  const isSecure = Boolean(
-    process.env.VERCEL || process.env.NODE_ENV === "production"
+  const hdrs = await headers();
+  const isSecure = isSecureRequestHeaders(
+    hdrs.get("host"),
+    hdrs.get("x-forwarded-proto"),
   );
 
   const cookieStore = await cookies();
@@ -163,7 +166,11 @@ export async function getRoleSession(): Promise<GetRoleSessionResult> {
         ? dbUser.ownerActiveSessionId
         : dbUser.staffActiveSessionId;
 
-    if (currentActiveId && currentActiveId !== rolePayload.activeSessionId) {
+    if (!currentActiveId) {
+      return { role: null, evicted: false };
+    }
+
+    if (currentActiveId !== rolePayload.activeSessionId) {
       // Evicted! Another device logged into this role.
       return { role: null, evicted: true };
     }
