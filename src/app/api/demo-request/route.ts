@@ -18,7 +18,12 @@ const demoRequestSchema = z.object({
     .refine((val) => val.replace(/\D/g, "").length >= 10, {
       message: "Please enter at least 10 digits for phone/WhatsApp.",
     }),
-  email: z.string().trim().email("Please enter a valid email address.").max(160),
+  email: z
+    .union([
+      z.string().trim().email("Please enter a valid email address.").max(160),
+      z.literal(""),
+    ])
+    .optional(),
   notes: z.string().trim().max(400).optional(),
   source: z.string().trim().max(120).optional(),
 });
@@ -61,10 +66,11 @@ export async function POST(request: NextRequest) {
     void recordDemoRequestAsync(clientIp).catch(() => {});
 
     const { name, salonName, phone, email, notes, source } = parsed.data;
+    const cleanEmail = email?.trim() || "";
     const safeName = escapeHtml(name);
     const safeSalon = escapeHtml(salonName);
     const safePhone = escapeHtml(phone);
-    const safeEmail = escapeHtml(email);
+    const safeEmail = cleanEmail ? escapeHtml(cleanEmail) : "";
     const safeNotes = notes ? escapeHtml(notes) : "—";
     const safeSource = source ? escapeHtml(source) : "Landing Page";
 
@@ -90,7 +96,11 @@ export async function POST(request: NextRequest) {
         </tr>
         <tr>
           <td style="color: #78716c;">Email:</td>
-          <td><a href="mailto:${safeEmail}" style="color: #8B4A5E;">${safeEmail}</a></td>
+          <td>${
+            safeEmail
+              ? `<a href="mailto:${safeEmail}" style="color: #8B4A5E;">${safeEmail}</a>`
+              : "—"
+          }</td>
         </tr>
         <tr>
           <td style="color: #78716c;">Source:</td>
@@ -115,7 +125,7 @@ export async function POST(request: NextRequest) {
       `Name: ${name}`,
       `Salon Name: ${salonName}`,
       `Phone / WhatsApp: ${phone}`,
-      `Email: ${email}`,
+      `Email: ${cleanEmail || "—"}`,
       `Source: ${source || "Landing Page"}`,
       `Notes: ${notes || "—"}`,
     ].join("\n");
@@ -126,7 +136,7 @@ export async function POST(request: NextRequest) {
       subject: `Demo Request: ${salonName} (${name})`,
       html,
       text,
-      replyTo: { email, name },
+      ...(cleanEmail ? { replyTo: { email: cleanEmail, name } } : {}),
       tags: ["demo-request", "marketing"],
     });
 
