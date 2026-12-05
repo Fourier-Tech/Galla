@@ -91,7 +91,9 @@ ProductUnitSchema.index(
   { unique: true }
 );
 ProductUnitSchema.index({ tenantId: 1, productId: 1, status: 1 });
+ProductUnitSchema.index({ tenantId: 1, productId: 1, status: 1, closedAt: -1 });
 ProductUnitSchema.index({ tenantId: 1, productId: 1, closedAt: -1 });
+ProductUnitSchema.index({ tenantId: 1, status: 1, unitNumber: 1 });
 
 export const ProductUnit: Model<IProductUnit> =
   mongoose.models.ProductUnit ||

@@ -574,15 +574,17 @@ const OrderSchema = new Schema<IOrder>(
     },
     clearedDues: {
       type: [
-        {
-          orderId: { type: Schema.Types.ObjectId, ref: "Order" },
-          orderNumber: { type: String },
-          amount: { type: Number },
-          previousStatus: { type: String },
-        },
+        new Schema(
+          {
+            orderId: { type: Schema.Types.ObjectId, ref: "Order" },
+            orderNumber: { type: String },
+            amount: { type: Number },
+            previousStatus: { type: String },
+          },
+          { _id: false }
+        ),
       ],
       default: [],
-      _id: false,
     },
     editHistory: {
       type: [
@@ -612,10 +614,16 @@ const OrderSchema = new Schema<IOrder>(
 // Compound tenant indexes
 OrderSchema.index({ tenantId: 1, orderNumber: 1 }, { unique: true });
 OrderSchema.index({ tenantId: 1, isDeleted: 1, createdAt: -1 });
+OrderSchema.index({ tenantId: 1, isDeleted: 1, updatedAt: -1, createdAt: -1 });
+OrderSchema.index({ tenantId: 1, isDeleted: 1, status: 1 });
+OrderSchema.index({ tenantId: 1, isDeleted: 1, status: 1, scheduledFor: 1, createdAt: -1 });
 OrderSchema.index({ tenantId: 1, createdAt: -1 });
 OrderSchema.index({ tenantId: 1, orderDate: -1 });
 OrderSchema.index({ tenantId: 1, status: 1 });
 OrderSchema.index({ tenantId: 1, customerId: 1 });
+OrderSchema.index({ tenantId: 1, customerId: 1, orderDate: -1 });
+OrderSchema.index({ tenantId: 1, "customerSnapshot.phone": 1 });
+OrderSchema.index({ tenantId: 1, "lineItems.itemId": 1, status: 1 });
 OrderSchema.index({ tenantId: 1, "payments.recordedAt": -1 });
 
 // Bypass Next.js HMR cache for this model to apply schema updates immediately

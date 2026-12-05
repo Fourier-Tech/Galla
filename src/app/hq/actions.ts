@@ -1424,7 +1424,7 @@ export async function updateTenantAction(
     const validated = parsed.data;
     await connectToDatabase();
 
-    const existingTenant = await Tenant.findById(tenantId);
+    const existingTenant = await Tenant.findById(tenantId).select("+ownerPinHash +staffPinHash");
     if (!existingTenant) {
       return { success: false, error: "Salon not found." };
     }

@@ -99,6 +99,7 @@ const ProductSchema = new Schema<IProduct>(
     barcode: {
       type: String,
       trim: true,
+      index: true,
       sparse: true,
     },
     hsnCode: {
@@ -157,8 +158,11 @@ ProductSchema.index(
   }
 );
 ProductSchema.index({ tenantId: 1, category: 1 });
+ProductSchema.index({ tenantId: 1, isActive: 1, category: 1 });
+ProductSchema.index({ tenantId: 1, isActive: 1, name: 1 });
 ProductSchema.index({ tenantId: 1, isActive: 1, stock: 1 });
 ProductSchema.index({ tenantId: 1, isActive: 1, expiryDate: 1 });
+ProductSchema.index({ tenantId: 1, createdAt: 1 });
 
 export const Product: Model<IProduct> =
   mongoose.models.Product || mongoose.model<IProduct>("Product", ProductSchema);

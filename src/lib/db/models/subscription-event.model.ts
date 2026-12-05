@@ -45,6 +45,7 @@ const SubscriptionEventSchema = new Schema<ISubscriptionEvent>(
       ref: "Tenant",
       required: true,
       index: true,
+      immutable: true,
     },
     action: {
       type: String,

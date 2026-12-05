@@ -163,8 +163,8 @@ export async function sendExpiryDigest(
             <div style="font-size: 11px; color: #64748b;">${item.category || "General"}</div>
           </td>
           <td style="padding: 6px 4px; text-align: center; vertical-align: middle; font-size: 12px; color: #334155;">
-            <div>Sell: <strong>${item.sellStock}</strong></div>
-            <div style="font-size: 10.5px; color: #64748b;">Use: ${item.useStock}</div>
+            <div>Sell: <strong>${item.stock ?? 0}</strong></div>
+            <div style="font-size: 10.5px; color: #64748b;">Use: ${item.inUseUnitsCount ?? 0}</div>
           </td>
           <td style="padding: 6px 4px; text-align: right; vertical-align: middle;">
             <div style="font-size: 12px; font-weight: 500; color: #0f172a;">${formatDate(expiry)}</div>
@@ -258,7 +258,7 @@ export async function sendExpiryDigest(
         expiringItems
           .map(
             (item) =>
-              `- ${item.name} (${item.category}): Sell ${item.sellStock}, Use ${item.useStock} | Expires: ${formatDate(new Date(item.expiryDate!))}`
+              `- ${item.name} (${item.category}): Sell ${item.stock ?? 0}, Use ${item.inUseUnitsCount ?? 0} | Expires: ${formatDate(new Date(item.expiryDate!))}`
           )
           .join("\n"),
       replyTo: GALLA_EMAIL_IDENTITIES.SUPPORT,

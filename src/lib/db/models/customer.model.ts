@@ -94,6 +94,10 @@ const CustomerSchema = new Schema<ICustomer>(
 CustomerSchema.index({ tenantId: 1, phone: 1 }, { unique: true });
 CustomerSchema.index({ tenantId: 1, name: 1 });
 CustomerSchema.index({ tenantId: 1, "stats.lastVisitAt": -1 });
+CustomerSchema.index({ tenantId: 1, isActive: 1, "stats.lastVisitAt": -1, updatedAt: -1 });
+CustomerSchema.index({ tenantId: 1, isActive: 1, "stats.outstandingBalance": 1 });
+CustomerSchema.index({ tenantId: 1, isActive: 1, "stats.totalSpend": -1 });
+CustomerSchema.index({ tenantId: 1, isActive: 1, "stats.totalVisits": 1, "stats.lastVisitAt": -1 });
 
 export const Customer: Model<ICustomer> =
   mongoose.models.Customer || mongoose.model<ICustomer>("Customer", CustomerSchema);

@@ -93,6 +93,8 @@ const SupplierSchema = new Schema<ISupplier>(
 
 SupplierSchema.index({ tenantId: 1, phone: 1 });
 SupplierSchema.index({ tenantId: 1, name: 1 });
+SupplierSchema.index({ tenantId: 1, isActive: 1, updatedAt: -1 });
+SupplierSchema.index({ tenantId: 1, isActive: 1, name: 1 });
 
 export const Supplier: Model<ISupplier> =
   mongoose.models.Supplier || mongoose.model<ISupplier>("Supplier", SupplierSchema);

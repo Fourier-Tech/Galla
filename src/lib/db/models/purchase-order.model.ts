@@ -152,12 +152,20 @@ const PurchaseOrderItemSchema = new Schema<IPurchaseOrderItem>(
       required: false,
       min: 0,
       default: 0,
+      validate: {
+        validator: Number.isInteger,
+        message: "Sell quantity must be an integer piece count",
+      },
     },
     quantityForUse: {
       type: Number,
       required: false,
       min: 0,
       default: 0,
+      validate: {
+        validator: Number.isInteger,
+        message: "Internal use quantity must be an integer piece count",
+      },
     },
     purchaseCost: {
       type: Number,
@@ -323,7 +331,8 @@ const PurchaseOrderSchema = new Schema<IPurchaseOrder>(
       name: { type: String, required: true },
       phone: {
         type: String,
-        required: true,
+        required: false,
+        default: "",
         set: (val?: string) => (val?.trim() ? formatPhoneNumber(val) || val.trim() : ""),
       },
       companyName: { type: String },
@@ -439,8 +448,17 @@ const PurchaseOrderSchema = new Schema<IPurchaseOrder>(
 );
 
 PurchaseOrderSchema.index({ tenantId: 1, invoiceDate: -1 });
+PurchaseOrderSchema.index({ tenantId: 1, createdAt: -1 });
+PurchaseOrderSchema.index({ tenantId: 1, invoiceDate: -1, createdAt: -1 });
+PurchaseOrderSchema.index({ tenantId: 1, paymentStatus: 1, invoiceDate: 1 });
 PurchaseOrderSchema.index({ tenantId: 1, supplierId: 1 });
-PurchaseOrderSchema.index({ tenantId: 1, purchaseOrderNumber: 1 });
+PurchaseOrderSchema.index({ tenantId: 1, supplierId: 1, invoiceDate: -1, createdAt: -1 });
+PurchaseOrderSchema.index({ tenantId: 1, "payments.recordedAt": -1 });
+PurchaseOrderSchema.index({ tenantId: 1, "items.productId": 1, createdAt: -1 });
+PurchaseOrderSchema.index(
+  { tenantId: 1, purchaseOrderNumber: 1 },
+  { unique: true, partialFilterExpression: { purchaseOrderNumber: { $type: "string" } } }
+);
 
 if (process.env.NODE_ENV === "development") {
   delete mongoose.models.PurchaseOrder;

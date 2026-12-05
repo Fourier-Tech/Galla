@@ -121,6 +121,8 @@ const CustomerReplacementSchema = new Schema<ICustomerReplacement>(
 
 CustomerReplacementSchema.index({ tenantId: 1, status: 1, expectedDate: 1 });
 CustomerReplacementSchema.index({ tenantId: 1, productId: 1, status: 1 });
+CustomerReplacementSchema.index({ tenantId: 1, orderId: 1 });
+CustomerReplacementSchema.index({ tenantId: 1, orderNumber: 1 });
 
 if (process.env.NODE_ENV !== "production") {
   delete mongoose.models.CustomerReplacement;
