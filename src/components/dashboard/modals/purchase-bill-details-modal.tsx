@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useMemo } from "react";
+import React, { useMemo, useState, useEffect } from "react";
+import { useRouter } from "next/navigation";
 import {
   X,
   ArrowLeft,
@@ -18,7 +19,12 @@ import {
   Clock,
   PackageCheck,
   RotateCcw,
+  Loader2,
 } from "lucide-react";
+import {
+  returnPurchaseOrderItemAction,
+  getPurchaseOrderByIdAction,
+} from "@/app/dashboard/actions";
 import {
   DashboardPurchaseOrder,
   DashboardPurchaseOrderPayment,
@@ -68,7 +74,7 @@ interface PurchaseBillDetailsModalProps {
 }
 
 export function PurchaseBillDetailsModal({
-  bill,
+  bill: billProp,
   isOpen,
   onClose,
   onOpenPayNow,
@@ -76,6 +82,30 @@ export function PurchaseBillDetailsModal({
   salonName,
   zIndex = "z-50",
 }: PurchaseBillDetailsModalProps) {
+  const router = useRouter();
+  const [overrideBill, setOverrideBill] = useState<DashboardPurchaseOrder | null>(null);
+  const [returnTarget, setReturnTarget] = useState<{
+    productId: string;
+    productName: string;
+    maxQty: number;
+    unitCost: number;
+  } | null>(null);
+  const [returnQty, setReturnQty] = useState(1);
+  const [deductFromDue, setDeductFromDue] = useState(true);
+  const [returnPaymentMode, setReturnPaymentMode] = useState<"credit" | "cash" | "upi" | "bank_transfer" | "card">("credit");
+  const [returnNotes, setReturnNotes] = useState("");
+  const [returnSubmitting, setReturnSubmitting] = useState(false);
+  const [returnError, setReturnError] = useState<string | null>(null);
+  const [returnSuccessMsg, setReturnSuccessMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    setOverrideBill(null);
+    setReturnTarget(null);
+    setReturnError(null);
+    setReturnSuccessMsg(null);
+  }, [billProp?.id, isOpen]);
+
+  const bill = overrideBill && billProp && overrideBill.id === billProp.id ? overrideBill : billProp;
   React.useEffect(() => {
     if (!isOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -871,6 +901,12 @@ export function PurchaseBillDetailsModal({
                     : (item.returnedQuantity || 0);
 
                   const isFullyReturned = returnedQty >= purchasedQty;
+                  const remainingReturnable = Math.max(0, purchasedQty - returnedQty - replacedQty);
+                  const canReturnGoodStock =
+                    bill.stockAllocated !== false &&
+                    !item.isReplacement &&
+                    remainingReturnable > 0 &&
+                    Boolean(item.productId);
 
                   return (
                     <div
@@ -938,14 +974,39 @@ export function PurchaseBillDetailsModal({
                         </div>
                       </div>
 
-                      <div className="text-right shrink-0 pl-9 sm:pl-0">
-                        <div className="text-[11px] text-galla-ink-soft font-medium">Line Total</div>
-                        <div className="text-[16px] font-bold text-galla-ink tabular-nums">
-                          {formatRupee(purchasedQty * item.purchaseCost)}
+                      <div className="text-right shrink-0 pl-9 sm:pl-0 flex sm:flex-col items-center sm:items-end justify-between gap-2">
+                        <div>
+                          <div className="text-[11px] text-galla-ink-soft font-medium">Line Total</div>
+                          <div className="text-[16px] font-bold text-galla-ink tabular-nums">
+                            {formatRupee(purchasedQty * item.purchaseCost)}
+                          </div>
+                          <div className="text-[11.5px] text-galla-ink-soft tabular-nums">
+                            {purchasedQty} &times; {formatRupee(item.purchaseCost)}
+                          </div>
                         </div>
-                        <div className="text-[11.5px] text-galla-ink-soft tabular-nums">
-                          {purchasedQty} &times; {formatRupee(item.purchaseCost)}
-                        </div>
+                        {canReturnGoodStock && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setReturnError(null);
+                              setReturnSuccessMsg(null);
+                              setReturnTarget({
+                                productId: String(item.productId),
+                                productName: item.productName,
+                                maxQty: remainingReturnable,
+                                unitCost: item.purchaseCost,
+                              });
+                              setReturnQty(1);
+                              setDeductFromDue(dueAmount > 0);
+                              setReturnPaymentMode("credit");
+                              setReturnNotes("");
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[5px] border border-galla-line bg-galla-surface hover:border-galla-teal hover:text-galla-teal text-galla-ink text-[11.5px] font-medium transition-colors cursor-pointer"
+                          >
+                            <RotateCcw className="h-3 w-3" />
+                            <span>Return Stock</span>
+                          </button>
+                        )}
                       </div>
                     </div>
                   );
@@ -956,6 +1017,178 @@ export function PurchaseBillDetailsModal({
                   <span className="text-[15px] font-semibold text-galla-ink tabular-nums">
                     {formatRupee(itemsTotalCost)}
                   </span>
+                </div>
+              )}
+
+              {returnSuccessMsg && (
+                <div className="p-3 rounded-[6px] bg-emerald-50 border border-emerald-200 text-emerald-900 text-[12.5px] font-medium flex items-center gap-2">
+                  <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
+                  <span>{returnSuccessMsg}</span>
+                </div>
+              )}
+
+              {returnTarget && (
+                <div className="p-4 rounded-[6px] border border-galla-teal/40 bg-galla-paper/50 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <h4 className="text-[13px] font-bold text-galla-ink">
+                        Return Sealed Stock to Supplier — {returnTarget.productName}
+                      </h4>
+                      <p className="text-[11.5px] text-galla-ink-soft">
+                        Deducts undamaged retail pieces from shelf stock and updates supplier dues/credits ({returnTarget.maxQty} max on this bill).
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={returnSubmitting}
+                      onClick={() => {
+                        setReturnTarget(null);
+                        setReturnError(null);
+                      }}
+                      className="p-1 text-galla-ink-soft hover:text-galla-ink cursor-pointer"
+                      aria-label="Cancel stock return"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
+
+                  {returnError && (
+                    <div
+                      role="alert"
+                      className="p-2.5 rounded-[5px] bg-red-50 border border-red-200 text-red-900 text-[12px] font-medium"
+                    >
+                      {returnError}
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[11.5px] font-medium text-galla-ink mb-1">
+                        Quantity to Return (pcs)
+                      </label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={returnTarget.maxQty}
+                        step={1}
+                        disabled={returnSubmitting}
+                        value={returnQty}
+                        onChange={(e) => {
+                          const v = parseInt(e.target.value, 10);
+                          setReturnQty(Number.isNaN(v) ? 1 : Math.max(1, Math.min(returnTarget.maxQty, v)));
+                        }}
+                        className="w-full px-3 py-1.5 rounded-[5px] border border-galla-line bg-galla-surface text-[13px] text-galla-ink outline-none focus:border-galla-teal tabular-nums"
+                      />
+                      <p className="text-[11px] text-galla-ink-soft mt-1 tabular-nums">
+                        Return value: <strong className="text-galla-ink">{formatRupee(returnQty * returnTarget.unitCost)}</strong>
+                      </p>
+                    </div>
+
+                    <div>
+                      <label className="block text-[11.5px] font-medium text-galla-ink mb-1">
+                        Excess / Refund Mode
+                      </label>
+                      <select
+                        disabled={returnSubmitting}
+                        value={returnPaymentMode}
+                        onChange={(e) => setReturnPaymentMode(e.target.value as any)}
+                        className="w-full px-3 py-1.5 rounded-[5px] border border-galla-line bg-galla-surface text-[13px] text-galla-ink outline-none focus:border-galla-teal"
+                      >
+                        <option value="credit">Supplier Balance Credit</option>
+                        <option value="cash">Cash Refund Received</option>
+                        <option value="upi">UPI Refund Received</option>
+                        <option value="bank_transfer">Bank Transfer Received</option>
+                        <option value="card">Card Refund Received</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  {dueAmount > 0 && (
+                    <label className="flex items-center gap-2 text-[12.5px] text-galla-ink cursor-pointer">
+                      <input
+                        type="checkbox"
+                        disabled={returnSubmitting}
+                        checked={deductFromDue}
+                        onChange={(e) => setDeductFromDue(e.target.checked)}
+                        className="rounded border-galla-line accent-galla-teal"
+                      />
+                      <span>
+                        Deduct from pending bill due first ({formatRupee(Math.min(dueAmount, returnQty * returnTarget.unitCost))} of {formatRupee(dueAmount)} due)
+                      </span>
+                    </label>
+                  )}
+
+                  <div>
+                    <label className="block text-[11.5px] font-medium text-galla-ink mb-1">
+                      Reason / Notes (Optional)
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={250}
+                      disabled={returnSubmitting}
+                      value={returnNotes}
+                      onChange={(e) => setReturnNotes(e.target.value)}
+                      placeholder="e.g., Overstocked sealed pack returned"
+                      className="w-full px-3 py-1.5 rounded-[5px] border border-galla-line bg-galla-surface text-[13px] text-galla-ink outline-none focus:border-galla-teal"
+                    />
+                  </div>
+
+                  <div className="flex items-center justify-end gap-2 pt-1">
+                    <button
+                      type="button"
+                      disabled={returnSubmitting}
+                      onClick={() => {
+                        setReturnTarget(null);
+                        setReturnError(null);
+                      }}
+                      className="px-3 py-1.5 rounded-[5px] border border-galla-line bg-galla-surface text-[12px] font-medium text-galla-ink hover:bg-galla-paper cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      disabled={returnSubmitting}
+                      onClick={async () => {
+                        setReturnError(null);
+                        setReturnSubmitting(true);
+                        try {
+                          const res = await returnPurchaseOrderItemAction(
+                            bill.id || bill.purchaseOrderNumber,
+                            returnTarget.productId,
+                            returnQty,
+                            "sellStock",
+                            "reduce_due",
+                            returnNotes.trim() || undefined,
+                            {
+                              deductFromDue,
+                              paymentMode: returnPaymentMode,
+                            },
+                          );
+                          if (!res.success) {
+                            setReturnError(res.error || "Failed to return stock to supplier.");
+                            return;
+                          }
+                          const refreshed = await getPurchaseOrderByIdAction(bill.id || bill.purchaseOrderNumber);
+                          if (refreshed.success && refreshed.purchaseOrder) {
+                            setOverrideBill(refreshed.purchaseOrder);
+                          }
+                          setReturnSuccessMsg(
+                            `Returned ${returnQty}x ${returnTarget.productName} (${formatRupee(returnQty * returnTarget.unitCost)}) to supplier.`,
+                          );
+                          setReturnTarget(null);
+                          router.refresh();
+                        } catch {
+                          setReturnError("A network error occurred while processing the return.");
+                        } finally {
+                          setReturnSubmitting(false);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-[5px] bg-galla-teal hover:bg-galla-teal/90 text-white text-[12px] font-semibold cursor-pointer disabled:opacity-50"
+                    >
+                      {returnSubmitting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                      <span>Confirm Stock Return</span>
+                    </button>
+                  </div>
                 </div>
               )}
 
