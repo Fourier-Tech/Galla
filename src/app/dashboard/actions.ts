@@ -3865,7 +3865,7 @@ export async function transferStockAction(rawInput: unknown): Promise<{
     };
   } catch (error) {
     const errorMsg =
-      "Failed to transfer inventory";
+      error instanceof Error ? error.message : "Failed to transfer inventory";
     return { success: false, error: errorMsg };
   }
 }
@@ -4462,7 +4462,7 @@ export async function consumeUseStockAction(rawInput: unknown): Promise<{
     };
   } catch (error) {
     const errorMsg =
-      "Failed to consume internal stock";
+      error instanceof Error ? error.message : "Failed to consume internal stock";
     return { success: false, error: errorMsg };
   }
 }
