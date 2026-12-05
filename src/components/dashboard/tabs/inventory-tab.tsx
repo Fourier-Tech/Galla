@@ -100,6 +100,7 @@ export function InventoryTab({
   const [isProductModalOpen, setIsProductModalOpen] = useState(false);
   const [productToEdit, setProductToEdit] = useState<DashboardProduct | null>(null);
   const [productToDelete, setProductToDelete] = useState<DashboardProduct | null>(null);
+  const [deleteProductError, setDeleteProductError] = useState<string | null>(null);
   const [selectedIncomingPO, setSelectedIncomingPO] = useState<DashboardPurchaseOrder | null>(null);
   const [expandedProductId, setExpandedProductId] = useState<string | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
@@ -519,17 +520,19 @@ export function InventoryTab({
   const executeDeleteProduct = async () => {
     if (!productToDelete) return;
 
+    setDeleteProductError(null);
     setIsDeleting(true);
     try {
       const res = await deleteProductAction({ id: String(productToDelete.id) });
       if (res.success) {
         onDeleteProduct?.(productToDelete.id);
         setProductToDelete(null);
+        setDeleteProductError(null);
       } else {
-        alert(res.error || "Failed to delete product");
+        setDeleteProductError(res.error || "Failed to delete product");
       }
     } catch {
-      alert("A network error occurred while deleting product");
+      setDeleteProductError("A network error occurred while deleting product");
     } finally {
       setIsDeleting(false);
     }
@@ -1454,6 +1457,14 @@ export function InventoryTab({
                   Note: This old batch has 0 stock. Deleting it will keep your inventory clean and automatically restore the active new batch to its clean original product name.
                 </p>
               )}
+              {deleteProductError && (
+                <div
+                  role="alert"
+                  className="p-2.5 rounded-[5px] bg-red-50 border border-red-200 text-red-900 text-[12px] font-medium leading-relaxed"
+                >
+                  {deleteProductError}
+                </div>
+              )}
             </div>
           ) : null
         }
@@ -1462,7 +1473,10 @@ export function InventoryTab({
         isLoading={isDeleting}
         onConfirm={executeDeleteProduct}
         onClose={() => {
-          if (!isDeleting) setProductToDelete(null);
+          if (!isDeleting) {
+            setProductToDelete(null);
+            setDeleteProductError(null);
+          }
         }}
       />
 

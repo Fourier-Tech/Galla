@@ -5071,22 +5071,66 @@ export async function deleteProductAction(rawInput: unknown): Promise<{
       product.isActive = true;
       await product.save();
     } else {
-      const hasActiveOrders = await Order.exists({
-        tenantId: new Types.ObjectId(tenantId),
-        isDeleted: { $ne: true },
-        "lineItems.itemId": product._id,
-        status: { $in: ["created", "advance_paid", "replacement_pending", "replacement"] },
-      });
+      const retailStock = typeof product.stock === "number" ? product.stock : 0;
+      const inUseUnits = typeof product.inUseUnitsCount === "number" ? product.inUseUnitsCount : 0;
+      const defective = typeof product.defectiveStock === "number" ? product.defectiveStock : 0;
+
+      const tenantObjId = new Types.ObjectId(tenantId);
+      const [hasActiveOrders, linkedService, linkedPackage, hasOpenUnits] = await Promise.all([
+        Order.exists({
+          tenantId: tenantObjId,
+          isDeleted: { $ne: true },
+          "lineItems.itemId": product._id,
+          status: { $in: ["created", "advance_paid", "replacement_pending", "replacement"] },
+        }),
+        Service.findOne({
+          tenantId: tenantObjId,
+          "products.productId": product._id,
+        }).select("name").lean(),
+        PackageTemplate.findOne({
+          tenantId: tenantObjId,
+          "products.productId": product._id,
+        }).select("name").lean(),
+        ProductUnit.exists({
+          tenantId: tenantObjId,
+          productId: product._id,
+          status: "open",
+        }),
+      ]);
+
+      if (retailStock > 0 || inUseUnits > 0 || defective > 0 || Boolean(hasOpenUnits)) {
+        const parts: string[] = [];
+        if (retailStock > 0) parts.push(`${retailStock} retail`);
+        if (inUseUnits > 0 || hasOpenUnits) parts.push(`${Math.max(inUseUnits, hasOpenUnits ? 1 : 0)} in-use`);
+        if (defective > 0) parts.push(`${defective} defective`);
+        return {
+          success: false,
+          error: `Cannot delete product: Remaining inventory exists (${parts.join(", ")}). Clear or return stock to 0 first.`,
+        };
+      }
+
       if (hasActiveOrders) {
         return {
           success: false,
           error: "Cannot delete product: It is referenced by active orders awaiting pickup or replacement.",
         };
       }
+      if (linkedService) {
+        return {
+          success: false,
+          error: `Cannot delete product: Linked to service "${linkedService.name}". Remove it from the service first.`,
+        };
+      }
+      if (linkedPackage) {
+        return {
+          success: false,
+          error: `Cannot delete product: Included in package "${linkedPackage.name}". Remove it from the package first.`,
+        };
+      }
 
       await Product.deleteOne({
         _id: product._id,
-        tenantId: new Types.ObjectId(tenantId),
+        tenantId: tenantObjId,
       });
       // Restore clean name to remaining batch if only 1 active batch remains
       await cleanupProductBatchNames(tenantId, baseName);
@@ -7629,16 +7673,30 @@ export async function deleteServiceAction(serviceId: string): Promise<{
       return { success: false, error: "Invalid service ID" };
     }
 
-    const hasActiveOrders = await Order.exists({
-      tenantId: new Types.ObjectId(tenantId),
-      isDeleted: { $ne: true },
-      "lineItems.itemId": new Types.ObjectId(parsedId.data),
-      status: { $in: ["created", "advance_paid"] },
-    });
+    const tenantObjId = new Types.ObjectId(tenantId);
+    const serviceObjId = new Types.ObjectId(parsedId.data);
+    const [hasActiveOrders, linkedPackage] = await Promise.all([
+      Order.exists({
+        tenantId: tenantObjId,
+        isDeleted: { $ne: true },
+        "lineItems.itemId": serviceObjId,
+        status: { $in: ["created", "advance_paid"] },
+      }),
+      PackageTemplate.findOne({
+        tenantId: tenantObjId,
+        "services.serviceId": serviceObjId,
+      }).select("name").lean(),
+    ]);
     if (hasActiveOrders) {
       return {
         success: false,
         error: "Cannot delete service: Active customer appointments or bookings reference this service.",
+      };
+    }
+    if (linkedPackage) {
+      return {
+        success: false,
+        error: `Cannot delete service: Bundled inside package "${linkedPackage.name}". Remove it from the package first.`,
       };
     }
 
@@ -9246,6 +9304,21 @@ async function processSupplierReturn(
   };
 }
 
+const returnPurchaseOrderItemSchema = z.object({
+  purchaseOrderId: z.string().trim().min(1, "Purchase order is required"),
+  productId: z.string().trim().min(1, "Product is required"),
+  quantityToReturn: z.number().int("Return quantity must be a whole number").positive("Invalid return quantity"),
+  stockSource: z.enum(["sellStock", "useStock", "defectiveStock"]),
+  refundMode: z.enum(["reduce_due", "replacement_pending"]),
+  notes: z.string().max(500).optional(),
+  options: z
+    .object({
+      deductFromDue: z.boolean().optional(),
+      paymentMode: z.enum(["cash", "upi", "card", "bank_transfer", "credit"]).optional(),
+    })
+    .optional(),
+});
+
 export async function returnPurchaseOrderItemAction(
   purchaseOrderId: string,
   productId: string,
@@ -9253,17 +9326,39 @@ export async function returnPurchaseOrderItemAction(
   stockSource: "sellStock" | "useStock" | "defectiveStock",
   refundMode: "reduce_due" | "replacement_pending",
   notes?: string,
-): Promise<{ success: boolean; error?: string; expenseId?: string }> {
+  options?: {
+    deductFromDue?: boolean;
+    paymentMode?: "cash" | "upi" | "card" | "bank_transfer" | "credit";
+  },
+): Promise<{
+  success: boolean;
+  error?: string;
+  expenseId?: string;
+  updatedProduct?: DashboardProduct;
+}> {
   try {
+    const parsedInput = returnPurchaseOrderItemSchema.safeParse({
+      purchaseOrderId,
+      productId,
+      quantityToReturn,
+      stockSource,
+      refundMode,
+      notes,
+      options,
+    });
+    if (!parsedInput.success) {
+      return { success: false, error: parsedInput.error.issues[0].message };
+    }
+
     const session = await auth();
-    const roleSession = await getRoleSession();
+    const roleSession = await getRoleSession(session);
     const userRole = roleSession.role;
     if (!session?.user)
       return { success: false, error: "Unauthorized session" };
-    const tenantId = await resolveTenantId(session);
+    const tenantId = await resolveTenantId(session, roleSession);
     if (!tenantId) return { success: false, error: "Tenant not found" };
 
-    return await withTransaction(async (dbSession) => {
+    const txResult = await withTransaction(async (dbSession) => {
       const poQuery = {
         tenantId,
         $or: [
@@ -9273,46 +9368,43 @@ export async function returnPurchaseOrderItemAction(
       };
       const po = await PurchaseOrder.findOne(poQuery).session(dbSession);
       if (!po) throw new Error("Purchase Order not found");
-
-      const item = po.items.find(
-        (i: any) => i.productId.toString() === productId,
-      );
-      if (!item) throw new Error("Product not found in this Purchase Order");
-
-      if (quantityToReturn <= 0) throw new Error("Invalid return quantity");
-
-      // Verify they aren't returning more than they bought
-      const totalPurchased =
-        (item.quantityForSell || 0) + (item.quantityForUse || 0);
-      const previouslyReturned = item.returnedQuantity || 0;
-      const previouslyReplaced = item.replacedQuantity || 0;
-      if (quantityToReturn > totalPurchased - (previouslyReturned + previouslyReplaced)) {
-        throw new Error(
-          `Cannot return more than purchased. Remaining available to return: ${totalPurchased - (previouslyReturned + previouslyReplaced)}`,
-        );
+      if (po.stockAllocated === false) {
+        throw new Error("Cannot return stock on an undelivered advance bill. Complete delivery first.");
       }
 
-      // Deduct stock if not replacement pending (wait, actually, stock leaves the shelf even if replacement is pending!)
+      const item = po.items.find(
+        (i: any) => i.productId?.toString() === productId,
+      );
+      if (!item) throw new Error("Product not found in this Purchase Order");
+      if ((item as { isReplacement?: boolean }).isReplacement) {
+        throw new Error("Replacement items cannot be returned directly.");
+      }
+
+      if (!Types.ObjectId.isValid(productId)) {
+        throw new Error("Invalid product identifier");
+      }
+
       const product = await Product.findOne({
-        _id: productId,
+        _id: new Types.ObjectId(productId),
         tenantId,
       }).session(dbSession);
       if (!product) throw new Error("Product no longer exists in catalog");
 
       if (stockSource === "sellStock") {
-        if (product.sellStock < quantityToReturn)
-          throw new Error("Insufficient retail stock to return");
-        product.sellStock -= quantityToReturn;
+        if ((product.stock ?? 0) < quantityToReturn) {
+          throw new Error(`Insufficient retail stock to return (${product.stock ?? 0} available, ${quantityToReturn} requested)`);
+        }
+        product.stock = (product.stock ?? 0) - quantityToReturn;
       } else if (stockSource === "useStock") {
-        if (product.useStock < quantityToReturn)
-          throw new Error("Insufficient salon use stock to return");
-        product.useStock -= quantityToReturn;
+        if ((product.inUseUnitsCount ?? 0) < quantityToReturn) {
+          throw new Error(`Insufficient salon use stock to return (${product.inUseUnitsCount ?? 0} available)`);
+        }
+        product.inUseUnitsCount = (product.inUseUnitsCount ?? 0) - quantityToReturn;
       } else if (stockSource === "defectiveStock") {
-        if (product.defectiveStock < quantityToReturn)
-          throw new Error("Insufficient defective stock to return");
-        product.defectiveStock -= quantityToReturn;
-      } else {
-        throw new Error("Invalid stock source");
+        if ((product.defectiveStock ?? 0) < quantityToReturn) {
+          throw new Error(`Insufficient defective stock to return (${product.defectiveStock ?? 0} available)`);
+        }
+        product.defectiveStock = (product.defectiveStock ?? 0) - quantityToReturn;
       }
 
       if (refundMode === "replacement_pending" && stockSource !== "defectiveStock") {
@@ -9321,127 +9413,52 @@ export async function returnPurchaseOrderItemAction(
       await product.save({ session: dbSession });
       await cleanupProductBatchNames(tenantId, product.name, dbSession);
 
-      // Financials
-      const returnValue = quantityToReturn * item.purchaseCost;
-      if (refundMode === "replacement_pending") {
-        item.replacedQuantity = previouslyReplaced + quantityToReturn;
-      } else {
-        item.returnedQuantity = previouslyReturned + quantityToReturn;
-        // Note: Do not reduce item.itemTotalCost or po.totalAmount. The purchase bill total represents what was originally purchased.
-      }
+      const stockTypeMapped: "sell" | "use" | "defective" =
+        stockSource === "sellStock"
+          ? "sell"
+          : stockSource === "useStock"
+            ? "use"
+            : "defective";
 
-      let newExpenseId: string | undefined;
-      let amountDeductedFromDue = 0;
-      let creditAmount = 0;
-
-      if (refundMode === "reduce_due") {
-        const currentDue = Math.max(0, po.amountPending || 0);
-        amountDeductedFromDue = Math.min(currentDue, returnValue);
-        creditAmount = returnValue - amountDeductedFromDue;
-
-        po.amountPending = Math.max(0, currentDue - amountDeductedFromDue);
-
-        const supplier = await Supplier.findOne({
-          _id: po.supplierId,
-          tenantId,
-        }).session(dbSession);
-        if (supplier) {
-          supplier.totalPending = (supplier.totalPending || 0) - returnValue;
-          await supplier.save({ session: dbSession });
-        }
-      } else if (refundMode === "replacement_pending") {
-        // Money balances stay the same, but we record the return sub-doc
-      }
-
-      // Record refund in PO payment history ONLY for actual refunds
-      if (refundMode !== "replacement_pending") {
-        if (!po.payments) po.payments = [];
-        if (amountDeductedFromDue > 0) {
-          po.payments.push({
-            amount: -amountDeductedFromDue,
-            paymentMode: "reduce_due",
-            notes: notes || undefined,
-            recordedBy: userRole === "staff" ? "staff" : "owner",
-            type: "return_due_deduction",
-            recordedAt: new Date(),
-          });
-        }
-        if (creditAmount > 0) {
-          po.payments.push({
-            amount: -creditAmount,
-            paymentMode: "reduce_due",
-            notes: `[Supplier Credit] ₹${creditAmount} credited to supplier balance (${quantityToReturn}x ${product.name}${notes ? ` - ${notes}` : ""})`,
-            recordedBy: userRole === "staff" ? "staff" : "owner",
-            type: "supplier_credit",
-            recordedAt: new Date(),
-          });
-        }
-      }
-
-      // Generate a default system note for the return
-      const creditNoteSuffix = creditAmount > 0 ? ` (₹${creditAmount} credited to supplier balance)` : "";
-      const systemNote = refundMode === "replacement_pending"
-        ? `[Replacement Pending] Sent ${quantityToReturn}x ${product.name} for supplier replacement.`
-        : `[Refund] Returned ${quantityToReturn}x ${product.name}${creditNoteSuffix}.`;
-      const finalNote = notes
-        ? `${systemNote} Note: ${notes.trim()}`
-        : systemNote;
-
-      if (po.notes) {
-        po.notes = `${po.notes}\n${finalNote}`;
-      } else {
-        po.notes = finalNote;
-      }
-
-      // Record the return
-      po.returns = po.returns || [];
-      po.returns.push({
-        returnNumber: `RET-${Date.now()}`,
-        productId: product._id,
-        productName: product.name,
-        quantity: quantityToReturn,
-        stockType:
-          stockSource === "sellStock"
-            ? "sell"
-            : stockSource === "useStock"
-              ? "use"
-              : "defective",
-        unitCost: item.purchaseCost,
-        totalRefundAmount: refundMode === "replacement_pending" ? 0 : returnValue,
+      await processSupplierReturn(
+        tenantId,
+        po._id.toString(),
+        product._id.toString(),
+        quantityToReturn,
         refundMode,
-        amountDeductedFromDue,
-        replacementStatus: refundMode === "replacement_pending" ? "pending" : undefined,
-        notes: creditAmount > 0
-          ? `[Supplier Credit ₹${creditAmount}] ${notes || ""}`.trim()
-          : notes || undefined,
-        recordedBy: userRole === "staff" ? "staff" : "owner",
-        returnedAt: new Date(),
-      });
+        notes,
+        userRole || "owner",
+        dbSession,
+        product.name,
+        stockTypeMapped,
+        {
+          resolution: refundMode === "replacement_pending" ? "replacement" : "return",
+          deductFromDue: parsedInput.data.options?.deductFromDue,
+          paymentMode: parsedInput.data.options?.paymentMode || "credit",
+        },
+      );
 
-      // Re-evaluate payment status
-      if (po.amountPending <= 0) {
-        po.paymentStatus = "paid";
-        po.settlementMode = "completed";
-      } else if (po.amountPaid > 0) {
-        po.paymentStatus = "partial";
-      } else {
-        po.paymentStatus = "unpaid";
-      }
-
-      // ponytail: PO's `items` is an array of subdocuments. Marking it as modified is sometimes required in Mongoose to save changes to subdoc fields correctly.
-      po.markModified("items");
-      po.markModified("returns");
-      po.markModified("payments");
-      po.markModified("notes");
-      await po.save({ session: dbSession });
-
-      return { success: true, expenseId: newExpenseId };
+      return {
+        poDate: po.invoiceDate || po.createdAt,
+        updatedProduct: mapStockProductToDashboard(product),
+      };
     });
-  } catch (error: any) {
+
+    revalidatePath("/dashboard");
+    broadcastUpdate(tenantId, "purchase_order_updated");
+    broadcastUpdate(tenantId, "product_updated");
+    broadcastUpdate(tenantId, "supplier_updated");
+    await triggerLiveRollupSync(tenantId, [txResult.poDate, new Date()]);
+
+    return {
+      success: true,
+      updatedProduct: txResult.updatedProduct,
+    };
+  } catch (error: unknown) {
     console.error("Return PO Item Error:", error);
     return {
       success: false,
-      error: "Failed to process return",
+      error: error instanceof Error ? error.message : "Failed to process return",
     };
   }
 }
