@@ -1,6 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { after } from "next/server";
 import { ClientSession, Types } from "mongoose";
 import { z } from "zod";
 import { auth } from "@/auth";
@@ -162,9 +163,13 @@ async function broadcastUpdate(
 
 async function resolveTenantId(
   session: SessionLike,
+  existingRoleSession?: Awaited<ReturnType<typeof getRoleSession>> | null,
 ): Promise<Types.ObjectId | null> {
-  // Enforce Tier-2 Role PIN lock across all 55 dashboard server actions
-  const roleSession = await getRoleSession().catch(() => null);
+  // Enforce Tier-2 Role PIN lock across all dashboard server actions without duplicate auth() calls
+  const roleSession =
+    existingRoleSession !== undefined
+      ? existingRoleSession
+      : await getRoleSession(session as any).catch(() => null);
   if (!roleSession?.role || roleSession.evicted) {
     return null;
   }
@@ -172,14 +177,11 @@ async function resolveTenantId(
   let resolvedId: Types.ObjectId | null = null;
   const tenantIdStr = session?.user?.tenantId;
   if (tenantIdStr && Types.ObjectId.isValid(tenantIdStr)) {
-    const exists = await Tenant.exists({
-      _id: new Types.ObjectId(tenantIdStr),
-    });
-    if (exists) resolvedId = new Types.ObjectId(tenantIdStr);
+    resolvedId = new Types.ObjectId(tenantIdStr);
   }
 
   if (!resolvedId && session?.user?.id && Types.ObjectId.isValid(session.user.id)) {
-    const dbUser = await User.findById(new Types.ObjectId(session.user.id));
+    const dbUser = await User.findById(new Types.ObjectId(session.user.id)).select("tenantId").lean();
     if (dbUser && dbUser.tenantId) {
       resolvedId = dbUser.tenantId;
     }
@@ -387,14 +389,16 @@ async function deductServiceProductsFromStock(
   orderId?: Types.ObjectId,
   orderNumber?: string,
   allowSellStockUsage: boolean = false,
-): Promise<void> {
+): Promise<string[]> {
   const service = await Service.findOne({
     _id: serviceId,
     tenantId,
   }).session(session || null);
-  if (!service || !service.products || service.products.length === 0) return;
+  if (!service || !service.products || service.products.length === 0) return [];
 
+  const affectedNames: string[] = [];
   for (const pItem of service.products) {
+    affectedNames.push(pItem.name);
     if (pItem.usageType === "partial") continue; // Partial products track open units; sealed stock is deducted when unit is opened
     let remaining = serviceQuantity * pItem.quantity;
     const batches = await getProductBatchesForInternalUse(
@@ -425,6 +429,7 @@ async function deductServiceProductsFromStock(
       await cleanupProductBatchNames(tenantId, batches[0].name, session);
     }
   }
+  return affectedNames;
 }
 
 /**
@@ -721,16 +726,18 @@ async function deductPackageProductsFromStock(
   orderId?: Types.ObjectId,
   orderNumber?: string,
   allowSellStockUsage: boolean = false,
-): Promise<void> {
+): Promise<string[]> {
   const consolidated = await getPackageConsolidatedProducts(
     tenantId,
     templateId,
     packageQuantity,
     session,
   );
-  if (consolidated.length === 0) return;
+  if (consolidated.length === 0) return [];
 
+  const affectedNames: string[] = [];
   for (const pItem of consolidated) {
+    affectedNames.push(pItem.name);
     if ((pItem as any).usageType === "partial") continue; // Partial products track open units; sealed stock is deducted when unit is opened
     let remaining = pItem.quantity;
     const batches = await getProductBatchesForInternalUse(
@@ -759,6 +766,7 @@ async function deductPackageProductsFromStock(
       await cleanupProductBatchNames(tenantId, batches[0].name, session);
     }
   }
+  return affectedNames;
 }
 
 /**
@@ -1212,7 +1220,7 @@ export async function createOrderAction(rawInput: unknown): Promise<{
 }> {
   try {
     const session = await auth();
-    const roleSession = await getRoleSession();
+    const roleSession = await getRoleSession(session);
     const userRole = roleSession.role;
     if (!session?.user) {
       return { success: false, error: "Unauthorized session" };
@@ -1231,7 +1239,7 @@ export async function createOrderAction(rawInput: unknown): Promise<{
     input.customerName = formatCustomerName(input.customerName);
     await connectToDatabase();
 
-    const tenantId = await resolveTenantId(session);
+    const tenantId = await resolveTenantId(session, roleSession);
     if (!tenantId) {
       return { success: false, error: "Tenant not found for current session" };
     }
@@ -1391,7 +1399,7 @@ export async function createOrderAction(rawInput: unknown): Promise<{
             hasUnfulfilledProduct = true;
           } else {
             item.fulfilled = true;
-            await deductPackageProductsFromStock(
+            const deductedPkgNames = await deductPackageProductsFromStock(
               tenantId,
               item.itemId,
               item.quantity || 1,
@@ -1400,14 +1408,8 @@ export async function createOrderAction(rawInput: unknown): Promise<{
               orderNumber,
               input.allowSellStockUsage === true,
             );
-            const consolidated = await getPackageConsolidatedProducts(
-              tenantId,
-              item.itemId,
-              item.quantity || 1,
-              dbSession,
-            );
-            for (const pr of consolidated) {
-              affectedProductNames.add(pr.name);
+            for (const name of deductedPkgNames) {
+              affectedProductNames.add(name);
             }
           }
         } else if (
@@ -1429,7 +1431,7 @@ export async function createOrderAction(rawInput: unknown): Promise<{
             hasUnfulfilledProduct = true;
           } else {
             item.fulfilled = true;
-            await deductServiceProductsFromStock(
+            const deductedSrvNames = await deductServiceProductsFromStock(
               tenantId,
               item.itemId,
               item.quantity || 1,
@@ -1438,14 +1440,8 @@ export async function createOrderAction(rawInput: unknown): Promise<{
               orderNumber,
               input.allowSellStockUsage === true,
             );
-            const srv = await Service.findOne({
-              _id: item.itemId,
-              tenantId,
-            }).session(dbSession);
-            if (srv && srv.products) {
-              for (const pr of srv.products) {
-                affectedProductNames.add(pr.name);
-              }
+            for (const name of deductedSrvNames) {
+              affectedProductNames.add(name);
             }
           }
         }
@@ -1499,6 +1495,7 @@ export async function createOrderAction(rawInput: unknown): Promise<{
             amountPending: amountPending,
             paymentMode: input.paymentMode || "cash",
             orderDate: orderDateObj,
+            ...(orderInitialStatus === "completed" ? { completedAt: orderDateObj } : {}),
             scheduledFor: input.bookingDate
               ? new Date(input.bookingDate)
               : undefined,
@@ -1710,10 +1707,12 @@ export async function createOrderAction(rawInput: unknown): Promise<{
     const newOrderDoc = newDoc.createdOrder;
     await triggerLiveRollupSync(tenantId, [newOrderDoc.orderDate || newOrderDoc.createdAt]);
 
-    await saveTenantStaffNames(
-      tenantId,
-      extractStaffNamesFromLineItems(newOrderDoc.lineItems || []),
-    );
+    const staffNamesToSave = extractStaffNamesFromLineItems(newOrderDoc.lineItems || []);
+    if (staffNamesToSave.length > 0) {
+      after(async () => {
+        await saveTenantStaffNames(tenantId, staffNamesToSave);
+      });
+    }
 
     const effectiveCreatedOrderDate = newOrderDoc.orderDate || newOrderDoc.createdAt;
     const isCreatedOrderToday = checkIsToday(effectiveCreatedOrderDate);
@@ -1807,7 +1806,7 @@ export async function completeOrderAction(rawInput: unknown): Promise<{
 }> {
   try {
     const session = await auth();
-    const roleSession = await getRoleSession();
+    const roleSession = await getRoleSession(session);
     const userRole = roleSession.role;
     if (!session?.user) {
       return { success: false, error: "Unauthorized session" };
@@ -1828,23 +1827,12 @@ export async function completeOrderAction(rawInput: unknown): Promise<{
     }
     await connectToDatabase();
 
-    const tenantId = await resolveTenantId(session);
+    const tenantId = await resolveTenantId(session, roleSession);
     if (!tenantId) {
       return { success: false, error: "Tenant not found for current session" };
     }
 
     const query = buildOrderLookupQuery(tenantId, orderId);
-
-    const initialCheck = await Order.findOne(query);
-    if (!initialCheck) {
-      return { success: false, error: "Order not found" };
-    }
-    if (initialCheck.status === "completed" || initialCheck.status === "replacement_completed") {
-      return { success: false, error: "This order is already marked as completed." };
-    }
-    if (initialCheck.status === "cancelled_refunded" || initialCheck.status === "cancelled_converted") {
-      return { success: false, error: "Cannot complete an order that has been cancelled or refunded." };
-    }
 
     const { order, isReplacementOrder, amountToCollect } = await withTransaction<{
       order: any;
@@ -2272,10 +2260,12 @@ export async function completeOrderAction(rawInput: unknown): Promise<{
       order.completedAt,
       ...(order.payments || []).map((p: any) => p.recordedAt),
     ]);
-    await saveTenantStaffNames(
-      tenantId,
-      extractStaffNamesFromLineItems(order.lineItems || []),
-    );
+    const settledStaffNames = extractStaffNamesFromLineItems(order.lineItems || []);
+    if (settledStaffNames.length > 0) {
+      after(async () => {
+        await saveTenantStaffNames(tenantId, settledStaffNames);
+      });
+    }
 
     const mappedType = mapOrderType(order.orderType);
 
@@ -5083,6 +5073,7 @@ export async function deleteProductAction(rawInput: unknown): Promise<{
     } else {
       const hasActiveOrders = await Order.exists({
         tenantId: new Types.ObjectId(tenantId),
+        isDeleted: { $ne: true },
         "lineItems.itemId": product._id,
         status: { $in: ["created", "advance_paid", "replacement_pending", "replacement"] },
       });
@@ -7640,6 +7631,7 @@ export async function deleteServiceAction(serviceId: string): Promise<{
 
     const hasActiveOrders = await Order.exists({
       tenantId: new Types.ObjectId(tenantId),
+      isDeleted: { $ne: true },
       "lineItems.itemId": new Types.ObjectId(parsedId.data),
       status: { $in: ["created", "advance_paid"] },
     });
@@ -7936,6 +7928,7 @@ export async function deletePackageAction(packageId: string): Promise<{
 
     const hasActiveOrders = await Order.exists({
       tenantId: new Types.ObjectId(tenantId),
+      isDeleted: { $ne: true },
       "lineItems.itemId": new Types.ObjectId(parsedId.data),
       status: { $in: ["created", "advance_paid"] },
     });
@@ -8042,14 +8035,14 @@ export async function getLiveProductsAction(): Promise<{
 }> {
   try {
     const session = await auth();
-    const roleSession = await getRoleSession();
+    const roleSession = await getRoleSession(session);
     const userRole = roleSession.role;
     if (!session?.user) {
       return { success: false, error: "Unauthorized session" };
     }
 
     await connectToDatabase();
-    const tenantId = await resolveTenantId(session);
+    const tenantId = await resolveTenantId(session, roleSession);
     if (!tenantId) {
       return { success: false, error: "Tenant not found for current session" };
     }
@@ -8125,14 +8118,14 @@ export async function getCustomerOrdersAction(input: {
 }> {
   try {
     const session = await auth();
-    const roleSession = await getRoleSession();
+    const roleSession = await getRoleSession(session);
     const userRole = roleSession.role;
     if (!session?.user) {
       return { success: false, error: "Unauthorized session" };
     }
 
     await connectToDatabase();
-    const tenantId = await resolveTenantId(session);
+    const tenantId = await resolveTenantId(session, roleSession);
     if (!tenantId) {
       return { success: false, error: "Tenant not found for current session" };
     }
@@ -9274,7 +9267,7 @@ export async function returnPurchaseOrderItemAction(
       const poQuery = {
         tenantId,
         $or: [
-          ...(purchaseOrderId.length === 24 ? [{ _id: purchaseOrderId }] : []),
+          ...(Types.ObjectId.isValid(purchaseOrderId) ? [{ _id: new Types.ObjectId(purchaseOrderId) }] : []),
           { purchaseOrderNumber: purchaseOrderId },
         ],
       };
@@ -10176,7 +10169,6 @@ export async function getPurchaseOrdersForProductAction(
     const orConditions: any[] = [];
     if (productId && productId.trim()) {
       const trimmedId = productId.trim();
-      orConditions.push({ "items.productId": trimmedId });
       if (Types.ObjectId.isValid(trimmedId)) {
         orConditions.push({ "items.productId": new Types.ObjectId(trimmedId) });
       }
@@ -11009,7 +11001,10 @@ export async function getProductByIdAction(productId: string): Promise<{
     const tenantId = await resolveTenantId(session);
     if (!tenantId) return { success: false, error: "No tenant" };
 
-    const p = await Product.findOne({ _id: productId, tenantId }).lean();
+    if (!Types.ObjectId.isValid(productId)) {
+      return { success: false, error: "Invalid product identifier" };
+    }
+    const p = await Product.findOne({ _id: new Types.ObjectId(productId), tenantId }).lean();
     if (!p) return { success: false, error: "Product not found" };
 
     const { stock: stockVal, inUse: inUseVal } = resolveProductStock(p);
@@ -11274,6 +11269,7 @@ export async function getAdvanceBookingsForMonthAction(year: number, month: numb
 
     const orders = await Order.find({
       tenantId,
+      isDeleted: { $ne: true },
       ...dateQuery,
     } as any)
       .sort({ scheduledFor: 1, scheduledTime: 1 })
