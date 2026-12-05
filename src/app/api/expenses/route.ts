@@ -140,6 +140,11 @@ export async function GET(request: Request) {
 
     const sortDirection = sortOrder === "oldest" ? 1 : -1;
 
+    const staffScopedFilter: Record<string, unknown> =
+      guard.role === "staff" && query.expenseDate
+        ? { tenantId, expenseDate: query.expenseDate }
+        : { tenantId };
+
     // Parallel queries: paginated expenses, filtered count, category counts, and filtered amount sum
     const [totalCount, rawExpenses, rawCategoryAgg, totalTenantExpenses, sumAgg] =
       await Promise.all([
@@ -150,10 +155,10 @@ export async function GET(request: Request) {
           .limit(pageSize)
           .lean(),
         Expense.aggregate([
-          { $match: { tenantId } },
+          { $match: staffScopedFilter },
           { $group: { _id: "$category", count: { $sum: 1 } } },
         ]),
-        Expense.countDocuments({ tenantId }),
+        Expense.countDocuments(staffScopedFilter),
         Expense.aggregate([
           { $match: query },
           { $group: { _id: null, total: { $sum: "$amount" } } },
