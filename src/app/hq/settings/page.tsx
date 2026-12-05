@@ -1,7 +1,7 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
-import { ShieldCheck, Loader2, Eye, EyeOff, FileText } from "lucide-react";
+import React, { useCallback, useEffect, useState } from "react";
+import { ShieldCheck, Loader2, Eye, EyeOff, FileText, RefreshCw } from "lucide-react";
 import { getHqAuditLogsAction } from "@/app/hq/actions";
 
 function InputWithToggle({
@@ -68,26 +68,35 @@ export default function HqSettingsPage() {
   const [msg, setMsg] = useState<{ type: "success" | "error"; text: string } | null>(null);
   const [logs, setLogs] = useState<AuditLogRow[]>([]);
   const [logsLoading, setLogsLoading] = useState(false);
+  const [logsError, setLogsError] = useState<string | null>(null);
   const [auditSearch, setAuditSearch] = useState("");
   const isSubmittingRef = React.useRef(false);
 
+  const loadAuditLogs = useCallback(async () => {
+    setLogsLoading(true);
+    setLogsError(null);
+    try {
+      const res = await getHqAuditLogsAction();
+      if (!res.success && res.error?.includes("Unauthorized")) {
+        window.location.replace("/login?evicted=1");
+        return;
+      }
+      if (res.success && res.logs) {
+        setLogs(res.logs as AuditLogRow[]);
+      } else {
+        setLogsError(res.error || "Failed to load admin audit trail.");
+      }
+    } catch {
+      setLogsError("Network error loading admin audit trail.");
+    } finally {
+      setLogsLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     if (tab !== "audit") return;
-    let cancelled = false;
-    setLogsLoading(true);
-    getHqAuditLogsAction()
-      .then((res) => {
-        if (!cancelled && res.success && res.logs) {
-          setLogs(res.logs as AuditLogRow[]);
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setLogsLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [tab]);
+    loadAuditLogs();
+  }, [tab, loadAuditLogs]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -264,13 +273,30 @@ export default function HqSettingsPage() {
         </div>
       ) : (
         <div className="space-y-3">
-          <input
-            type="text"
-            value={auditSearch}
-            onChange={(e) => setAuditSearch(e.target.value)}
-            placeholder="Filter audit logs by action, salon, reason, or admin..."
-            className="w-full rounded-[6px] border border-galla-line bg-white px-3.5 py-2 text-[13px] text-galla-ink focus:border-galla-teal focus:outline-none"
-          />
+          <div className="flex items-center gap-2">
+            <input
+              type="text"
+              value={auditSearch}
+              onChange={(e) => setAuditSearch(e.target.value)}
+              placeholder="Filter audit logs by action, salon, reason, or admin..."
+              className="flex-1 rounded-[6px] border border-galla-line bg-white px-3.5 py-2 text-[13px] text-galla-ink focus:border-galla-teal focus:outline-none"
+            />
+            <button
+              type="button"
+              onClick={loadAuditLogs}
+              disabled={logsLoading}
+              className="inline-flex items-center gap-1.5 rounded-[6px] border border-galla-line bg-white px-3 py-2 text-[12.5px] font-medium text-galla-ink-soft hover:bg-galla-paper cursor-pointer disabled:opacity-50"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${logsLoading ? "animate-spin" : ""}`} />
+              Refresh
+            </button>
+          </div>
+
+          {logsError && !logsLoading && (
+            <div className="rounded-[8px] border border-red-200 bg-red-50 px-3.5 py-2.5 text-[12.5px] font-medium text-red-800">
+              {logsError}
+            </div>
+          )}
 
           {logsLoading ? (
             <div className="flex items-center justify-center rounded-[10px] border border-galla-line bg-white py-16 text-[13px] text-galla-ink-soft gap-2">

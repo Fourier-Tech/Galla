@@ -104,14 +104,16 @@ export function RechargeModal({
     const target = salon || salonsList[0] || null;
     if (target) {
       setSelectedTenantId(target._id);
-      const initialPlanKey =
-        target.planKey && target.planKey !== "trial"
+      const resolvedInitialKey =
+        target.planKey && activePlans.some((p) => p.key === target.planKey)
           ? target.planKey
-          : activePlans.find((p) => p.key === "yearly")?.key ||
-            activePlans[0]?.key ||
-            "yearly";
+          : target.planKey === "yearly" && activePlans.some((p) => p.key === "active")
+            ? "active"
+            : activePlans.find((p) => p.key === "active" || p.key === "yearly")?.key ||
+              activePlans[0]?.key ||
+              "active";
       const planObj =
-        activePlans.find((p) => p.key === initialPlanKey) || activePlans[0];
+        activePlans.find((p) => p.key === resolvedInitialKey) || activePlans[0];
       if (planObj) {
         setPlanKey(planObj.key);
         setDurationDays(planObj.durationDays);

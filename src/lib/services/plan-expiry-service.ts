@@ -156,7 +156,7 @@ export async function sendPlanExpiryNotificationEmail(options: SendExpiryEmailOp
     <!-- Footer -->
     <table style="width: 100%; border-collapse: collapse; border-top: 1px solid #f1f5f9; font-size: 10.5px; color: #94a3b8;">
       <tr>
-        <td style="padding: 6px 0 0 0;">&copy; ${new Date().getFullYear()} Galla Platform Inc.</td>
+        <td style="padding: 6px 0 0 0;">&copy; ${new Date().getFullYear()} Galla by FourierTech.</td>
         <td style="text-align: right; padding: 6px 0 0 0;">Salon Operations</td>
       </tr>
     </table>
@@ -200,8 +200,7 @@ export async function sendPlanExpiryNotificationEmail(options: SendExpiryEmailOp
  * Iterates through all tenants with expiring or expired plans:
  * 1. Checks 10-day, 3-day, 1-day, and expiration intervals
  * 2. Sends notification emails to both the client owner and Galla admin
- * 3. Enforces 5-hour grace period after expiration
- * 4. Auto-suspends accounts if grace period lapses without renewal (never deletes data)
+ * 3. Auto-suspends expired accounts immediately once expiry passes (never deletes data)
  */
 export async function processPlanExpirations(): Promise<PlanExpiryCheckResult> {
   const result: PlanExpiryCheckResult = {
