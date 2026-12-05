@@ -269,13 +269,13 @@ export function FaqAccordion({
         const isOpen = openIndex === idx;
         return (
           <div key={item.question} className="transition-colors hover:bg-galla-paper/40">
-            <button
+              <button
               type="button"
               aria-expanded={isOpen}
               onClick={() => setOpenIndex(isOpen ? -1 : idx)}
-              className="w-full px-5 sm:px-6 py-4 sm:py-5 flex items-center justify-between gap-4 text-left cursor-pointer"
+              className="w-full px-4 sm:px-6 py-3.5 sm:py-5 flex items-center justify-between gap-4 text-left cursor-pointer"
             >
-              <span className="text-[16px] font-semibold text-galla-ink">
+              <span className="text-[14px] sm:text-[16px] font-semibold text-galla-ink leading-snug">
                 {item.question}
               </span>
               <ChevronDown
@@ -290,7 +290,7 @@ export function FaqAccordion({
               }`}
             >
               <div className="overflow-hidden">
-                <p className="px-5 sm:px-6 pb-5 text-[14px] leading-relaxed text-galla-ink-soft">
+                <p className="px-4 sm:px-6 pb-4 sm:pb-5 text-[13px] sm:text-[14px] leading-relaxed text-galla-ink-soft">
                   {item.answer}
                 </p>
               </div>

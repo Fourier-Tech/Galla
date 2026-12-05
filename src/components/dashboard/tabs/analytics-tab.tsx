@@ -3,7 +3,7 @@
 import React, { useState, useEffect, useCallback, useRef } from "react";
 import { AnalyticsRangePreset, MainAnalyticsData } from "@/types/analytics";
 import { getLocalDateString, handleUnauthorizedResponse } from "@/lib/utils";
-import { DashboardOrder, DashboardExpense } from "@/types/dashboard";
+import { DashboardOrder, DashboardExpense, DashboardProduct } from "@/types/dashboard";
 import { AnalyticsHeader } from "@/components/dashboard/analytics/analytics-header";
 import { ExecutiveMetricsGrid } from "@/components/dashboard/analytics/executive-metrics-grid";
 import { CashflowTrendsCard } from "@/components/dashboard/analytics/cashflow-trends-card";
@@ -22,12 +22,14 @@ import { AlertCircle, RefreshCw } from "lucide-react";
 interface AnalyticsTabProps {
   orders?: DashboardOrder[];
   expenses?: DashboardExpense[];
+  products?: DashboardProduct[];
   pendingAmount?: number;
 }
 
 export function AnalyticsTab({
   orders = [],
   expenses = [],
+  products = [],
   pendingAmount = 0,
 }: AnalyticsTabProps) {
   // Main Global Filter State (Controls Top Executive/Procurement metrics, Cashflow, Revenue Mix, Tender Split, Internal Consumption, and Retention)
@@ -355,7 +357,7 @@ export function AnalyticsTab({
       </section>
 
       <section className="space-y-6">
-        <PartialProductsAnalyticsCard />
+        <PartialProductsAnalyticsCard products={products} />
         {data?.clients && (
           <TopSalonClientsCard vipClients={data.clients.vipClients} />
         )}

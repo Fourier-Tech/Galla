@@ -1,1 +1,1 @@
-export { handlers, signIn, signOut, auth } from "@/lib/auth/auth";
+export { handlers, signIn, signOut, auth, getCachedAuth } from "@/lib/auth/auth";

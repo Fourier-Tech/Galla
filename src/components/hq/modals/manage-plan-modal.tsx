@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState } from "react";
 import {
   X,
   Loader2,
@@ -39,16 +39,33 @@ interface Props {
   onClose: () => void;
 }
 
+function toLocalYyyyMmDd(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+function parseLocalDate(dateStr: string): Date | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr.trim());
+  if (match) {
+    return new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+  }
+  const parsed = new Date(dateStr);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
+
 function calculateDateFromDays(days: number): string {
   if (!days || days < 1) return "";
   const d = new Date();
   d.setDate(d.getDate() + days);
-  return d.toISOString().split("T")[0];
+  return toLocalYyyyMmDd(d);
 }
 
 function calculateDaysFromDate(dateStr: string): number {
   if (!dateStr) return 0;
-  const target = new Date(dateStr);
+  const target = parseLocalDate(dateStr);
+  if (!target) return 0;
   const now = new Date();
   target.setHours(0, 0, 0, 0);
   now.setHours(0, 0, 0, 0);
@@ -72,7 +89,7 @@ export function ManagePlanModal({ salon, onClose }: Props) {
 
   // Expiry calculation
   const initialDateStr = salon.planExpiresAt
-    ? new Date(salon.planExpiresAt).toISOString().split("T")[0]
+    ? toLocalYyyyMmDd(new Date(salon.planExpiresAt))
     : calculateDateFromDays(28);
   const [expiresAt, setExpiresAt] = useState(initialDateStr);
   const [durationDays, setDurationDays] = useState(() =>
@@ -122,13 +139,13 @@ export function ManagePlanModal({ salon, onClose }: Props) {
     // If currently has a valid future date, extend from that date; otherwise from today
     let base = new Date();
     if (expiresAt) {
-      const current = new Date(expiresAt);
-      if (current.getTime() > base.getTime()) {
+      const current = parseLocalDate(expiresAt);
+      if (current && current.getTime() > base.getTime()) {
         base = current;
       }
     }
     base.setDate(base.getDate() + additionalDays);
-    const newDateStr = base.toISOString().split("T")[0];
+    const newDateStr = toLocalYyyyMmDd(base);
     setExpiresAt(newDateStr);
     setDurationDays(calculateDaysFromDate(newDateStr));
   };
@@ -160,6 +177,20 @@ export function ManagePlanModal({ salon, onClose }: Props) {
     }
     if (resetStaffPin && resetStaffPin.length !== 6) {
       setError("Staff PIN must be exactly 6 digits.");
+      return;
+    }
+    if (resetOwnerPin && resetStaffPin && resetOwnerPin === resetStaffPin) {
+      setError("Owner PIN and Staff PIN cannot be the same.");
+      return;
+    }
+
+    const parsedAmt = amountPaid.trim() ? Number(amountPaid) : 0;
+    if (amountPaid.trim() && (Number.isNaN(parsedAmt) || parsedAmt < 0)) {
+      setError("Please enter a valid payment amount.");
+      return;
+    }
+    if (parsedAmt > 0 && !paymentMode) {
+      setError("Please select a payment mode for the recorded amount.");
       return;
     }
 
@@ -242,7 +273,7 @@ export function ManagePlanModal({ salon, onClose }: Props) {
           <form id="manage-form" onSubmit={handleSubmit} className="space-y-4">
             {/* ── Profile Details ───────────────────────── */}
             <div className="space-y-3">
-              <div className="text-[12px] font-bold text-galla-ink uppercase tracking-wider text-galla-teal">
+              <div className="text-[12px] font-bold uppercase tracking-wider text-galla-teal">
                 Salon Profile
               </div>
 
@@ -309,7 +340,7 @@ export function ManagePlanModal({ salon, onClose }: Props) {
 
             {/* ── Plan & Subscription ───────────────────── */}
             <div className="pt-2 border-t border-galla-line space-y-3">
-              <div className="text-[12px] font-bold text-galla-ink uppercase tracking-wider text-galla-teal">
+              <div className="text-[12px] font-bold uppercase tracking-wider text-galla-teal">
                 Plan & Account Status
               </div>
 

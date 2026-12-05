@@ -163,6 +163,11 @@ function SubscriptionsHubContent() {
 
   const [savingCatalog, setSavingCatalog] = useState(false);
   const [deletingKey, setDeletingKey] = useState<string | null>(null);
+  const [deleteConfirm, setDeleteConfirm] = useState<{
+    type: "plan" | "feature";
+    key: string;
+    name: string;
+  } | null>(null);
 
   const showToast = useCallback(
     (message: string, tone: "success" | "error" = "success") => {
@@ -170,6 +175,12 @@ function SubscriptionsHubContent() {
     },
     [],
   );
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 5000);
+    return () => clearTimeout(t);
+  }, [toast]);
 
   const fetchHubData = useCallback(async () => {
     setLoading(true);
@@ -756,7 +767,13 @@ function SubscriptionsHubContent() {
                         <button
                           type="button"
                           disabled={deletingKey === plan.key}
-                          onClick={() => handleDeletePlan(plan.key, plan.name)}
+                          onClick={() =>
+                            setDeleteConfirm({
+                              type: "plan",
+                              key: plan.key,
+                              name: plan.name,
+                            })
+                          }
                           className="rounded-[6px] border border-galla-brick/30 bg-galla-brick-soft p-1.5 text-galla-brick hover:bg-galla-brick/15 cursor-pointer"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
@@ -882,7 +899,13 @@ function SubscriptionsHubContent() {
                   <button
                     type="button"
                     disabled={deletingKey === feat.key}
-                    onClick={() => handleDeleteFeature(feat.key, feat.name)}
+                    onClick={() =>
+                      setDeleteConfirm({
+                        type: "feature",
+                        key: feat.key,
+                        name: feat.name,
+                      })
+                    }
                     className="rounded-[6px] border border-galla-brick/30 bg-galla-brick-soft p-1.5 text-galla-brick hover:bg-galla-brick/15 cursor-pointer"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
@@ -1195,6 +1218,27 @@ function SubscriptionsHubContent() {
                     <option value="included">Included</option>
                   </select>
                 </div>
+                <div className="col-span-2">
+                  <label className="block text-[11px] font-semibold uppercase text-galla-ink-soft mb-1">
+                    Category
+                  </label>
+                  <select
+                    value={featureForm.category}
+                    onChange={(e) =>
+                      setFeatureForm({
+                        ...featureForm,
+                        category: e.target.value as FeatureRow["category"],
+                      })
+                    }
+                    className="w-full rounded-[6px] border border-galla-line bg-white px-2.5 py-2 text-[12.5px]"
+                  >
+                    <option value="general">General</option>
+                    <option value="operations">Operations</option>
+                    <option value="analytics">Analytics</option>
+                    <option value="automation">Automation</option>
+                    <option value="branding">Branding</option>
+                  </select>
+                </div>
               </div>
               <div className="flex justify-end gap-2 pt-2">
                 <button
@@ -1240,6 +1284,52 @@ function SubscriptionsHubContent() {
           fetchHubData();
         }}
       />
+
+      {deleteConfirm && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-galla-ink/50 p-4 backdrop-blur-xs"
+          onClick={() => setDeleteConfirm(null)}
+        >
+          <div
+            className="w-full max-w-sm rounded-[10px] bg-white p-5 shadow-xl border border-galla-line space-y-3"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h2 className="text-[16px] font-bold text-galla-ink">
+              Delete {deleteConfirm.type === "plan" ? "Plan Tier" : "Feature Module"}?
+            </h2>
+            <p className="text-[12.5px] text-galla-ink-soft leading-relaxed">
+              {deleteConfirm.type === "feature"
+                ? `Removing "${deleteConfirm.name}" will immediately strip it from all plans and disable it across all salons.`
+                : `Deleting "${deleteConfirm.name}" permanently removes this tier from the catalog.`}
+            </p>
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setDeleteConfirm(null)}
+                className="rounded-[6px] border border-galla-line px-3.5 py-1.5 text-[12.5px] font-medium text-galla-ink-soft hover:bg-galla-paper cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={Boolean(deletingKey)}
+                onClick={async () => {
+                  const target = deleteConfirm;
+                  setDeleteConfirm(null);
+                  if (target.type === "plan") {
+                    await handleDeletePlan(target.key, target.name);
+                  } else {
+                    await handleDeleteFeature(target.key, target.name);
+                  }
+                }}
+                className="rounded-[6px] bg-galla-brick px-3.5 py-1.5 text-[12.5px] font-semibold text-white hover:bg-galla-brick/90 cursor-pointer disabled:opacity-60"
+              >
+                Confirm Delete
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -181,7 +181,10 @@ const TenantSchema = new Schema<ITenant>(
   }
 );
 
-if (mongoose.models.Tenant) {
+TenantSchema.index({ planType: 1, planExpiresAt: 1 });
+TenantSchema.index({ planKey: 1 });
+
+if (process.env.NODE_ENV !== "production" && mongoose.models.Tenant) {
   delete (mongoose.models as Record<string, unknown>).Tenant;
 }
 

@@ -139,8 +139,10 @@ export async function GET(request: Request) {
       all: overallTotal,
       created: 0,
       advance_paid: 0,
+      fulfilled: 0,
       completed: 0,
       cancelled_refunded: 0,
+      cancelled_converted: 0,
       replacement: replacementCount,
     };
     statusAgg.forEach((item: { _id: string; count: number }) => {

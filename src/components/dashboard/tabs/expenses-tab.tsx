@@ -43,6 +43,7 @@ interface ExpensesTabProps {
   orders?: DashboardOrder[];
   purchaseOrders?: DashboardPurchaseOrder[];
   salonName?: string;
+  isStaff?: boolean;
 }
 
 const CATEGORY_BADGE_CLASSES: Record<DashboardExpense["category"], string> = {
@@ -74,6 +75,7 @@ export function ExpensesTab({
   orders = [],
   purchaseOrders = [],
   salonName,
+  isStaff = false,
 }: ExpensesTabProps) {
   const [filter, setFilter] = useState<"all" | DashboardExpense["category"]>("all");
   const [searchQuery, setSearchQuery] = useState("");
@@ -422,89 +424,98 @@ export function ExpensesTab({
 
         {/* Date Range & Sort Controls */}
         <div className="flex flex-wrap items-center gap-2.5">
-          {/* Date Range Inputs */}
-          <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-[5px] bg-galla-surface border border-galla-line text-galla-ink text-[12px] shadow-xs focus-within:border-galla-teal focus-within:ring-1 focus-within:ring-galla-teal transition-all">
-            <Calendar className="h-3.5 w-3.5 text-galla-ink-soft shrink-0" />
-            <span className="text-[11px] font-medium text-galla-ink-soft">From</span>
-            <input
-              type="date"
-              value={startDate}
-              onChange={(e) => setStartDate(e.target.value)}
-              className="bg-transparent text-galla-ink text-[12px] outline-none cursor-pointer tabular-nums"
-              title="Filter from date (e.g. 1st September)"
-            />
-            <span className="text-[11px] font-medium text-galla-ink-soft/70">&ndash;</span>
-            <span className="text-[11px] font-medium text-galla-ink-soft">To</span>
-            <input
-              type="date"
-              value={endDate}
-              min={startDate || undefined}
-              onChange={(e) => setEndDate(e.target.value)}
-              className="bg-transparent text-galla-ink text-[12px] outline-none cursor-pointer tabular-nums"
-              title="Filter to date (e.g. 15th September)"
-            />
-            {(startDate || endDate) && (
-              <button
-                type="button"
-                onClick={() => {
-                  setStartDate("");
-                  setEndDate("");
-                }}
-                className="text-galla-ink-soft hover:text-galla-ink cursor-pointer p-0.5 ml-0.5"
-                title="Clear date range"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            )}
-          </div>
+          {isStaff ? (
+            <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-[5px] bg-galla-surface border border-galla-line text-galla-ink-soft text-[12px] shadow-xs">
+              <Calendar className="h-3.5 w-3.5 text-galla-teal shrink-0" />
+              <span className="font-medium text-galla-ink">Today&apos;s Expenses Only</span>
+            </div>
+          ) : (
+            <>
+              {/* Date Range Inputs */}
+              <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-[5px] bg-galla-surface border border-galla-line text-galla-ink text-[12px] shadow-xs focus-within:border-galla-teal focus-within:ring-1 focus-within:ring-galla-teal transition-all">
+                <Calendar className="h-3.5 w-3.5 text-galla-ink-soft shrink-0" />
+                <span className="text-[11px] font-medium text-galla-ink-soft">From</span>
+                <input
+                  type="date"
+                  value={startDate}
+                  onChange={(e) => setStartDate(e.target.value)}
+                  className="bg-transparent text-galla-ink text-[12px] outline-none cursor-pointer tabular-nums"
+                  title="Filter from date (e.g. 1st September)"
+                />
+                <span className="text-[11px] font-medium text-galla-ink-soft/70">&ndash;</span>
+                <span className="text-[11px] font-medium text-galla-ink-soft">To</span>
+                <input
+                  type="date"
+                  value={endDate}
+                  min={startDate || undefined}
+                  onChange={(e) => setEndDate(e.target.value)}
+                  className="bg-transparent text-galla-ink text-[12px] outline-none cursor-pointer tabular-nums"
+                  title="Filter to date (e.g. 15th September)"
+                />
+                {(startDate || endDate) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setStartDate("");
+                      setEndDate("");
+                    }}
+                    className="text-galla-ink-soft hover:text-galla-ink cursor-pointer p-0.5 ml-0.5"
+                    title="Clear date range"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
 
-          {/* Quick Presets */}
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => {
-                const todayStr = getLocalDateString(new Date()) || "";
-                if (startDate === todayStr && endDate === todayStr) {
-                  setStartDate("");
-                  setEndDate("");
-                } else {
-                  setStartDate(todayStr);
-                  setEndDate(todayStr);
-                }
-              }}
-              className={`px-2.5 py-1.5 rounded-[5px] text-[12px] font-sans font-medium transition-all cursor-pointer border ${
-                startDate === getLocalDateString(new Date()) && endDate === getLocalDateString(new Date())
-                  ? "bg-galla-teal text-white border-galla-teal shadow-xs"
-                  : "bg-galla-surface text-galla-ink-soft border-galla-line hover:text-galla-ink hover:border-galla-ink-soft/40"
-              }`}
-              title="Filter expenses for today only"
-            >
-              Today
-            </button>
+              {/* Quick Presets */}
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const todayStr = getLocalDateString(new Date()) || "";
+                    if (startDate === todayStr && endDate === todayStr) {
+                      setStartDate("");
+                      setEndDate("");
+                    } else {
+                      setStartDate(todayStr);
+                      setEndDate(todayStr);
+                    }
+                  }}
+                  className={`px-2.5 py-1.5 rounded-[5px] text-[12px] font-sans font-medium transition-all cursor-pointer border ${
+                    startDate === getLocalDateString(new Date()) && endDate === getLocalDateString(new Date())
+                      ? "bg-galla-teal text-white border-galla-teal shadow-xs"
+                      : "bg-galla-surface text-galla-ink-soft border-galla-line hover:text-galla-ink hover:border-galla-ink-soft/40"
+                  }`}
+                  title="Filter expenses for today only"
+                >
+                  Today
+                </button>
 
-            <button
-              type="button"
-              onClick={() => {
-                const firstDay = getFirstDayOfCurrentMonth();
-                const todayStr = getLocalDateString(new Date()) || "";
-                if (startDate === firstDay && endDate === todayStr) {
-                  setStartDate("");
-                  setEndDate("");
-                } else {
-                  setStartDate(firstDay);
-                  setEndDate(todayStr);
-                }
-              }}
-              className={`px-2.5 py-1.5 rounded-[5px] text-[12px] font-sans font-medium transition-all cursor-pointer border ${
-                startDate === getFirstDayOfCurrentMonth() && endDate === getLocalDateString(new Date())
-                  ? "bg-galla-teal text-white border-galla-teal shadow-xs"
-                  : "bg-galla-surface text-galla-ink-soft border-galla-line hover:text-galla-ink hover:border-galla-ink-soft/40"
-              }`}
-              title="Filter expenses from the 1st of this month to today"
-            >
-              This Month
-            </button>
-          </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const firstDay = getFirstDayOfCurrentMonth();
+                    const todayStr = getLocalDateString(new Date()) || "";
+                    if (startDate === firstDay && endDate === todayStr) {
+                      setStartDate("");
+                      setEndDate("");
+                    } else {
+                      setStartDate(firstDay);
+                      setEndDate(todayStr);
+                    }
+                  }}
+                  className={`px-2.5 py-1.5 rounded-[5px] text-[12px] font-sans font-medium transition-all cursor-pointer border ${
+                    startDate === getFirstDayOfCurrentMonth() && endDate === getLocalDateString(new Date())
+                      ? "bg-galla-teal text-white border-galla-teal shadow-xs"
+                      : "bg-galla-surface text-galla-ink-soft border-galla-line hover:text-galla-ink hover:border-galla-ink-soft/40"
+                  }`}
+                  title="Filter expenses from the 1st of this month to today"
+                >
+                  This Month
+                </button>
+              </div>
+            </>
+          )}
 
           {/* Sort By Date */}
           <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-[5px] bg-galla-surface border border-galla-line text-galla-ink shadow-xs">

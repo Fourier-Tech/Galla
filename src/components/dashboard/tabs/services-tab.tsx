@@ -87,6 +87,7 @@ export function ServicesTab({
     id: string;
     name: string;
   } | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
 
   // Extract unique categories
@@ -201,6 +202,7 @@ export function ServicesTab({
   // Delete handler
   const handleConfirmDelete = async () => {
     if (isReadOnly || !deleteConfirm) return;
+    setDeleteError(null);
     setIsDeleting(true);
     try {
       if (deleteConfirm.type === "service") {
@@ -208,16 +210,23 @@ export function ServicesTab({
         if (res.success) {
           onDeleteService?.(deleteConfirm.id);
           setDeleteConfirm(null);
+          setDeleteError(null);
+        } else {
+          setDeleteError(res.error || "Failed to delete service");
         }
       } else {
         const res = await deletePackageAction(deleteConfirm.id);
         if (res.success) {
           onDeletePackage?.(deleteConfirm.id);
           setDeleteConfirm(null);
+          setDeleteError(null);
+        } else {
+          setDeleteError(res.error || "Failed to delete package");
         }
       }
     } catch (err) {
       console.error("Deletion failed:", err);
+      setDeleteError("A network error occurred while deleting.");
     } finally {
       setIsDeleting(false);
     }
@@ -985,11 +994,23 @@ export function ServicesTab({
               catalog? This action cannot be undone.
             </p>
 
+            {deleteError && (
+              <div
+                role="alert"
+                className="p-2.5 rounded-[5px] bg-red-50 border border-red-200 text-red-900 text-[12.5px] font-medium leading-relaxed"
+              >
+                {deleteError}
+              </div>
+            )}
+
             <div className="flex items-center justify-end gap-3 pt-2">
               <button
                 type="button"
                 disabled={isDeleting}
-                onClick={() => setDeleteConfirm(null)}
+                onClick={() => {
+                  setDeleteConfirm(null);
+                  setDeleteError(null);
+                }}
                 className="px-4 py-2 rounded-[5px] border border-galla-line text-galla-ink font-sans text-[13px] font-medium hover:bg-galla-paper transition-colors cursor-pointer"
               >
                 Cancel

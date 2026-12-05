@@ -23,6 +23,8 @@ const ImpersonationNonceSchema = new Schema<IImpersonationNonce>(
       type: Schema.Types.ObjectId,
       ref: "Tenant",
       required: true,
+      index: true,
+      immutable: true,
     },
     adminId: {
       type: Schema.Types.ObjectId,

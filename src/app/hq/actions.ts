@@ -21,6 +21,7 @@ import { FeatureCatalog } from "@/lib/db/models/feature-catalog.model";
 import { ensureCatalogSeeded } from "@/lib/features/feature-registry";
 import {
   isEntitlementActive,
+  resolveEffectivePlanKey,
   resolveTenantFeatures,
 } from "@/lib/features/feature-gate";
 import {
@@ -95,7 +96,7 @@ async function getClientIp(): Promise<string> {
     ?.split(",")
     .map((s) => s.trim())
     .filter(Boolean);
-  return (forwarded && forwarded.length > 0 ? forwarded[forwarded.length - 1] : null) || "127.0.0.1";
+  return (forwarded && forwarded.length > 0 ? forwarded[0] : null) || "127.0.0.1";
 }
 
 // ─── Auth ────────────────────────────────────────────────────────────────────
@@ -691,6 +692,19 @@ export async function verifyProvisionOtpAndCreateAction(rawInput: unknown): Prom
     const ownerPinHash = await bcrypt.hash(rawOwnerPin, 10);
     const staffPinHash = await bcrypt.hash(rawStaffPin, 10);
 
+    await ensureCatalogSeeded();
+    const paidPlanExists =
+      data.planType === "active"
+        ? await PlanCatalog.findOne({ key: { $in: ["yearly", "active"] } })
+            .select("key")
+            .sort({ key: -1 })
+            .lean()
+        : null;
+    const resolvedPlanKey =
+      data.planType === "active"
+        ? paidPlanExists?.key || "active"
+        : data.planType;
+
     const tenant: any = await Tenant.create({
       name: data.name.trim(),
       slug,
@@ -701,7 +715,7 @@ export async function verifyProvisionOtpAndCreateAction(rawInput: unknown): Prom
       address: data.address?.trim() || null,
       status: data.planType === "trial" ? "trial" : "active",
       planType: data.planType,
-      planKey: data.planType === "active" ? "yearly" : data.planType,
+      planKey: resolvedPlanKey,
       planExpiresAt,
       ownerPinHash,
       staffPinHash,
@@ -747,6 +761,7 @@ export async function verifyProvisionOtpAndCreateAction(rawInput: unknown): Prom
       tenantId: tenant._id,
       action: "provisioned",
       planType: data.planType,
+      planKey: tenant.planKey || data.planType,
       previousPlanType: null,
       periodStart,
       periodEnd: planExpiresAt || null,
@@ -842,8 +857,11 @@ export async function getSalonsAction(params?: GetSalonsFilterParams) {
 
     let formattedSalons = salons.map((salon) => {
       const userDoc = userMap.get(salon._id.toString());
-      const effectivePlanKey =
-        salon.planKey || (salon.planType === "active" ? "yearly" : salon.planType || "trial");
+      const effectivePlanKey = resolveEffectivePlanKey({
+        planType: salon.planType,
+        planKey: salon.planKey,
+        availablePlanKeys: Array.from(planMap.keys()),
+      });
       const planDoc = planMap.get(effectivePlanKey);
       const resolved = resolveTenantFeatures({
         tenant: salon,
@@ -956,11 +974,19 @@ export async function getSalonDetailsAction(tenantId: string) {
 
     await connectToDatabase();
     await ensureCatalogSeeded();
-    const tenant = await Tenant.findById(tenantId).lean();
+    const [tenant, plansCatalog] = await Promise.all([
+      Tenant.findById(tenantId).lean(),
+      PlanCatalog.find().select("key bundledFeatures").lean(),
+    ]);
     if (!tenant) return { success: false, error: "Salon not found." };
 
-    const effectivePlanKey =
-      tenant.planKey || (tenant.planType === "active" ? "yearly" : tenant.planType || "trial");
+    const planMap = new Map(plansCatalog.map((p) => [p.key, p]));
+    const effectivePlanKey = resolveEffectivePlanKey({
+      planType: tenant.planType,
+      planKey: tenant.planKey,
+      availablePlanKeys: Array.from(planMap.keys()),
+    });
+    const planDoc = planMap.get(effectivePlanKey) || null;
 
     // Strict zero-PII boundary: read only tenant/subscription metadata & aggregate counts
     const [
@@ -971,7 +997,6 @@ export async function getSalonDetailsAction(tenantId: string) {
       subscriptionEvents,
       auditLogs,
       featuresCatalog,
-      planDoc,
     ] = await Promise.all([
       User.findOne(
         { tenantId: tenant._id },
@@ -989,7 +1014,6 @@ export async function getSalonDetailsAction(tenantId: string) {
         .limit(30)
         .lean(),
       FeatureCatalog.find().sort({ sortOrder: 1 }).lean(),
-      PlanCatalog.findOne({ key: effectivePlanKey }).lean(),
     ]);
 
     const resolvedFeatures = resolveTenantFeatures({
@@ -1145,6 +1169,7 @@ export async function getHqDashboardDataAction() {
       enabledAddonKeys: string[];
     }> = [];
 
+    const planKeySet = new Set(plansCatalog.map((p) => p.key));
     for (const s of allTenants) {
       if (s.status === "active") activeSalons++;
       else if (s.status === "trial") trialSalons++;
@@ -1153,7 +1178,11 @@ export async function getHqDashboardDataAction() {
         if (s.suspendedReason === "plan_expired") expiredSuspendedCount++;
       }
 
-      const effectiveKey = s.planKey || s.planType || "trial";
+      const effectiveKey = resolveEffectivePlanKey({
+        planType: s.planType,
+        planKey: s.planKey,
+        availablePlanKeys: planKeySet,
+      });
       tierCountMap.set(effectiveKey, (tierCountMap.get(effectiveKey) || 0) + 1);
 
       const enabledAddonKeys: string[] = [];
@@ -1395,9 +1424,61 @@ export async function updateTenantAction(
     const validated = parsed.data;
     await connectToDatabase();
 
-    const existingTenant = await Tenant.findById(tenantId);
+    const existingTenant = await Tenant.findById(tenantId).select("+ownerPinHash +staffPinHash");
     if (!existingTenant) {
       return { success: false, error: "Salon not found." };
+    }
+
+    if (validated.ownerEmail?.trim()) {
+      const cleanNextEmail = validated.ownerEmail.trim().toLowerCase();
+      const duplicateOwner = await User.findOne({
+        ownerEmail: cleanNextEmail,
+        tenantId: { $ne: tenantId },
+      })
+        .select("_id")
+        .lean();
+      if (duplicateOwner) {
+        return {
+          success: false,
+          error: "Owner email is already registered to another salon.",
+        };
+      }
+    }
+
+    if (
+      validated.resetOwnerPin &&
+      validated.resetOwnerPin.trim().length === 6 &&
+      !validated.resetStaffPin &&
+      existingTenant.staffPinHash
+    ) {
+      const matchesStaffPin = await bcrypt.compare(
+        validated.resetOwnerPin.trim(),
+        existingTenant.staffPinHash,
+      );
+      if (matchesStaffPin) {
+        return {
+          success: false,
+          error: "Owner PIN cannot be the same as the current Staff PIN.",
+        };
+      }
+    }
+
+    if (
+      validated.resetStaffPin &&
+      validated.resetStaffPin.trim().length === 6 &&
+      !validated.resetOwnerPin &&
+      existingTenant.ownerPinHash
+    ) {
+      const matchesOwnerPin = await bcrypt.compare(
+        validated.resetStaffPin.trim(),
+        existingTenant.ownerPinHash,
+      );
+      if (matchesOwnerPin) {
+        return {
+          success: false,
+          error: "Staff PIN cannot be the same as the current Owner PIN.",
+        };
+      }
     }
 
     const previousPlanType = existingTenant.planType;
@@ -2100,8 +2181,13 @@ export async function getSubscriptionsHubDataAction() {
       activeFeatureCounts.set(feat.key, 0);
     }
     const planMap = new Map(plansCatalog.map((p) => [p.key, p]));
+    const planKeySet = new Set(planMap.keys());
     for (const t of tenants) {
-      const pKey = t.planKey || (t.planType === "active" ? "yearly" : t.planType || "trial");
+      const pKey = resolveEffectivePlanKey({
+        planType: t.planType,
+        planKey: t.planKey,
+        availablePlanKeys: planKeySet,
+      });
       const resolved = resolveTenantFeatures({
         tenant: t,
         catalogFeatures: featuresCatalog,

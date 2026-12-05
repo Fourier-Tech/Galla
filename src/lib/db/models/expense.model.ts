@@ -134,8 +134,17 @@ const ExpenseSchema = new Schema<IExpense>(
 );
 
 ExpenseSchema.index({ tenantId: 1, expenseDate: -1 });
+ExpenseSchema.index({ tenantId: 1, expenseDate: -1, createdAt: -1 });
 ExpenseSchema.index({ tenantId: 1, category: 1 });
-ExpenseSchema.index({ tenantId: 1, expenseNumber: 1 });
+ExpenseSchema.index({ tenantId: 1, category: 1, expenseDate: -1 });
+ExpenseSchema.index({ tenantId: 1, isSameDay: 1, expenseDate: -1 });
+ExpenseSchema.index({ tenantId: 1, paymentMode: 1, expenseDate: -1 });
+ExpenseSchema.index({ tenantId: 1, linkedPurchaseOrderId: 1, createdAt: 1 });
+ExpenseSchema.index({ tenantId: 1, linkedOrderId: 1 });
+ExpenseSchema.index(
+  { tenantId: 1, expenseNumber: 1 },
+  { unique: true, partialFilterExpression: { expenseNumber: { $type: "string" } } }
+);
 
 export const Expense: Model<IExpense> =
   mongoose.models.Expense || mongoose.model<IExpense>("Expense", ExpenseSchema);

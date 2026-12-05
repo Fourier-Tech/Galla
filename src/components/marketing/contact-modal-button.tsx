@@ -40,25 +40,9 @@ export function ContactModalButton({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [isSuccess, setIsSuccess] = useState(false);
 
-  useEffect(() => {
-    if (!isOpen) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setIsOpen(false);
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [isOpen]);
-
-  const encodedSubject = encodeURIComponent(subject);
-  const gmailUrl = `https://mail.google.com/mail/?view=cm&fs=1&to=${CONTACT_EMAIL}&su=${encodedSubject}`;
-
-  const handleOpen = () => {
-    setErrorMsg(null);
-    setIsOpen(true);
-  };
-
   const handleClose = () => {
     setIsOpen(false);
+    setErrorMsg(null);
     if (isSuccess) {
       setIsSuccess(false);
       setName("");
@@ -69,13 +53,64 @@ export function ContactModalButton({
     }
   };
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setIsOpen(false);
+        setErrorMsg(null);
+        if (isSuccess) {
+          setIsSuccess(false);
+          setName("");
+          setSalonName("");
+          setPhone("");
+          setEmail("");
+          setNotes("");
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isOpen, isSuccess]);
+
+  const encodedSubject = encodeURIComponent(subject);
+  const gmailUrl = `https://mail.google.com/mail/?view=cm&fs=1&to=${CONTACT_EMAIL}&su=${encodedSubject}`;
+
+  const handleOpen = () => {
+    setErrorMsg(null);
+    setIsOpen(true);
+  };
+
   const handleCopy = async () => {
+    let didCopy = false;
     try {
-      await navigator.clipboard.writeText(CONTACT_EMAIL);
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(CONTACT_EMAIL);
+        didCopy = true;
+      }
+    } catch {
+      didCopy = false;
+    }
+
+    if (!didCopy && typeof document !== "undefined") {
+      try {
+        const textarea = document.createElement("textarea");
+        textarea.value = CONTACT_EMAIL;
+        textarea.setAttribute("readonly", "");
+        textarea.style.position = "fixed";
+        textarea.style.opacity = "0";
+        document.body.appendChild(textarea);
+        textarea.select();
+        didCopy = document.execCommand("copy");
+        document.body.removeChild(textarea);
+      } catch {
+        didCopy = false;
+      }
+    }
+
+    if (didCopy) {
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
-    } catch {
-      // Ignore if clipboard is blocked
     }
   };
 
@@ -94,10 +129,10 @@ export function ContactModalButton({
         headers: { "Content-Type": "application/json" },
         signal: controller.signal,
         body: JSON.stringify({
-          name,
-          salonName,
-          phone,
-          email,
+          name: name.trim(),
+          salonName: salonName.trim(),
+          phone: phone.trim(),
+          email: email.trim() || undefined,
           notes: notes.trim() || undefined,
           source: subject,
         }),
@@ -122,14 +157,14 @@ export function ContactModalButton({
 
   const modalMarkup = isOpen ? (
     <div
-      className="fixed inset-0 z-[100] flex items-center justify-center bg-black/50 backdrop-blur-xs p-4"
+      className="fixed inset-0 z-[100] flex items-center justify-center bg-black/50 backdrop-blur-xs p-3 sm:p-4"
       onClick={handleClose}
       role="dialog"
       aria-modal="true"
       aria-label="Book a Demo with FourierTech"
     >
           <div
-            className="w-full max-w-md max-h-[90dvh] overflow-y-auto bg-galla-surface border border-galla-line rounded-[14px] p-6 shadow-2xl space-y-5 text-left"
+            className="w-full max-w-md max-h-[90dvh] overflow-y-auto bg-galla-surface border border-galla-line rounded-[14px] p-4 sm:p-6 shadow-2xl space-y-4 sm:space-y-5 text-left"
             onClick={(e) => e.stopPropagation()}
           >
             {/* Modal Header */}

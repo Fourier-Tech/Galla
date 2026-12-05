@@ -1,5 +1,14 @@
+import { after } from "next/server";
 import { Types } from "mongoose";
 import { AnalyticsRollup, AnalyticsPeriodType, IAnalyticsRollup } from "@/lib/db/models/analytics-rollup.model";
+
+const ACTIVE_ROLLUP_MAX_AGE_MS = 15 * 60 * 1000;
+
+function isRollupFresh(doc: any, maxAgeMs: number = ACTIVE_ROLLUP_MAX_AGE_MS): boolean {
+  if (!doc?.updatedAt) return false;
+  const age = Date.now() - new Date(doc.updatedAt).getTime();
+  return age >= 0 && age <= maxAgeMs;
+}
 import { Order } from "@/lib/db/models/order.model";
 import { Expense } from "@/lib/db/models/expense.model";
 import { Customer } from "@/lib/db/models/customer.model";
@@ -336,6 +345,7 @@ export async function syncRollupForPeriod(
         {
           $match: {
             tenantId,
+            isDeleted: { $ne: true },
             $or: [
               { orderDate: { $gte: startDate, $lte: endDate } },
               { orderDate: null, createdAt: { $gte: startDate, $lte: endDate } },
@@ -403,7 +413,7 @@ export async function syncRollupForPeriod(
                             { $lte: ["$effectiveDate", endDate] },
                           ],
                         },
-                        { $ifNull: ["$advanceAmount", "$netPaid"] },
+                        "$netPaid",
                         0,
                       ],
                     },
@@ -627,6 +637,7 @@ export async function syncRollupForPeriod(
         {
           $match: {
             tenantId,
+            isDeleted: { $ne: true },
             ...buildEffectiveOrderDateMatch(startDate, endDate),
             amountPending: { $gt: 0 },
             status: { $nin: ["cancelled_refunded", "cancelled_converted", "completed"] },
@@ -645,6 +656,7 @@ export async function syncRollupForPeriod(
         {
           $match: {
             tenantId,
+            isDeleted: { $ne: true },
             ...buildEffectiveOrderDateMatch(startDate, endDate),
             status: { $nin: NON_REVENUE_ORDER_STATUSES },
           },
@@ -677,6 +689,7 @@ export async function syncRollupForPeriod(
                           $and: [
                             { $eq: ["$tenantId", tenantId] },
                             { $eq: ["$customerId", "$$cId"] },
+                            { $ne: ["$isDeleted", true] },
                             { $lt: [{ $ifNull: ["$orderDate", "$createdAt"] }, startDate] },
                             {
                               $not: {
@@ -832,7 +845,7 @@ export async function syncRollupForPeriod(
   return rollup;
 }
 
-// Ensure a single monthly or yearly rollup exists (always refreshing the active current period)
+// Ensure a single monthly or yearly rollup exists, reusing fresh write-through rollups
 export async function ensurePeriodRollup(
   tenantId: Types.ObjectId,
   periodType: "monthly" | "yearly",
@@ -840,23 +853,23 @@ export async function ensurePeriodRollup(
 ): Promise<IAnalyticsRollup[]> {
   const { periodKey } = getPeriodKey(date, periodType);
   const currentKey = getPeriodKey(new Date(), periodType).periodKey;
-  if (periodKey !== currentKey) {
-    const existing = await AnalyticsRollup.findOne({
-      tenantId,
-      periodType,
-      periodKey,
-    }).lean();
-    if (existing) {
-      return [existing as unknown as IAnalyticsRollup];
-    }
+  const existing = await AnalyticsRollup.findOne({
+    tenantId,
+    periodType,
+    periodKey,
+  }).lean();
+
+  if (existing && (periodKey !== currentKey || isRollupFresh(existing))) {
+    return [existing as unknown as IAnalyticsRollup];
   }
+
   const synced = await syncRollupForPeriod(tenantId, periodType, date);
   if (!synced) return [];
   return [synced.toObject ? (synced.toObject() as IAnalyticsRollup) : synced];
 }
 
 // Ensure all daily rollups in a given date range exist and are populated
-// Automatically backfills missing historical daily rollups and refreshes today's rollup
+// Uses write-through invalidated rollups for today and backfills missing historical days
 export async function ensureDailyRollupsForRange(
   tenantId: Types.ObjectId,
   startDate: Date,
@@ -894,17 +907,22 @@ export async function ensureDailyRollupsForRange(
     existingMap.set(doc.periodKey, doc);
   }
 
-  // 2. Identify missing keys and today's key if not yet initialized
-  const missingKeys = targetKeys.filter((k) => !existingMap.has(k.periodKey));
-  const needsTodaySync = !existingMap.has(todayKey) && targetKeys.some((k) => k.periodKey === todayKey);
+  // 2. Separate missing historical keys vs today's key (so missing today doesn't scan 30 days)
+  const historicalMissingKeys = targetKeys.filter(
+    (k) => k.periodKey !== todayKey && !existingMap.has(k.periodKey)
+  );
+  const includesToday = targetKeys.some((k) => k.periodKey === todayKey);
+  const todayExisting = existingMap.get(todayKey);
+  const needsTodaySync = includesToday && (!todayExisting || !isRollupFresh(todayExisting));
 
-  if (missingKeys.length > 0) {
-    // Only check transaction activity for missing date windows in THREE fast aggregation queries
+  const historicalPromise = (async () => {
+    if (historicalMissingKeys.length === 0) return;
     const [activeOrderDays, activeExpenseDays, activeSupplierRefundDays] = await Promise.all([
       Order.aggregate([
         {
           $match: {
             tenantId,
+            isDeleted: { $ne: true },
             $or: [
               { orderDate: { $gte: startDate, $lte: endDate } },
               { orderDate: null, createdAt: { $gte: startDate, $lte: endDate } },
@@ -1011,9 +1029,7 @@ export async function ensureDailyRollupsForRange(
       if (d._id) activeDateSet.add(d._id);
     });
 
-    // Only sync missing dates that actually have transactions
-    const toSync = missingKeys.filter((k) => activeDateSet.has(k.periodKey));
-
+    const toSync = historicalMissingKeys.filter((k) => activeDateSet.has(k.periodKey));
     if (toSync.length > 0) {
       const batchSize = 10;
       for (let i = 0; i < toSync.length; i += batchSize) {
@@ -1026,15 +1042,17 @@ export async function ensureDailyRollupsForRange(
         }
       }
     }
-  }
+  })();
 
-  // Always keep today's dynamic rollup fresh if today is within the queried range
-  if (targetKeys.some((k) => k.periodKey === todayKey)) {
+  const todayPromise = (async () => {
+    if (!needsTodaySync) return;
     const todayDoc = await syncRollupForPeriod(tenantId, "daily", now);
     if (todayDoc) {
       existingMap.set(todayKey, todayDoc.toObject ? todayDoc.toObject() : todayDoc);
     }
-  }
+  })();
+
+  await Promise.all([historicalPromise, todayPromise]);
 
   // 3. Assemble complete chronological list of rollups
   // For inactive days without data, synthesize clean zero-rollups in memory without hitting the DB
@@ -1077,7 +1095,7 @@ export async function ensureDailyRollupsForRange(
   return result;
 }
 
-// Fast O(1) read of today's saved rollup in MongoDB; syncs once if not yet initialized for today
+// Fast O(1) read of today's saved rollup in MongoDB; syncs once if missing or expired
 export async function getOrSyncTodayRollup(
   tenantId: Types.ObjectId
 ): Promise<IAnalyticsRollup | null> {
@@ -1090,7 +1108,7 @@ export async function getOrSyncTodayRollup(
     periodKey,
   }).lean();
 
-  if (!rollup) {
+  if (!rollup || !isRollupFresh(rollup)) {
     const synced = await syncRollupForPeriod(tenantId, "daily", now);
     if (synced) {
       rollup = synced.toObject ? synced.toObject() : (synced as any);
@@ -1100,8 +1118,8 @@ export async function getOrSyncTodayRollup(
   return rollup as unknown as IAnalyticsRollup | null;
 }
 
-// Live write-through trigger: immediately updates today's persistent rollup document
-// and invalidates any cached rollups covering historical/affected dates so Analytics stays exact.
+// Live write-through trigger: invalidates today & affected cached rollups synchronously in <5ms,
+// then warms today's rollup in the background via after() so transactions return immediately.
 export async function triggerLiveRollupSync(
   tenantId: Types.ObjectId,
   affectedDates?: Array<Date | string | null | undefined>
@@ -1110,8 +1128,10 @@ export async function triggerLiveRollupSync(
     const now = new Date();
     const todayDailyKey = getPeriodKey(now, "daily").periodKey;
 
-    const invalidationFilters: Array<{ periodType: AnalyticsPeriodType; periodKey: string }> = [];
-    const seen = new Set<string>();
+    const invalidationFilters: Array<{ periodType: AnalyticsPeriodType; periodKey: string }> = [
+      { periodType: "daily", periodKey: todayDailyKey },
+    ];
+    const seen = new Set<string>([`daily:${todayDailyKey}`]);
 
     for (const rawDate of [now, ...(affectedDates || [])]) {
       if (!rawDate) continue;
@@ -1122,7 +1142,7 @@ export async function triggerLiveRollupSync(
       const mKey = getPeriodKey(d, "monthly").periodKey;
       const yKey = getPeriodKey(d, "yearly").periodKey;
 
-      if (dKey !== todayDailyKey && !seen.has(`daily:${dKey}`)) {
+      if (!seen.has(`daily:${dKey}`)) {
         seen.add(`daily:${dKey}`);
         invalidationFilters.push({ periodType: "daily", periodKey: dKey });
       }
@@ -1136,15 +1156,24 @@ export async function triggerLiveRollupSync(
       }
     }
 
-    await Promise.all([
-      syncRollupForPeriod(tenantId, "daily", now),
-      invalidationFilters.length > 0
-        ? AnalyticsRollup.deleteMany({
-            tenantId,
-            $or: invalidationFilters,
-          })
-        : Promise.resolve(),
-    ]);
+    await AnalyticsRollup.deleteMany({
+      tenantId,
+      $or: invalidationFilters,
+    });
+
+    try {
+      after(async () => {
+        try {
+          await syncRollupForPeriod(tenantId, "daily", new Date());
+        } catch (bgErr) {
+          console.error("[LiveRollupSync Background Error]:", bgErr);
+        }
+      });
+    } catch {
+      syncRollupForPeriod(tenantId, "daily", new Date()).catch((bgErr) =>
+        console.error("[LiveRollupSync Async Fallback Error]:", bgErr)
+      );
+    }
   } catch (err) {
     console.error("[LiveRollupSync Error]:", err);
   }

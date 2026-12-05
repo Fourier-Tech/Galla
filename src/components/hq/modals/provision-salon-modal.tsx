@@ -32,18 +32,36 @@ import {
 interface Props {
   isOpen: boolean;
   onClose: () => void;
+  onSuccess?: (message: string, tone?: "success" | "error") => void;
+}
+
+function toLocalYyyyMmDd(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+function parseLocalDate(dateStr: string): Date | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr.trim());
+  if (match) {
+    return new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+  }
+  const parsed = new Date(dateStr);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
 }
 
 function calculateDateFromDays(days: number): string {
   if (!days || days < 1) return "";
   const d = new Date();
   d.setDate(d.getDate() + days);
-  return d.toISOString().split("T")[0];
+  return toLocalYyyyMmDd(d);
 }
 
 function calculateDaysFromDate(dateStr: string): number {
   if (!dateStr) return 0;
-  const target = new Date(dateStr);
+  const target = parseLocalDate(dateStr);
+  if (!target) return 0;
   const now = new Date();
   target.setHours(0, 0, 0, 0);
   now.setHours(0, 0, 0, 0);
@@ -52,7 +70,7 @@ function calculateDaysFromDate(dateStr: string): number {
   return Math.max(0, diffDays);
 }
 
-export function ProvisionSalonModal({ isOpen, onClose }: Props) {
+export function ProvisionSalonModal({ isOpen, onClose, onSuccess }: Props) {
   // Profile fields
   const [name, setName] = useState("");
   const [ownerEmail, setOwnerEmail] = useState("");
@@ -162,6 +180,9 @@ export function ProvisionSalonModal({ isOpen, onClose }: Props) {
     setPlanType("trial");
     setTrialDays(28);
     setExpiresAt(calculateDateFromDays(28));
+    setAmountPaid("");
+    setPaymentMode("");
+    setPaymentNote("");
     setStep("form");
     setVerificationToken("");
     setOtp("");
@@ -227,6 +248,16 @@ export function ProvisionSalonModal({ isOpen, onClose }: Props) {
     }
     if (cleanOwnerPin === cleanStaffPin) {
       setError("Owner PIN and Staff PIN cannot be identical.");
+      return;
+    }
+
+    const parsedAmt = amountPaid.trim() ? Number(amountPaid) : 0;
+    if (amountPaid.trim() && (Number.isNaN(parsedAmt) || parsedAmt < 0)) {
+      setError("Please enter a valid payment amount.");
+      return;
+    }
+    if (parsedAmt > 0 && !paymentMode) {
+      setError("Please select a payment mode for the recorded amount.");
       return;
     }
 
@@ -320,6 +351,18 @@ export function ProvisionSalonModal({ isOpen, onClose }: Props) {
       });
 
       if (res.success) {
+        const codeSuffix = res.tenantCode ? ` (${res.tenantCode})` : "";
+        if (res.welcomeEmailSent === false) {
+          onSuccess?.(
+            `Provisioned ${res.salonName || name.trim()}${codeSuffix}, but welcome email could not be sent — share credentials manually.`,
+            "error",
+          );
+        } else {
+          onSuccess?.(
+            `Provisioned ${res.salonName || name.trim()}${codeSuffix} and dispatched welcome email.`,
+            "success",
+          );
+        }
         reset();
         onClose();
       } else {
@@ -478,7 +521,7 @@ export function ProvisionSalonModal({ isOpen, onClose }: Props) {
           <form id="provision-form" onSubmit={handleSubmit} className="space-y-4">
             {/* ── Salon Basic Details ───────────────────────── */}
             <div className="space-y-3">
-              <div className="text-[12px] font-bold text-galla-ink uppercase tracking-wider text-galla-teal">
+              <div className="text-[12px] font-bold uppercase tracking-wider text-galla-teal">
                 Salon Profile Details
               </div>
 
@@ -571,7 +614,7 @@ export function ProvisionSalonModal({ isOpen, onClose }: Props) {
             {/* ── Plan & Subscription ────────────────────────── */}
             <div className="pt-2 border-t border-galla-line space-y-3">
               <div className="flex items-center justify-between">
-                <span className="text-[12px] font-bold text-galla-ink uppercase tracking-wider text-galla-teal">
+                <span className="text-[12px] font-bold uppercase tracking-wider text-galla-teal">
                   Subscription & Expiry Plan
                 </span>
                 <span className="text-[11px] text-galla-ink-soft">
@@ -682,7 +725,7 @@ export function ProvisionSalonModal({ isOpen, onClose }: Props) {
                       <input
                         type="date"
                         value={expiresAt}
-                        min={new Date().toISOString().split("T")[0]}
+                        min={toLocalYyyyMmDd(new Date())}
                         onChange={(e) => handleDateChange(e.target.value)}
                         className="w-full bg-white border border-galla-line rounded-[6px] px-3 py-1.5 text-[14px] font-medium text-galla-ink focus:outline-none focus:border-galla-teal focus:ring-1 focus:ring-galla-teal"
                       />

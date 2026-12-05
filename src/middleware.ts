@@ -216,6 +216,22 @@ export function middleware(request: NextRequest) {
     return withNoIndex(response);
   }
 
+  if (pathname.startsWith("/dashboard")) {
+    const requestHeaders = new Headers(request.headers);
+    requestHeaders.set("x-galla-pathname", pathname);
+    const filterParam = request.nextUrl.searchParams.get("filter");
+    if (filterParam) {
+      requestHeaders.set("x-galla-filter", filterParam);
+    }
+    return withNoIndex(
+      NextResponse.next({
+        request: {
+          headers: requestHeaders,
+        },
+      })
+    );
+  }
+
   return withNoIndex(NextResponse.next());
 }
 

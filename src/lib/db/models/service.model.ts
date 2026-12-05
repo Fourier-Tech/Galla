@@ -103,6 +103,7 @@ const ServiceSchema = new Schema<IService>(
 
 ServiceSchema.index({ tenantId: 1, name: 1 });
 ServiceSchema.index({ tenantId: 1, category: 1 });
+ServiceSchema.index({ tenantId: 1, category: 1, name: 1 });
 ServiceSchema.index({ tenantId: 1, isActive: 1 });
 
 if (process.env.NODE_ENV !== "production") {

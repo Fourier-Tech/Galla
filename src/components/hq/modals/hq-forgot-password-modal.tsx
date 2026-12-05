@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { X, Mail, KeyRound, Lock, CheckCircle2, Loader2, ArrowLeft } from "lucide-react";
 import {
   sendHqResetOtpAction,
@@ -31,8 +31,6 @@ export function HqForgotPasswordModal({
   const [error, setError] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
 
-  if (!isOpen) return null;
-
   const resetAndClose = () => {
     setStep("email");
     setOtp("");
@@ -43,6 +41,29 @@ export function HqForgotPasswordModal({
     setInfoMsg(null);
     onClose();
   };
+
+  useEffect(() => {
+    if (!isOpen) return;
+    if (initialEmail) {
+      setEmail(initialEmail);
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setStep("email");
+        setOtp("");
+        setVerifiedResetToken("");
+        setNewPassword("");
+        setConfirmPassword("");
+        setError(null);
+        setInfoMsg(null);
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isOpen, initialEmail, onClose]);
+
+  if (!isOpen) return null;
 
   const handleSendOtp = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -113,8 +134,14 @@ export function HqForgotPasswordModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-galla-ink/50 p-4 backdrop-blur-xs">
-      <div className="w-full max-w-md rounded-[10px] bg-white p-6 shadow-xl border border-galla-line">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-galla-ink/50 p-4 backdrop-blur-xs"
+      onClick={resetAndClose}
+    >
+      <div
+        className="w-full max-w-md rounded-[10px] bg-white p-6 shadow-xl border border-galla-line"
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="flex items-center justify-between mb-4">
           <div className="flex items-center gap-2">
             {step !== "email" && (
@@ -122,9 +149,10 @@ export function HqForgotPasswordModal({
                 type="button"
                 onClick={() => {
                   setError(null);
+                  setInfoMsg(null);
                   setStep(step === "password" ? "otp" : "email");
                 }}
-                className="rounded-[6px] p-1 text-galla-ink-soft hover:bg-galla-paper hover:text-galla-ink"
+                className="rounded-[6px] p-1 text-galla-ink-soft hover:bg-galla-paper hover:text-galla-ink cursor-pointer"
               >
                 <ArrowLeft className="h-4 w-4" />
               </button>

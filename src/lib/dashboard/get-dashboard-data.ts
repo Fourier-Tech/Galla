@@ -269,7 +269,7 @@ export async function getDashboardInitialData(
     todayRollup,
     customerDuesAgg,
     rawOpenUnits,
-    rawOrdersWithAddress,
+    ownerUser,
   ] = await Promise.all([
     Order.find({ tenantId: tenantObjectId, isDeleted: { $ne: true } }).sort({ createdAt: -1 }).limit(20).lean(),
     Product.find({ tenantId: tenantObjectId }).sort({ createdAt: 1 }).lean(),
@@ -316,15 +316,28 @@ export async function getDashboardInitialData(
       { $group: { _id: null, total: { $sum: "$stats.outstandingBalance" } } },
     ]),
     ProductUnit.find({ tenantId: tenantObjectId, status: "open" }).sort({ unitNumber: 1 }).lean(),
-    Order.find({
-      tenantId: tenantObjectId,
-      isDeleted: { $ne: true },
-      "customerSnapshot.address": { $exists: true, $nin: [null, ""] },
-    })
-      .sort({ createdAt: -1 })
-      .select("customerId customerSnapshot.phone customerSnapshot.address")
-      .lean(),
+    isStaff
+      ? Promise.resolve(null)
+      : User.findOne({ tenantId: tenantObjectId }).select("ownerEmail").lean(),
   ]);
+
+  // Only scan recent orders with addresses when at least one active customer lacks an address
+  const missingAddressIds = rawCustomers
+    .filter((c) => !c.address || !c.address.trim())
+    .map((c) => c._id);
+  const rawOrdersWithAddress =
+    missingAddressIds.length > 0
+      ? await Order.find({
+          tenantId: tenantObjectId,
+          isDeleted: { $ne: true },
+          customerId: { $in: missingAddressIds },
+          "customerSnapshot.address": { $exists: true, $nin: [null, ""] },
+        })
+          .sort({ createdAt: -1 })
+          .limit(missingAddressIds.length * 2)
+          .select("customerId customerSnapshot.phone customerSnapshot.address")
+          .lean()
+      : [];
 
   const initialTodayIncome = todayRollup?.metrics?.revenue?.total ?? 0;
   const initialTodayExpense = todayRollup?.metrics?.expenses?.total ?? 0;
@@ -783,14 +796,6 @@ export async function getDashboardInitialData(
     })),
     isActive: pkg.isActive ?? true,
   }));
-
-  const ownerUser = isStaff
-    ? null
-    : await User.findOne({
-        tenantId: tenantObjectId,
-      })
-        .select("ownerEmail")
-        .lean();
 
   const initialSalonProfile: DashboardSalonProfile = {
     id: tenant._id.toString(),

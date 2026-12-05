@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -111,6 +111,12 @@ export function HqDashboardClient({ data }: { data: HqDashboardData }) {
   const [rechargeTarget, setRechargeTarget] =
     useState<RechargeSalonTarget | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 5000);
+    return () => clearTimeout(t);
+  }, [toast]);
 
   const { kpis } = data;
   const maxTierCount = Math.max(
@@ -480,6 +486,12 @@ export function HqDashboardClient({ data }: { data: HqDashboardData }) {
                   name="Add-Ons"
                   stackId="rev"
                   fill="#107B53"
+                  radius={[4, 4, 0, 0]}
+                />
+                <Bar
+                  dataKey="refundInr"
+                  name="Refunded"
+                  fill="#C23B4E"
                   radius={[4, 4, 0, 0]}
                 />
               </BarChart>

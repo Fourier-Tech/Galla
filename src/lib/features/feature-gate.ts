@@ -147,6 +147,37 @@ export function resolveTenantFeatures(options: {
   return result;
 }
 
+/**
+ * Resolves the canonical PlanCatalog key for a tenant, bridging legacy `"yearly"`
+ * planKey values to `"active"` when `"yearly"` is not a separate PlanCatalog row.
+ */
+export function resolveEffectivePlanKey(options: {
+  planType?: string | null;
+  planKey?: string | null;
+  availablePlanKeys?: ReadonlySet<string> | string[];
+}): string {
+  const rawKey = options.planKey?.trim().toLowerCase() || "";
+  const rawType = options.planType?.trim().toLowerCase() || "trial";
+  const keySet = options.availablePlanKeys
+    ? options.availablePlanKeys instanceof Set
+      ? options.availablePlanKeys
+      : new Set(options.availablePlanKeys)
+    : null;
+
+  if (rawKey) {
+    if (!keySet || keySet.has(rawKey)) return rawKey;
+    if (rawKey === "yearly" && keySet.has("active")) return "active";
+    if (rawKey === "active" && keySet.has("yearly")) return "yearly";
+  }
+
+  if (keySet) {
+    if (keySet.has(rawType)) return rawType;
+    if (rawType === "active" && keySet.has("yearly")) return "yearly";
+  }
+
+  return rawType || "trial";
+}
+
 export async function getTenantResolvedFeatures(
   tenantId: string,
 ): Promise<Record<string, ResolvedTenantFeature>> {
@@ -158,13 +189,18 @@ export async function getTenantResolvedFeatures(
     .lean();
   if (!tenant) return {};
 
-  const effectivePlanKey =
-    tenant.planKey || (tenant.planType === "active" ? "yearly" : tenant.planType);
-
-  const [catalogFeatures, planDoc] = await Promise.all([
+  const [catalogFeatures, plansCatalog] = await Promise.all([
     FeatureCatalog.find().sort({ sortOrder: 1 }).lean(),
-    PlanCatalog.findOne({ key: effectivePlanKey }).lean(),
+    PlanCatalog.find().select("key bundledFeatures").lean(),
   ]);
+
+  const planMap = new Map(plansCatalog.map((p) => [p.key, p]));
+  const effectivePlanKey = resolveEffectivePlanKey({
+    planType: tenant.planType,
+    planKey: tenant.planKey,
+    availablePlanKeys: Array.from(planMap.keys()),
+  });
+  const planDoc = planMap.get(effectivePlanKey);
 
   return resolveTenantFeatures({
     tenant,

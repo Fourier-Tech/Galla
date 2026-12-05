@@ -114,7 +114,12 @@ export function ChangePinModal({ isOpen, onClose }: ChangePinModalProps) {
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4 animate-in fade-in duration-150">
-      <div className="w-full max-w-md max-h-[90dvh] overflow-y-auto bg-galla-surface border border-galla-line rounded-[8px] p-6 shadow-xl space-y-4">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="change-pin-modal-title"
+        className="w-full max-w-md max-h-[90dvh] overflow-y-auto bg-galla-surface border border-galla-line rounded-[8px] p-6 shadow-xl space-y-4"
+      >
         {/* Header */}
         <div className="flex items-start justify-between">
           <div className="flex items-center gap-2.5">
@@ -122,7 +127,7 @@ export function ChangePinModal({ isOpen, onClose }: ChangePinModalProps) {
               <KeyRound className="h-5 w-5" />
             </div>
             <div>
-              <h3 className="font-bold text-[16px] text-galla-ink tracking-tight">
+              <h3 id="change-pin-modal-title" className="font-bold text-[16px] text-galla-ink tracking-tight">
                 Update Password &amp; Role PINs
               </h3>
               <p className="text-[12.5px] text-galla-ink-soft">

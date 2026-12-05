@@ -643,7 +643,16 @@ function SalonsDirectoryContent() {
 
           {/* Mobile & Tablet Card Grid */}
           <div className="grid grid-cols-1 gap-3 lg:hidden sm:grid-cols-2">
-            {filteredSalons.map((salon) => (
+            {filteredSalons.map((salon) => {
+              const daysLeft = getDaysRemaining(salon.planExpiresAt);
+              const isNearExpiry =
+                salon.planType !== "lifetime" &&
+                salon.status !== "suspended" &&
+                daysLeft !== null &&
+                daysLeft > 0 &&
+                daysLeft <= 10;
+
+              return (
               <div
                 key={salon._id}
                 className="rounded-[10px] border border-galla-line bg-white p-4 shadow-2xs space-y-3"
@@ -680,11 +689,25 @@ function SalonsDirectoryContent() {
                   <div>
                     <p className="text-galla-ink-soft text-[11px]">Plan &amp; Expiry</p>
                     <p className="font-semibold capitalize text-galla-ink">
-                      {salon.planKey || salon.planType}{" "}
+                      {salon.planKey === "active" ? "Yearly" : salon.planKey || salon.planType}{" "}
                       {salon.planType !== "lifetime"
                         ? `• ${formatShortDate(salon.planExpiresAt)}`
                         : ""}
                     </p>
+                    {(isNearExpiry || salon.activeAddonsCount > 0) && (
+                      <div className="flex flex-wrap gap-1 mt-1">
+                        {isNearExpiry && (
+                          <span className="rounded bg-amber-100 px-1.5 py-0.2 text-[10px] font-semibold text-amber-800">
+                            {daysLeft}d left
+                          </span>
+                        )}
+                        {salon.activeAddonsCount > 0 && (
+                          <span className="rounded bg-galla-sage-soft px-1.5 py-0.2 text-[10px] font-semibold text-galla-sage">
+                            +{salon.activeAddonsCount} add-on{salon.activeAddonsCount === 1 ? "" : "s"}
+                          </span>
+                        )}
+                      </div>
+                    )}
                   </div>
                 </div>
 
@@ -692,7 +715,7 @@ function SalonsDirectoryContent() {
                   <button
                     type="button"
                     onClick={() => setRechargingSalon(salon)}
-                    className="flex-1 inline-flex items-center justify-center gap-1 rounded-[6px] bg-galla-teal px-2.5 py-2 text-[12px] font-semibold text-white"
+                    className="flex-1 inline-flex items-center justify-center gap-1 rounded-[6px] bg-galla-teal px-2.5 py-2 text-[12px] font-semibold text-white cursor-pointer"
                   >
                     <Zap className="h-3.5 w-3.5" />
                     Recharge
@@ -700,22 +723,52 @@ function SalonsDirectoryContent() {
                   <button
                     type="button"
                     onClick={() => setDetailsTenantId(salon._id)}
-                    className="flex-1 inline-flex items-center justify-center gap-1 rounded-[6px] border border-galla-line px-2.5 py-2 text-[12px] font-semibold text-galla-ink"
+                    className="flex-1 inline-flex items-center justify-center gap-1 rounded-[6px] border border-galla-line px-2.5 py-2 text-[12px] font-semibold text-galla-ink cursor-pointer"
                   >
                     <History className="h-3.5 w-3.5 text-galla-teal" />
                     Details
                   </button>
                   <button
                     type="button"
+                    onClick={() => setEditingSalon(salon)}
+                    aria-label="Edit Profile & PINs"
+                    className="inline-flex items-center justify-center rounded-[6px] border border-galla-line px-2.5 py-2 text-[12px] font-semibold text-galla-ink cursor-pointer"
+                  >
+                    <SlidersHorizontal className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => setImpersonatingSalon(salon)}
-                    className="inline-flex items-center justify-center rounded-[6px] border border-galla-line px-3 py-2 text-[12px] font-semibold text-galla-ink"
+                    className="inline-flex items-center justify-center rounded-[6px] border border-galla-line px-2.5 py-2 text-[12px] font-semibold text-galla-ink cursor-pointer"
                     aria-label="Support Access"
                   >
                     <ExternalLink className="h-3.5 w-3.5" />
                   </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setStatusDialog({
+                        salon,
+                        suspend: salon.status !== "suspended",
+                      })
+                    }
+                    aria-label={salon.status === "suspended" ? "Reactivate Salon" : "Suspend Salon"}
+                    className={`inline-flex items-center justify-center rounded-[6px] px-2.5 py-2 text-[12px] font-semibold cursor-pointer ${
+                      salon.status === "suspended"
+                        ? "bg-galla-sage text-white"
+                        : "border border-galla-brick/30 bg-galla-brick-soft text-galla-brick"
+                    }`}
+                  >
+                    {salon.status === "suspended" ? (
+                      <ShieldCheck className="h-3.5 w-3.5" />
+                    ) : (
+                      <ShieldAlert className="h-3.5 w-3.5" />
+                    )}
+                  </button>
                 </div>
               </div>
-            ))}
+              );
+            })}
           </div>
         </>
       )}
@@ -725,6 +778,10 @@ function SalonsDirectoryContent() {
         isOpen={showProvisionModal}
         onClose={() => {
           setShowProvisionModal(false);
+          fetchSalons();
+        }}
+        onSuccess={(msg, tone) => {
+          showToast(msg, tone || "success");
           fetchSalons();
         }}
       />

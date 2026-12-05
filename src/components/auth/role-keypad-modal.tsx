@@ -252,39 +252,35 @@ export function RoleKeypadModal({
   const handleVerifyOtpAndReset = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isSubmittingRef.current) return;
-    isSubmittingRef.current = true;
-    setForgotLoading(true);
-    setForgotError(null);
 
     if (otp.length !== 6) {
       setForgotError("Please enter the complete 6-digit verification code.");
-      setForgotLoading(false);
       return;
     }
 
     if (!newOwnerPin && !newStaffPin) {
       setForgotError("Please specify at least one new PIN to reset.");
-      setForgotLoading(false);
       return;
     }
 
     if (newOwnerPin && newOwnerPin.length !== 6) {
       setForgotError("New Owner PIN must be exactly 6 digits.");
-      setForgotLoading(false);
       return;
     }
 
     if (newStaffPin && newStaffPin.length !== 6) {
       setForgotError("New Staff PIN must be exactly 6 digits.");
-      setForgotLoading(false);
       return;
     }
 
     if (newOwnerPin && newStaffPin && newOwnerPin === newStaffPin) {
       setForgotError("Owner PIN and Staff PIN cannot be the same.");
-      setForgotLoading(false);
       return;
     }
+
+    isSubmittingRef.current = true;
+    setForgotLoading(true);
+    setForgotError(null);
 
     try {
       const res = await verifyOtpAndResetPinsAction({

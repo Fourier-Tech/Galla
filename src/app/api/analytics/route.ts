@@ -369,6 +369,7 @@ export async function GET(request: Request) {
         {
           $match: {
             tenantId,
+            isDeleted: { $ne: true },
             ...buildEffectiveOrderDateMatch(startDate, endDate),
             status: { $nin: EXCLUDED_ORDER_STATUSES },
           },
@@ -432,6 +433,7 @@ export async function GET(request: Request) {
         {
           $match: {
             tenantId,
+            isDeleted: { $ne: true },
             ...buildEffectiveOrderDateMatch(startDate, endDate),
             status: { $nin: EXCLUDED_ORDER_STATUSES },
           },
@@ -584,6 +586,7 @@ export async function GET(request: Request) {
 
       const matchOrders = {
         tenantId,
+        isDeleted: { $ne: true },
         ...buildEffectiveOrderDateMatch(startDate, endDate),
         status: { $nin: EXCLUDED_ORDER_STATUSES },
       };
@@ -698,7 +701,6 @@ export async function GET(request: Request) {
             name: 1,
             category: 1,
             stock: 1,
-            sellStock: 1,
             purchaseCost: 1,
             expectedSellPrice: 1,
             isActive: 1,
@@ -806,6 +808,31 @@ export async function GET(request: Request) {
     const { startDate, endDate, previousStartDate, previousEndDate } =
       resolveDateWindows(rangeParam, customStart, customEnd, yearParam, monthParam);
 
+    const isSingleDay =
+      rangeParam === "today" ||
+      (rangeParam === "custom" && Boolean(customStart && customEnd && customStart === customEnd));
+    const timelineMode = isSingleDay
+      ? "hourly"
+      : rangeParam === "yearly"
+        ? "yearly"
+        : rangeParam === "select_month"
+          ? "daily"
+          : null;
+
+    const timelineRevGroupId =
+      timelineMode === "hourly"
+        ? { $hour: { date: "$effectiveDate", timezone: "+05:30" } }
+        : timelineMode === "yearly"
+          ? { $month: { date: "$effectiveDate", timezone: "+05:30" } }
+          : { $dateToString: { format: "%Y-%m-%d", date: "$effectiveDate", timezone: "+05:30" } };
+
+    const timelineExpGroupId =
+      timelineMode === "hourly"
+        ? { $hour: { date: "$expenseDate", timezone: "+05:30" } }
+        : timelineMode === "yearly"
+          ? { $month: { date: "$expenseDate", timezone: "+05:30" } }
+          : { $dateToString: { format: "%Y-%m-%d", date: "$expenseDate", timezone: "+05:30" } };
+
     const rollupPromise =
       rangeParam === "select_month"
         ? Promise.all([
@@ -822,7 +849,7 @@ export async function GET(request: Request) {
               ensureDailyRollupsForRange(tenantId, previousStartDate, previousEndDate),
             ]);
 
-    // 1. Ensure rollups exist for current range & comparison window
+    // 1. Ensure rollups exist and fetch all supplementary analytics & timeline in ONE parallel wave
     const [
       [currentRollups, previousRollups],
       earliestOrderDoc,
@@ -832,12 +859,12 @@ export async function GET(request: Request) {
       vipClientsAgg,
       dormantClientsCount,
       internalConsumptionAgg,
-      clientsServedAgg,
-      lineItemsUnitsAgg,
-      tenderCountsAgg,
+      clientsAndUnitsAgg,
+      tenderAndTimelineAgg,
+      timelineExpAgg,
     ] = await Promise.all([
       rollupPromise,
-      Order.findOne({ tenantId })
+      Order.findOne({ tenantId, isDeleted: { $ne: true } })
         .sort({ orderDate: 1, createdAt: 1 })
         .select("orderDate createdAt")
         .lean(),
@@ -855,7 +882,6 @@ export async function GET(request: Request) {
               { createdAt: { $gte: startDate, $lte: endDate } },
               { invoiceDate: { $gte: startDate, $lte: endDate } },
             ],
-            status: { $ne: "cancelled" },
           },
         },
         {
@@ -923,6 +949,7 @@ export async function GET(request: Request) {
         {
           $match: {
             tenantId,
+            isDeleted: { $ne: true },
             ...buildEffectiveOrderDateMatch(startDate, endDate),
             status: { $nin: EXCLUDED_ORDER_STATUSES },
           },
@@ -954,6 +981,7 @@ export async function GET(request: Request) {
                           $and: [
                             { $eq: ["$tenantId", tenantId] },
                             { $eq: ["$customerId", "$$custId"] },
+                            { $ne: ["$isDeleted", true] },
                             { $lt: [{ $ifNull: ["$orderDate", "$createdAt"] }, "$$firstWinDate"] },
                             { $not: { $in: ["$status", EXCLUDED_ORDER_STATUSES] } },
                           ],
@@ -976,41 +1004,27 @@ export async function GET(request: Request) {
               { $match: { customerId: null } },
               { $group: { _id: null, count: { $sum: 1 } } },
             ],
-          },
-        },
-      ]),
-
-      Order.aggregate([
-        {
-          $match: {
-            tenantId,
-            ...buildEffectiveOrderDateMatch(startDate, endDate),
-            status: { $nin: EXCLUDED_ORDER_STATUSES },
-          },
-        },
-        ...buildPeriodOrderIncomeStages(startDate, endDate),
-        {
-          $match: {
-            isSameDayFullyRefunded: { $ne: true },
-          },
-        },
-        { $unwind: "$lineItems" },
-        {
-          $group: {
-            _id: "$lineItems.itemType",
-            totalUnits: {
-              $sum: {
-                $max: [
-                  0,
-                  {
-                    $subtract: [
-                      { $ifNull: ["$lineItems.quantity", 1] },
-                      { $ifNull: ["$lineItems.replacedQuantity", 0] },
-                    ],
+            lineItemsUnits: [
+              { $unwind: "$lineItems" },
+              {
+                $group: {
+                  _id: "$lineItems.itemType",
+                  totalUnits: {
+                    $sum: {
+                      $max: [
+                        0,
+                        {
+                          $subtract: [
+                            { $ifNull: ["$lineItems.quantity", 1] },
+                            { $ifNull: ["$lineItems.replacedQuantity", 0] },
+                          ],
+                        },
+                      ],
+                    },
                   },
-                ],
+                },
               },
-            },
+            ],
           },
         },
       ]),
@@ -1019,6 +1033,7 @@ export async function GET(request: Request) {
         {
           $match: {
             tenantId,
+            isDeleted: { $ne: true },
             $or: [
               { orderDate: { $gte: startDate, $lte: endDate } },
               { orderDate: null, createdAt: { $gte: startDate, $lte: endDate } },
@@ -1029,75 +1044,111 @@ export async function GET(request: Request) {
         },
         ...buildPeriodOrderIncomeStages(startDate, endDate),
         {
-          $match: {
-            isSameDayFullyRefunded: { $ne: true },
-          },
-        },
-        {
-          $project: {
-            paymentMode: 1,
-            amountPaid: 1,
-            createdAt: { $ifNull: ["$orderDate", "$createdAt"] },
-            hasPaymentHistory: { $gt: [{ $size: { $ifNull: ["$payments", []] } }, 0] },
-            payments: {
-              $filter: {
-                input: { $ifNull: ["$payments", []] },
-                as: "p",
-                cond: {
-                  $and: [
-                    { $gte: ["$$p.recordedAt", startDate] },
-                    { $lte: ["$$p.recordedAt", endDate] },
-                    { $gt: ["$$p.amount", 0] },
-                    { $ne: ["$$p.type", "refund"] },
-                    {
-                      $not: [
-                        {
-                          $regexMatch: {
-                            input: { $ifNull: ["$$p.notes", ""] },
-                            regex: "^Cleared via Order\\b",
-                            options: "i",
+          $facet: {
+            tenderCounts: [
+              { $match: { isSameDayFullyRefunded: { $ne: true } } },
+              {
+                $project: {
+                  paymentMode: 1,
+                  amountPaid: 1,
+                  createdAt: { $ifNull: ["$orderDate", "$createdAt"] },
+                  hasPaymentHistory: { $gt: [{ $size: { $ifNull: ["$payments", []] } }, 0] },
+                  payments: {
+                    $filter: {
+                      input: { $ifNull: ["$payments", []] },
+                      as: "p",
+                      cond: {
+                        $and: [
+                          { $gte: ["$$p.recordedAt", startDate] },
+                          { $lte: ["$$p.recordedAt", endDate] },
+                          { $gt: ["$$p.amount", 0] },
+                          { $ne: ["$$p.type", "refund"] },
+                          {
+                            $not: [
+                              {
+                                $regexMatch: {
+                                  input: { $ifNull: ["$$p.notes", ""] },
+                                  regex: "^Cleared via Order\\b",
+                                  options: "i",
+                                },
+                              },
+                            ],
                           },
-                        },
-                      ],
+                        ],
+                      },
                     },
-                  ],
+                  },
                 },
               },
-            },
-          },
-        },
-        {
-          $project: {
-            effectivePayments: {
-              $cond: [
-                "$hasPaymentHistory",
-                "$payments",
-                {
-                  $cond: [
-                    {
-                      $and: [
-                        { $gte: ["$createdAt", startDate] },
-                        { $lte: ["$createdAt", endDate] },
-                        { $gt: ["$amountPaid", 0] },
-                      ],
-                    },
-                    [{ mode: { $ifNull: ["$paymentMode", "cash"] }, amount: "$amountPaid" }],
-                    [],
-                  ],
+              {
+                $project: {
+                  effectivePayments: {
+                    $cond: [
+                      "$hasPaymentHistory",
+                      "$payments",
+                      {
+                        $cond: [
+                          {
+                            $and: [
+                              { $gte: ["$createdAt", startDate] },
+                              { $lte: ["$createdAt", endDate] },
+                              { $gt: ["$amountPaid", 0] },
+                            ],
+                          },
+                          [{ mode: { $ifNull: ["$paymentMode", "cash"] }, amount: "$amountPaid" }],
+                          [],
+                        ],
+                      },
+                    ],
+                  },
                 },
-              ],
-            },
-          },
-        },
-        { $unwind: "$effectivePayments" },
-        {
-          $group: {
-            _id: { $toLower: "$effectivePayments.mode" },
-            count: { $sum: 1 },
+              },
+              { $unwind: "$effectivePayments" },
+              {
+                $group: {
+                  _id: { $toLower: "$effectivePayments.mode" },
+                  count: { $sum: 1 },
+                },
+              },
+            ],
+            ...(timelineMode
+              ? {
+                  timelineRev: [
+                    {
+                      $group: {
+                        _id: timelineRevGroupId,
+                        revenue: { $sum: "$netPaid" },
+                      },
+                    },
+                  ],
+                }
+              : {}),
           },
         },
       ]),
+
+      timelineMode
+        ? Expense.aggregate([
+            {
+              $match: {
+                tenantId,
+                expenseDate: { $gte: startDate, $lte: endDate },
+                isSameDay: { $ne: true },
+              },
+            },
+            {
+              $group: {
+                _id: timelineExpGroupId,
+                expense: { $sum: "$amount" },
+              },
+            },
+          ])
+        : Promise.resolve([]),
     ]);
+
+    const lineItemsUnitsAgg = (clientsAndUnitsAgg as any)?.[0]?.lineItemsUnits || [];
+    const tenderCountsAgg = (tenderAndTimelineAgg as any)?.[0]?.tenderCounts || [];
+    const timelineRevAgg = (tenderAndTimelineAgg as any)?.[0]?.timelineRev || [];
 
     // Aggregate Executive Totals
     const currentRev = currentRollups.reduce(
@@ -1143,55 +1194,13 @@ export async function GET(request: Request) {
 
     const uncollectedDues = uncollectedDuesAgg[0]?.totalDue || 0;
 
-    // Cashflow Timeline
-    const isSingleDay =
-      rangeParam === "today" ||
-      (rangeParam === "custom" && Boolean(customStart && customEnd && customStart === customEnd));
-
+    // Cashflow Timeline (resolved in main Promise.all wave above)
     const timeline = [];
     if (isSingleDay) {
-      const [todayHourlyRev, todayHourlyExp] = await Promise.all([
-        Order.aggregate([
-          {
-            $match: {
-              tenantId,
-              $or: [
-                { orderDate: { $gte: startDate, $lte: endDate } },
-                { orderDate: null, createdAt: { $gte: startDate, $lte: endDate } },
-                { "payments.recordedAt": { $gte: startDate, $lte: endDate } },
-              ],
-              status: { $nin: EXCLUDED_ORDER_STATUSES },
-            },
-          },
-          ...buildPeriodOrderIncomeStages(startDate, endDate),
-          {
-            $group: {
-              _id: { $hour: { date: "$effectiveDate", timezone: "+05:30" } },
-              revenue: { $sum: "$netPaid" },
-            },
-          },
-        ]),
-        Expense.aggregate([
-          {
-            $match: {
-              tenantId,
-              expenseDate: { $gte: startDate, $lte: endDate },
-              isSameDay: { $ne: true },
-            },
-          },
-          {
-            $group: {
-              _id: { $hour: { date: "$expenseDate", timezone: "+05:30" } },
-              expense: { $sum: "$amount" },
-            },
-          },
-        ]),
-      ]);
-
       const revByHour = new Map<number, number>();
-      todayHourlyRev.forEach((item: any) => revByHour.set(item._id, item.revenue));
+      timelineRevAgg.forEach((item: any) => revByHour.set(item._id, item.revenue));
       const expByHour = new Map<number, number>();
-      todayHourlyExp.forEach((item: any) => expByHour.set(item._id, item.expense));
+      (timelineExpAgg || []).forEach((item: any) => expByHour.set(item._id, item.expense));
 
       const minHour = Math.min(10, ...Array.from(revByHour.keys()), ...Array.from(expByHour.keys()));
       const maxHour = Math.max(21, ...Array.from(revByHour.keys()), ...Array.from(expByHour.keys()));
@@ -1210,48 +1219,10 @@ export async function GET(request: Request) {
         });
       }
     } else if (rangeParam === "yearly") {
-      const [yearlyMonthlyRev, yearlyMonthlyExp] = await Promise.all([
-        Order.aggregate([
-          {
-            $match: {
-              tenantId,
-              $or: [
-                { orderDate: { $gte: startDate, $lte: endDate } },
-                { orderDate: null, createdAt: { $gte: startDate, $lte: endDate } },
-                { "payments.recordedAt": { $gte: startDate, $lte: endDate } },
-              ],
-              status: { $nin: EXCLUDED_ORDER_STATUSES },
-            },
-          },
-          ...buildPeriodOrderIncomeStages(startDate, endDate),
-          {
-            $group: {
-              _id: { $month: { date: "$effectiveDate", timezone: "+05:30" } },
-              revenue: { $sum: "$netPaid" },
-            },
-          },
-        ]),
-        Expense.aggregate([
-          {
-            $match: {
-              tenantId,
-              expenseDate: { $gte: startDate, $lte: endDate },
-              isSameDay: { $ne: true },
-            },
-          },
-          {
-            $group: {
-              _id: { $month: { date: "$expenseDate", timezone: "+05:30" } },
-              expense: { $sum: "$amount" },
-            },
-          },
-        ]),
-      ]);
-
       const revByMonth = new Map<number, number>();
-      yearlyMonthlyRev.forEach((item: any) => revByMonth.set(item._id, item.revenue));
+      timelineRevAgg.forEach((item: any) => revByMonth.set(item._id, item.revenue));
       const expByMonth = new Map<number, number>();
-      yearlyMonthlyExp.forEach((item: any) => expByMonth.set(item._id, item.expense));
+      (timelineExpAgg || []).forEach((item: any) => expByMonth.set(item._id, item.expense));
 
       const targetYear = new Date(startDate.getTime() + IST_OFFSET_MS).getUTCFullYear();
       for (let m = 1; m <= 12; m++) {
@@ -1266,56 +1237,10 @@ export async function GET(request: Request) {
         });
       }
     } else if (rangeParam === "select_month") {
-      const [monthDailyRev, monthDailyExp] = await Promise.all([
-        Order.aggregate([
-          {
-            $match: {
-              tenantId,
-              $or: [
-                { orderDate: { $gte: startDate, $lte: endDate } },
-                { orderDate: null, createdAt: { $gte: startDate, $lte: endDate } },
-                { "payments.recordedAt": { $gte: startDate, $lte: endDate } },
-              ],
-              status: { $nin: EXCLUDED_ORDER_STATUSES },
-            },
-          },
-          ...buildPeriodOrderIncomeStages(startDate, endDate),
-          {
-            $group: {
-              _id: {
-                $dateToString: {
-                  format: "%Y-%m-%d",
-                  date: "$effectiveDate",
-                  timezone: "+05:30",
-                },
-              },
-              revenue: { $sum: "$netPaid" },
-            },
-          },
-        ]),
-        Expense.aggregate([
-          {
-            $match: {
-              tenantId,
-              expenseDate: { $gte: startDate, $lte: endDate },
-              isSameDay: { $ne: true },
-            },
-          },
-          {
-            $group: {
-              _id: {
-                $dateToString: { format: "%Y-%m-%d", date: "$expenseDate", timezone: "+05:30" },
-              },
-              expense: { $sum: "$amount" },
-            },
-          },
-        ]),
-      ]);
-
       const revByDay = new Map<string, number>();
-      monthDailyRev.forEach((item: any) => revByDay.set(item._id, item.revenue));
+      timelineRevAgg.forEach((item: any) => revByDay.set(item._id, item.revenue));
       const expByDay = new Map<string, number>();
-      monthDailyExp.forEach((item: any) => expByDay.set(item._id, item.expense));
+      (timelineExpAgg || []).forEach((item: any) => expByDay.set(item._id, item.expense));
 
       const cursor = new Date(startDate.getTime());
       while (cursor.getTime() <= endDate.getTime()) {
@@ -1456,7 +1381,7 @@ export async function GET(request: Request) {
     }
 
     // Client Retention
-    const clientRetentionFacet = (clientsServedAgg as any)?.[0] || {};
+    const clientRetentionFacet = (clientsAndUnitsAgg as any)?.[0] || {};
     const registeredList = clientRetentionFacet.registeredClients || [];
     const guestCount = clientRetentionFacet.guestOrders?.[0]?.count || 0;
 

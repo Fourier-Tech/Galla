@@ -1825,6 +1825,7 @@ export function DashboardClient({
               orders={orders}
               purchaseOrders={purchaseOrders}
               salonName={salonName}
+              isStaff={role === "staff"}
             />
           )}
 
@@ -1832,6 +1833,7 @@ export function DashboardClient({
             <AnalyticsTab
               orders={orders}
               expenses={expenses}
+              products={products}
               pendingAmount={pendingAmount}
             />
           )}
