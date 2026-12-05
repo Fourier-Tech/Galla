@@ -414,11 +414,11 @@ export function OverviewTab({
         </div>
 
         {/* Desktop Header Action Buttons */}
-        <div className="hidden lg:flex items-center gap-2.5">
+        <div className="hidden lg:flex flex-wrap items-center justify-end gap-2">
           {onNavigateToAdvanceOrders && (
             <button
               onClick={onNavigateToAdvanceOrders}
-              className={`relative inline-flex items-center gap-1.5 font-sans text-[13px] font-medium px-[13px] py-[7px] rounded-[5px] shadow-xs transition-all cursor-pointer border ${
+              className={`relative inline-flex items-center gap-1.5 whitespace-nowrap font-sans text-[13px] font-medium px-[13px] py-[7px] rounded-[5px] shadow-xs transition-all cursor-pointer border ${
                 todayAdvanceOrders.length > 0
                   ? "bg-rose-50/90 hover:bg-rose-100 border-rose-300 text-rose-900 ring-2 ring-rose-400/40"
                   : overdueAdvanceOrders.length > 0
@@ -473,7 +473,7 @@ export function OverviewTab({
           {onNavigateToDueOrders && (
             <button
               onClick={onNavigateToDueOrders}
-              className={`relative inline-flex items-center gap-1.5 font-sans text-[13px] font-medium px-[13px] py-[7px] rounded-[5px] shadow-xs transition-all cursor-pointer border ${dueOrdersToClear.length > 0
+              className={`relative inline-flex items-center gap-1.5 whitespace-nowrap font-sans text-[13px] font-medium px-[13px] py-[7px] rounded-[5px] shadow-xs transition-all cursor-pointer border ${dueOrdersToClear.length > 0
                   ? "bg-rose-50/90 hover:bg-rose-100 border-rose-300 text-rose-900 ring-2 ring-rose-400/40"
                   : "bg-galla-surface hover:bg-galla-paper border-galla-line text-galla-ink"
                 }`}
@@ -506,7 +506,7 @@ export function OverviewTab({
           {onNavigateToStockDeliveries && (
             <button
               onClick={handleStockDeliveriesClick}
-              className={`relative inline-flex items-center gap-1.5 font-sans text-[13px] font-medium px-[13px] py-[7px] rounded-[5px] shadow-xs transition-all cursor-pointer border ${supplierItemsToday.length > 0
+              className={`relative inline-flex items-center gap-1.5 whitespace-nowrap font-sans text-[13px] font-medium px-[13px] py-[7px] rounded-[5px] shadow-xs transition-all cursor-pointer border ${supplierItemsToday.length > 0
                   ? "bg-rose-50/90 hover:bg-rose-100 border-rose-300 text-rose-900 ring-2 ring-rose-400/40"
                   : urgentSupplierItems.length > 0
                     ? "bg-amber-50/90 hover:bg-amber-100 border-amber-300 text-amber-900 ring-2 ring-amber-400/40"
@@ -555,14 +555,14 @@ export function OverviewTab({
           )}
           <button
             onClick={onOpenNewExpense}
-            className="inline-flex items-center gap-1.5 bg-galla-surface hover:bg-galla-paper border border-galla-line text-galla-ink font-sans text-[13px] font-medium px-[13px] py-[7px] rounded-[5px] shadow-xs transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1.5 whitespace-nowrap bg-galla-surface hover:bg-galla-paper border border-galla-line text-galla-ink font-sans text-[13px] font-medium px-[13px] py-[7px] rounded-[5px] shadow-xs transition-colors cursor-pointer"
           >
             <Wallet className="h-4 w-4 text-galla-ink-soft" />
             <span>Add Expense</span>
           </button>
           <button
             onClick={onOpenNewOrder}
-            className="inline-flex items-center gap-1.5 bg-galla-teal hover:opacity-95 text-white font-sans text-[13px] font-medium px-[13px] py-[7px] rounded-[5px] shadow-sm transition-all cursor-pointer"
+            className="inline-flex items-center gap-1.5 whitespace-nowrap bg-galla-teal hover:opacity-95 text-white font-sans text-[13px] font-medium px-[13px] py-[7px] rounded-[5px] shadow-sm transition-all cursor-pointer"
           >
             <Plus className="h-4 w-4" />
             <span>New Order</span>
@@ -988,8 +988,8 @@ export function OverviewTab({
                     isReplacementOrder ||
                     (effectiveStatus === "created" && isDueOrder);
                   const urgency = (isPendingOrder || isDueOrder) && order.scheduledFor ? getBookingUrgency(order.scheduledFor) : null;
-                  // ponytail: Settle/Done actions only show once appointment date has arrived (today or overdue). Upgrade path: tenant config for strictly today if past-date locks are requested.
-                  const isAppointmentDue = !isPendingOrder || !order.scheduledFor || (urgency !== null && urgency.daysAway <= 0);
+                  // ponytail: Settle/Done actions only show once appointment date has arrived (today or overdue), except Pay Later ("created") dues which can always be settled early.
+                  const isAppointmentDue = effectiveStatus === "created" || !isPendingOrder || !order.scheduledFor || (urgency !== null && urgency.daysAway <= 0);
 
                   return (
                     <div
@@ -1643,7 +1643,7 @@ export function OverviewTab({
                   isReplacementOrder ||
                   (effectiveStatus === "created" && isDueOrder);
                 const urgency = (isPendingOrder || isDueOrder) && order.scheduledFor ? getBookingUrgency(order.scheduledFor) : null;
-                const isAppointmentDue = !isPendingOrder || !order.scheduledFor || (urgency !== null && urgency.daysAway <= 0);
+                const isAppointmentDue = effectiveStatus === "created" || !isPendingOrder || !order.scheduledFor || (urgency !== null && urgency.daysAway <= 0);
 
                 const isToday = urgency?.tone === "today";
                 const isTomorrow = urgency?.tone === "tomorrow";

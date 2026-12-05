@@ -700,8 +700,8 @@ export function OrdersTab({
                   isReplacementOrder ||
                   (effectiveStatus === "created" && isDueOrder);
                 const urgency = (isPendingOrder || isDueOrder) && order.scheduledFor ? getBookingUrgency(order.scheduledFor) : null;
-                // ponytail: Settle/Done actions only show once appointment date has arrived (today or overdue). Upgrade path: tenant config for strictly today if past-date locks are requested.
-                const isAppointmentDue = !isPendingOrder || !order.scheduledFor || (urgency !== null && urgency.daysAway <= 0);
+                // ponytail: Settle/Done actions only show once appointment date has arrived (today or overdue), except Pay Later ("created") dues which can always be settled early.
+                const isAppointmentDue = effectiveStatus === "created" || !isPendingOrder || !order.scheduledFor || (urgency !== null && urgency.daysAway <= 0);
 
                 return (
                   <div
@@ -1301,7 +1301,7 @@ export function OrdersTab({
               isReplacementOrder ||
               (effectiveStatus === "created" && isDueOrder);
             const urgency = (isPendingOrder || isDueOrder) && order.scheduledFor ? getBookingUrgency(order.scheduledFor) : null;
-            const isAppointmentDue = !isPendingOrder || !order.scheduledFor || (urgency !== null && urgency.daysAway <= 0);
+            const isAppointmentDue = effectiveStatus === "created" || !isPendingOrder || !order.scheduledFor || (urgency !== null && urgency.daysAway <= 0);
 
             const isToday = urgency?.tone === "today";
             const isTomorrow = urgency?.tone === "tomorrow";
