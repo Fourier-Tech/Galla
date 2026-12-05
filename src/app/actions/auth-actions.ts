@@ -154,17 +154,7 @@ export async function verifyRolePinAction(rawPin: unknown): Promise<{
       return { success: false, error: "Salon account not found." };
     }
 
-    const tenantStatusDoc = await Tenant.collection.findOne(
-      { _id: user.tenantId },
-      { projection: { status: 1 } }
-    );
-    if (!tenantStatusDoc || tenantStatusDoc.status === "suspended") {
-      return {
-        success: false,
-        error: "This salon account is suspended. Please contact Galla Support.",
-      };
-    }
-
+    // Tenant existence & suspension was just verified inside auth() jwt callback; avoid redundant Tenant roundtrip.
     const pin = parsed.data.pin;
 
     // Check Owner PIN and Staff PIN concurrently
@@ -192,9 +182,6 @@ export async function verifyRolePinAction(rawPin: unknown): Promise<{
       };
     }
 
-    // Success -> reset rate limiter
-    await resetRolePinRateLimitAsync(rateKey);
-
     // Concurrency control: Generate new activeSessionId for this role to displace old sessions
     const activeSessionId = crypto.randomUUID();
     const updateField =
@@ -202,9 +189,10 @@ export async function verifyRolePinAction(rawPin: unknown): Promise<{
         ? { ownerActiveSessionId: activeSessionId, lastRoleLoginAt: new Date() }
         : { staffActiveSessionId: activeSessionId, lastRoleLoginAt: new Date() };
 
-    // Parallelize DB update and cookie setting
+    // Parallelize DB update, rate-limit reset, and cookie setting
     await Promise.all([
       User.updateOne({ _id: user._id }, { $set: updateField }),
+      resetRolePinRateLimitAsync(rateKey),
       setRoleSessionCookie({
         tenantId: user.tenantId.toString(),
         userId: user._id.toString(),

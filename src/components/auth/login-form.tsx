@@ -148,7 +148,6 @@ function LoginFormContent() {
       if (typeof window !== "undefined") {
         sessionStorage.removeItem("galla_role_session");
       }
-      await lockRoleSessionAction();
 
       const safeCallbackUrl =
         callbackUrl.startsWith("/") && !callbackUrl.startsWith("//")

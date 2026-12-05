@@ -1,6 +1,7 @@
 import { cookies, headers } from "next/headers";
 import { SignJWT, jwtVerify } from "jose";
 import { Types } from "mongoose";
+import type { Session } from "next-auth";
 import { connectToDatabase } from "@/lib/db/mongodb";
 import { User } from "@/lib/db/models/user.model";
 import { Tenant } from "@/lib/db/models/tenant.model";
@@ -90,7 +91,9 @@ export interface GetRoleSessionResult {
  * Reads and verifies the role session cookie, checking single-device concurrency against MongoDB
  * and guaranteeing that the role was authenticated AFTER the current shop account login.
  */
-export async function getRoleSession(): Promise<GetRoleSessionResult> {
+export async function getRoleSession(
+  existingShopSession?: Session | null
+): Promise<GetRoleSessionResult> {
   try {
     const cookieStore = await cookies();
     const token = cookieStore.get(ROLE_SESSION_COOKIE)?.value;
@@ -113,7 +116,8 @@ export async function getRoleSession(): Promise<GetRoleSessionResult> {
     }
 
     // Always verify outer shop account session BEFORE trusting any role cookie (including admin impersonation)
-    const shopSession = await auth();
+    const shopSession =
+      existingShopSession !== undefined ? existingShopSession : await auth();
     if (!shopSession?.user?.id || !shopSession.user.tenantId) {
       return { role: null, evicted: false };
     }
@@ -209,8 +213,10 @@ export type RequireRoleSessionResult =
  */
 export async function requireRoleSession(options?: {
   allowedRoles?: ActiveRole[];
+  existingSession?: Session | null;
 }): Promise<RequireRoleSessionResult> {
-  const session = await auth();
+  const session =
+    options?.existingSession !== undefined ? options.existingSession : await auth();
   if (!session?.user?.id || !session.user.tenantId || !Types.ObjectId.isValid(session.user.tenantId)) {
     return {
       ok: false,
@@ -219,7 +225,17 @@ export async function requireRoleSession(options?: {
     };
   }
 
-  const roleSession = await getRoleSession();
+  const tenantObjectId = new Types.ObjectId(session.user.tenantId);
+  await connectToDatabase();
+
+  const [roleSession, tenantDoc] = await Promise.all([
+    getRoleSession(session),
+    Tenant.collection.findOne(
+      { _id: tenantObjectId },
+      { projection: { status: 1 } }
+    ),
+  ]);
+
   if (!roleSession.role || roleSession.evicted) {
     return {
       ok: false,
@@ -237,13 +253,6 @@ export async function requireRoleSession(options?: {
       error: "Forbidden: Owner authorization required.",
     };
   }
-
-  const tenantObjectId = new Types.ObjectId(session.user.tenantId);
-  await connectToDatabase();
-  const tenantDoc = await Tenant.collection.findOne(
-    { _id: tenantObjectId },
-    { projection: { status: 1 } }
-  );
 
   if (!tenantDoc) {
     return {

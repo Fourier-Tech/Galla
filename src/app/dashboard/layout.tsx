@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
-import { auth } from "@/auth";
+import { getCachedAuth } from "@/auth";
 import { getRoleSession } from "@/lib/auth/role-session";
 import { getDashboardInitialData } from "@/lib/dashboard/get-dashboard-data";
 import { DashboardClient } from "@/components/dashboard/dashboard-client";
@@ -24,7 +24,7 @@ export default async function DashboardLayout({
 }: {
   children: ReactNode;
 }) {
-  const session = await auth();
+  const session = await getCachedAuth();
 
   if (!session?.user) {
     redirect("/login?error=session_expired");
@@ -36,8 +36,8 @@ export default async function DashboardLayout({
   const initialTab = VALID_TABS[rawSection] || "overview";
   const initialFilter = headerList.get("x-galla-filter") || undefined;
 
-  // Check ephemeral role session (window / tab state)
-  const roleSessionResult = await getRoleSession();
+  // Check ephemeral role session (window / tab state) passing verified shop session to avoid duplicate auth() call
+  const roleSessionResult = await getRoleSession(session);
   const isAdmin = roleSessionResult?.role === "admin";
   const isRoleLocked = !isAdmin && (!roleSessionResult || !roleSessionResult.role);
   const isEvicted = !isAdmin && roleSessionResult?.evicted === true;
