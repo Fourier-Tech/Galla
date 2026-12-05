@@ -1833,6 +1833,7 @@ export function DashboardClient({
             <AnalyticsTab
               orders={orders}
               expenses={expenses}
+              products={products}
               pendingAmount={pendingAmount}
             />
           )}
