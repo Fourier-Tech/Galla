@@ -1825,6 +1825,7 @@ export function DashboardClient({
               orders={orders}
               purchaseOrders={purchaseOrders}
               salonName={salonName}
+              isStaff={role === "staff"}
             />
           )}
 
