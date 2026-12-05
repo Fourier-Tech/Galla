@@ -5109,20 +5109,7 @@ export async function deleteProductAction(rawInput: unknown): Promise<{
 
     return {
       success: true,
-      product: {
-        id: product._id.toString(),
-        name: product.name,
-        category: product.category,
-        sell: product.sellStock,
-        use: product.useStock,
-        defectiveStock: product.defectiveStock || 0,
-        price: product.expectedSellPrice,
-        purchaseCost: product.purchaseCost,
-        lowStockThreshold: product.lowStockThreshold,
-        description: product.description,
-        barcode: product.barcode,
-        isActive: product.isActive,
-      },
+      product: mapStockProductToDashboard(product),
     };
   } catch (error) {
     console.error("Failed to delete/reactivate product:", error);
@@ -9466,6 +9453,45 @@ export async function returnPurchaseOrderItemAction(
   }
 }
 
+async function adjustCustomerReturnStats(
+  order: { customerId?: unknown; customerSnapshot?: { phone?: string } },
+  tenantId: string | Types.ObjectId,
+  dbSession: ClientSession,
+  deltas: { spendDelta?: number; balanceDelta?: number }
+) {
+  const spendDelta = deltas.spendDelta || 0;
+  const balanceDelta = deltas.balanceDelta || 0;
+  if (spendDelta === 0 && balanceDelta === 0) return;
+
+  let customer = order.customerId
+    ? await Customer.findOne({ _id: order.customerId, tenantId }).session(dbSession)
+    : null;
+
+  if (!customer && order.customerSnapshot?.phone) {
+    const cleanPhone = formatPhoneNumber(order.customerSnapshot.phone);
+    const rawDigits = cleanPhone.replace(/\D/g, "").slice(-10);
+    customer = await Customer.findOne({
+      tenantId,
+      $or: [
+        { phone: cleanPhone },
+        ...(rawDigits.length === 10
+          ? [{ phone: rawDigits }, { phone: order.customerSnapshot.phone }]
+          : [{ phone: order.customerSnapshot.phone }]),
+      ],
+    }).session(dbSession);
+  }
+
+  if (!customer) return;
+  customer.stats = customer.stats || { totalVisits: 0, totalSpend: 0, outstandingBalance: 0 };
+  if (spendDelta !== 0) {
+    customer.stats.totalSpend = Math.max(0, (customer.stats.totalSpend || 0) + spendDelta);
+  }
+  if (balanceDelta !== 0) {
+    customer.stats.outstandingBalance = Math.max(0, (customer.stats.outstandingBalance || 0) + balanceDelta);
+  }
+  await customer.save({ session: dbSession });
+}
+
 export async function returnCustomerOrderItemAction(
   orderId: string,
   lineItemIndex: number,
@@ -9609,15 +9635,10 @@ export async function returnCustomerOrderItemAction(
 
         if (!order.payments) order.payments = [];
 
-        if (actualDueDeduction > 0) {
-          if (order.customerId) {
-            await Customer.updateOne(
-              { _id: order.customerId, tenantId },
-              { $inc: { "stats.outstandingBalance": -actualDueDeduction } },
-              { session: dbSession }
-            );
-          }
-        }
+        await adjustCustomerReturnStats(order, tenantId, dbSession, {
+          spendDelta: -actualCashRefund,
+          balanceDelta: -actualDueDeduction,
+        });
 
         if (actualCashRefund > 0) {
           const actualMode = refundMode === "reduce_due" ? "cash" : refundMode;
@@ -9764,6 +9785,7 @@ export async function returnCustomerOrderItemAction(
           });
           order.totalAmount = (order.totalAmount || 0) + priceDiff;
           order.amountPaid = (order.amountPaid || 0) + priceDiff;
+          await adjustCustomerReturnStats(order, tenantId, dbSession, { spendDelta: priceDiff });
         } else if (priceDiff < 0) {
           const refundDiff = Math.abs(priceDiff);
           const payMode = (options?.priceDifferencePaymentMode || "cash") as any;
@@ -9806,6 +9828,7 @@ export async function returnCustomerOrderItemAction(
             order.totalAmount = Math.max(0, (order.totalAmount || 0) - refundDiff);
             order.amountPaid = Math.max(0, (order.amountPaid || 0) - refundDiff);
           }
+          await adjustCustomerReturnStats(order, tenantId, dbSession, { spendDelta: -refundDiff });
         }
 
         const replacementUnitPrice =
