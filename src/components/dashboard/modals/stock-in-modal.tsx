@@ -54,6 +54,7 @@ import {
   computeGstItemBreakdown,
   round2,
 } from "@/lib/utils";
+import { useUiLayer } from "@/lib/ui/layer-stack";
 import { ConfirmModal } from "./confirm-modal";
 import { DateTimeAutoField } from "./date-time-auto-field";
 import { PaymentModeSelect } from "../payment-mode-select";
@@ -104,6 +105,8 @@ function SettlementModeSelect({
     visibleOptions[0];
   const SelectedIcon = selectedOption.icon;
 
+  useUiLayer(isOpen, () => setIsOpen(false), { pushHistory: false });
+
   useEffect(() => {
     function handleClickOutside(event: MouseEvent) {
       if (
@@ -113,16 +116,11 @@ function SettlementModeSelect({
         setIsOpen(false);
       }
     }
-    function handleKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") setIsOpen(false);
-    }
     if (isOpen) {
       document.addEventListener("mousedown", handleClickOutside);
-      document.addEventListener("keydown", handleKeyDown);
     }
     return () => {
       document.removeEventListener("mousedown", handleClickOutside);
-      document.removeEventListener("keydown", handleKeyDown);
     };
   }, [isOpen]);
 
@@ -666,15 +664,10 @@ export function StockInModal({
     createInitialDraftItem,
   ]);
 
-  useEffect(() => {
-    function handleKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape" && isOpen && !showConfirm) {
-        onClose();
-      }
-    }
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isOpen, showConfirm, onClose]);
+  useUiLayer(isOpen, onClose, { disabled: isSubmitting });
+  useUiLayer(isOpen && showSuggestions, () => setShowSuggestions(false), {
+    pushHistory: false,
+  });
 
   const handleProductSelect = (index: number, selectedId: string) => {
     if (selectedId === "__new__") {

@@ -34,6 +34,7 @@ import {
   getLiveProductsAction,
 } from "@/app/dashboard/actions";
 import { markLocalMutation } from "@/lib/realtime/mutation-guard";
+import { useUiLayer } from "@/lib/ui/layer-stack";
 import {
   formatPhoneNumber,
   formatPhoneInput,
@@ -355,6 +356,8 @@ function SettlementModeSelect({
     SETTLEMENT_MODE_OPTIONS[0];
   const SelectedIcon = selectedOption.icon;
 
+  useUiLayer(isOpen, () => setIsOpen(false), { pushHistory: false });
+
   useEffect(() => {
     function handleClickOutside(event: MouseEvent) {
       if (
@@ -364,16 +367,11 @@ function SettlementModeSelect({
         setIsOpen(false);
       }
     }
-    function handleKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") setIsOpen(false);
-    }
     if (isOpen) {
       document.addEventListener("mousedown", handleClickOutside);
-      document.addEventListener("keydown", handleKeyDown);
     }
     return () => {
       document.removeEventListener("mousedown", handleClickOutside);
-      document.removeEventListener("keydown", handleKeyDown);
     };
   }, [isOpen]);
 
@@ -653,29 +651,18 @@ export function NewOrderModal({
   const [createdOrderResult, setCreatedOrderResult] =
     useState<DashboardOrder | null>(null);
 
-  useEffect(() => {
-    if (!viewingPackage) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        setViewingPackage(null);
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [viewingPackage]);
-
   const dropdownRef = useRef<HTMLDivElement>(null);
   const nameInputRef = useRef<HTMLInputElement>(null);
 
-  // Auto-focus customer name when modal opens
+  // Auto-focus customer name when creating a new order (not on Edit mode)
   useEffect(() => {
-    if (isOpen) {
+    if (isOpen && !editingOrder) {
       const timer = setTimeout(() => {
         nameInputRef.current?.focus();
       }, 50);
       return () => clearTimeout(timer);
     }
-  }, [isOpen]);
+  }, [isOpen, editingOrder]);
 
   // Close customer suggestions dropdown on outside click
   useEffect(() => {
@@ -1272,6 +1259,25 @@ export function NewOrderModal({
       handleReset();
     }
   }, [isOpen, editingOrder, handleReset, services, packages, liveProducts]);
+
+  useUiLayer(
+    isOpen,
+    () => {
+      if (!isSubmittingRef.current) {
+        handleReset();
+        onClose();
+      }
+    },
+    { disabled: isSubmitting },
+  );
+  useUiLayer(
+    isOpen && showSuggestions && filteredCustomers.length > 0,
+    () => setShowSuggestions(false),
+    { pushHistory: false },
+  );
+  useUiLayer(isOpen && isMobileBillOpen, () => setIsMobileBillOpen(false));
+  useUiLayer(isOpen && Boolean(inspectingOrder), () => setInspectingOrder(null));
+  useUiLayer(isOpen && Boolean(viewingPackage), () => setViewingPackage(null));
 
   if (!isOpen) return null;
 
@@ -2690,7 +2696,6 @@ export function NewOrderModal({
                 </label>
                 <input
                   ref={nameInputRef}
-                  autoFocus
                   type="text"
                   autoComplete="off"
                   value={customer}

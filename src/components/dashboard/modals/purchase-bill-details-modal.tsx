@@ -45,6 +45,7 @@ import {
   getGstStateInfo,
   buildPurchaseBillBreakdown,
 } from "@/lib/utils";
+import { useUiLayer } from "@/lib/ui/layer-stack";
 
 function formatDateTime(dateStr?: string | Date | null): string | null {
   if (!dateStr) return null;
@@ -106,16 +107,10 @@ export function PurchaseBillDetailsModal({
   }, [billProp?.id, isOpen]);
 
   const bill = overrideBill && billProp && overrideBill.id === billProp.id ? overrideBill : billProp;
-  React.useEffect(() => {
-    if (!isOpen) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isOpen, onClose]);
+  useUiLayer(isOpen, onClose, { disabled: returnSubmitting });
+  useUiLayer(Boolean(returnTarget), () => !returnSubmitting && setReturnTarget(null), {
+    disabled: returnSubmitting,
+  });
 
   React.useEffect(() => {
     if (!isOpen) return;

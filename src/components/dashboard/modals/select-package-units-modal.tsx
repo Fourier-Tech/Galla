@@ -20,6 +20,7 @@ import {
 } from "@/types/dashboard";
 import { openProductUnitAction } from "@/app/dashboard/actions";
 import { markLocalMutation } from "@/lib/realtime/mutation-guard";
+import { useUiLayer } from "@/lib/ui/layer-stack";
 import { SelectedPartialUnit } from "./select-partial-units-modal";
 
 export interface ServiceUnitsItem {
@@ -209,6 +210,8 @@ function ServiceGroupUnitsModalCore({
     initialAssignments,
     initialEntries,
   ]);
+
+  useUiLayer(isOpen, onClose);
 
   if (!isOpen) return null;
 

@@ -4,6 +4,7 @@ import React, { useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { useUiLayer } from "@/lib/ui/layer-stack";
 import { performShopSignOut } from "@/lib/utils";
 import {
   Home,
@@ -69,17 +70,8 @@ export function Sidebar({
 }: SidebarProps) {
   const pathname = usePathname();
 
-  // Close mobile drawer on Escape key press
-  React.useEffect(() => {
-    if (!isOpenMobile) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        onCloseMobile?.();
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isOpenMobile, onCloseMobile]);
+  // Close mobile drawer on Escape / mobile Back press
+  useUiLayer(isOpenMobile, () => onCloseMobile?.());
 
   // Lock body scroll when mobile drawer is open
   React.useEffect(() => {

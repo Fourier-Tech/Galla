@@ -28,6 +28,7 @@ import { ListRowSkeleton } from "@/components/ui/skeleton";
 import { OrderDetailsModal } from "@/components/dashboard/modals/order-details-modal";
 import { RescheduleOrderModal } from "@/components/dashboard/modals/reschedule-order-modal";
 import { formatOrderTime } from "@/lib/utils";
+import { useUiLayer } from "@/lib/ui/layer-stack";
 
 function getOrderLastUpdatedTime(order: DashboardOrder): string | undefined {
   if (order.lastUpdatedTime) return order.lastUpdatedTime;
@@ -86,6 +87,11 @@ export function CustomerDetailsView({
   const [typeFilter, setTypeFilter] = useState<"all" | "service" | "product" | "package">("all");
   const [selectedOrder, setSelectedOrder] = useState<DashboardOrder | null>(null);
   const [rescheduleOrder, setRescheduleOrder] = useState<DashboardOrder | null>(null);
+
+  useUiLayer(true, onBack);
+  useEffect(() => {
+    if (typeof window !== "undefined") window.scrollTo({ top: 0 });
+  }, [customer.id]);
 
   // Sync local customer orders when global orders update (settlement, refund, reschedule)
   useEffect(() => {

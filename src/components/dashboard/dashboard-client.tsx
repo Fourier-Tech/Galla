@@ -41,6 +41,7 @@ import { completeOrderAction } from "@/app/dashboard/actions";
 import { formatPhoneNumber, getPhoneDigits, BillStatusKey, formatDisplayNumber, getOrderPendingDue, applyClearedDueOrderUpdate, performShopSignOut, getOrderEffectiveStatus, getBookingUrgency } from "@/lib/utils";
 import { useTenantSubscription } from "@/lib/realtime/pusher-client";
 import { markLocalMutation, isRecentLocalMutation } from "@/lib/realtime/mutation-guard";
+import { registerTabPopStateHandler } from "@/lib/ui/layer-stack";
 import { MobileBottomNav } from "@/components/dashboard/mobile-bottom-nav";
 import {
   MobileMoreDrawer,
@@ -361,8 +362,11 @@ export function DashboardClient({
     return "all";
   });
   const [billsNavKey, setBillsNavKey] = useState(0);
+  const [isAdvanceBookingsOpen, setIsAdvanceBookingsOpen] = useState(false);
 
   // Handle browser Back / Forward buttons without server round trips
+  const mainContainerRef = useRef<HTMLElement | null>(null);
+
   useEffect(() => {
     if (typeof window === "undefined") return;
     const handlePopState = () => {
@@ -389,8 +393,7 @@ export function DashboardClient({
       setIsAdvanceBookingsOpen(true);
     }
 
-    window.addEventListener("popstate", handlePopState);
-    return () => window.removeEventListener("popstate", handlePopState);
+    return registerTabPopStateHandler(handlePopState);
   }, []);
 
   // Instant 0ms tab navigation handler: updates state immediately and syncs URL with pushState
@@ -404,6 +407,10 @@ export function DashboardClient({
 
     setActiveTab(tab);
     setIsMobileNavOpen(false);
+    if (typeof window !== "undefined") {
+      window.scrollTo({ top: 0 });
+      mainContainerRef.current?.scrollTo({ top: 0 });
+    }
 
     if (tab === "orders") {
       setOrdersFilter((targetFilter as any) || "all");
@@ -427,11 +434,6 @@ export function DashboardClient({
 
   const handleNavigateToAdvanceOrders = useCallback(() => {
     setIsAdvanceBookingsOpen(true);
-    if (typeof window !== "undefined") {
-      const url = new URL(window.location.href);
-      url.searchParams.set("view", "advance_bookings");
-      window.history.pushState({ view: "advance_bookings" }, "", url.toString());
-    }
   }, []);
 
   const handleNavigateToReplacementOrders = useCallback(() => {
@@ -778,7 +780,6 @@ export function DashboardClient({
     settlementMode?: "completed" | "pay_later" | "advance";
     bookingDate?: string;
   }>({});
-  const [isAdvanceBookingsOpen, setIsAdvanceBookingsOpen] = useState(false);
   const [lastCreatedAdvanceOrder, setLastCreatedAdvanceOrder] = useState<DashboardOrder | null>(null);
   const [isNewExpenseOpen, setIsNewExpenseOpen] = useState(false);
   const [refundOrder, setRefundOrder] = useState<DashboardOrder | null>(null);
@@ -1660,6 +1661,7 @@ export function DashboardClient({
 
       {/* Main Tab Canvas (Full screen on mobile, table scrollable on overview, full scroll on other tabs) */}
       <main
+        ref={mainContainerRef}
         data-bg-scroll="true"
         className={`flex-1 min-w-0 min-h-screen lg:h-screen px-3 sm:px-6 lg:px-12 pt-3 sm:pt-5 lg:pt-6 pb-24 lg:pb-6 ${activeTab === "overview"
             ? "overflow-y-auto lg:overflow-hidden flex flex-col"

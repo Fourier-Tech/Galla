@@ -23,6 +23,7 @@ import {
   lockRoleSessionAction,
 } from "@/app/actions/auth-actions";
 import { formatCooldownTimer } from "@/lib/utils";
+import { useUiLayer } from "@/lib/ui/layer-stack";
 
 interface ResetMainPasswordModalProps {
   isOpen: boolean;
@@ -147,17 +148,8 @@ export function ResetMainPasswordModal({
     return () => clearTimeout(t);
   }, [lockCooldown]);
 
-  // Escape key closes modal when not submitting
-  useEffect(() => {
-    if (!isOpen) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !loading) {
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [isOpen, loading, onClose]);
+  // Escape / mobile Back closes modal when not submitting
+  useUiLayer(isOpen, onClose, { disabled: loading });
 
   if (!isOpen) return null;
 

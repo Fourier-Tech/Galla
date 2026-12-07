@@ -5,6 +5,7 @@ import { AlertTriangle, Trash2, X, Loader2, Clock, CheckCircle2 } from "lucide-r
 import { DashboardOrder, DashboardProduct } from "@/types/dashboard";
 import { formatRupee, formatDisplayNumber } from "@/lib/utils";
 import { deleteOrderAction } from "@/app/dashboard/actions";
+import { useUiLayer } from "@/lib/ui/layer-stack";
 
 interface DeleteOrderModalProps {
   order: DashboardOrder;
@@ -25,6 +26,8 @@ export function DeleteOrderModal({
   const [reason, setReason] = useState("");
   const [isDeleting, setIsDeleting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  useUiLayer(true, onClose, { disabled: isDeleting });
 
   const createdTime = order.createdAt ? new Date(order.createdAt).getTime() : 0;
   const elapsedMs = createdTime > 0 ? Date.now() - createdTime : 0;

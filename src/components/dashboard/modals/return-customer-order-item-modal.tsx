@@ -39,6 +39,7 @@ import {
   getProductBatchesForReturnAction,
 } from "@/app/dashboard/actions";
 import { PaymentModeSelect } from "../payment-mode-select";
+import { useUiLayer } from "@/lib/ui/layer-stack";
 
 interface ReturnCustomerOrderItemModalProps {
   isOpen: boolean;
@@ -110,6 +111,8 @@ export function ReturnCustomerOrderItemModal({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const isSubmittingRef = React.useRef(false);
   const [error, setError] = useState<string | null>(null);
+
+  useUiLayer(isOpen, onClose, { disabled: isSubmitting });
 
   const isReplacementStatus =
     order.status === "replacement_completed" ||

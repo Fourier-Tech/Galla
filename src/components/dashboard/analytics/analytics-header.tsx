@@ -4,6 +4,7 @@ import React, { useState, useRef, useEffect } from "react";
 import { RefreshCw, Calendar, ChevronDown, Check } from "lucide-react";
 import { AnalyticsRangePreset } from "@/types/analytics";
 import { getLocalDateString } from "@/lib/utils";
+import { useUiLayer } from "@/lib/ui/layer-stack";
 
 interface AnalyticsHeaderProps {
   range: AnalyticsRangePreset;
@@ -40,6 +41,8 @@ export function RangePresetDropdown<T extends string>({
   const [isOpen, setIsOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
 
+  useUiLayer(isOpen, () => setIsOpen(false), { pushHistory: false });
+
   useEffect(() => {
     if (!isOpen) return;
     function handleClickOutside(e: MouseEvent) {
@@ -47,14 +50,9 @@ export function RangePresetDropdown<T extends string>({
         setIsOpen(false);
       }
     }
-    function handleKeyDown(e: KeyboardEvent) {
-      if (e.key === "Escape") setIsOpen(false);
-    }
     document.addEventListener("mousedown", handleClickOutside);
-    document.addEventListener("keydown", handleKeyDown);
     return () => {
       document.removeEventListener("mousedown", handleClickOutside);
-      document.removeEventListener("keydown", handleKeyDown);
     };
   }, [isOpen]);
 

@@ -4,6 +4,7 @@ import React, { useState } from "react";
 import { X, Lock, KeyRound, CheckCircle2, AlertTriangle, Loader2, Eye, EyeOff } from "lucide-react";
 import { changeRolePinsAction } from "@/app/actions/auth-actions";
 import { ResetMainPasswordModal } from "@/components/auth/reset-main-password-modal";
+import { useUiLayer } from "@/lib/ui/layer-stack";
 
 interface ChangePinModalProps {
   isOpen: boolean;
@@ -24,6 +25,8 @@ export function ChangePinModal({ isOpen, onClose }: ChangePinModalProps) {
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [isResetModalOpen, setIsResetModalOpen] = useState(false);
+
+  useUiLayer(isOpen, onClose, { disabled: loading });
 
   if (!isOpen) return null;
 

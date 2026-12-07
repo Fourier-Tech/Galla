@@ -5,6 +5,7 @@ import { X, Sparkles, Plus, AlertCircle, Check, Loader2, ArrowRight, ArrowLeft, 
 import { DashboardService, DashboardProduct, DashboardOpenUnit } from "@/types/dashboard";
 import { openProductUnitAction } from "@/app/dashboard/actions";
 import { markLocalMutation } from "@/lib/realtime/mutation-guard";
+import { useUiLayer } from "@/lib/ui/layer-stack";
 
 export interface SelectedPartialUnit {
   qtyIndex: number;
@@ -72,6 +73,8 @@ export function SelectPartialUnitsModal({
       setErrorMsg(null);
     }
   }, [isOpen, initialStaffName, skipUnitsStep]);
+
+  useUiLayer(isOpen, onClose);
 
   if (!isOpen) return null;
 

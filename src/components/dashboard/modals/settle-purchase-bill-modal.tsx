@@ -5,6 +5,7 @@ import { recordPurchaseOrderPaymentAction } from "@/app/dashboard/actions";
 import { formatRupee, formatDisplayNumber } from "@/lib/utils";
 import { ConfirmModal } from "./confirm-modal";
 import { PaymentModeSelect } from "../payment-mode-select";
+import { useUiLayer } from "@/lib/ui/layer-stack";
 
 interface SettlePurchaseBillModalProps {
   bill: DashboardPurchaseOrder | null;
@@ -83,16 +84,8 @@ function SettlePurchaseBillModalContent({
   const [showConfirm, setShowConfirm] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  // Close on Escape key press
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !isSubmitting) {
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isSubmitting, onClose]);
+  // Close on Escape / mobile Back press
+  useUiLayer(true, onClose, { disabled: isSubmitting });
 
   // Lock body scroll
   useEffect(() => {

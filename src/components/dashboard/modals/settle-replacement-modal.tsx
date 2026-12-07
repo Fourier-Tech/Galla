@@ -18,6 +18,7 @@ import { DashboardProduct, DashboardSupplier, DashboardPurchaseOrder } from "@/t
 import { formatRupee, formatDisplayNumber } from "@/lib/utils";
 import { settleSupplierReplacementAction, getPurchaseOrdersForProductAction } from "@/app/dashboard/actions";
 import { PaymentModeSelect } from "../payment-mode-select";
+import { useUiLayer } from "@/lib/ui/layer-stack";
 
 interface SettleReplacementModalProps {
   isOpen: boolean;
@@ -88,6 +89,8 @@ export function SettleReplacementModal({
         });
     }
   }, [isOpen, product]);
+
+  useUiLayer(isOpen && Boolean(product), onClose, { disabled: isSubmitting });
 
   if (!isOpen || !product) return null;
 

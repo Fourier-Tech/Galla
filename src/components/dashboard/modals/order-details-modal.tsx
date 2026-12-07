@@ -43,6 +43,7 @@ import {
 } from "@/lib/utils";
 import { ReturnCustomerOrderItemModal } from "@/components/dashboard/modals/return-customer-order-item-modal";
 import { useState } from "react";
+import { useUiLayer } from "@/lib/ui/layer-stack";
 
 interface OrderDetailsModalProps {
   order: DashboardOrder | null;
@@ -127,16 +128,7 @@ export function OrderDetailsModal({
     return [];
   }, [order, orders]);
 
-  React.useEffect(() => {
-    if (!isOpen) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isOpen, onClose]);
+  useUiLayer(isOpen && Boolean(order), onClose);
 
   React.useEffect(() => {
     if (!isOpen) return;

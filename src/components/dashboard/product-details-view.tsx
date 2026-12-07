@@ -33,6 +33,7 @@ import {
   markSealedProductDefectiveAction,
 } from "@/app/dashboard/actions";
 import { markLocalMutation } from "@/lib/realtime/mutation-guard";
+import { useUiLayer } from "@/lib/ui/layer-stack";
 
 interface ProductDetailsViewProps {
   product: DashboardProduct;
@@ -70,6 +71,17 @@ export function ProductDetailsView({
   const [isMarkingSealedDefective, setIsMarkingSealedDefective] = useState(false);
 
   const [actionError, setActionError] = useState<string | null>(null);
+
+  useUiLayer(true, onBack);
+  useUiLayer(Boolean(unitToMarkDefective), () => !isMarkingUnitDefective && setUnitToMarkDefective(null), {
+    disabled: isMarkingUnitDefective,
+  });
+  useUiLayer(isSealedDefectiveModalOpen, () => !isMarkingSealedDefective && setIsSealedDefectiveModalOpen(false), {
+    disabled: isMarkingSealedDefective,
+  });
+  useEffect(() => {
+    if (typeof window !== "undefined") window.scrollTo({ top: 0 });
+  }, [product.id]);
 
   // Sync state with prop if updated outside
   useEffect(() => {

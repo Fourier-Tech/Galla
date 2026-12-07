@@ -12,6 +12,7 @@ import {
   formatPhoneInput,
   formatCustomerName,
 } from "@/lib/utils";
+import { useUiLayer } from "@/lib/ui/layer-stack";
 
 interface CustomerModalProps {
   isOpen: boolean;
@@ -57,17 +58,8 @@ export function CustomerModal({
     setErrorMsg(null);
   }, [customerToEdit, isOpen]);
 
-  // Close on Escape key press
-  useEffect(() => {
-    if (!isOpen) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !isSubmitting) {
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isOpen, isSubmitting, onClose]);
+  // Close on Escape / mobile Back press
+  useUiLayer(isOpen, onClose, { disabled: isSubmitting });
 
   // Lock scroll
   useEffect(() => {
