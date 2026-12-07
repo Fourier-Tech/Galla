@@ -1187,7 +1187,7 @@ export function resolveOrderLineItems(
           })
         : undefined,
       packageDetails: (() => {
-        let pkgDetails = li.packageDetails;
+        const pkgDetails = li.packageDetails;
         if (li.itemType === "package") {
           let comps = Array.isArray(pkgDetails?.components) ? pkgDetails.components : [];
           if (comps.length === 0 && Array.isArray(packageTemplates)) {
