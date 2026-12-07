@@ -2250,7 +2250,6 @@ export async function completeOrderAction(rawInput: unknown): Promise<{
       return { order, isReplacementOrder, amountToCollect };
     });
 
-    revalidatePath("/dashboard");
     broadcastUpdate(tenantId, "order_completed");
     if (isReplacementOrder) {
       broadcastUpdate(tenantId, "customer_replacement_updated");
@@ -2416,34 +2415,38 @@ export async function rescheduleOrderAction(rawInput: unknown): Promise<{
 
     const query = buildOrderLookupQuery(tenantId, orderId);
 
-    const order = await Order.findOne(query);
-    if (!order) {
-      return { success: false, error: "Order not found" };
-    }
-
     const parsedScheduledDate = new Date(newDate);
     if (isNaN(parsedScheduledDate.getTime())) {
       return { success: false, error: "Invalid booking date" };
     }
 
-    order.scheduledFor = parsedScheduledDate;
-    if (newTime !== undefined) {
-      order.scheduledTime = newTime.trim() || undefined;
-    }
-    await order.save();
-
-    // Also sync expectedDate on any matching CustomerReplacement record
-    await CustomerReplacement.updateMany(
-      {
-        tenantId,
-        $or: [{ orderId: order._id }, { orderNumber: order.orderNumber }],
-      },
-      {
-        $set: { expectedDate: parsedScheduledDate },
+    const order = await withTransaction(async (dbSession) => {
+      const orderDoc = await Order.findOne(query).session(dbSession);
+      if (!orderDoc) {
+        throw new Error("Order not found");
       }
-    );
 
-    revalidatePath("/dashboard");
+      orderDoc.scheduledFor = parsedScheduledDate;
+      if (newTime !== undefined) {
+        orderDoc.scheduledTime = newTime.trim() || undefined;
+      }
+      await orderDoc.save({ session: dbSession });
+
+      // Also sync expectedDate on any matching CustomerReplacement record atomically
+      await CustomerReplacement.updateMany(
+        {
+          tenantId,
+          $or: [{ orderId: orderDoc._id }, { orderNumber: orderDoc.orderNumber }],
+        },
+        {
+          $set: { expectedDate: parsedScheduledDate },
+        },
+        { session: dbSession },
+      );
+
+      return orderDoc;
+    });
+
     broadcastUpdate(tenantId, "order_updated");
     broadcastUpdate(tenantId, "customer_replacement_updated");
 
@@ -2878,7 +2881,6 @@ export async function refundOrderAction(rawInput: unknown): Promise<{
     });
 
     try {
-      revalidatePath("/dashboard");
       broadcastUpdate(tenantId, "order_refunded");
       if (updatedProductsList.length > 0) {
         broadcastUpdate(tenantId, "inventory_updated");
@@ -2891,7 +2893,7 @@ export async function refundOrderAction(rawInput: unknown): Promise<{
         ...(order.payments || []).map((p: any) => p.recordedAt),
       ]);
     } catch (revalErr) {
-      console.warn("revalidatePath warning:", revalErr);
+      console.warn("post-refund sync warning:", revalErr);
     }
 
     const mappedType = mapOrderType(order.orderType);
@@ -3100,12 +3102,11 @@ export async function deleteOrderAction(rawInput: unknown): Promise<{
     });
 
     try {
-      revalidatePath("/dashboard");
       broadcastUpdate(tenantId, "order_deleted");
       broadcastUpdate(tenantId, "inventory_updated");
       await triggerLiveRollupSync(tenantId, txResult.deletedOrderDates);
     } catch (e) {
-      console.warn("revalidate error:", e);
+      console.warn("post-delete sync error:", e);
     }
 
     return {
@@ -3604,12 +3605,11 @@ export async function editOrderAction(rawInput: unknown): Promise<{
     });
 
     try {
-      revalidatePath("/dashboard");
       broadcastUpdate(tenantId, "order_updated");
       broadcastUpdate(tenantId, "inventory_updated");
       await triggerLiveRollupSync(tenantId, txResult.affectedDates);
     } catch (e) {
-      console.warn("revalidate error:", e);
+      console.warn("post-edit sync error:", e);
     }
 
     const updatedOrderDoc = txResult.order;
@@ -3740,7 +3740,6 @@ export async function createExpenseAction(rawInput: unknown): Promise<{
       recordedBy: userRole === "staff" ? "staff" : "owner",
     });
 
-    revalidatePath("/dashboard");
     broadcastUpdate(tenantId, "expense_created");
     await triggerLiveRollupSync(tenantId, [expenseDate]);
 
@@ -3945,7 +3944,6 @@ export async function openProductUnitAction(rawInput: unknown): Promise<{
       return { product, newUnit, openUnits };
     });
 
-    revalidatePath("/dashboard");
     broadcastUpdate(tenantId, "product_unit_opened");
 
     return {
@@ -4047,7 +4045,6 @@ export async function markProductUnitEmptyAction(rawInput: unknown): Promise<{
       return { unit, product, openUnits };
     });
 
-    revalidatePath("/dashboard");
     broadcastUpdate(tenantId, "product_unit_closed");
 
     return {
@@ -4239,7 +4236,6 @@ export async function markSealedProductDefectiveAction(input: {
       return { product, openUnits };
     });
 
-    revalidatePath("/dashboard");
     broadcastUpdate(tenantId, "product_updated");
 
     return {
@@ -4339,7 +4335,6 @@ export async function markProductUnitDefectiveAction(input: {
       return { unit, product, openUnits };
     });
 
-    revalidatePath("/dashboard");
     broadcastUpdate(tenantId, "product_updated");
 
     return {
@@ -4549,7 +4544,6 @@ export async function createProductAction(rawInput: unknown): Promise<{
       });
     }
 
-    revalidatePath("/dashboard");
     broadcastUpdate(tenantId, "product_created");
 
     return {
@@ -4701,7 +4695,6 @@ export async function updateProductAction(rawInput: unknown): Promise<{
             : 0;
     const inUseVal = openUnitsDocs.length;
 
-    revalidatePath("/dashboard");
     broadcastUpdate(tenantId, "product_updated");
 
     return {
@@ -6870,7 +6863,6 @@ export async function reschedulePurchaseOrderAction(
 
     await po.save();
 
-    revalidatePath("/dashboard");
     broadcastUpdate(tenantId, "purchase_order_updated");
 
     const refreshed = await getPurchaseOrdersAction();
@@ -8572,60 +8564,64 @@ export async function updateSupplierAction(rawInput: unknown): Promise<{
     }
 
     const tenantObjectId = new Types.ObjectId(tenantId);
-    const supplier = await Supplier.findOne({
-      _id: new Types.ObjectId(input.id),
-      tenantId: tenantObjectId,
+    const supplier = await withTransaction(async (dbSession) => {
+      const supDoc = await Supplier.findOne({
+        _id: new Types.ObjectId(input.id),
+        tenantId: tenantObjectId,
+      }).session(dbSession);
+
+      if (!supDoc) {
+        throw new Error("Supplier not found");
+      }
+
+      const oldName = supDoc.name;
+      const oldPhone = supDoc.phone;
+      const oldCompany = supDoc.companyName;
+
+      supDoc.name = input.name.trim();
+      supDoc.companyName = input.companyName?.trim() || undefined;
+      if (input.phone) {
+        supDoc.phone = formatPhoneNumber(input.phone);
+      }
+      supDoc.email = input.email?.trim() || undefined;
+      supDoc.address = input.address?.trim() || undefined;
+      supDoc.gstin = input.gstin?.trim() || undefined;
+      supDoc.notes = input.notes?.trim() || undefined;
+      if (input.isActive !== undefined) {
+        supDoc.isActive = input.isActive;
+      }
+
+      await supDoc.save({ session: dbSession });
+
+      // Sync supplierSnapshot atomically in all purchase orders linked to this supplier
+      if (
+        supDoc.phone !== oldPhone ||
+        supDoc.name !== oldName ||
+        supDoc.companyName !== oldCompany
+      ) {
+        await PurchaseOrder.updateMany(
+          {
+            tenantId: tenantObjectId,
+            $or: [
+              { supplierId: supDoc._id },
+              ...(oldPhone ? [{ "supplierSnapshot.phone": oldPhone }] : []),
+              { "supplierSnapshot.name": oldName },
+            ],
+          },
+          {
+            $set: {
+              "supplierSnapshot.name": supDoc.name,
+              "supplierSnapshot.phone": supDoc.phone,
+              "supplierSnapshot.companyName": supDoc.companyName,
+            },
+          },
+          { session: dbSession },
+        );
+      }
+
+      return supDoc;
     });
 
-    if (!supplier) {
-      return { success: false, error: "Supplier not found" };
-    }
-
-    const oldName = supplier.name;
-    const oldPhone = supplier.phone;
-    const oldCompany = supplier.companyName;
-
-    supplier.name = input.name.trim();
-    supplier.companyName = input.companyName?.trim() || undefined;
-    if (input.phone) {
-      supplier.phone = formatPhoneNumber(input.phone);
-    }
-    supplier.email = input.email?.trim() || undefined;
-    supplier.address = input.address?.trim() || undefined;
-    supplier.gstin = input.gstin?.trim() || undefined;
-    supplier.notes = input.notes?.trim() || undefined;
-    if (input.isActive !== undefined) {
-      supplier.isActive = input.isActive;
-    }
-
-    await supplier.save();
-
-    // Sync supplierSnapshot in all purchase orders linked to this supplier
-    if (
-      supplier.phone !== oldPhone ||
-      supplier.name !== oldName ||
-      supplier.companyName !== oldCompany
-    ) {
-      await PurchaseOrder.updateMany(
-        {
-          tenantId: tenantObjectId,
-          $or: [
-            { supplierId: supplier._id },
-            ...(oldPhone ? [{ "supplierSnapshot.phone": oldPhone }] : []),
-            { "supplierSnapshot.name": oldName },
-          ],
-        },
-        {
-          $set: {
-            "supplierSnapshot.name": supplier.name,
-            "supplierSnapshot.phone": supplier.phone,
-            "supplierSnapshot.companyName": supplier.companyName,
-          },
-        },
-      );
-    }
-
-    revalidatePath("/dashboard");
     broadcastUpdate(tenantId, "supplier_updated");
 
     return {

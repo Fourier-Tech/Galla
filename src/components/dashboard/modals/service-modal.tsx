@@ -16,6 +16,7 @@ import { DashboardService, DashboardProduct } from "@/types/dashboard";
 import { createServiceAction, updateServiceAction } from "@/app/dashboard/actions";
 import { formatRupee } from "@/lib/utils";
 import { ConfirmModal } from "./confirm-modal";
+import { useUiLayer } from "@/lib/ui/layer-stack";
 
 interface ServiceModalProps {
   isOpen: boolean;
@@ -116,6 +117,8 @@ export function ServiceModal({
     setErrorMsg(null);
     setShowConfirm(false);
   }, [serviceToEdit, isOpen]);
+
+  useUiLayer(isOpen, onClose, { disabled: isSubmitting });
 
   if (!isOpen) return null;
 

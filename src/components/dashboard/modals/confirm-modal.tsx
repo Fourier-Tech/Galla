@@ -2,6 +2,7 @@
 
 import React from "react";
 import { HelpCircle, AlertTriangle, Loader2, X } from "lucide-react";
+import { useUiLayer } from "@/lib/ui/layer-stack";
 
 export interface ConfirmModalProps {
   isOpen: boolean;
@@ -28,6 +29,8 @@ export function ConfirmModal({
   onConfirm,
   onClose,
 }: ConfirmModalProps) {
+  useUiLayer(isOpen, onClose, { disabled: isLoading });
+
   if (!isOpen) return null;
 
   return (

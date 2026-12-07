@@ -15,6 +15,7 @@ import {
   ConsumptionDetailsData,
   InternalConsumptionMovementItem,
 } from "@/types/analytics";
+import { useUiLayer } from "@/lib/ui/layer-stack";
 
 interface ConsumptionDetailsModalProps {
   isOpen: boolean;
@@ -89,15 +90,8 @@ export function ConsumptionDetailsModal({
     }
   }, [isOpen, fetchDetails]);
 
-  // Close on Escape key
-  useEffect(() => {
-    if (!isOpen) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isOpen, onClose]);
+  // Close on Escape / mobile Back press
+  useUiLayer(isOpen, onClose);
 
   if (!isOpen) return null;
 

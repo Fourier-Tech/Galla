@@ -22,6 +22,7 @@ import {
 import { createPackageAction, updatePackageAction } from "@/app/dashboard/actions";
 import { formatRupee } from "@/lib/utils";
 import { ConfirmModal } from "./confirm-modal";
+import { useUiLayer } from "@/lib/ui/layer-stack";
 
 interface PackageModalProps {
   isOpen: boolean;
@@ -86,6 +87,8 @@ export function PackageModal({
       (a.name || "").localeCompare(b.name || "", undefined, { sensitivity: "base" })
     );
   }, [availableProducts]);
+
+  useUiLayer(isOpen, onClose, { disabled: isSubmitting });
 
   if (!isOpen) return null;
 

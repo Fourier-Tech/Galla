@@ -22,6 +22,7 @@ import {
 import { ConfirmModal } from "./confirm-modal";
 import { DateTimeAutoField } from "./date-time-auto-field";
 import { PaymentModeSelect } from "../payment-mode-select";
+import { useUiLayer } from "@/lib/ui/layer-stack";
 
 interface RefundOrderModalProps {
   order: DashboardOrder | null;
@@ -105,6 +106,8 @@ function RefundOrderModalContent({
   const isSubmittingRef = React.useRef(false);
   const [showConfirm, setShowConfirm] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  useUiLayer(true, onClose, { disabled: isSubmitting });
 
   const purchaseDateRaw = order.orderDate || order.createdAt;
   const minRefundDateTime = purchaseDateRaw ? toLocalDateTimeInputString(purchaseDateRaw) : "";

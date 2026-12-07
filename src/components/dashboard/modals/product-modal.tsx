@@ -6,6 +6,7 @@ import { DashboardProduct } from "@/types/dashboard";
 import { createProductAction, updateProductAction } from "@/app/dashboard/actions";
 import { formatRupee } from "@/lib/utils";
 import { ConfirmModal } from "./confirm-modal";
+import { useUiLayer } from "@/lib/ui/layer-stack";
 
 interface ProductModalProps {
   isOpen: boolean;
@@ -106,6 +107,8 @@ export function ProductModal({
     );
     return match ? "A product with this name already exists." : null;
   }, [name, existingProducts, productToEdit]);
+
+  useUiLayer(isOpen, onClose, { disabled: isSubmitting });
 
   if (!isOpen) return null;
 

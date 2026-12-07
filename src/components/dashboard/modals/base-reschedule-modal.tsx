@@ -12,6 +12,7 @@ import {
   getWhatsAppReminderUrl,
 } from "@/lib/utils";
 import { ConfirmModal } from "./confirm-modal";
+import { useUiLayer } from "@/lib/ui/layer-stack";
 
 export interface BaseRescheduleModalProps {
   isOpen: boolean;
@@ -89,6 +90,8 @@ function BaseRescheduleModalContent({
   const isSubmittingRef = React.useRef(false);
   const [showConfirm, setShowConfirm] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  useUiLayer(true, onClose, { disabled: isSubmitting });
   const [rescheduledSuccess, setRescheduledSuccess] = useState(false);
   const [savedDate, setSavedDate] = useState("");
   const [savedTime, setSavedTime] = useState<string | undefined>("");

@@ -25,6 +25,7 @@ import { DashboardOrder } from "@/types/dashboard";
 import { getAdvanceBookingsForMonthAction } from "@/app/dashboard/actions";
 import { OrderDetailsModal } from "@/components/dashboard/modals/order-details-modal";
 import { RescheduleOrderModal } from "@/components/dashboard/modals/reschedule-order-modal";
+import { useUiLayer } from "@/lib/ui/layer-stack";
 import {
   formatBookingDate,
   formatAppointmentTime,
@@ -653,16 +654,25 @@ export function AdvanceBookingsModal({
     return "bg-[#EBB4C4] text-[#6E122D] font-bold border-[#E39EB3] hover:bg-[#E39EB3]";
   };
 
-  const handleClose = () => {
+  const handleClose = useCallback(() => {
     if (typeof window !== "undefined") {
       const url = new URL(window.location.href);
       url.searchParams.delete("view");
       url.searchParams.delete("date");
       url.searchParams.delete("service");
-      window.history.replaceState({}, "", url.toString());
+      window.history.replaceState(
+        window.history.state && typeof window.history.state === "object"
+          ? window.history.state
+          : {},
+        "",
+        url.toString(),
+      );
     }
     onClose();
-  };
+  }, [onClose]);
+
+  useUiLayer(isOpen, handleClose);
+  useUiLayer(showOverdueDrawer, () => setShowOverdueDrawer(false));
 
   if (!isOpen) return null;
 

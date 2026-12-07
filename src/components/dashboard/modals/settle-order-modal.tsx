@@ -26,6 +26,7 @@ import {
   SelectPackageUnitsModal,
   SelectServicesUnitsModal,
 } from "./select-package-units-modal";
+import { useUiLayer } from "@/lib/ui/layer-stack";
 
 interface SettleOrderModalProps {
   order: DashboardOrder | null;
@@ -99,6 +100,8 @@ function SettleOrderModalContent({
   const isSubmittingRef = React.useRef(false);
   const [showConfirm, setShowConfirm] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  useUiLayer(true, onClose, { disabled: isSubmitting });
 
   const [liveProducts, setLiveProducts] = useState<DashboardProduct[]>(initialProducts);
   const [savedStaffNames, setSavedStaffNames] = useState<string[]>([]);

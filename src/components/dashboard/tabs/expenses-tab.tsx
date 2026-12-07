@@ -44,6 +44,7 @@ interface ExpensesTabProps {
   purchaseOrders?: DashboardPurchaseOrder[];
   salonName?: string;
   isStaff?: boolean;
+  isRefreshing?: boolean;
 }
 
 const CATEGORY_BADGE_CLASSES: Record<DashboardExpense["category"], string> = {
@@ -76,6 +77,7 @@ export function ExpensesTab({
   purchaseOrders = [],
   salonName,
   isStaff = false,
+  isRefreshing = false,
 }: ExpensesTabProps) {
   const [filter, setFilter] = useState<"all" | DashboardExpense["category"]>("all");
   const [searchQuery, setSearchQuery] = useState("");
@@ -590,12 +592,12 @@ export function ExpensesTab({
       )}
 
       {/* Expenses List */}
-      <div className="lg:bg-galla-surface lg:border lg:border-galla-line lg:rounded-[6px] lg:overflow-hidden lg:shadow-2xs bg-transparent border-0 rounded-none overflow-visible shadow-none">
+      <div className="xl:bg-galla-surface xl:border xl:border-galla-line xl:rounded-[6px] xl:overflow-hidden xl:shadow-2xs bg-transparent border-0 rounded-none overflow-visible shadow-none">
         <div className="overflow-x-auto">
-          {/* Desktop Table View (Hidden on mobile & tablet) */}
-          <div className="hidden lg:block min-w-[920px]">
+          {/* Desktop Table View (Visible on 1280px+) */}
+          <div className="hidden xl:block">
             {/* Table Header */}
-            <div className="grid grid-cols-[115px_minmax(260px,1fr)_150px_155px_135px] gap-x-5 items-center px-[21px] py-[12px] bg-galla-paper/60 border-b border-galla-line text-[12px] font-medium text-galla-ink-soft">
+            <div className="grid grid-cols-[105px_minmax(220px,1fr)_145px_145px_125px] gap-x-4 items-center px-[21px] py-[12px] bg-galla-paper/60 border-b border-galla-line text-[12px] font-medium text-galla-ink-soft">
               <span>Expense</span>
               <span>Description</span>
               <span>Category</span>
@@ -603,7 +605,7 @@ export function ExpensesTab({
               <span className="text-right">Amount</span>
             </div>
 
-            {isFetching ? (
+            {isFetching || isRefreshing ? (
               <ListRowSkeleton rows={6} />
             ) : (
               <div className="divide-y divide-galla-line">
@@ -623,7 +625,7 @@ export function ExpensesTab({
                         handleExpenseClick(expense);
                       }
                     }}
-                    className="grid grid-cols-[115px_minmax(260px,1fr)_150px_155px_135px] gap-x-5 items-center px-[21px] py-[16px] hover:bg-galla-paper/50 transition-colors cursor-pointer group select-none"
+                    className="grid grid-cols-[105px_minmax(220px,1fr)_145px_145px_125px] gap-x-4 items-center px-[21px] py-[16px] hover:bg-galla-paper/50 transition-colors cursor-pointer group select-none"
                     title="Click to view details"
                   >
                     {/* Column 1: Expense No */}
@@ -695,10 +697,16 @@ export function ExpensesTab({
           </div>
         </div>
 
-        {/* Mobile Card View (Hidden on desktop) */}
-        <div className="lg:hidden space-y-2.5">
-          {isFetching ? (
-            <MobileCardSkeleton cards={4} />
+        {/* Mobile & Compact Laptop Card View (Visible below 1280px) */}
+        <div
+          className={`xl:hidden ${
+            !(isFetching || isRefreshing) && displayedExpenses.length > 0
+              ? "grid grid-cols-1 md:grid-cols-2 gap-3"
+              : "space-y-2.5"
+          }`}
+        >
+          {isFetching || isRefreshing ? (
+            <MobileCardSkeleton cards={4} className="grid grid-cols-1 md:grid-cols-2 gap-3 space-y-0" />
           ) : (
             displayedExpenses.map((expense) => {
             const isLoading = loadingDetailsId === expense.id;
@@ -771,7 +779,7 @@ export function ExpensesTab({
           )}
         </div>
 
-        {!isFetching && displayedExpenses.length === 0 && (
+        {!(isFetching || isRefreshing) && displayedExpenses.length === 0 && (
             <div className="p-12 text-center font-sans text-[13px] text-galla-ink-soft space-y-2">
               <p>
                 {startDate && endDate

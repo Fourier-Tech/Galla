@@ -43,6 +43,7 @@ import {
 } from "@/lib/utils";
 import { ReturnCustomerOrderItemModal } from "@/components/dashboard/modals/return-customer-order-item-modal";
 import { useState } from "react";
+import { useUiLayer } from "@/lib/ui/layer-stack";
 
 interface OrderDetailsModalProps {
   order: DashboardOrder | null;
@@ -127,16 +128,7 @@ export function OrderDetailsModal({
     return [];
   }, [order, orders]);
 
-  React.useEffect(() => {
-    if (!isOpen) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isOpen, onClose]);
+  useUiLayer(isOpen && Boolean(order), onClose);
 
   React.useEffect(() => {
     if (!isOpen) return;
@@ -1201,7 +1193,7 @@ export function OrderDetailsModal({
         {/* ====================================================== */}
         {/* RIGHT COLUMN: BILL SUMMARY, PAYMENTS & ACTIONS         */}
         {/* ====================================================== */}
-        <aside className="bg-galla-surface border border-galla-line rounded-[8px] shadow-xs overflow-hidden flex flex-col lg:sticky lg:top-[68px] lg:max-h-[calc(100vh-92px)] order-2">
+        <aside className="bg-galla-surface border border-galla-line rounded-[8px] shadow-xs overflow-hidden flex flex-col lg:sticky lg:top-[68px] lg:max-h-[calc(100dvh-84px)] order-2">
           {/* Summary Header */}
           <div className="p-4 border-b border-galla-line/60 flex items-center justify-between shrink-0">
             <div className="flex items-center gap-2">
@@ -1212,7 +1204,7 @@ export function OrderDetailsModal({
           </div>
 
           {/* Scrollable Summary Body */}
-          <div className="flex-1 overflow-y-auto p-4 space-y-5">
+          <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-5">
             {/* Financial Breakdown */}
             <div className="space-y-2 text-[13px]">
               <span className="block text-[13px] font-semibold text-galla-ink-soft border-b border-galla-line/60 pb-1.5 uppercase tracking-wider">

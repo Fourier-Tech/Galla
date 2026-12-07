@@ -42,6 +42,7 @@ import { ReschedulePurchaseOrderModal } from "@/components/dashboard/modals/resc
 import { SettlePurchaseBillModal } from "@/components/dashboard/modals/settle-purchase-bill-modal";
 import { StatusPill } from "@/components/dashboard/status-pill";
 import { ListRowSkeleton } from "@/components/ui/skeleton";
+import { useUiLayer } from "@/lib/ui/layer-stack";
 
 
 interface SupplierDetailsViewProps {
@@ -79,6 +80,11 @@ export function SupplierDetailsView({
     po: DashboardPurchaseOrder;
     mode: "delivery" | "due_date";
   } | null>(null);
+
+  useUiLayer(true, onBack);
+  useEffect(() => {
+    if (typeof window !== "undefined") window.scrollTo({ top: 0 });
+  }, [supplier.id]);
 
   const handleOpenReschedule = (po: DashboardPurchaseOrder, mode: "delivery" | "due_date") => {
     setReschedulingState({ po, mode });

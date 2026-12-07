@@ -7,6 +7,7 @@ import { createExpenseAction } from "@/app/dashboard/actions";
 import { formatRupee } from "@/lib/utils";
 import { ConfirmModal } from "./confirm-modal";
 import { PaymentModeSelect } from "../payment-mode-select";
+import { useUiLayer } from "@/lib/ui/layer-stack";
 
 interface NewExpenseModalProps {
   isOpen: boolean;
@@ -34,6 +35,8 @@ export function NewExpenseModal({
   const isSubmittingRef = React.useRef(false);
   const [showConfirm, setShowConfirm] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  useUiLayer(isOpen, onClose, { disabled: isSubmitting });
 
   if (!isOpen) return null;
 

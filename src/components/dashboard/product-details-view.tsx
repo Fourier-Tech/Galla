@@ -32,6 +32,8 @@ import {
   markProductUnitDefectiveAction,
   markSealedProductDefectiveAction,
 } from "@/app/dashboard/actions";
+import { markLocalMutation } from "@/lib/realtime/mutation-guard";
+import { useUiLayer } from "@/lib/ui/layer-stack";
 
 interface ProductDetailsViewProps {
   product: DashboardProduct;
@@ -70,6 +72,17 @@ export function ProductDetailsView({
 
   const [actionError, setActionError] = useState<string | null>(null);
 
+  useUiLayer(true, onBack);
+  useUiLayer(Boolean(unitToMarkDefective), () => !isMarkingUnitDefective && setUnitToMarkDefective(null), {
+    disabled: isMarkingUnitDefective,
+  });
+  useUiLayer(isSealedDefectiveModalOpen, () => !isMarkingSealedDefective && setIsSealedDefectiveModalOpen(false), {
+    disabled: isMarkingSealedDefective,
+  });
+  useEffect(() => {
+    if (typeof window !== "undefined") window.scrollTo({ top: 0 });
+  }, [product.id]);
+
   // Sync state with prop if updated outside
   useEffect(() => {
     setProduct(initialProduct);
@@ -96,11 +109,13 @@ export function ProductDetailsView({
 
   // Open a new unit from sealed stock
   const handleOpenUnit = async () => {
+    markLocalMutation();
     setIsOpeningUnit(true);
     setActionError(null);
     try {
       const res = await openProductUnitAction({ productId: String(product.id) });
       if (res.success && res.updatedProduct) {
+        markLocalMutation();
         setProduct(res.updatedProduct);
         onUpdateProduct?.(res.updatedProduct);
         await loadUnits();
@@ -117,11 +132,13 @@ export function ProductDetailsView({
   // Mark container empty
   const handleConfirmMarkEmpty = async () => {
     if (!unitToMarkEmpty) return;
+    markLocalMutation();
     setIsMarkingEmpty(true);
     setActionError(null);
     try {
       const res = await markProductUnitEmptyAction({ unitId: unitToMarkEmpty.id });
       if (res.success && res.updatedProduct) {
+        markLocalMutation();
         setProduct(res.updatedProduct);
         onUpdateProduct?.(res.updatedProduct);
         setUnitToMarkEmpty(null);
@@ -139,6 +156,7 @@ export function ProductDetailsView({
   // Mark open unit as defective
   const handleConfirmUnitDefective = async () => {
     if (!unitToMarkDefective) return;
+    markLocalMutation();
     setIsMarkingUnitDefective(true);
     setActionError(null);
     try {
@@ -147,6 +165,7 @@ export function ProductDetailsView({
         reason: unitDefectiveReason.trim() || undefined,
       });
       if (res.success && res.updatedProduct) {
+        markLocalMutation();
         setProduct(res.updatedProduct);
         onUpdateProduct?.(res.updatedProduct);
         setUnitToMarkDefective(null);
@@ -169,6 +188,7 @@ export function ProductDetailsView({
       setActionError("Please enter a valid positive quantity");
       return;
     }
+    markLocalMutation();
     setIsMarkingSealedDefective(true);
     setActionError(null);
     try {
@@ -178,6 +198,7 @@ export function ProductDetailsView({
         reason: sealedDefectiveReason.trim() || undefined,
       });
       if (res.success && res.updatedProduct) {
+        markLocalMutation();
         setProduct(res.updatedProduct);
         onUpdateProduct?.(res.updatedProduct);
         setIsSealedDefectiveModalOpen(false);

@@ -2,6 +2,7 @@
 
 import React, { useState } from "react";
 import { Plus, X, Receipt, Wallet, PackagePlus } from "lucide-react";
+import { useUiLayer } from "@/lib/ui/layer-stack";
 
 interface MobileSpeedDialFabProps {
   onOpenNewOrder: () => void;
@@ -15,6 +16,8 @@ export function MobileSpeedDialFab({
   onOpenStockIn,
 }: MobileSpeedDialFabProps) {
   const [isOpen, setIsOpen] = useState(false);
+
+  useUiLayer(isOpen, () => setIsOpen(false));
 
   const handleAction = (callback: () => void) => {
     setIsOpen(false);

@@ -11,6 +11,7 @@ import {
   ChevronDown,
   Check,
 } from "lucide-react";
+import { useUiLayer } from "@/lib/ui/layer-stack";
 
 export type PaymentModeKey =
   | "cash"
@@ -148,7 +149,9 @@ export function PaymentModeSelect({
     tone: "default" as const,
   };
 
-  // Close dropdown on click outside
+  // Close dropdown on click outside & Escape
+  useUiLayer(isOpen, () => setIsOpen(false), { pushHistory: false });
+
   useEffect(() => {
     function handleClickOutside(event: MouseEvent) {
       if (
@@ -159,19 +162,11 @@ export function PaymentModeSelect({
       }
     }
 
-    function handleKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") {
-        setIsOpen(false);
-      }
-    }
-
     if (isOpen) {
       document.addEventListener("mousedown", handleClickOutside);
-      document.addEventListener("keydown", handleKeyDown);
     }
     return () => {
       document.removeEventListener("mousedown", handleClickOutside);
-      document.removeEventListener("keydown", handleKeyDown);
     };
   }, [isOpen]);
 

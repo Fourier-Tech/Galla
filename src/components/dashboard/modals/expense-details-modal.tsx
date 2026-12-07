@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { DashboardExpense } from "@/types/dashboard";
 import { formatRupee, formatDisplayNumber, formatNoteDisplay } from "@/lib/utils";
+import { useUiLayer } from "@/lib/ui/layer-stack";
 
 interface ExpenseDetailsModalProps {
   expense: DashboardExpense | null;
@@ -25,16 +26,7 @@ export function ExpenseDetailsModal({
   isOpen,
   onClose,
 }: ExpenseDetailsModalProps) {
-  useEffect(() => {
-    if (!isOpen) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isOpen, onClose]);
+  useUiLayer(isOpen && Boolean(expense), onClose);
 
   useEffect(() => {
     if (!isOpen) return;

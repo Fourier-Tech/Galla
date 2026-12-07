@@ -18,6 +18,7 @@ import {
   LucideIcon,
 } from "lucide-react";
 import { TabId, UserRole } from "@/types/dashboard";
+import { useUiLayer } from "@/lib/ui/layer-stack";
 
 export interface MoreItem {
   id: TabId;
@@ -144,15 +145,8 @@ export function MobileMoreDrawer({
     };
   }, [isOpen]);
 
-  // Close on Escape key
-  useEffect(() => {
-    if (!isOpen) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isOpen, onClose]);
+  // Close on Escape / mobile Back press
+  useUiLayer(isOpen, onClose);
 
   const visibleItems = getVisibleSecondaryItems(role).filter(
     (item) => !promotedTabIds.includes(item.id)

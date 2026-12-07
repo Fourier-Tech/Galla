@@ -40,6 +40,7 @@ import { SettleReplacementModal } from "@/components/dashboard/modals/settle-rep
 import { PurchaseBillDetailsModal } from "@/components/dashboard/modals/purchase-bill-details-modal";
 import { ThemedFilterDropdown } from "@/components/dashboard/themed-filter-dropdown";
 import { deleteProductAction, openProductUnitAction, markProductUnitEmptyAction } from "@/app/dashboard/actions";
+import { markLocalMutation } from "@/lib/realtime/mutation-guard";
 
 interface InventoryTabProps {
   products: DashboardProduct[];
@@ -62,6 +63,7 @@ interface InventoryTabProps {
     updatedPO?: DashboardPurchaseOrder
   ) => void;
   onDeleteProduct?: (productId: string | number) => void;
+  isRefreshing?: boolean;
 }
 
 export function InventoryTab({
@@ -75,6 +77,7 @@ export function InventoryTab({
   onAddProduct,
   onUpdateProduct,
   onDeleteProduct,
+  isRefreshing = false,
 }: InventoryTabProps) {
   const [searchQuery, setSearchQuery] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
@@ -110,14 +113,20 @@ export function InventoryTab({
 
   const handleOpenUnit = async (product: DashboardProduct) => {
     const prodId = String(product.id);
+    if (isOpeningUnitId === prodId) return;
+    markLocalMutation();
     setIsOpeningUnitId(prodId);
     try {
       const res = await openProductUnitAction({ productId: prodId });
       if (res.success && res.updatedProduct) {
-        onUpdateProduct?.(res.updatedProduct);
-        setDisplayedProducts((prev: DashboardProduct[]) =>
-          prev.map((p: DashboardProduct) => (String(p.id) === prodId ? { ...p, ...res.updatedProduct! } : p))
-        );
+        markLocalMutation();
+        if (onUpdateProduct) {
+          onUpdateProduct(res.updatedProduct);
+        } else {
+          setDisplayedProducts((prev: DashboardProduct[]) =>
+            prev.map((p: DashboardProduct) => (String(p.id) === prodId ? { ...p, ...res.updatedProduct! } : p))
+          );
+        }
       } else {
         alert(res.error || "Failed to open new unit");
       }
@@ -130,14 +139,19 @@ export function InventoryTab({
 
   const handleConfirmMarkEmpty = async () => {
     if (!unitToMarkEmpty) return;
+    markLocalMutation();
     setIsMarkingEmpty(true);
     try {
       const res = await markProductUnitEmptyAction({ unitId: unitToMarkEmpty.unitId });
       if (res.success && res.updatedProduct) {
-        onUpdateProduct?.(res.updatedProduct);
-        setDisplayedProducts((prev: DashboardProduct[]) =>
-          prev.map((p: DashboardProduct) => (String(p.id) === String(res.updatedProduct!.id) ? { ...p, ...res.updatedProduct! } : p))
-        );
+        markLocalMutation();
+        if (onUpdateProduct) {
+          onUpdateProduct(res.updatedProduct);
+        } else {
+          setDisplayedProducts((prev: DashboardProduct[]) =>
+            prev.map((p: DashboardProduct) => (String(p.id) === String(res.updatedProduct!.id) ? { ...p, ...res.updatedProduct! } : p))
+          );
+        }
         setUnitToMarkEmpty(null);
       } else {
         alert(res.error || "Failed to mark unit as empty");
@@ -491,6 +505,7 @@ export function InventoryTab({
   const isFilteredView = Boolean(
     searchQuery.trim() || selectedCategory !== "all" || filterLowStockOnly,
   );
+  const showSkeleton = isFetching || Boolean(isOpeningUnitId) || isMarkingEmpty || isRefreshing;
   const filteredValuation = useMemo(
     () => (isFilteredView ? computeInventoryValuation(filteredProducts) : inventoryValuation),
     [isFilteredView, filteredProducts, inventoryValuation],
@@ -740,25 +755,25 @@ export function InventoryTab({
       </div>
 
       {/* Inventory Table */}
-      <div className="lg:bg-galla-surface lg:border lg:border-galla-line lg:rounded-[6px] lg:overflow-hidden lg:shadow-2xs bg-transparent border-0 rounded-none overflow-visible shadow-none">
-        {/* Desktop Table View (Hidden on mobile & tablet) */}
-        <div className="hidden lg:block overflow-x-auto">
-          <table className="w-full text-left border-collapse min-w-[980px] table-fixed">
+      <div className="xl:bg-galla-surface xl:border xl:border-galla-line xl:rounded-[6px] xl:overflow-hidden xl:shadow-2xs bg-transparent border-0 rounded-none overflow-visible shadow-none">
+        {/* Desktop Table View (Visible on 1280px+ wide screens where full 7 columns fit cleanly) */}
+        <div className="hidden xl:block overflow-x-auto">
+          <table className="w-full text-left border-collapse">
             <thead>
               <tr className="border-b border-galla-line bg-galla-paper/70 text-[12px] font-medium text-galla-ink-soft">
-                <th className="w-[28%] py-3.5 pl-6 pr-4 text-left font-medium">Product</th>
-                <th className="w-[14%] py-3.5 px-4 text-left font-semibold">Category</th>
-                <th className="w-[10%] py-3.5 px-3 text-right font-semibold whitespace-nowrap">Purchase Price</th>
-                <th className="w-[11%] py-3.5 px-3 text-right font-semibold whitespace-nowrap">Sell Price</th>
-                <th className="w-[11%] py-3.5 px-3 text-center font-semibold whitespace-nowrap">Stock (Sealed)</th>
-                <th className="w-[10%] py-3.5 px-3 text-center font-semibold whitespace-nowrap">In-Use</th>
-                <th className="w-[16%] min-w-[140px] py-3.5 pl-2 pr-6 text-right font-semibold whitespace-nowrap">Actions</th>
+                <th className="py-3.5 pl-4 pr-2 2xl:pl-5 2xl:pr-3 text-left font-medium min-w-[170px] 2xl:min-w-[210px]">Product</th>
+                <th className="py-3.5 px-2 2xl:px-3 text-left font-semibold whitespace-nowrap">Category</th>
+                <th className="py-3.5 px-2 2xl:px-3 text-right font-semibold whitespace-nowrap">Purchase Price</th>
+                <th className="py-3.5 px-2 2xl:px-3 text-right font-semibold whitespace-nowrap">Sell Price</th>
+                <th className="py-3.5 px-2 2xl:px-3 text-center font-semibold whitespace-nowrap">Stock (Sealed)</th>
+                <th className="py-3.5 px-2 2xl:px-3 text-center font-semibold whitespace-nowrap">In-Use</th>
+                <th className="py-3.5 pl-2 pr-4 2xl:pl-3 2xl:pr-5 text-right font-semibold whitespace-nowrap">Actions</th>
               </tr>
             </thead>
 
             <tbody className="divide-y divide-galla-line">
-              {isFetching ? (
-                <TableRowSkeleton rows={6} cols={7} />
+              {showSkeleton ? (
+                <TableRowSkeleton rows={Math.min(Math.max(displayedProducts.length, 4), 6)} cols={7} />
               ) : displayedProducts.length === 0 ? (
                 <tr>
                   <td
@@ -812,7 +827,7 @@ export function InventoryTab({
                       title="Click to view product details & unit history"
                     >
                       {/* Product Name */}
-                      <td className="py-3.5 pl-6 pr-4 align-top">
+                      <td className="py-3.5 pl-4 pr-2 2xl:pl-5 2xl:pr-3 align-top">
                         <div className="flex items-center gap-2 flex-wrap">
                           <span
                             className="font-sans font-semibold text-[14px] text-galla-ink group-hover:text-galla-teal group-hover:underline text-left transition-colors"
@@ -884,20 +899,23 @@ export function InventoryTab({
                       </td>
 
                       {/* Category Badge */}
-                      <td className="py-3.5 px-4 align-top">
-                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[4px] bg-galla-paper border border-galla-line text-[12px] font-sans text-galla-ink whitespace-nowrap">
+                      <td className="py-3.5 px-2 2xl:px-3 align-top">
+                        <span
+                          className="inline-flex items-center gap-1.5 px-2 2xl:px-2.5 py-1 rounded-[4px] bg-galla-paper border border-galla-line text-[12px] font-sans text-galla-ink max-w-[130px] 2xl:max-w-[180px] overflow-hidden"
+                          title={product.category || "General Supplies"}
+                        >
                           <Tag className="h-3.5 w-3.5 text-galla-ink-soft shrink-0" />
-                          <span>{product.category || "General Supplies"}</span>
+                          <span className="truncate">{product.category || "General Supplies"}</span>
                         </span>
                       </td>
 
                       {/* Purchase Price */}
-                      <td className="py-3.5 px-4 text-right align-top font-normal text-[14px] text-galla-ink-soft tabular-nums whitespace-nowrap">
+                      <td className="py-3.5 px-2 2xl:px-3 text-right align-top font-normal text-[14px] text-galla-ink-soft tabular-nums whitespace-nowrap">
                         {formatRupee(product.purchaseCost || 0)}
                       </td>
 
                       {/* Sell Price & Margin */}
-                      <td className="py-3.5 px-4 text-right align-top whitespace-nowrap">
+                      <td className="py-3.5 px-2 2xl:px-3 text-right align-top whitespace-nowrap">
                         <div className="font-semibold text-[15px] text-galla-ink tabular-nums">
                           {formatRupee(product.price)}
                         </div>
@@ -915,7 +933,7 @@ export function InventoryTab({
                       </td>
 
                       {/* Sealed Stock */}
-                      <td className="py-3.5 px-3 text-center align-top whitespace-nowrap">
+                      <td className="py-3.5 px-2 2xl:px-3 text-center align-top whitespace-nowrap">
                         <div className="flex flex-col items-center justify-center gap-1.5">
                           <div className="inline-flex items-center justify-center gap-2">
                             <span
@@ -948,14 +966,14 @@ export function InventoryTab({
                       </td>
 
                       {/* In-Use (Open Units) */}
-                      <td className="py-3.5 px-3 text-center align-top whitespace-nowrap">
+                      <td className="py-3.5 px-2 2xl:px-3 text-center align-top whitespace-nowrap">
                         <span className="font-sans text-[13.5px] tabular-nums text-galla-ink font-medium">
                           {product.openUnits?.length || 0} pcs
                         </span>
                       </td>
 
                       {/* Actions */}
-                      <td className="py-3.5 pl-2 pr-6 text-right align-top whitespace-nowrap">
+                      <td className="py-3.5 pl-2 pr-4 2xl:pl-3 2xl:pr-5 text-right align-top whitespace-nowrap">
                         <div className="flex items-center justify-end gap-1.5">
                           <button
                             type="button"
@@ -1035,10 +1053,16 @@ export function InventoryTab({
           </table>
         </div>
 
-        {/* Mobile Product Cards (Visible on phones & tablets) */}
-        <div className="block lg:hidden space-y-3 p-1 pb-8">
-          {isFetching ? (
-            <MobileCardSkeleton cards={4} />
+        {/* Mobile & Compact Laptop Cards (Visible below 1280px so 7 columns never clip or overlap) */}
+        <div
+          className={`xl:hidden p-1 pb-8 ${
+            !showSkeleton && displayedProducts.length > 0
+              ? "grid grid-cols-1 md:grid-cols-2 gap-3"
+              : "space-y-3"
+          }`}
+        >
+          {showSkeleton ? (
+            <MobileCardSkeleton cards={4} className="grid grid-cols-1 md:grid-cols-2 gap-3 space-y-0" />
           ) : displayedProducts.length === 0 ? (
             <div className="py-12 text-center text-galla-ink-soft text-[13px] font-sans space-y-2">
               <p>
