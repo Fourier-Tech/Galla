@@ -3,7 +3,7 @@
 import React from "react";
 import { DashboardOrder } from "@/types/dashboard";
 import { rescheduleOrderAction } from "@/app/dashboard/actions";
-import { formatDisplayNumber } from "@/lib/utils";
+import { formatDisplayNumber, getOrderPendingDue } from "@/lib/utils";
 import { BaseRescheduleModal } from "./base-reschedule-modal";
 
 interface RescheduleOrderModalProps {
@@ -25,15 +25,18 @@ export function RescheduleOrderModal({
 }: RescheduleOrderModalProps) {
   if (!isOpen || !order) return null;
 
-  const isDueOrder =
-    order.status === "created" ||
-    (order.paid < order.amount &&
-      order.status !== "advance_paid" &&
-      order.status !== "cancelled_refunded" &&
-      order.status !== "cancelled_converted");
-
   const isReplacementOrder =
     order.status === "replacement_pending" || order.status === "replacement";
+
+  const isDueOrder =
+    !isReplacementOrder &&
+    (order.status === "created" ||
+      (order.paid < order.amount &&
+        order.status !== "advance_paid" &&
+        order.status !== "cancelled_refunded" &&
+        order.status !== "cancelled_converted"));
+
+  const effectiveDueAmount = getOrderPendingDue(order);
 
   const isProductSale = order.type === "Product sale";
 
@@ -89,7 +92,7 @@ export function RescheduleOrderModal({
       isPaymentDue={isDueOrder}
       productName={order.itemsSummary}
       orderNumber={formatDisplayNumber(order.id)}
-      dueAmount={order.amount > order.paid ? order.amount - order.paid : undefined}
+      dueAmount={effectiveDueAmount > 0 ? effectiveDueAmount : undefined}
       dueAmountLabel="Due"
       currentSlotLabel={currentSlotLabel}
       currentDate={order.scheduledFor}

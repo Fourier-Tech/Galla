@@ -811,8 +811,10 @@ export function OrdersTab({
                                 orderType: order.type,
                                 productName: order.itemsSummary,
                                 orderId: order.id,
-                                pendingAmount: Math.max(0, order.amount - order.paid),
+                                pendingAmount: effectiveDue,
                                 isPaymentDue: true,
+                                isToday,
+                                isOverdue,
                               })
                             : null;
 
@@ -979,10 +981,11 @@ export function OrdersTab({
                             orderType: order.type,
                             productName: order.itemsSummary,
                             orderId: order.id,
-                            pendingAmount: Math.max(0, order.amount - order.paid),
+                            pendingAmount: effectiveDue,
                             isReplacement: isReplacementOrder,
                             isTomorrow: isTomorrow,
                             isToday: isToday,
+                            isOverdue: isOverdue,
                           })
                           : null;
 
@@ -1028,10 +1031,18 @@ export function OrdersTab({
                                     target="_blank"
                                     rel="noopener noreferrer"
                                     className="inline-flex items-center gap-1 text-[11.5px] font-sans font-medium px-2 py-0.5 rounded-[4px] bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 transition-colors shadow-2xs cursor-pointer"
-                                    title={isReplacementOrder ? "Notify customer that replacement product has arrived via WhatsApp" : isProductSale ? "Send pickup ready notification via WhatsApp" : "Send reminder via WhatsApp"}
+                                    title={
+                                      isReplacementOrder
+                                        ? "Notify customer that replacement product has arrived via WhatsApp"
+                                        : isProductSale
+                                          ? "Send pickup ready notification via WhatsApp"
+                                          : isOverdue
+                                            ? "Send overdue booking follow-up via WhatsApp"
+                                            : "Send appointment reminder via WhatsApp"
+                                    }
                                   >
                                     <MessageSquare className="h-3 w-3 text-emerald-700 shrink-0" />
-                                    <span>{isReplacementOrder ? "WhatsApp Msg" : isProductSale ? "WhatsApp Msg" : "WhatsApp Msg"}</span>
+                                    <span>WhatsApp Msg</span>
                                   </a>
                                 ) : null}
 
@@ -1341,6 +1352,7 @@ export function OrdersTab({
                   isReplacement: isReplacementOrder,
                   isTomorrow: isTomorrow,
                   isToday: isToday,
+                  isOverdue: isOverdue,
                 })
               : null;
 
@@ -1452,10 +1464,20 @@ export function OrdersTab({
                             target="_blank"
                             rel="noopener noreferrer"
                             className="inline-flex items-center gap-1 text-[11.5px] font-sans font-medium px-2.5 py-1.5 rounded-[5px] bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 text-emerald-800 transition-colors shadow-2xs active:scale-95"
-                            title="Send WhatsApp update"
+                            title={
+                              isDueOrder
+                                ? "Send pending balance reminder via WhatsApp"
+                                : isReplacementOrder
+                                  ? "Notify customer replacement product arrived via WhatsApp"
+                                  : isProductSale
+                                    ? "Send pickup ready notification via WhatsApp"
+                                    : isOverdue
+                                      ? "Send overdue booking follow-up via WhatsApp"
+                                      : "Send appointment reminder via WhatsApp"
+                            }
                           >
                             <MessageSquare className="h-3.5 w-3.5 text-emerald-700" />
-                            <span>WhatsApp</span>
+                            <span>WhatsApp Msg</span>
                           </a>
                         )}
                       </div>

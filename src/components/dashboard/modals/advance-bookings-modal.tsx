@@ -799,6 +799,10 @@ export function AdvanceBookingsModal({
             {showOverdueDrawer && (
               <div className="mt-3 pt-3 border-t border-amber-200/80 grid grid-cols-1 md:grid-cols-2 gap-2.5">
                 {overdueOrders.map((order) => {
+                  const effStatus = getOrderEffectiveStatus(order);
+                  const isReplacement =
+                    effStatus === "replacement_pending" || effStatus === "replacement";
+                  const isProductSale = order.type === "Product sale";
                   const waUrl = getWhatsAppReminderUrl({
                     phone: order.customerPhone,
                     customerName: order.customer,
@@ -808,7 +812,15 @@ export function AdvanceBookingsModal({
                     orderType: order.type as any,
                     productName: order.itemsSummary,
                     orderId: order.id,
+                    pendingAmount: getOrderPendingDue(order),
+                    isReplacement,
+                    isOverdue: true,
                   });
+                  const waTitle = isReplacement
+                    ? "Notify customer replacement product is ready via WhatsApp"
+                    : isProductSale
+                      ? "Send pickup ready follow-up via WhatsApp"
+                      : "Send overdue appointment follow-up via WhatsApp";
 
                   return (
                     <div
@@ -871,7 +883,7 @@ export function AdvanceBookingsModal({
                             target="_blank"
                             rel="noopener noreferrer"
                             className="inline-flex items-center justify-center p-1.5 rounded-[4px] bg-[#25D366]/15 hover:bg-[#25D366]/25 text-[#128C7E] border border-[#25D366]/30 transition-colors cursor-pointer"
-                            title="Send WhatsApp Reminder"
+                            title={waTitle}
                           >
                             <MessageCircle className="h-3.5 w-3.5" />
                           </a>

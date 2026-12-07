@@ -925,6 +925,16 @@ export function PurchaseOrdersView({
                           .join(", ")
                       : undefined;
 
+                  const isDeliveryContact = Boolean(isDeliveryToday || isDeliveryOverdue);
+                  const waMode: "delivery" | "payment_due" | "advance" = isDeliveryContact
+                    ? po.amountPending > 0
+                      ? "advance"
+                      : "delivery"
+                    : "payment_due";
+                  const waTitle = isDeliveryContact
+                    ? "Ask supplier for delivery / dispatch update via WhatsApp"
+                    : "Message supplier about pending bill payment via WhatsApp";
+
                   const waUrl = showContactOptions
                     ? getSupplierWhatsAppReminderUrl({
                         phone: po.supplierPhone,
@@ -940,8 +950,8 @@ export function PurchaseOrdersView({
                         amountPending: po.amountPending,
                         itemsSummary,
                         items: po.items,
-                        mode: isAdvancePurchase ? "advance" : isPendingPayment ? "payment_due" : "delivery",
-                        isAdvance: isAdvancePurchase,
+                        mode: waMode,
+                        isAdvance: isDeliveryContact,
                       })
                     : null;
 
@@ -1134,7 +1144,7 @@ export function PurchaseOrdersView({
                                     target="_blank"
                                     rel="noopener noreferrer"
                                     className="inline-flex items-center gap-1 text-[11.5px] font-sans font-medium px-2 py-0.5 rounded-[4px] bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 transition-colors shadow-2xs cursor-pointer"
-                                    title="Send inquiry to supplier via WhatsApp"
+                                    title={waTitle}
                                   >
                                     <MessageSquare className="h-3 w-3 text-emerald-700 shrink-0" />
                                     <span>WhatsApp Msg</span>
@@ -1328,6 +1338,16 @@ export function PurchaseOrdersView({
                         .join(", ")
                     : undefined;
 
+                const isDeliveryContact = Boolean(isDeliveryToday || isDeliveryOverdue);
+                const waMode: "delivery" | "payment_due" | "advance" = isDeliveryContact
+                  ? po.amountPending > 0
+                    ? "advance"
+                    : "delivery"
+                  : "payment_due";
+                const waTitle = isDeliveryContact
+                  ? "Ask supplier for delivery / dispatch update via WhatsApp"
+                  : "Message supplier about pending bill payment via WhatsApp";
+
                 const waUrl = showContactOptions
                   ? getSupplierWhatsAppReminderUrl({
                       phone: po.supplierPhone,
@@ -1343,8 +1363,8 @@ export function PurchaseOrdersView({
                       amountPending: po.amountPending,
                       itemsSummary,
                       items: po.items,
-                      mode: isAdvancePurchase ? "advance" : isPendingPayment ? "payment_due" : "delivery",
-                      isAdvance: isAdvancePurchase,
+                      mode: waMode,
+                      isAdvance: isDeliveryContact,
                     })
                   : null;
 
@@ -1542,10 +1562,10 @@ export function PurchaseOrdersView({
                             target="_blank"
                             rel="noopener noreferrer"
                             className="inline-flex items-center gap-1 text-[11.5px] font-sans font-medium px-2.5 py-1.5 rounded-[5px] bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 text-emerald-800 transition-colors shadow-2xs active:scale-95"
-                            title="Send WhatsApp update to supplier"
+                            title={waTitle}
                           >
                             <MessageSquare className="h-3.5 w-3.5 text-emerald-700" />
-                            <span>WhatsApp</span>
+                            <span>WhatsApp Msg</span>
                           </a>
                         )}
                       </div>

@@ -3,7 +3,7 @@
 import React, { useState, useMemo } from "react";
 import { Search, ChevronLeft, ChevronRight, AlertCircle, Phone, MessageSquare, Plus } from "lucide-react";
 import { DashboardCustomer, DashboardOrder } from "@/types/dashboard";
-import { formatRupee, formatNoteDisplay } from "@/lib/utils";
+import { formatRupee, formatNoteDisplay, getWhatsAppUrl } from "@/lib/utils";
 import { CustomerDetailsView } from "@/components/dashboard/customer-details-view";
 import { CustomerModal } from "@/components/dashboard/modals/customer-modal";
 
@@ -265,12 +265,7 @@ export function CustomersTab({
               : "C";
 
             const cleanedPhone = customer.phone ? customer.phone.replace(/\D/g, "") : "";
-            const standardNumber =
-              cleanedPhone.length === 10
-                ? `91${cleanedPhone}`
-                : cleanedPhone.startsWith("0") && cleanedPhone.length === 11
-                ? `91${cleanedPhone.slice(1)}`
-                : cleanedPhone;
+            const blankWaUrl = getWhatsAppUrl(customer.phone);
 
             return (
               <div
@@ -344,9 +339,9 @@ export function CustomersTab({
                         <span>Call</span>
                       </a>
                     )}
-                    {cleanedPhone && (
+                    {blankWaUrl && (
                       <a
-                        href={`https://api.whatsapp.com/send/?phone=${standardNumber}`}
+                        href={blankWaUrl}
                         onClick={(e) => e.stopPropagation()}
                         target="_blank"
                         rel="noopener noreferrer"

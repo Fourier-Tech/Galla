@@ -30,6 +30,7 @@ import {
   formatOrderTime,
   getBookingUrgency,
   getSupplierWhatsAppReminderUrl,
+  getWhatsAppUrl,
   getBillStatus,
   getBillLastUpdatedTime,
   formatDisplayNumber,
@@ -301,15 +302,7 @@ export function SupplierDetailsView({
 
   // Direct WhatsApp Link (Blank Chat)
   const directWaUrl = useMemo(() => {
-    const cleaned = (supplier.phone || "").replace(/\D/g, "");
-    if (!cleaned) return null;
-    const standardNumber =
-      cleaned.length === 10
-        ? `91${cleaned}`
-        : cleaned.startsWith("0") && cleaned.length === 11
-          ? `91${cleaned.slice(1)}`
-          : cleaned;
-    return `https://api.whatsapp.com/send/?phone=${standardNumber}`;
+    return getWhatsAppUrl(supplier.phone);
   }, [supplier.phone]);
 
   const handleOpenPayNow = (bill: DashboardPurchaseOrder) => {
@@ -755,6 +748,16 @@ export function SupplierDetailsView({
                   isDelivToday || isDelivOverdue || isDueToday || isDueOverdue
                 );
 
+                const isDeliveryContact = Boolean(isDelivToday || isDelivOverdue);
+                const billWaMode: "delivery" | "payment_due" | "advance" = isDeliveryContact
+                  ? pendingBalance > 0
+                    ? "advance"
+                    : "delivery"
+                  : "payment_due";
+                const billWaTitle = isDeliveryContact
+                  ? "Ask supplier for delivery / dispatch update via WhatsApp"
+                  : "Message supplier about pending bill payment via WhatsApp";
+
                 const billWaUrl = showContactOptions
                   ? getSupplierWhatsAppReminderUrl({
                       phone: supplier.phone,
@@ -770,8 +773,8 @@ export function SupplierDetailsView({
                       amountPending: pendingBalance,
                       itemsSummary,
                       items: bill.items,
-                      mode: isAdvance ? "advance" : isPendingPayment ? "payment_due" : "delivery",
-                      isAdvance,
+                      mode: billWaMode,
+                      isAdvance: isDeliveryContact,
                     })
                   : null;
 
@@ -898,7 +901,7 @@ export function SupplierDetailsView({
                                 target="_blank"
                                 rel="noopener noreferrer"
                                 className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-[4px] bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 transition-colors shadow-2xs cursor-pointer"
-                                title="Send WhatsApp message regarding this bill"
+                                title={billWaTitle}
                               >
                                 <MessageSquare className="h-3 w-3 text-emerald-700" />
                                 <span>WhatsApp Msg</span>

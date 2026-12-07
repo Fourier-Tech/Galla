@@ -38,6 +38,7 @@ import {
   formatAppointmentTime,
   getBookingUrgency,
   getSupplierWhatsAppReminderUrl,
+  getWhatsAppUrl,
   formatDisplayNumber,
   formatNoteDisplay,
   getBillStatus,
@@ -237,14 +238,10 @@ export function PurchaseBillDetailsModal({
     return payments.filter((p) => (Number(p.amount) || 0) !== 0);
   }, [bill, returnEvents]);
 
-  const waUrl = useMemo(() => {
-    if (!bill?.supplierPhone) return null;
-    const itemsSummary = (bill.items || [])
-      .map((item) => {
-        const qty = (item.quantityForSell || 0) + (item.quantityForUse || 0);
-        return `${item.productName} (${qty > 0 ? qty : 1} pcs @ ${formatRupee(item.purchaseCost)})`;
-      })
-      .join(", ");
+  const waInfo = useMemo(() => {
+    if (!bill?.supplierPhone) {
+      return { url: null, isPrefilled: false, title: "Open WhatsApp chat" };
+    }
 
     const billStatus = getBillStatus(bill);
     const isCompleted =
@@ -253,37 +250,53 @@ export function PurchaseBillDetailsModal({
       (bill.paymentStatus === "paid" && bill.stockAllocated !== false) ||
       (bill.amountPending <= 0 && bill.stockAllocated !== false);
     const hasPendingDelivery = !isCompleted && bill.stockAllocated === false;
-    const isAdvance =
-      !isCompleted &&
-      (bill.settlementMode === "advance" ||
-        bill.stockAllocated === false ||
-        Boolean(bill.expectedDeliveryDate) ||
-        Boolean(bill.notes && /advance/i.test(bill.notes)));
+    const hasPendingPayment = !isCompleted && bill.amountPending > 0;
 
-    let reminderMode: "delivery" | "advance" | "payment_due" | undefined = undefined;
-    if (hasPendingDelivery) {
-      reminderMode = "delivery";
-    } else if (bill.amountPending > 0) {
-      reminderMode = isAdvance ? "advance" : "payment_due";
+    // Completed / settled bills open a clean blank WhatsApp chat
+    if (isCompleted || (!hasPendingDelivery && !hasPendingPayment)) {
+      return {
+        url: getWhatsAppUrl(bill.supplierPhone),
+        isPrefilled: false,
+        title: "Open WhatsApp chat",
+      };
     }
 
-    return getSupplierWhatsAppReminderUrl({
-      phone: bill.supplierPhone,
-      supplierName: bill.supplierName,
-      salonName: salonName || "our salon",
-      poNumber: bill.purchaseOrderNumber,
-      dealerInvoiceNumber: bill.dealerInvoiceNumber,
-      deliveryDate: bill.expectedDeliveryDate,
-      deliveryTime: bill.deliveryTime,
-      dueDate: bill.dueDate,
-      totalAmount: bill.totalAmount,
-      amountPaid: bill.amountPaid,
-      amountPending: bill.amountPending,
-      itemsSummary,
-      items: bill.items,
-      mode: reminderMode,
-      isAdvance,
-    });
+    const itemsSummary = (bill.items || [])
+      .map((item) => {
+        const qty = (item.quantityForSell || 0) + (item.quantityForUse || 0);
+        return `${item.productName} (${qty > 0 ? qty : 1} pcs @ ${formatRupee(item.purchaseCost)})`;
+      })
+      .join(", ");
+
+    const reminderMode: "delivery" | "advance" | "payment_due" = hasPendingDelivery
+      ? bill.amountPending > 0
+        ? "advance"
+        : "delivery"
+      : "payment_due";
+
+    return {
+      url: getSupplierWhatsAppReminderUrl({
+        phone: bill.supplierPhone,
+        supplierName: bill.supplierName,
+        salonName: salonName || "our salon",
+        poNumber: bill.purchaseOrderNumber,
+        dealerInvoiceNumber: bill.dealerInvoiceNumber,
+        deliveryDate: hasPendingDelivery ? bill.expectedDeliveryDate : undefined,
+        deliveryTime: hasPendingDelivery ? bill.deliveryTime : undefined,
+        dueDate: hasPendingPayment ? bill.dueDate : undefined,
+        totalAmount: bill.totalAmount,
+        amountPaid: bill.amountPaid,
+        amountPending: bill.amountPending,
+        itemsSummary,
+        items: bill.items,
+        mode: reminderMode,
+        isAdvance: hasPendingDelivery,
+      }),
+      isPrefilled: true,
+      title: hasPendingDelivery
+        ? "Ask supplier for delivery / dispatch update via WhatsApp"
+        : "Message supplier about pending bill payment via WhatsApp",
+    };
   }, [bill, salonName]);
 
   if (!isOpen || !bill) return null;
@@ -662,16 +675,16 @@ export function PurchaseBillDetailsModal({
                     <Phone className="h-3.5 w-3.5 text-galla-teal" />
                     <span>Call</span>
                   </a>
-                  {waUrl && (
+                  {waInfo.url && (
                     <a
-                      href={waUrl}
+                      href={waInfo.url}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[5px] text-[12.5px] font-medium bg-emerald-50 text-emerald-800 border border-emerald-300 hover:bg-emerald-100 transition-all shadow-2xs"
-                      title="Send inquiry to supplier via WhatsApp"
+                      title={waInfo.title}
                     >
                       <MessageSquare className="h-3.5 w-3.5 text-emerald-700" />
-                      <span>WhatsApp Msg</span>
+                      <span>{waInfo.isPrefilled ? "WhatsApp Msg" : "WhatsApp"}</span>
                     </a>
                   )}
                 </div>

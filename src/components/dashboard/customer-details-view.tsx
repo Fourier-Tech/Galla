@@ -22,7 +22,7 @@ import {
 } from "lucide-react";
 import { DashboardCustomer, DashboardOrder } from "@/types/dashboard";
 import { getCustomerOrdersAction } from "@/app/dashboard/actions";
-import { formatRupee, formatDisplayNumber, formatNoteDisplay, calculatePendingAmount, getOrderEffectiveBilling, getOrderPendingDue, getBookingUrgency, canOrderBeRefunded } from "@/lib/utils";
+import { formatRupee, formatDisplayNumber, formatNoteDisplay, calculatePendingAmount, getOrderEffectiveBilling, getOrderPendingDue, getBookingUrgency, canOrderBeRefunded, getWhatsAppUrl } from "@/lib/utils";
 import { StatusPill } from "@/components/dashboard/status-pill";
 import { ListRowSkeleton } from "@/components/ui/skeleton";
 import { OrderDetailsModal } from "@/components/dashboard/modals/order-details-modal";
@@ -280,16 +280,7 @@ export function CustomerDetailsView({
 
   // Direct WhatsApp Link (Blank chat)
   const directWaUrl = useMemo(() => {
-    const cleaned = customer.phone.replace(/\D/g, "");
-    if (!cleaned) return null;
-    // ponytail: Assumes Indian 10-digit mobile numbers (+91). Upgrade path: Add country code support to tenant profile if expanding internationally.
-    const standardNumber =
-      cleaned.length === 10
-        ? `91${cleaned}`
-        : cleaned.startsWith("0") && cleaned.length === 11
-        ? `91${cleaned.slice(1)}`
-        : cleaned;
-    return `https://api.whatsapp.com/send/?phone=${standardNumber}`;
+    return getWhatsAppUrl(customer.phone);
   }, [customer.phone]);
 
   const effectiveAddress = useMemo(() => {

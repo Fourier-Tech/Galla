@@ -97,12 +97,34 @@ function BaseRescheduleModalContent({
   const [savedTime, setSavedTime] = useState<string | undefined>("");
 
   const currentUrgency = currentDate ? getBookingUrgency(currentDate) : null;
-  const isCurrentDeliveryDay = currentUrgency
+  const isUrgentTodayOrOverdue = currentUrgency
     ? currentUrgency.tone === "today" || currentUrgency.tone === "overdue"
     : false;
+  const isAppointmentTomorrow =
+    !isPaymentDue &&
+    !isReplacement &&
+    orderType !== "Product sale" &&
+    currentUrgency?.tone === "tomorrow";
+  const showSlotContact = isUrgentTodayOrOverdue || isAppointmentTomorrow;
+
+  const slotContactLabel = isPaymentDue
+    ? "Payment Due Contact:"
+    : isReplacement || orderType === "Product sale"
+      ? "Pickup / Delivery Contact:"
+      : "Appointment Contact:";
+
+  const slotWaTitle = isPaymentDue
+    ? "Send pending balance reminder via WhatsApp"
+    : isReplacement
+      ? "Notify customer about replacement via WhatsApp"
+      : orderType === "Product sale"
+        ? "Send pickup ready notification via WhatsApp"
+        : currentUrgency?.tone === "overdue"
+          ? "Send overdue booking follow-up via WhatsApp"
+          : "Send appointment reminder via WhatsApp";
 
   const todayWaUrl =
-    customerPhone && isCurrentDeliveryDay
+    customerPhone && showSlotContact
       ? getWhatsAppReminderUrl({
         phone: customerPhone,
         customerName: entityName,
@@ -112,8 +134,12 @@ function BaseRescheduleModalContent({
         orderType: orderType as any,
         productName: productName,
         orderId: orderNumber,
+        pendingAmount: dueAmount,
+        isPaymentDue: isPaymentDue,
         isReplacement: isReplacement,
-        isToday: true,
+        isToday: currentUrgency?.tone === "today",
+        isTomorrow: currentUrgency?.tone === "tomorrow",
+        isOverdue: currentUrgency?.tone === "overdue",
       })
       : null;
 
@@ -286,10 +312,10 @@ function BaseRescheduleModalContent({
                 </strong>
               </div>
 
-              {/* Delivery Day Contact (shown on the day of delivery) */}
-              {customerPhone && isCurrentDeliveryDay && (
+              {/* Actionable Date / Due Contact */}
+              {customerPhone && showSlotContact && (
                 <div className="flex items-center justify-between p-2.5 bg-emerald-50/70 border border-emerald-200/90 rounded-[5px] text-[12px]">
-                  <span className="text-emerald-950 font-medium">Delivery Day Contact:</span>
+                  <span className="text-emerald-950 font-medium">{slotContactLabel}</span>
                   <div className="flex items-center gap-1.5">
                     <a
                       href={`tel:${customerPhone.replace(/\s+/g, "")}`}
@@ -305,10 +331,10 @@ function BaseRescheduleModalContent({
                         target="_blank"
                         rel="noopener noreferrer"
                         className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[4px] bg-emerald-100/80 hover:bg-emerald-100 text-emerald-900 border border-emerald-300 font-medium transition-colors shadow-2xs"
-                        title="Send message via WhatsApp"
+                        title={slotWaTitle}
                       >
                         <MessageSquare className="h-3 w-3 text-emerald-700" />
-                        <span>WhatsApp</span>
+                        <span>WhatsApp Msg</span>
                       </a>
                     )}
                   </div>

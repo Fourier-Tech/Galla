@@ -4,6 +4,7 @@ import { SubscriptionEvent } from "@/lib/db/models/subscription-event.model";
 import { User } from "@/lib/db/models/user.model";
 import { triggerTenantEvent } from "@/lib/realtime/pusher-server";
 import { sendBillingEmail } from "@/lib/email/email-service";
+import { escapeHtml } from "@/lib/email/templates/base-layout";
 
 export interface PlanExpiryCheckResult {
   totalChecked: number;
@@ -23,6 +24,7 @@ interface SendExpiryEmailOptions {
 
 export async function sendPlanExpiryNotificationEmail(options: SendExpiryEmailOptions): Promise<{ success: boolean; error?: string }> {
   const { recipientEmail, adminEmail, salonName, planType, stage, expiresAt } = options;
+  const safeSalonName = escapeHtml(salonName);
 
   const isTrial = planType === "trial";
   const formattedDate = expiresAt.toLocaleDateString("en-IN", {
@@ -47,8 +49,8 @@ export async function sendPlanExpiryNotificationEmail(options: SendExpiryEmailOp
       badgeColor = "#d97706"; // Amber
       heading = isTrial ? "Your Free Trial is Ending Soon" : "Plan Renewal Reminder";
       messageBody = isTrial
-        ? `Your free trial period for <strong>${salonName}</strong> will expire in <strong>10 days</strong> on <strong>${formattedDate}</strong>. To continue enjoying uninterrupted salon billing, inventory tracking, and client records, please activate a paid subscription plan.`
-        : `Your subscription plan for <strong>${salonName}</strong> is scheduled to expire in <strong>10 days</strong> on <strong>${formattedDate}</strong>. Please arrange renewal to maintain continuous salon operations.`;
+        ? `Your free trial period for <strong>${safeSalonName}</strong> will expire in <strong>10 days</strong> on <strong>${formattedDate}</strong>. To continue enjoying uninterrupted salon billing, inventory tracking, and client records, please activate a paid subscription plan.`
+        : `Your subscription plan for <strong>${safeSalonName}</strong> is scheduled to expire in <strong>10 days</strong> on <strong>${formattedDate}</strong>. Please arrange renewal to maintain continuous salon operations.`;
       actionCallout = "Contact your Galla administrator or account manager to renew or activate your subscription plan.";
       break;
 
@@ -60,8 +62,8 @@ export async function sendPlanExpiryNotificationEmail(options: SendExpiryEmailOp
       badgeColor = "#ea580c"; // Orange
       heading = isTrial ? "Only 3 Days Left in Your Trial" : "Plan Expiring in 3 Days";
       messageBody = isTrial
-        ? `Your trial period for <strong>${salonName}</strong> is nearing completion and will conclude in <strong>3 days</strong> on <strong>${formattedDate}</strong>. Please select and activate a plan to avoid any counter downtime.`
-        : `Your subscription plan for <strong>${salonName}</strong> expires in <strong>3 days</strong> on <strong>${formattedDate}</strong>. Please renew your plan promptly to ensure continuous counter operations.`;
+        ? `Your trial period for <strong>${safeSalonName}</strong> is nearing completion and will conclude in <strong>3 days</strong> on <strong>${formattedDate}</strong>. Please select and activate a plan to avoid any counter downtime.`
+        : `Your subscription plan for <strong>${safeSalonName}</strong> expires in <strong>3 days</strong> on <strong>${formattedDate}</strong>. Please renew your plan promptly to ensure continuous counter operations.`;
       actionCallout = "Activate your plan now to ensure uninterrupted counter access for your staff and clients.";
       break;
 
@@ -73,8 +75,8 @@ export async function sendPlanExpiryNotificationEmail(options: SendExpiryEmailOp
       badgeColor = "#dc2626"; // Red
       heading = isTrial ? "Final Day of Your Trial" : "Plan Expires Today";
       messageBody = isTrial
-        ? `This is your final notice: your free trial for <strong>${salonName}</strong> expires <strong>tonight at 12:00 AM (${formattedDate})</strong>. You need to activate a subscription plan to continue using Galla salon services.`
-        : `Your subscription plan for <strong>${salonName}</strong> expires <strong>tonight at 12:00 AM (${formattedDate})</strong>. Please renew your plan today to prevent counter suspension.`;
+        ? `This is your final notice: your free trial for <strong>${safeSalonName}</strong> expires <strong>tonight at 12:00 AM (${formattedDate})</strong>. You need to activate a subscription plan to continue using Galla salon services.`
+        : `Your subscription plan for <strong>${safeSalonName}</strong> expires <strong>tonight at 12:00 AM (${formattedDate})</strong>. Please renew your plan today to prevent counter suspension.`;
       actionCallout = "Immediate action required: please activate your subscription to prevent counter interruption.";
       break;
 
@@ -83,7 +85,7 @@ export async function sendPlanExpiryNotificationEmail(options: SendExpiryEmailOp
       badgeText = "Account Suspended";
       badgeColor = "#b91c1c"; // Dark red
       heading = "Salon Account Suspended";
-      messageBody = `Your subscription plan for <strong>${salonName}</strong> has expired as of <strong>${formattedDate}</strong>, and your counter account has been automatically suspended.<br/><br/><strong>Important:</strong> None of your data has been deleted. All your order history, inventory, customer profiles, and financials are 100% safely preserved and will become immediately accessible upon plan reactivation.`;
+      messageBody = `Your subscription plan for <strong>${safeSalonName}</strong> has expired as of <strong>${formattedDate}</strong>, and your counter account has been automatically suspended.<br/><br/><strong>Important:</strong> None of your data has been deleted. All your order history, inventory, customer profiles, and financials are 100% safely preserved and will become immediately accessible upon plan reactivation.`;
       actionCallout = "Please contact Galla Support or your platform administrator to reactivate your salon account.";
       break;
   }
@@ -129,7 +131,7 @@ export async function sendPlanExpiryNotificationEmail(options: SendExpiryEmailOp
       <table style="width: 100%; border-collapse: collapse; font-size: 12px;">
         <tr>
           <td style="color: #64748b; padding: 2px 0;">Salon:</td>
-          <td style="color: #0f172a; font-weight: 600; text-align: right; padding: 2px 0;">${salonName}</td>
+          <td style="color: #0f172a; font-weight: 600; text-align: right; padding: 2px 0;">${safeSalonName}</td>
         </tr>
         <tr>
           <td style="color: #64748b; padding: 2px 0;">Plan:</td>
