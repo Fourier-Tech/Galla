@@ -2250,7 +2250,6 @@ export async function completeOrderAction(rawInput: unknown): Promise<{
       return { order, isReplacementOrder, amountToCollect };
     });
 
-    revalidatePath("/dashboard");
     broadcastUpdate(tenantId, "order_completed");
     if (isReplacementOrder) {
       broadcastUpdate(tenantId, "customer_replacement_updated");
@@ -2443,7 +2442,6 @@ export async function rescheduleOrderAction(rawInput: unknown): Promise<{
       }
     );
 
-    revalidatePath("/dashboard");
     broadcastUpdate(tenantId, "order_updated");
     broadcastUpdate(tenantId, "customer_replacement_updated");
 
@@ -2878,7 +2876,6 @@ export async function refundOrderAction(rawInput: unknown): Promise<{
     });
 
     try {
-      revalidatePath("/dashboard");
       broadcastUpdate(tenantId, "order_refunded");
       if (updatedProductsList.length > 0) {
         broadcastUpdate(tenantId, "inventory_updated");
@@ -2891,7 +2888,7 @@ export async function refundOrderAction(rawInput: unknown): Promise<{
         ...(order.payments || []).map((p: any) => p.recordedAt),
       ]);
     } catch (revalErr) {
-      console.warn("revalidatePath warning:", revalErr);
+      console.warn("post-refund sync warning:", revalErr);
     }
 
     const mappedType = mapOrderType(order.orderType);
@@ -3100,12 +3097,11 @@ export async function deleteOrderAction(rawInput: unknown): Promise<{
     });
 
     try {
-      revalidatePath("/dashboard");
       broadcastUpdate(tenantId, "order_deleted");
       broadcastUpdate(tenantId, "inventory_updated");
       await triggerLiveRollupSync(tenantId, txResult.deletedOrderDates);
     } catch (e) {
-      console.warn("revalidate error:", e);
+      console.warn("post-delete sync error:", e);
     }
 
     return {
@@ -3604,12 +3600,11 @@ export async function editOrderAction(rawInput: unknown): Promise<{
     });
 
     try {
-      revalidatePath("/dashboard");
       broadcastUpdate(tenantId, "order_updated");
       broadcastUpdate(tenantId, "inventory_updated");
       await triggerLiveRollupSync(tenantId, txResult.affectedDates);
     } catch (e) {
-      console.warn("revalidate error:", e);
+      console.warn("post-edit sync error:", e);
     }
 
     const updatedOrderDoc = txResult.order;
@@ -3740,7 +3735,6 @@ export async function createExpenseAction(rawInput: unknown): Promise<{
       recordedBy: userRole === "staff" ? "staff" : "owner",
     });
 
-    revalidatePath("/dashboard");
     broadcastUpdate(tenantId, "expense_created");
     await triggerLiveRollupSync(tenantId, [expenseDate]);
 
@@ -3945,7 +3939,6 @@ export async function openProductUnitAction(rawInput: unknown): Promise<{
       return { product, newUnit, openUnits };
     });
 
-    revalidatePath("/dashboard");
     broadcastUpdate(tenantId, "product_unit_opened");
 
     return {
@@ -4047,7 +4040,6 @@ export async function markProductUnitEmptyAction(rawInput: unknown): Promise<{
       return { unit, product, openUnits };
     });
 
-    revalidatePath("/dashboard");
     broadcastUpdate(tenantId, "product_unit_closed");
 
     return {
@@ -4239,7 +4231,6 @@ export async function markSealedProductDefectiveAction(input: {
       return { product, openUnits };
     });
 
-    revalidatePath("/dashboard");
     broadcastUpdate(tenantId, "product_updated");
 
     return {
@@ -4339,7 +4330,6 @@ export async function markProductUnitDefectiveAction(input: {
       return { unit, product, openUnits };
     });
 
-    revalidatePath("/dashboard");
     broadcastUpdate(tenantId, "product_updated");
 
     return {
@@ -4549,7 +4539,6 @@ export async function createProductAction(rawInput: unknown): Promise<{
       });
     }
 
-    revalidatePath("/dashboard");
     broadcastUpdate(tenantId, "product_created");
 
     return {
@@ -4701,7 +4690,6 @@ export async function updateProductAction(rawInput: unknown): Promise<{
             : 0;
     const inUseVal = openUnitsDocs.length;
 
-    revalidatePath("/dashboard");
     broadcastUpdate(tenantId, "product_updated");
 
     return {
@@ -6870,7 +6858,6 @@ export async function reschedulePurchaseOrderAction(
 
     await po.save();
 
-    revalidatePath("/dashboard");
     broadcastUpdate(tenantId, "purchase_order_updated");
 
     const refreshed = await getPurchaseOrdersAction();
@@ -8625,7 +8612,6 @@ export async function updateSupplierAction(rawInput: unknown): Promise<{
       );
     }
 
-    revalidatePath("/dashboard");
     broadcastUpdate(tenantId, "supplier_updated");
 
     return {

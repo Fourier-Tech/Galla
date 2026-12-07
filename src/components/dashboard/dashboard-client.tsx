@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useRef, useCallback } from "react";
+import React, { useState, useEffect, useRef, useCallback, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import {
   DashboardOrder,
@@ -40,6 +40,7 @@ import { lockRoleSessionAction } from "@/app/actions/auth-actions";
 import { completeOrderAction } from "@/app/dashboard/actions";
 import { formatPhoneNumber, getPhoneDigits, BillStatusKey, formatDisplayNumber, getOrderPendingDue, applyClearedDueOrderUpdate, performShopSignOut, getOrderEffectiveStatus, getBookingUrgency } from "@/lib/utils";
 import { useTenantSubscription } from "@/lib/realtime/pusher-client";
+import { markLocalMutation, isRecentLocalMutation } from "@/lib/realtime/mutation-guard";
 import { MobileBottomNav } from "@/components/dashboard/mobile-bottom-nav";
 import {
   MobileMoreDrawer,
@@ -129,6 +130,7 @@ export function DashboardClient({
   gracePeriodRemainingMs: initialGracePeriodRemainingMs = 0,
 }: DashboardClientProps) {
   const router = useRouter();
+  const [isRefreshing, startRefreshTransition] = useTransition();
 
   const [role, setRole] = useState<UserRole>(initialRole);
   const [isRoleLocked, setIsRoleLocked] = useState<boolean>(initialRole === "admin" ? false : initialIsRoleLocked);
@@ -331,7 +333,9 @@ export function DashboardClient({
     }
 
     // Hydrate full dashboard data from the server now that role cookie is verified
-    router.refresh();
+    startRefreshTransition(() => {
+      router.refresh();
+    });
   };
 
   // Instant in-memory tab state initialized directly from server props or URL path
@@ -621,15 +625,26 @@ export function DashboardClient({
     setCustomerDues(initialCustomerDues || 0);
   }
 
-  // Debounced real-time Pusher updates from remote devices
+  // Debounced real-time Pusher updates from remote devices (ignore self-echoes and defer while modal is active)
   const refreshTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const pendingRemoteRefreshRef = useRef(false);
+  const isInteractiveModalOpenRef = useRef(false);
+
   useTenantSubscription({
     tenantId,
     event: "data_updated",
     onEvent: () => {
+      if (isRecentLocalMutation()) return;
       if (refreshTimeoutRef.current) clearTimeout(refreshTimeoutRef.current);
       refreshTimeoutRef.current = setTimeout(() => {
-        router.refresh();
+        if (isRecentLocalMutation()) return;
+        if (isInteractiveModalOpenRef.current) {
+          pendingRemoteRefreshRef.current = true;
+          return;
+        }
+        startRefreshTransition(() => {
+          router.refresh();
+        });
       }, 2000);
     },
   });
@@ -771,18 +786,38 @@ export function DashboardClient({
   const [rescheduleOrder, setRescheduleOrder] = useState<DashboardOrder | null>(null);
   const [lastSettledOrder, setLastSettledOrder] = useState<DashboardOrder | null>(null);
 
+  const isInteractiveModalOpen =
+    isNewOrderOpen ||
+    isNewExpenseOpen ||
+    Boolean(settleOrder) ||
+    Boolean(refundOrder) ||
+    Boolean(rescheduleOrder);
+
+  useEffect(() => {
+    isInteractiveModalOpenRef.current = isInteractiveModalOpen;
+    if (!isInteractiveModalOpen && pendingRemoteRefreshRef.current) {
+      pendingRemoteRefreshRef.current = false;
+      startRefreshTransition(() => {
+        router.refresh();
+      });
+    }
+  }, [isInteractiveModalOpen, router]);
+
   // Directly use pre-saved O(1) persisted metrics (no client-side recomputation)
   const expensesTotal = todayExpense;
   const pendingAmount = customerDues;
 
-  const mergeProducts = (updatedProducts?: DashboardProduct[]) => {
+  const mergeProducts = useCallback((updatedProducts?: DashboardProduct[]) => {
     if (!updatedProducts || updatedProducts.length === 0) return;
     setProducts((prev) => {
       const map = new Map(prev.map((p) => [String(p.id), p]));
-      for (const up of updatedProducts) map.set(String(up.id), up);
+      for (const up of updatedProducts) {
+        const existing = map.get(String(up.id));
+        map.set(String(up.id), existing ? { ...existing, ...up } : up);
+      }
       return Array.from(map.values());
     });
-  };
+  }, []);
 
   const handleAddOrder = (
     order: DashboardOrder,
@@ -790,6 +825,7 @@ export function DashboardClient({
     clearedDueOrderIds?: string[],
     updatedProducts?: DashboardProduct[]
   ) => {
+    markLocalMutation();
     const enrichedOrder = customerPhone && !order.customerPhone ? { ...order, customerPhone } : order;
     const phoneDigits = customerPhone ? getPhoneDigits(customerPhone) : "";
     const clearedAmountMap = new Map((order.clearedDues || []).map((cd) => [cd.id, cd.amount]));
@@ -905,6 +941,7 @@ export function DashboardClient({
   };
 
   const handleAddExpense = (expense: DashboardExpense) => {
+    markLocalMutation();
     setExpenses((prev) => [expense, ...prev]);
     setTotalExpensesCount((prev) => prev + 1);
     setExpensesTotalAmount((prev) => prev + (expense.amount || 0));
@@ -924,6 +961,7 @@ export function DashboardClient({
     updatedProducts?: DashboardProduct[],
     linkedOrders?: DashboardOrder[]
   ) => {
+    markLocalMutation();
     const prevOrder = orders.find((o) => o.id === updatedOrder.id);
     if (prevOrder) {
       const prevTodayPaid = prevOrder.todayPaid ?? (prevOrder.isToday ? prevOrder.paid : 0);
@@ -1003,6 +1041,7 @@ export function DashboardClient({
   };
 
   const handleRescheduleOrder = (updatedOrder: DashboardOrder) => {
+    markLocalMutation();
     setOrders((prev) =>
       prev.map((o) => (o.id === updatedOrder.id ? updatedOrder : o))
     );
@@ -1016,6 +1055,7 @@ export function DashboardClient({
       revertedClearedOrderIds?: string[],
       deletedExpenseIds?: string[],
     ) => {
+      markLocalMutation();
       const targetOrder = orders.find((o) => o.id === deletedId);
       const clearedByDeleted = new Map(
         (targetOrder?.clearedDues || []).map((cd) => [cd.id, cd.amount]),
@@ -1125,6 +1165,7 @@ export function DashboardClient({
       revertedClearedOrderIds?: string[],
       updatedProducts?: DashboardProduct[],
     ) => {
+      markLocalMutation();
       const oldOrder = orders.find((o) => o.id === updatedOrder.id);
       const oldClearedMap = new Map(
         (oldOrder?.clearedDues || []).map((cd) => [cd.id, cd.amount]),
@@ -1219,6 +1260,7 @@ export function DashboardClient({
   );
 
   const handleSettleSuccess = (updatedOrder: DashboardOrder) => {
+    markLocalMutation();
     const oldOrder = orders.find((o) => o.id === updatedOrder.id);
     setLastSettledOrder(updatedOrder);
     setOrders((prev) =>
@@ -1300,6 +1342,7 @@ export function DashboardClient({
     newExpense?: DashboardExpense,
     updatedSupplier?: DashboardSupplier
   ) => {
+    markLocalMutation();
     setProducts((prev) => {
       const map = new Map(updatedBatch.map((p) => [p.id, p]));
       const updatedExisting = prev.map((p) => (map.has(p.id) ? map.get(p.id)! : p));
@@ -1397,6 +1440,7 @@ export function DashboardClient({
     updatedPO: DashboardPurchaseOrder,
     updatedProducts?: DashboardProduct[]
   ) => {
+    markLocalMutation();
     setPurchaseOrders((prev) =>
       prev.map((po) => (po.id === updatedPO.id ? updatedPO : po))
     );
@@ -1412,12 +1456,14 @@ export function DashboardClient({
   };
 
   const handleReschedulePurchaseOrder = (updatedPO: DashboardPurchaseOrder) => {
+    markLocalMutation();
     setPurchaseOrders((prev) =>
       prev.map((po) => (po.id === updatedPO.id ? updatedPO : po))
     );
   };
 
   const handleAddProduct = (newProduct: DashboardProduct) => {
+    markLocalMutation();
     setProducts((prev) => [newProduct, ...prev]);
   };
 
@@ -1427,6 +1473,7 @@ export function DashboardClient({
     refundAmount?: number,
     updatedPO?: DashboardPurchaseOrder
   ) => {
+    markLocalMutation();
     setProducts((prev) =>
       prev.map((p) => (String(p.id) === String(updatedProduct.id) ? { ...p, ...updatedProduct } : p))
     );
@@ -1446,10 +1493,12 @@ export function DashboardClient({
   };
 
   const handleDeleteProduct = (productId: string | number) => {
+    markLocalMutation();
     setProducts((prev) => prev.filter((p) => String(p.id) !== String(productId)));
   };
 
   const handleCompleteOrder = async (orderId: string) => {
+    markLocalMutation();
     try {
       const res = await completeOrderAction({ orderId });
       if (res.success && res.order) {
@@ -1461,34 +1510,41 @@ export function DashboardClient({
   };
 
   const handleAddService = (newService: DashboardService) => {
+    markLocalMutation();
     setServices((prev) => [newService, ...prev]);
   };
 
   const handleUpdateService = (updatedService: DashboardService) => {
+    markLocalMutation();
     setServices((prev) =>
       prev.map((s) => (s.id === updatedService.id ? updatedService : s))
     );
   };
 
   const handleDeleteService = (serviceId: string) => {
+    markLocalMutation();
     setServices((prev) => prev.filter((s) => s.id !== serviceId));
   };
 
   const handleAddPackage = (newPkg: DashboardPackage) => {
+    markLocalMutation();
     setPackages((prev) => [newPkg, ...prev]);
   };
 
   const handleUpdatePackage = (updatedPkg: DashboardPackage) => {
+    markLocalMutation();
     setPackages((prev) =>
       prev.map((p) => (p.id === updatedPkg.id ? updatedPkg : p))
     );
   };
 
   const handleDeletePackage = (packageId: string) => {
+    markLocalMutation();
     setPackages((prev) => prev.filter((p) => p.id !== packageId));
   };
 
   const handleAddSupplier = (newSupplier: DashboardSupplier) => {
+    markLocalMutation();
     const newDigits = newSupplier.phone ? getPhoneDigits(newSupplier.phone) : "";
     setSuppliers((prev) => {
       const existingIdx = prev.findIndex((s) => {
@@ -1524,6 +1580,7 @@ export function DashboardClient({
   };
 
   const handleUpdateSupplier = (updatedSupplier: DashboardSupplier) => {
+    markLocalMutation();
     setSuppliers((prev) =>
       prev.map((s) => (s.id === updatedSupplier.id ? updatedSupplier : s))
     );
@@ -1547,6 +1604,7 @@ export function DashboardClient({
   };
 
   const handleAddCustomer = (newCustomer: DashboardCustomer) => {
+    markLocalMutation();
     setCustomers((prev) => {
       if (prev.some((c) => c.id === newCustomer.id || c.phone === newCustomer.phone)) {
         return prev;
@@ -1556,6 +1614,7 @@ export function DashboardClient({
   };
 
   const handleUpdateCustomer = (updatedCustomer: DashboardCustomer) => {
+    markLocalMutation();
     setCustomers((prev) =>
       prev.map((c) =>
         c.id === updatedCustomer.id || c.phone === updatedCustomer.phone
@@ -1750,6 +1809,7 @@ export function DashboardClient({
               onOpenSettle={(order) => setSettleOrder(order)}
               onDeleteOrder={handleDeleteOrder}
               onEditOrder={handleEditOrder}
+              isRefreshing={isRefreshing}
             />
           )}
 
@@ -1780,6 +1840,7 @@ export function DashboardClient({
               onAddProduct={handleAddProduct}
               onUpdateProduct={handleUpdateProduct}
               onDeleteProduct={handleDeleteProduct}
+              isRefreshing={isRefreshing}
             />
           )}
 
@@ -1826,6 +1887,7 @@ export function DashboardClient({
               purchaseOrders={purchaseOrders}
               salonName={salonName}
               isStaff={role === "staff"}
+              isRefreshing={isRefreshing}
             />
           )}
 
@@ -1884,6 +1946,7 @@ export function DashboardClient({
         orders={orders}
         defaultSettlementMode={newOrderDefaults.settlementMode}
         defaultBookingDate={newOrderDefaults.bookingDate}
+        onProductsSync={mergeProducts}
       />
 
       <NewExpenseModal

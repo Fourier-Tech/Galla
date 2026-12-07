@@ -33,6 +33,7 @@ import {
   editOrderAction,
   getLiveProductsAction,
 } from "@/app/dashboard/actions";
+import { markLocalMutation } from "@/lib/realtime/mutation-guard";
 import {
   formatPhoneNumber,
   formatPhoneInput,
@@ -533,6 +534,7 @@ interface NewOrderModalProps {
   orders?: DashboardOrder[];
   defaultSettlementMode?: "completed" | "pay_later" | "advance";
   defaultBookingDate?: string;
+  onProductsSync?: (updatedProducts: DashboardProduct[]) => void;
 }
 
 export function NewOrderModal({
@@ -548,6 +550,7 @@ export function NewOrderModal({
   orders = [],
   defaultSettlementMode = "completed",
   defaultBookingDate,
+  onProductsSync,
 }: NewOrderModalProps) {
   // Customer State
   const [customer, setCustomer] = useState("");
@@ -577,11 +580,19 @@ export function NewOrderModal({
   }, [initialProducts]);
 
   // Fetch live products & saved staff suggestions on open
-  const fetchLiveProducts = React.useCallback(async () => {
+  const onProductsSyncRef = useRef(onProductsSync);
+  useEffect(() => {
+    onProductsSyncRef.current = onProductsSync;
+  }, [onProductsSync]);
+
+  const fetchLiveProducts = React.useCallback(async (syncDashboard = false) => {
     try {
       const res = await getLiveProductsAction();
       if (res.success && res.products) {
         setLiveProducts(res.products);
+        if (syncDashboard) {
+          onProductsSyncRef.current?.(res.products);
+        }
       }
       if (res.success && res.staffNames) {
         setSavedStaffNames(res.staffNames);
@@ -1665,6 +1676,7 @@ export function NewOrderModal({
           return;
         }
 
+        markLocalMutation();
         const res = await editOrderAction({
           orderId: editingOrder.id,
           customerName: resolvedCustomerName,
@@ -1724,6 +1736,7 @@ export function NewOrderModal({
           setErrorMsg(res.error || "Failed to update order");
         }
       } else {
+        markLocalMutation();
         const res = await createOrderAction({
           customerName: resolvedCustomerName,
           customerPhone: formattedPhone,
@@ -3684,7 +3697,7 @@ export function NewOrderModal({
           staffSuggestions={savedStaffNames}
           staffOnly={settlementMode === "advance"}
           onConfirm={handleConfirmServicesUnits}
-          onRefreshProducts={fetchLiveProducts}
+          onRefreshProducts={() => fetchLiveProducts(true)}
         />
       )}
 
@@ -3706,7 +3719,7 @@ export function NewOrderModal({
           staffSuggestions={savedStaffNames}
           staffOnly={settlementMode === "advance"}
           onConfirm={handleConfirmPackageUnits}
-          onRefreshProducts={fetchLiveProducts}
+          onRefreshProducts={() => fetchLiveProducts(true)}
         />
       )}
     </div>

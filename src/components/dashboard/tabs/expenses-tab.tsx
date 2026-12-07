@@ -44,6 +44,7 @@ interface ExpensesTabProps {
   purchaseOrders?: DashboardPurchaseOrder[];
   salonName?: string;
   isStaff?: boolean;
+  isRefreshing?: boolean;
 }
 
 const CATEGORY_BADGE_CLASSES: Record<DashboardExpense["category"], string> = {
@@ -76,6 +77,7 @@ export function ExpensesTab({
   purchaseOrders = [],
   salonName,
   isStaff = false,
+  isRefreshing = false,
 }: ExpensesTabProps) {
   const [filter, setFilter] = useState<"all" | DashboardExpense["category"]>("all");
   const [searchQuery, setSearchQuery] = useState("");
@@ -603,7 +605,7 @@ export function ExpensesTab({
               <span className="text-right">Amount</span>
             </div>
 
-            {isFetching ? (
+            {isFetching || isRefreshing ? (
               <ListRowSkeleton rows={6} />
             ) : (
               <div className="divide-y divide-galla-line">
@@ -698,12 +700,12 @@ export function ExpensesTab({
         {/* Mobile & Compact Laptop Card View (Visible below 1280px) */}
         <div
           className={`xl:hidden ${
-            !isFetching && displayedExpenses.length > 0
+            !(isFetching || isRefreshing) && displayedExpenses.length > 0
               ? "grid grid-cols-1 md:grid-cols-2 gap-3"
               : "space-y-2.5"
           }`}
         >
-          {isFetching ? (
+          {isFetching || isRefreshing ? (
             <MobileCardSkeleton cards={4} className="grid grid-cols-1 md:grid-cols-2 gap-3 space-y-0" />
           ) : (
             displayedExpenses.map((expense) => {
@@ -777,7 +779,7 @@ export function ExpensesTab({
           )}
         </div>
 
-        {!isFetching && displayedExpenses.length === 0 && (
+        {!(isFetching || isRefreshing) && displayedExpenses.length === 0 && (
             <div className="p-12 text-center font-sans text-[13px] text-galla-ink-soft space-y-2">
               <p>
                 {startDate && endDate

@@ -19,6 +19,7 @@ import {
   DashboardPackage,
 } from "@/types/dashboard";
 import { openProductUnitAction } from "@/app/dashboard/actions";
+import { markLocalMutation } from "@/lib/realtime/mutation-guard";
 import { SelectedPartialUnit } from "./select-partial-units-modal";
 
 export interface ServiceUnitsItem {
@@ -319,6 +320,7 @@ function ServiceGroupUnitsModalCore({
       return;
     }
 
+    markLocalMutation();
     setOpeningProductId(prodId);
     setErrorMsg(null);
 
@@ -329,6 +331,7 @@ function ServiceGroupUnitsModalCore({
       });
 
       if (res.success && res.newUnit) {
+        markLocalMutation();
         await onRefreshProducts();
         const staff = getEffectiveStaff(entry.key);
         setSelectedEntries((prev) => [

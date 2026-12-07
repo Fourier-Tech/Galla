@@ -40,6 +40,7 @@ import { SettleReplacementModal } from "@/components/dashboard/modals/settle-rep
 import { PurchaseBillDetailsModal } from "@/components/dashboard/modals/purchase-bill-details-modal";
 import { ThemedFilterDropdown } from "@/components/dashboard/themed-filter-dropdown";
 import { deleteProductAction, openProductUnitAction, markProductUnitEmptyAction } from "@/app/dashboard/actions";
+import { markLocalMutation } from "@/lib/realtime/mutation-guard";
 
 interface InventoryTabProps {
   products: DashboardProduct[];
@@ -62,6 +63,7 @@ interface InventoryTabProps {
     updatedPO?: DashboardPurchaseOrder
   ) => void;
   onDeleteProduct?: (productId: string | number) => void;
+  isRefreshing?: boolean;
 }
 
 export function InventoryTab({
@@ -75,6 +77,7 @@ export function InventoryTab({
   onAddProduct,
   onUpdateProduct,
   onDeleteProduct,
+  isRefreshing = false,
 }: InventoryTabProps) {
   const [searchQuery, setSearchQuery] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
@@ -110,14 +113,20 @@ export function InventoryTab({
 
   const handleOpenUnit = async (product: DashboardProduct) => {
     const prodId = String(product.id);
+    if (isOpeningUnitId === prodId) return;
+    markLocalMutation();
     setIsOpeningUnitId(prodId);
     try {
       const res = await openProductUnitAction({ productId: prodId });
       if (res.success && res.updatedProduct) {
-        onUpdateProduct?.(res.updatedProduct);
-        setDisplayedProducts((prev: DashboardProduct[]) =>
-          prev.map((p: DashboardProduct) => (String(p.id) === prodId ? { ...p, ...res.updatedProduct! } : p))
-        );
+        markLocalMutation();
+        if (onUpdateProduct) {
+          onUpdateProduct(res.updatedProduct);
+        } else {
+          setDisplayedProducts((prev: DashboardProduct[]) =>
+            prev.map((p: DashboardProduct) => (String(p.id) === prodId ? { ...p, ...res.updatedProduct! } : p))
+          );
+        }
       } else {
         alert(res.error || "Failed to open new unit");
       }
@@ -130,14 +139,19 @@ export function InventoryTab({
 
   const handleConfirmMarkEmpty = async () => {
     if (!unitToMarkEmpty) return;
+    markLocalMutation();
     setIsMarkingEmpty(true);
     try {
       const res = await markProductUnitEmptyAction({ unitId: unitToMarkEmpty.unitId });
       if (res.success && res.updatedProduct) {
-        onUpdateProduct?.(res.updatedProduct);
-        setDisplayedProducts((prev: DashboardProduct[]) =>
-          prev.map((p: DashboardProduct) => (String(p.id) === String(res.updatedProduct!.id) ? { ...p, ...res.updatedProduct! } : p))
-        );
+        markLocalMutation();
+        if (onUpdateProduct) {
+          onUpdateProduct(res.updatedProduct);
+        } else {
+          setDisplayedProducts((prev: DashboardProduct[]) =>
+            prev.map((p: DashboardProduct) => (String(p.id) === String(res.updatedProduct!.id) ? { ...p, ...res.updatedProduct! } : p))
+          );
+        }
         setUnitToMarkEmpty(null);
       } else {
         alert(res.error || "Failed to mark unit as empty");
@@ -491,6 +505,7 @@ export function InventoryTab({
   const isFilteredView = Boolean(
     searchQuery.trim() || selectedCategory !== "all" || filterLowStockOnly,
   );
+  const showSkeleton = isFetching || Boolean(isOpeningUnitId) || isMarkingEmpty || isRefreshing;
   const filteredValuation = useMemo(
     () => (isFilteredView ? computeInventoryValuation(filteredProducts) : inventoryValuation),
     [isFilteredView, filteredProducts, inventoryValuation],
@@ -757,8 +772,8 @@ export function InventoryTab({
             </thead>
 
             <tbody className="divide-y divide-galla-line">
-              {isFetching ? (
-                <TableRowSkeleton rows={6} cols={7} />
+              {showSkeleton ? (
+                <TableRowSkeleton rows={Math.min(Math.max(displayedProducts.length, 4), 6)} cols={7} />
               ) : displayedProducts.length === 0 ? (
                 <tr>
                   <td
@@ -1041,12 +1056,12 @@ export function InventoryTab({
         {/* Mobile & Compact Laptop Cards (Visible below 1280px so 7 columns never clip or overlap) */}
         <div
           className={`xl:hidden p-1 pb-8 ${
-            !isFetching && displayedProducts.length > 0
+            !showSkeleton && displayedProducts.length > 0
               ? "grid grid-cols-1 md:grid-cols-2 gap-3"
               : "space-y-3"
           }`}
         >
-          {isFetching ? (
+          {showSkeleton ? (
             <MobileCardSkeleton cards={4} className="grid grid-cols-1 md:grid-cols-2 gap-3 space-y-0" />
           ) : displayedProducts.length === 0 ? (
             <div className="py-12 text-center text-galla-ink-soft text-[13px] font-sans space-y-2">

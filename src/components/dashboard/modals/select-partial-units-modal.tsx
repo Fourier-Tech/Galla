@@ -4,6 +4,7 @@ import React, { useState, useEffect } from "react";
 import { X, Sparkles, Plus, AlertCircle, Check, Loader2, ArrowRight, ArrowLeft, User } from "lucide-react";
 import { DashboardService, DashboardProduct, DashboardOpenUnit } from "@/types/dashboard";
 import { openProductUnitAction } from "@/app/dashboard/actions";
+import { markLocalMutation } from "@/lib/realtime/mutation-guard";
 
 export interface SelectedPartialUnit {
   qtyIndex: number;
@@ -156,6 +157,7 @@ export function SelectPartialUnitsModal({
       return;
     }
 
+    markLocalMutation();
     setOpeningProductId(prodId);
     setErrorMsg(null);
 
@@ -166,6 +168,7 @@ export function SelectPartialUnitsModal({
       });
 
       if (res.success && res.newUnit) {
+        markLocalMutation();
         await onRefreshProducts();
         // Automatically select newly opened unit
         const newUnitId = res.newUnit.id;
