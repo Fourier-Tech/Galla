@@ -2415,32 +2415,37 @@ export async function rescheduleOrderAction(rawInput: unknown): Promise<{
 
     const query = buildOrderLookupQuery(tenantId, orderId);
 
-    const order = await Order.findOne(query);
-    if (!order) {
-      return { success: false, error: "Order not found" };
-    }
-
     const parsedScheduledDate = new Date(newDate);
     if (isNaN(parsedScheduledDate.getTime())) {
       return { success: false, error: "Invalid booking date" };
     }
 
-    order.scheduledFor = parsedScheduledDate;
-    if (newTime !== undefined) {
-      order.scheduledTime = newTime.trim() || undefined;
-    }
-    await order.save();
-
-    // Also sync expectedDate on any matching CustomerReplacement record
-    await CustomerReplacement.updateMany(
-      {
-        tenantId,
-        $or: [{ orderId: order._id }, { orderNumber: order.orderNumber }],
-      },
-      {
-        $set: { expectedDate: parsedScheduledDate },
+    const order = await withTransaction(async (dbSession) => {
+      const orderDoc = await Order.findOne(query).session(dbSession);
+      if (!orderDoc) {
+        throw new Error("Order not found");
       }
-    );
+
+      orderDoc.scheduledFor = parsedScheduledDate;
+      if (newTime !== undefined) {
+        orderDoc.scheduledTime = newTime.trim() || undefined;
+      }
+      await orderDoc.save({ session: dbSession });
+
+      // Also sync expectedDate on any matching CustomerReplacement record atomically
+      await CustomerReplacement.updateMany(
+        {
+          tenantId,
+          $or: [{ orderId: orderDoc._id }, { orderNumber: orderDoc.orderNumber }],
+        },
+        {
+          $set: { expectedDate: parsedScheduledDate },
+        },
+        { session: dbSession },
+      );
+
+      return orderDoc;
+    });
 
     broadcastUpdate(tenantId, "order_updated");
     broadcastUpdate(tenantId, "customer_replacement_updated");
@@ -8559,58 +8564,63 @@ export async function updateSupplierAction(rawInput: unknown): Promise<{
     }
 
     const tenantObjectId = new Types.ObjectId(tenantId);
-    const supplier = await Supplier.findOne({
-      _id: new Types.ObjectId(input.id),
-      tenantId: tenantObjectId,
-    });
+    const supplier = await withTransaction(async (dbSession) => {
+      const supDoc = await Supplier.findOne({
+        _id: new Types.ObjectId(input.id),
+        tenantId: tenantObjectId,
+      }).session(dbSession);
 
-    if (!supplier) {
-      return { success: false, error: "Supplier not found" };
-    }
+      if (!supDoc) {
+        throw new Error("Supplier not found");
+      }
 
-    const oldName = supplier.name;
-    const oldPhone = supplier.phone;
-    const oldCompany = supplier.companyName;
+      const oldName = supDoc.name;
+      const oldPhone = supDoc.phone;
+      const oldCompany = supDoc.companyName;
 
-    supplier.name = input.name.trim();
-    supplier.companyName = input.companyName?.trim() || undefined;
-    if (input.phone) {
-      supplier.phone = formatPhoneNumber(input.phone);
-    }
-    supplier.email = input.email?.trim() || undefined;
-    supplier.address = input.address?.trim() || undefined;
-    supplier.gstin = input.gstin?.trim() || undefined;
-    supplier.notes = input.notes?.trim() || undefined;
-    if (input.isActive !== undefined) {
-      supplier.isActive = input.isActive;
-    }
+      supDoc.name = input.name.trim();
+      supDoc.companyName = input.companyName?.trim() || undefined;
+      if (input.phone) {
+        supDoc.phone = formatPhoneNumber(input.phone);
+      }
+      supDoc.email = input.email?.trim() || undefined;
+      supDoc.address = input.address?.trim() || undefined;
+      supDoc.gstin = input.gstin?.trim() || undefined;
+      supDoc.notes = input.notes?.trim() || undefined;
+      if (input.isActive !== undefined) {
+        supDoc.isActive = input.isActive;
+      }
 
-    await supplier.save();
+      await supDoc.save({ session: dbSession });
 
-    // Sync supplierSnapshot in all purchase orders linked to this supplier
-    if (
-      supplier.phone !== oldPhone ||
-      supplier.name !== oldName ||
-      supplier.companyName !== oldCompany
-    ) {
-      await PurchaseOrder.updateMany(
-        {
-          tenantId: tenantObjectId,
-          $or: [
-            { supplierId: supplier._id },
-            ...(oldPhone ? [{ "supplierSnapshot.phone": oldPhone }] : []),
-            { "supplierSnapshot.name": oldName },
-          ],
-        },
-        {
-          $set: {
-            "supplierSnapshot.name": supplier.name,
-            "supplierSnapshot.phone": supplier.phone,
-            "supplierSnapshot.companyName": supplier.companyName,
+      // Sync supplierSnapshot atomically in all purchase orders linked to this supplier
+      if (
+        supDoc.phone !== oldPhone ||
+        supDoc.name !== oldName ||
+        supDoc.companyName !== oldCompany
+      ) {
+        await PurchaseOrder.updateMany(
+          {
+            tenantId: tenantObjectId,
+            $or: [
+              { supplierId: supDoc._id },
+              ...(oldPhone ? [{ "supplierSnapshot.phone": oldPhone }] : []),
+              { "supplierSnapshot.name": oldName },
+            ],
           },
-        },
-      );
-    }
+          {
+            $set: {
+              "supplierSnapshot.name": supDoc.name,
+              "supplierSnapshot.phone": supDoc.phone,
+              "supplierSnapshot.companyName": supDoc.companyName,
+            },
+          },
+          { session: dbSession },
+        );
+      }
+
+      return supDoc;
+    });
 
     broadcastUpdate(tenantId, "supplier_updated");
 
