@@ -670,12 +670,12 @@ export function OrdersTab({
       </div>
 
       {/* Order List */}
-      <div className="lg:bg-galla-surface lg:border lg:border-galla-line lg:rounded-[6px] lg:overflow-hidden lg:shadow-2xs bg-transparent border-0 rounded-none overflow-visible shadow-none">
+      <div className="xl:bg-galla-surface xl:border xl:border-galla-line xl:rounded-[6px] xl:overflow-hidden xl:shadow-2xs bg-transparent border-0 rounded-none overflow-visible shadow-none">
         <div className="overflow-x-auto">
-          {/* Desktop Table View (Hidden on mobile & tablet) */}
-          <div className="hidden lg:block min-w-[920px]">
+          {/* Desktop Table View (Visible on 1280px+) */}
+          <div className="hidden xl:block">
             {/* Table Header */}
-            <div className="grid grid-cols-[105px_minmax(190px,1fr)_195px_130px_225px] gap-x-5 items-center px-[21px] py-[12px] bg-galla-paper/60 border-b border-galla-line text-[12px] font-medium text-galla-ink-soft">
+            <div className="grid grid-cols-[95px_minmax(175px,1fr)_185px_125px_210px] gap-x-4 items-center px-[21px] py-[12px] bg-galla-paper/60 border-b border-galla-line text-[12px] font-medium text-galla-ink-soft">
               <span>Order</span>
               <span>Customer &amp; Service</span>
               <span className="text-right">Settlement</span>
@@ -707,7 +707,7 @@ export function OrdersTab({
                   <div
                     key={order.id}
                     onClick={() => setSelectedOrderDetails(order)}
-                    className="grid grid-cols-[105px_minmax(190px,1fr)_195px_130px_225px] gap-x-5 items-center px-[21px] py-[16px] hover:bg-galla-paper/50 transition-colors cursor-pointer"
+                    className="grid grid-cols-[95px_minmax(175px,1fr)_185px_125px_210px] gap-x-4 items-center px-[21px] py-[16px] hover:bg-galla-paper/50 transition-colors cursor-pointer"
                   >
                     <span className="tabular-nums text-[13px] font-normal text-galla-ink-soft">
                       {formatDisplayNumber(order.id)}
@@ -1283,10 +1283,16 @@ export function OrdersTab({
           </div>
         </div>
 
-        {/* Mobile Order Cards (Visible on phones & tablets) */}
-        <div className="block lg:hidden space-y-3 p-1 pb-8">
+        {/* Mobile & Compact Laptop Order Cards (Visible below 1280px) */}
+        <div
+          className={`xl:hidden p-1 pb-8 ${
+            !isFetching && sortedOrders.length > 0
+              ? "grid grid-cols-1 md:grid-cols-2 gap-3"
+              : "space-y-3"
+          }`}
+        >
           {isFetching ? (
-            <MobileCardSkeleton cards={4} />
+            <MobileCardSkeleton cards={4} className="grid grid-cols-1 md:grid-cols-2 gap-3 space-y-0" />
           ) : (
             sortedOrders.map((order) => {
             const refundBreakdown = getOrderRefundBreakdown(order);

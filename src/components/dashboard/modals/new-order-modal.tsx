@@ -1950,7 +1950,7 @@ export function NewOrderModal({
             isMobileBillOpen
               ? "fixed inset-x-0 bottom-0 z-50 max-h-[92dvh] rounded-t-[18px] border-t border-galla-line shadow-2xl animate-in slide-in-from-bottom duration-200"
               : "hidden lg:flex"
-          } flex flex-col bg-galla-surface overflow-hidden lg:border lg:border-galla-line lg:rounded-[8px] lg:shadow-xs lg:sticky lg:top-[68px] lg:max-h-[calc(100vh-92px)] order-2`}
+          } flex flex-col bg-galla-surface overflow-hidden lg:border lg:border-galla-line lg:rounded-[8px] lg:shadow-xs lg:sticky lg:top-[68px] lg:max-h-[calc(100dvh-84px)] order-2`}
         >
           {isMobileBillOpen && (
             <div className="w-10 h-1 rounded-full bg-galla-line mx-auto mt-2.5 mb-0.5 shrink-0 lg:hidden" />
@@ -1992,78 +1992,80 @@ export function NewOrderModal({
             </div>
           </div>
 
-          {/* Single Bill-Level Staff & Product Selection for All Selected Services */}
-          {selectedServiceItems.length > 0 && (() => {
-            const assignedStaffCount = selectedServiceItems.filter((s) =>
-              Boolean(s.staffName?.trim()),
-            ).length;
-            const uniqueStaff = Array.from(
-              new Set(
-                selectedServiceItems
-                  .map((s) => s.staffName?.trim())
-                  .filter(Boolean) as string[],
-              ),
-            );
-            const totalUnitsCount =
-              settlementMode === "advance"
-                ? 0
-                : selectedServiceItems.reduce(
-                    (sum, s) => sum + (s.selectedUnits?.length || 0),
-                    0,
-                  );
-            const anyPartial = selectedServiceItems.some((s) => {
-              const srv = services.find((sv) => sv.id === s.id);
-              return Boolean(
-                srv?.products?.some((p) => p.usageType === "partial"),
+          {/* Scrollable Bill Body: Staff/Units CTA, Selected Items, & Financial Breakdown */}
+          <div className="flex-1 min-h-0 overflow-y-auto flex flex-col">
+            {/* Single Bill-Level Staff & Product Selection for All Selected Services */}
+            {selectedServiceItems.length > 0 && (() => {
+              const assignedStaffCount = selectedServiceItems.filter((s) =>
+                Boolean(s.staffName?.trim()),
+              ).length;
+              const uniqueStaff = Array.from(
+                new Set(
+                  selectedServiceItems
+                    .map((s) => s.staffName?.trim())
+                    .filter(Boolean) as string[],
+                ),
               );
-            });
-            const hasMeta = assignedStaffCount > 0 || totalUnitsCount > 0;
-            const staffSummary =
-              uniqueStaff.length === 1 &&
-              assignedStaffCount === selectedServiceItems.length
-                ? `Staff: ${uniqueStaff[0]}`
-                : assignedStaffCount > 0
-                  ? `${assignedStaffCount}/${selectedServiceItems.length} staff`
+              const totalUnitsCount =
+                settlementMode === "advance"
+                  ? 0
+                  : selectedServiceItems.reduce(
+                      (sum, s) => sum + (s.selectedUnits?.length || 0),
+                      0,
+                    );
+              const anyPartial = selectedServiceItems.some((s) => {
+                const srv = services.find((sv) => sv.id === s.id);
+                return Boolean(
+                  srv?.products?.some((p) => p.usageType === "partial"),
+                );
+              });
+              const hasMeta = assignedStaffCount > 0 || totalUnitsCount > 0;
+              const staffSummary =
+                uniqueStaff.length === 1 &&
+                assignedStaffCount === selectedServiceItems.length
+                  ? `Staff: ${uniqueStaff[0]}`
+                  : assignedStaffCount > 0
+                    ? `${assignedStaffCount}/${selectedServiceItems.length} staff`
+                    : null;
+              const unitSummary =
+                totalUnitsCount > 0
+                  ? `${totalUnitsCount} ${totalUnitsCount === 1 ? "unit" : "units"}`
                   : null;
-            const unitSummary =
-              totalUnitsCount > 0
-                ? `${totalUnitsCount} ${totalUnitsCount === 1 ? "unit" : "units"}`
-                : null;
-            const summaryText = [staffSummary, unitSummary]
-              .filter(Boolean)
-              .join(" • ");
+              const summaryText = [staffSummary, unitSummary]
+                .filter(Boolean)
+                .join(" • ");
 
-            return (
-              <div className="px-3 py-2 border-b border-galla-line/60 bg-galla-paper/30 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => setIsServicesUnitsModalOpen(true)}
-                  className="w-full flex items-center justify-between gap-2 px-3 py-1.5 rounded-[5px] border border-galla-teal/25 bg-galla-teal-soft/50 hover:bg-galla-teal-soft text-[12px] font-medium text-galla-teal transition-colors cursor-pointer text-left"
-                >
-                  <span className="flex items-center gap-1.5 min-w-0 truncate">
-                    <Scissors className="h-3.5 w-3.5 shrink-0" />
-                    <span className="truncate">
-                      {hasMeta
-                        ? settlementMode !== "advance" &&
-                          anyPartial &&
-                          totalUnitsCount === 0
-                          ? `${summaryText} • + Add Product Used`
-                          : `${summaryText} (Edit)`
-                        : settlementMode === "advance" || !anyPartial
-                          ? `+ Services & Staff (${selectedServiceItems.length})`
-                          : `+ Services, Staff & Units (${selectedServiceItems.length})`}
+              return (
+                <div className="px-3 py-2 border-b border-galla-line/60 bg-galla-paper/30 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setIsServicesUnitsModalOpen(true)}
+                    className="w-full flex items-center justify-between gap-2 px-3 py-1.5 rounded-[5px] border border-galla-teal/25 bg-galla-teal-soft/50 hover:bg-galla-teal-soft text-[12px] font-medium text-galla-teal transition-colors cursor-pointer text-left"
+                  >
+                    <span className="flex items-center gap-1.5 min-w-0 truncate">
+                      <Scissors className="h-3.5 w-3.5 shrink-0" />
+                      <span className="truncate">
+                        {hasMeta
+                          ? settlementMode !== "advance" &&
+                            anyPartial &&
+                            totalUnitsCount === 0
+                            ? `${summaryText} • + Add Product Used`
+                            : `${summaryText} (Edit)`
+                          : settlementMode === "advance" || !anyPartial
+                            ? `+ Services & Staff (${selectedServiceItems.length})`
+                            : `+ Services, Staff & Units (${selectedServiceItems.length})`}
+                      </span>
                     </span>
-                  </span>
-                  <span className="text-[11px] font-semibold shrink-0">
-                    {hasMeta ? "Configure" : "Select"}
-                  </span>
-                </button>
-              </div>
-            );
-          })()}
+                    <span className="text-[11px] font-semibold shrink-0">
+                      {hasMeta ? "Configure" : "Select"}
+                    </span>
+                  </button>
+                </div>
+              );
+            })()}
 
-          {/* Selected Items List */}
-          <div className="flex-1 overflow-y-auto p-3 divide-y divide-galla-line/40 min-h-[140px] max-h-[300px] lg:max-h-[360px]">
+            {/* Selected Items List */}
+            <div className="p-3 divide-y divide-galla-line/40 shrink-0">
             {selectedItems.length === 0 ? (
               <div className="py-12 text-center text-galla-ink-soft border border-dashed border-galla-line rounded-[5px] bg-galla-paper/30">
                 <p className="text-[13px] font-medium">No items added yet</p>
@@ -2305,7 +2307,7 @@ export function NewOrderModal({
             )}
           </div>
 
-          {/* Bill Footer & Financials */}
+          {/* Bill Financials Breakdown */}
           <div className="p-4 border-t border-galla-line/60 bg-galla-surface space-y-3 shrink-0">
             {/* Previous Due Alert & Opt-in */}
             {customerDueOrders.length > 0 && settlementMode !== "pay_later" && (
@@ -2606,53 +2608,54 @@ export function NewOrderModal({
                 </div>
               )}
             </div>
+          </div>
+          </div>
 
-            {/* Create Order Button */}
-            <div className="pt-2">
-              <button
-                type="button"
-                onClick={() => handleFinalSubmit()}
-                disabled={
-                  isSubmitting ||
-                  selectedItems.length === 0 ||
-                  !customer.trim() ||
-                  getPhoneDigits(phone).length < 10 ||
-                  (Boolean(editingOrder) && is24hExpired)
-                }
-                className="w-full py-3 rounded-[5px] bg-galla-teal hover:opacity-95 text-white font-semibold text-[14px] shadow-sm disabled:opacity-40 cursor-pointer flex items-center justify-center gap-2 transition-all"
-              >
-                {isSubmitting ? (
-                  <span>
-                    {editingOrder ? "Saving changes..." : "Creating order..."}
-                  </span>
-                ) : (
-                  <span>
-                    {editingOrder ? "Save Changes" : "Create order"}{" "}
-                    {selectedItems.length > 0 && finalTotal > 0
-                      ? `(${formatRupee(finalTotal)})`
-                      : ""}
-                  </span>
-                )}
-              </button>
+          {/* Pinned Submit CTA Footer (always visible regardless of viewport height) */}
+          <div className="p-3.5 sm:p-4 border-t border-galla-line/70 bg-galla-surface shrink-0">
+            <button
+              type="button"
+              onClick={() => handleFinalSubmit()}
+              disabled={
+                isSubmitting ||
+                selectedItems.length === 0 ||
+                !customer.trim() ||
+                getPhoneDigits(phone).length < 10 ||
+                (Boolean(editingOrder) && is24hExpired)
+              }
+              className="w-full py-3 rounded-[5px] bg-galla-teal hover:opacity-95 text-white font-semibold text-[14px] shadow-sm disabled:opacity-40 cursor-pointer flex items-center justify-center gap-2 transition-all"
+            >
+              {isSubmitting ? (
+                <span>
+                  {editingOrder ? "Saving changes..." : "Creating order..."}
+                </span>
+              ) : (
+                <span>
+                  {editingOrder ? "Save Changes" : "Create order"}{" "}
+                  {selectedItems.length > 0 && finalTotal > 0
+                    ? `(${formatRupee(finalTotal)})`
+                    : ""}
+                </span>
+              )}
+            </button>
 
-              {!customer.trim() && selectedItems.length > 0 && (
+            {!customer.trim() && selectedItems.length > 0 && (
+              <p className="text-[11.5px] text-galla-ink-soft text-center mt-1.5">
+                Enter customer name on the left to complete order
+              </p>
+            )}
+            {customer.trim() &&
+              getPhoneDigits(phone).length < 10 &&
+              selectedItems.length > 0 && (
                 <p className="text-[11.5px] text-galla-ink-soft text-center mt-1.5">
-                  Enter customer name on the left to complete order
+                  Enter a valid 10-digit mobile number to complete order
                 </p>
               )}
-              {customer.trim() &&
-                getPhoneDigits(phone).length < 10 &&
-                selectedItems.length > 0 && (
-                  <p className="text-[11.5px] text-galla-ink-soft text-center mt-1.5">
-                    Enter a valid 10-digit mobile number to complete order
-                  </p>
-                )}
-              {selectedItems.length === 0 && (
-                <p className="text-[11.5px] text-galla-ink-soft text-center mt-1.5">
-                  Select at least one item from the catalog
-                </p>
-              )}
-            </div>
+            {selectedItems.length === 0 && (
+              <p className="text-[11.5px] text-galla-ink-soft text-center mt-1.5">
+                Select at least one item from the catalog
+              </p>
+            )}
           </div>
         </aside>
 
@@ -3450,7 +3453,7 @@ export function NewOrderModal({
           onClick={() => setViewingPackage(null)}
         >
           <div
-            className="w-full max-w-[480px] bg-galla-surface border border-galla-line rounded-[8px] shadow-2xl flex flex-col max-h-[85vh] overflow-hidden animate-in zoom-in-95 duration-150"
+            className="w-full max-w-[480px] bg-galla-surface border border-galla-line rounded-[8px] shadow-2xl flex flex-col max-h-[85dvh] overflow-hidden animate-in zoom-in-95 duration-150"
             onClick={(e) => e.stopPropagation()}
           >
             {/* Header */}

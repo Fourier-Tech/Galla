@@ -384,20 +384,20 @@ export function ServicesTab({
       {/* MAIN CONTENT AREA */}
       {subView === "services" ? (
         /* SERVICES VIEW */
-        <div className="lg:bg-galla-surface lg:border lg:border-galla-line lg:rounded-[6px] lg:overflow-hidden lg:shadow-2xs bg-transparent border-0 rounded-none overflow-visible shadow-none">
+        <div className="xl:bg-galla-surface xl:border xl:border-galla-line xl:rounded-[6px] xl:overflow-hidden xl:shadow-2xs bg-transparent border-0 rounded-none overflow-visible shadow-none">
           {filteredServices.length > 0 ? (
             <>
-              {/* Desktop Table View (Hidden on mobile & tablet) */}
-              <div className="hidden lg:block overflow-x-auto">
-                <table className="w-full text-left border-collapse min-w-[760px] table-fixed">
+              {/* Desktop Table View (Visible on 1280px+) */}
+              <div className="hidden xl:block overflow-x-auto">
+                <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="border-b border-galla-line bg-galla-paper/70 text-[12px] font-medium text-galla-ink-soft">
-                    <th className={`${isReadOnly ? "w-[48%]" : "w-[42%]"} py-3.5 pl-6 pr-4 text-left font-medium`}>Service &amp; Notes</th>
-                    <th className={`${isReadOnly ? "w-[28%]" : "w-[24%]"} py-3.5 px-4 text-left font-medium`}>Category</th>
-                    <th className="w-[12%] py-3.5 px-4 text-right font-medium whitespace-nowrap">Price</th>
-                    <th className="w-[12%] py-3.5 px-4 text-center font-medium whitespace-nowrap">Status</th>
+                    <th className="py-3.5 pl-6 pr-4 text-left font-medium">Service &amp; Notes</th>
+                    <th className="py-3.5 px-4 text-left font-medium whitespace-nowrap">Category</th>
+                    <th className="py-3.5 px-4 text-right font-medium whitespace-nowrap">Price</th>
+                    <th className="py-3.5 px-4 text-center font-medium whitespace-nowrap">Status</th>
                     {!isReadOnly && (
-                      <th className="w-[10%] py-3.5 pl-4 pr-6 text-right font-medium whitespace-nowrap">Actions</th>
+                      <th className="py-3.5 pl-4 pr-6 text-right font-medium whitespace-nowrap">Actions</th>
                     )}
                   </tr>
                 </thead>
@@ -460,9 +460,12 @@ export function ServicesTab({
 
                         {/* Category */}
                         <td className="py-3.5 px-4 align-top">
-                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[4px] bg-galla-paper border border-galla-line text-[12px] font-sans text-galla-ink whitespace-nowrap">
+                          <span
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[4px] bg-galla-paper border border-galla-line text-[12px] font-sans text-galla-ink max-w-[190px] overflow-hidden"
+                            title={service.category}
+                          >
                             <Tag className="h-3.5 w-3.5 text-galla-ink-soft shrink-0" />
-                            <span>{service.category}</span>
+                            <span className="truncate">{service.category}</span>
                           </span>
                         </td>
 
@@ -564,8 +567,8 @@ export function ServicesTab({
               </table>
             </div>
 
-            {/* Mobile Service Cards (Visible on phones & tablets) */}
-            <div className="block lg:hidden space-y-3 p-1 pb-8">
+            {/* Mobile & Compact Laptop Service Cards (Visible below 1280px) */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 xl:hidden p-1 pb-8">
               {filteredServices.map((service) => {
                 const isExpanded = expandedServiceId === service.id;
                 const hasDesc = Boolean(service.description?.trim());

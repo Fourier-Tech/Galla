@@ -688,7 +688,13 @@ export function PurchaseOrdersView({
       </div>
 
       {/* Bills / Returns Container */}
-      <div className="lg:bg-galla-surface lg:border lg:border-galla-line lg:rounded-[6px] lg:overflow-hidden lg:shadow-2xs bg-transparent border-0 rounded-none overflow-visible shadow-none">
+      <div
+        className={
+          isReturnsFilter
+            ? "bg-galla-surface border border-galla-line rounded-[6px] overflow-hidden shadow-2xs"
+            : "xl:bg-galla-surface xl:border xl:border-galla-line xl:rounded-[6px] xl:overflow-hidden xl:shadow-2xs bg-transparent border-0 rounded-none overflow-visible shadow-none"
+        }
+      >
         {isReturnsFilter ? (
           /* Returns List View - matching Expenses Tab style */
           <div className="divide-y divide-galla-line">
@@ -827,10 +833,10 @@ export function PurchaseOrdersView({
         ) : (
           /* Desktop Table View - All Bills */
           <div className="overflow-x-auto">
-            {/* Desktop Table View (Hidden on mobile & tablet) */}
-            <div className="hidden lg:block min-w-[920px]">
+            {/* Desktop Table View (Visible on 1280px+) */}
+            <div className="hidden xl:block">
               {/* Desktop Table Header - Matching Orders Tab Layout */}
-              <div className="grid grid-cols-[115px_minmax(240px,1.5fr)_175px_140px_140px] gap-x-6 items-center px-[21px] py-[12px] bg-galla-paper/60 border-b border-galla-line text-[12px] font-medium text-galla-ink-soft">
+              <div className="grid grid-cols-[105px_minmax(210px,1.4fr)_165px_135px_135px] gap-x-4 items-center px-[21px] py-[12px] bg-galla-paper/60 border-b border-galla-line text-[12px] font-medium text-galla-ink-soft">
                 <span>Order / Bill</span>
                 <span>Supplier</span>
                 <span className="text-right">Settlement</span>
@@ -945,7 +951,7 @@ export function PurchaseOrdersView({
                     <div
                       key={po.id}
                       onClick={() => setSelectedBillForDetails(po)}
-                      className="grid grid-cols-[115px_minmax(240px,1.5fr)_175px_140px_140px] gap-x-6 items-center px-[21px] py-[16px] hover:bg-galla-paper/50 transition-colors cursor-pointer group"
+                      className="grid grid-cols-[105px_minmax(210px,1.4fr)_165px_135px_135px] gap-x-4 items-center px-[21px] py-[16px] hover:bg-galla-paper/50 transition-colors cursor-pointer group"
                     >
                       {/* Column 1: Order / Bill */}
                       <div className="space-y-0.5">
@@ -1269,8 +1275,14 @@ export function PurchaseOrdersView({
             </div>
           </div>
 
-          {/* Mobile Purchase Bill Cards (Visible on phones & tablets) */}
-          <div className="block lg:hidden space-y-3 p-1 pb-8">
+          {/* Mobile & Compact Laptop Purchase Bill Cards (Visible below 1280px) */}
+          <div
+            className={`xl:hidden p-1 pb-8 ${
+              !isLoading && paginatedOrders.length > 0
+                ? "grid grid-cols-1 md:grid-cols-2 gap-3"
+                : "space-y-3"
+            }`}
+          >
             {isLoading ? (
               <MobileCardSkeleton cards={4} />
             ) : paginatedOrders.length === 0 ? (

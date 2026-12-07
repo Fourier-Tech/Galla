@@ -958,12 +958,12 @@ export function OverviewTab({
           </div>
         </div>
 
-        <div className="flex-1 flex flex-col min-h-0 lg:bg-galla-surface lg:border lg:border-galla-line lg:rounded-[6px] lg:overflow-hidden lg:shadow-2xs">
-          <div className="lg:overflow-x-auto flex-1 flex flex-col min-h-0">
-            {/* Desktop Table View (Hidden on mobile & tablet) */}
-            <div className="hidden lg:flex min-w-[900px] flex-1 flex-col">
+        <div className="flex-1 flex flex-col min-h-0 xl:bg-galla-surface xl:border xl:border-galla-line xl:rounded-[6px] xl:overflow-hidden xl:shadow-2xs">
+          <div className="xl:overflow-x-auto flex-1 flex flex-col min-h-0">
+            {/* Desktop Table View (Visible on 1280px+) */}
+            <div className="hidden xl:flex min-w-0 flex-1 flex-col">
               {/* Sticky Table Header */}
-              <div className="shrink-0 grid grid-cols-[105px_minmax(190px,1fr)_195px_130px_225px] gap-x-5 items-center px-[21px] py-[11px] bg-galla-paper/70 border-b border-galla-line text-[12px] font-medium text-galla-ink-soft z-10">
+              <div className="shrink-0 grid grid-cols-[95px_minmax(175px,1fr)_185px_125px_210px] gap-x-4 items-center px-[21px] py-[11px] bg-galla-paper/70 border-b border-galla-line text-[12px] font-medium text-galla-ink-soft z-10">
                 <span>Order</span>
                 <span>Customer &amp; service</span>
                 <span className="text-right">Settlement</span>
@@ -995,7 +995,7 @@ export function OverviewTab({
                     <div
                       key={order.id}
                       onClick={() => setSelectedOrderDetails(order)}
-                      className="grid grid-cols-[105px_minmax(190px,1fr)_195px_130px_225px] gap-x-5 items-center px-[21px] py-[14px] hover:bg-galla-paper/50 transition-colors cursor-pointer"
+                      className="grid grid-cols-[95px_minmax(175px,1fr)_185px_125px_210px] gap-x-4 items-center px-[21px] py-[14px] hover:bg-galla-paper/50 transition-colors cursor-pointer"
                     >
                       <span className="tabular-nums text-[13px] font-normal text-galla-ink-soft">
                         {formatDisplayNumber(order.id)}
@@ -1626,8 +1626,15 @@ export function OverviewTab({
               </div>
             </div>
 
-            {/* Mobile Card Deck View (Independent Elevated Cards on Phone & Tablet) */}
-            <div data-bg-scroll="true" className="block lg:hidden overflow-y-auto flex-1 min-h-0 space-y-3 p-1 pb-8">
+            {/* Mobile & Compact Laptop Card Deck (Visible below 1280px) */}
+            <div
+              data-bg-scroll="true"
+              className={`xl:hidden overflow-y-auto flex-1 min-h-0 p-1 pb-8 ${
+                recent24hOrders.length > 0
+                  ? "grid grid-cols-1 md:grid-cols-2 gap-3 content-start"
+                  : "space-y-3"
+              }`}
+            >
               {recent24hOrders.map((order) => {
                 const refundBreakdown = getOrderRefundBreakdown(order);
                 const isPartialRefund = refundBreakdown.isPartialRefund;
