@@ -355,6 +355,101 @@ export function getWhatsAppUrl(
   return `https://api.whatsapp.com/send/?phone=${standardNumber}&text=${encodeURIComponent(trimmed)}`;
 }
 
+export interface ProductOrderStockCheck {
+  isInStock: boolean | undefined;
+  shortageItems: { name: string; needed: number; available: number }[];
+}
+
+/**
+ * Checks whether all unfulfilled retail product line items on an order
+ * are currently available in sellStock (`product.sell` / `product.stock`).
+ */
+export function checkOrderProductStockAvailability(
+  order?: {
+    type?: string;
+    lineItems?: {
+      itemType?: string;
+      itemId?: string;
+      name?: string;
+      quantity?: number;
+      fulfilled?: boolean;
+    }[];
+  } | null,
+  products?: {
+    id: number | string;
+    name?: string;
+    sell?: number;
+    stock?: number;
+  }[],
+): ProductOrderStockCheck {
+  if (!order || !products || products.length === 0) {
+    return { isInStock: undefined, shortageItems: [] };
+  }
+  const unfulfilledProducts = (order.lineItems || []).filter(
+    (li) => li.itemType === "product" && !li.fulfilled,
+  );
+  if (unfulfilledProducts.length === 0) {
+    return { isInStock: undefined, shortageItems: [] };
+  }
+
+  const byId = new Map<string, (typeof products)[number]>();
+  const byName = new Map<string, (typeof products)[number]>();
+  for (const p of products) {
+    byId.set(String(p.id), p);
+    if (p.name) byName.set(p.name.trim().toLowerCase(), p);
+  }
+
+  const requiredByKey = new Map<
+    string,
+    { name: string; needed: number; prod: (typeof products)[number] | undefined }
+  >();
+
+  for (const li of unfulfilledProducts) {
+    const matchedProd =
+      (li.itemId ? byId.get(String(li.itemId)) : undefined) ||
+      (li.name ? byName.get(li.name.trim().toLowerCase()) : undefined);
+    const key = matchedProd
+      ? `id:${matchedProd.id}`
+      : li.itemId
+        ? `raw:${li.itemId}`
+        : `name:${(li.name || "Product").trim().toLowerCase()}`;
+    const existing = requiredByKey.get(key);
+    const qty = Math.max(1, li.quantity || 1);
+    if (existing) {
+      existing.needed += qty;
+    } else {
+      requiredByKey.set(key, {
+        name: matchedProd?.name || li.name || "Product",
+        needed: qty,
+        prod: matchedProd,
+      });
+    }
+  }
+
+  const shortageItems: { name: string; needed: number; available: number }[] = [];
+  for (const entry of requiredByKey.values()) {
+    const available = entry.prod
+      ? typeof entry.prod.sell === "number"
+        ? entry.prod.sell
+        : typeof entry.prod.stock === "number"
+          ? entry.prod.stock
+          : 0
+      : 0;
+    if (available < entry.needed) {
+      shortageItems.push({
+        name: entry.name,
+        needed: entry.needed,
+        available,
+      });
+    }
+  }
+
+  return {
+    isInStock: shortageItems.length === 0,
+    shortageItems,
+  };
+}
+
 export function getWhatsAppReminderUrl(options: {
   phone?: string;
   customerName: string;
@@ -367,6 +462,7 @@ export function getWhatsAppReminderUrl(options: {
   pendingAmount?: number;
   isPaymentDue?: boolean;
   isReplacement?: boolean;
+  isProductInStock?: boolean;
   isTomorrow?: boolean;
   isToday?: boolean;
   isOverdue?: boolean;
@@ -460,6 +556,20 @@ export function getWhatsAppReminderUrl(options: {
         : "";
 
     if (isToday || isOverdue || !formattedDate) {
+      if (options.isProductInStock === false) {
+        const dateContext = formattedDate
+          ? isToday
+            ? ` (scheduled for pickup *today, ${formattedDate}*)`
+            : ` (scheduled for pickup on *${formattedDate}*)`
+          : "";
+        const message =
+          `Hello ${customerName}! 👋\n\n` +
+          `We are very sorry for the inconvenience regarding your product order${orderRef}${productInfo} from *${salon}*${dateContext}.\n\n` +
+          `Unfortunately, your ordered item is currently out of stock and has not arrived yet. Please *do not visit the store yet* to avoid an unnecessary trip — we will notify you as soon as your product arrives and is ready for pickup!\n\n` +
+          `Thank you for your patience and understanding. 🙏`;
+        return getWhatsAppUrl(options.phone, message);
+      }
+
       const message =
         `Hello ${customerName}! 👋\n\n` +
         `Great news! Your product order${orderRef}${productInfo} is available at *${salon}* and ready for pickup! 🛍️${balanceLine}\n\n` +
@@ -469,6 +579,15 @@ export function getWhatsAppReminderUrl(options: {
     }
 
     if (isTomorrow) {
+      if (options.isProductInStock === false) {
+        const message =
+          `Hello ${customerName}! 👋\n\n` +
+          `We are sorry for the delay regarding your product order${orderRef}${productInfo} from *${salon}* (scheduled for *tomorrow, ${formattedDate}*${timeStr}).\n\n` +
+          `Your ordered item has not arrived in stock yet, so please *wait for our confirmation before visiting* — we will notify you as soon as it is ready for pickup!\n\n` +
+          `Thank you for your patience. 🙏`;
+        return getWhatsAppUrl(options.phone, message);
+      }
+
       const message =
         `Hello ${customerName}! 👋\n\n` +
         `This is an update from *${salon}* regarding your product order${orderRef}${productInfo}.\n\n` +
@@ -533,6 +652,9 @@ export function getWhatsAppRescheduleUrl(options: {
   newTime?: string;
   orderType?: "Product sale" | "Service booking" | "Package sale" | string;
   isReplacement?: boolean;
+  isPaymentDue?: boolean;
+  isProductInStock?: boolean;
+  pendingAmount?: number;
   productName?: string;
 }): string | null {
   const formattedDate = formatBookingDate(options.newDate);
@@ -545,23 +667,50 @@ export function getWhatsAppRescheduleUrl(options: {
   const displayId = options.orderNumber ? formatDisplayNumber(options.orderNumber) : "";
   const orderStr = displayId ? ` (#${displayId})` : "";
   const itemStr = options.productName ? ` for *${options.productName}*` : "";
+  const newUrgency = getBookingUrgency(options.newDate);
 
   if (options.isReplacement) {
+    const isScheduledToday = newUrgency?.tone === "today";
+    const closingLine =
+      isScheduledToday && options.isProductInStock !== false
+        ? `Please let us know when you would like to visit us today to collect your replacement!`
+        : `We will notify you as soon as your item arrives and is ready for pickup!`;
     const message =
       `Hello ${customerName}! 👋\n\n` +
       `This is an update from *${salon}* regarding your replacement${itemStr}${orderStr}.\n\n` +
       `Your expected replacement pickup date has been updated to *${formattedDate}*${timeStr}.\n\n` +
-      `We will notify you as soon as your item arrives and is ready for pickup!\n\n` +
+      `${closingLine}\n\n` +
+      `Thank you!`;
+    return getWhatsAppUrl(options.phone, message);
+  }
+
+  if (options.isPaymentDue) {
+    const dueStr =
+      options.pendingAmount && options.pendingAmount > 0
+        ? ` of *${formatRupee(options.pendingAmount)}*`
+        : "";
+    const message =
+      `Hello ${customerName}! 👋\n\n` +
+      `This is an update from *${salon}* regarding your pending balance${dueStr}${orderStr}.\n\n` +
+      `Your payment due date has been updated to *${formattedDate}*.\n\n` +
       `Thank you!`;
     return getWhatsAppUrl(options.phone, message);
   }
 
   if (options.orderType === "Product sale") {
+    if (options.isProductInStock === false) {
+      const message =
+        `Hello ${customerName}! 👋\n\n` +
+        `We are sorry for the delay regarding your product order${itemStr}${orderStr} from *${salon}*.\n\n` +
+        `Since your item is currently out of stock, your expected pickup date has been rescheduled to *${formattedDate}*${timeStr}. Please *wait for our confirmation message before visiting* — we will notify you as soon as your product arrives and is ready for pickup!\n\n` +
+        `Thank you for your patience! 🙏`;
+      return getWhatsAppUrl(options.phone, message);
+    }
+
     const message =
       `Hello ${customerName}! 👋\n\n` +
       `This is an update from *${salon}* regarding your product order${itemStr}${orderStr}.\n\n` +
-      `Your scheduled pickup date has been updated to *${formattedDate}*${timeStr}.\n\n` +
-      `Please let us know if you have any questions or need to adjust your timing.\n\n` +
+      `Your scheduled pickup date has been updated to *${formattedDate}*${timeStr}. Please let us know if you have any questions or need to adjust your timing.\n\n` +
       `Thank you!`;
     return getWhatsAppUrl(options.phone, message);
   }
@@ -734,6 +883,50 @@ export function getSupplierWhatsAppReminderUrl(options: {
 
   // Fallback: no specific pending delivery or payment reason -> blank chat
   return getWhatsAppUrl(options.phone);
+}
+
+export function getSupplierWhatsAppRescheduleUrl(options: {
+  phone?: string;
+  supplierName: string;
+  salonName?: string;
+  dealerInvoiceNumber?: string;
+  newDate: Date | string | undefined;
+  newTime?: string;
+  isDueMode?: boolean;
+  amountPending?: number;
+}): string | null {
+  const formattedDate = formatBookingDate(options.newDate);
+  if (!formattedDate) return null;
+
+  const salon = options.salonName?.trim() || "our salon";
+  const supplierName = options.supplierName?.trim() || "Supplier";
+  const dealerInv = options.dealerInvoiceNumber?.trim();
+  const billReference = dealerInv
+    ? `your Bill / Invoice *#${dealerInv}*`
+    : `our stock purchase`;
+  const formattedTime = formatAppointmentTime(options.newTime);
+  const timeStr = formattedTime ? ` at *${formattedTime}*` : "";
+
+  if (options.isDueMode) {
+    const dueStr =
+      options.amountPending && options.amountPending > 0
+        ? ` (Pending Balance: *${formatRupee(options.amountPending)}*)`
+        : "";
+    const message =
+      `Hello ${supplierName}! 👋\n\n` +
+      `This is an update from *${salon}* regarding ${billReference}${dueStr}.\n\n` +
+      `Our payment due date has been updated to *${formattedDate}*.\n\n` +
+      `Thank you!`;
+    return getWhatsAppUrl(options.phone, message);
+  }
+
+  const message =
+    `Hello ${supplierName}! 👋\n\n` +
+    `This is an update from *${salon}* regarding ${billReference}.\n\n` +
+    `Our expected delivery schedule has been updated to *${formattedDate}*${timeStr}.\n\n` +
+    `Please let us know if there are any changes from your side.\n\n` +
+    `Thank you!`;
+  return getWhatsAppUrl(options.phone, message);
 }
 
 export type BillStatusKey = "advance" | "completed" | "pending";

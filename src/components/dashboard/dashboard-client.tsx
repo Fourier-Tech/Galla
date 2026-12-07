@@ -1869,6 +1869,7 @@ export function DashboardClient({
             <CustomersTab
               customers={customers}
               orders={orders}
+              products={products}
               salonName={salonProfile?.name || salonName}
               onOpenSettle={(order) => setSettleOrder(order)}
               onOpenRefund={(order) => setRefundOrder(order)}
@@ -1919,6 +1920,7 @@ export function DashboardClient({
           isOpen={isAdvanceBookingsOpen}
           onClose={() => setIsAdvanceBookingsOpen(false)}
           salonName={salonProfile.name || salonName}
+          products={products}
           onOpenSettle={(order) => setSettleOrder(order)}
           onOpenReschedule={(order) => setRescheduleOrder(order)}
           onOpenRefund={(order) => setRefundOrder(order)}
@@ -1982,6 +1984,7 @@ export function DashboardClient({
         isOpen={Boolean(rescheduleOrder)}
         onClose={() => setRescheduleOrder(null)}
         salonName={salonProfile.name || salonName}
+        products={products}
         onRescheduleSuccess={handleRescheduleOrder}
         zIndex="z-[80]"
       />

@@ -1,9 +1,13 @@
 "use client";
 
 import React from "react";
-import { DashboardOrder } from "@/types/dashboard";
+import { DashboardOrder, DashboardProduct } from "@/types/dashboard";
 import { rescheduleOrderAction } from "@/app/dashboard/actions";
-import { formatDisplayNumber, getOrderPendingDue } from "@/lib/utils";
+import {
+  formatDisplayNumber,
+  getOrderPendingDue,
+  checkOrderProductStockAvailability,
+} from "@/lib/utils";
 import { BaseRescheduleModal } from "./base-reschedule-modal";
 
 interface RescheduleOrderModalProps {
@@ -12,6 +16,7 @@ interface RescheduleOrderModalProps {
   onClose: () => void;
   onRescheduleSuccess: (updatedOrder: DashboardOrder) => void;
   salonName?: string;
+  products?: DashboardProduct[];
   zIndex?: string;
 }
 
@@ -21,6 +26,7 @@ export function RescheduleOrderModal({
   onClose,
   onRescheduleSuccess,
   salonName,
+  products,
   zIndex,
 }: RescheduleOrderModalProps) {
   if (!isOpen || !order) return null;
@@ -39,6 +45,10 @@ export function RescheduleOrderModal({
   const effectiveDueAmount = getOrderPendingDue(order);
 
   const isProductSale = order.type === "Product sale";
+  const isProductInStock =
+    isProductSale && !isReplacementOrder && !isDueOrder
+      ? checkOrderProductStockAvailability(order, products).isInStock
+      : undefined;
 
   const title = isReplacementOrder
     ? order.scheduledFor
@@ -90,6 +100,7 @@ export function RescheduleOrderModal({
       orderType={order.type}
       isReplacement={isReplacementOrder}
       isPaymentDue={isDueOrder}
+      isProductInStock={isProductInStock}
       productName={order.itemsSummary}
       orderNumber={formatDisplayNumber(order.id)}
       dueAmount={effectiveDueAmount > 0 ? effectiveDueAmount : undefined}

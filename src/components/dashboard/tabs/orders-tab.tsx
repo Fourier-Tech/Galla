@@ -39,6 +39,7 @@ import {
   getOrderPendingDue,
   getOrderEffectiveStatus,
   getOrderEffectiveBilling,
+  checkOrderProductStockAvailability,
   applyClearedDueOrderUpdate,
   handleUnauthorizedResponse,
 } from "@/lib/utils";
@@ -971,6 +972,11 @@ export function OrdersTab({
                           ? (isToday || isOverdue)
                           : (isToday || isTomorrow || isOverdue);
 
+                        const isProductInStock =
+                          isProductSale && showContactOptions && !isReplacementOrder && !isDueOrder
+                            ? checkOrderProductStockAvailability(order, products).isInStock
+                            : undefined;
+
                         const waUrl = showContactOptions
                           ? getWhatsAppReminderUrl({
                             phone: order.customerPhone,
@@ -983,6 +989,7 @@ export function OrdersTab({
                             orderId: order.id,
                             pendingAmount: effectiveDue,
                             isReplacement: isReplacementOrder,
+                            isProductInStock,
                             isTomorrow: isTomorrow,
                             isToday: isToday,
                             isOverdue: isOverdue,
@@ -1035,7 +1042,9 @@ export function OrdersTab({
                                       isReplacementOrder
                                         ? "Notify customer that replacement product has arrived via WhatsApp"
                                         : isProductSale
-                                          ? "Send pickup ready notification via WhatsApp"
+                                          ? isProductInStock === false
+                                            ? "Product out of stock — send delay apology asking customer not to arrive yet via WhatsApp"
+                                            : "Send pickup ready notification via WhatsApp"
                                           : isOverdue
                                             ? "Send overdue booking follow-up via WhatsApp"
                                             : "Send appointment reminder via WhatsApp"
@@ -1337,6 +1346,11 @@ export function OrdersTab({
                     : isToday || isTomorrow || isOverdue)
             );
 
+            const isProductInStock =
+              isProductSale && showContactOptions && !isReplacementOrder && !isDueOrder
+                ? checkOrderProductStockAvailability(order, products).isInStock
+                : undefined;
+
             const waUrl = showContactOptions
               ? getWhatsAppReminderUrl({
                   phone: order.customerPhone,
@@ -1350,6 +1364,7 @@ export function OrdersTab({
                   pendingAmount: effectiveDue,
                   isPaymentDue: isDueOrder,
                   isReplacement: isReplacementOrder,
+                  isProductInStock,
                   isTomorrow: isTomorrow,
                   isToday: isToday,
                   isOverdue: isOverdue,
@@ -1470,7 +1485,9 @@ export function OrdersTab({
                                 : isReplacementOrder
                                   ? "Notify customer replacement product arrived via WhatsApp"
                                   : isProductSale
-                                    ? "Send pickup ready notification via WhatsApp"
+                                    ? isProductInStock === false
+                                      ? "Product out of stock — send delay apology asking customer not to arrive yet via WhatsApp"
+                                      : "Send pickup ready notification via WhatsApp"
                                     : isOverdue
                                       ? "Send overdue booking follow-up via WhatsApp"
                                       : "Send appointment reminder via WhatsApp"
@@ -1635,6 +1652,7 @@ export function OrdersTab({
         onClose={() => setReschedulingOrder(null)}
         onRescheduleSuccess={handleRescheduleSuccess}
         salonName={salonName}
+        products={products}
       />
 
       {/* Order Details Modal */}
@@ -1642,6 +1660,7 @@ export function OrdersTab({
         order={selectedOrderDetails}
         isOpen={Boolean(selectedOrderDetails)}
         orders={orders}
+        products={products}
         onClose={() => setSelectedOrderDetails(null)}
         salonName={salonName}
         onOpenSettle={onOpenSettle}

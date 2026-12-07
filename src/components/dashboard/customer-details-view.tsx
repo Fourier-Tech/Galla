@@ -20,7 +20,7 @@ import {
   RotateCcw,
   MapPin,
 } from "lucide-react";
-import { DashboardCustomer, DashboardOrder } from "@/types/dashboard";
+import { DashboardCustomer, DashboardOrder, DashboardProduct } from "@/types/dashboard";
 import { getCustomerOrdersAction } from "@/app/dashboard/actions";
 import { formatRupee, formatDisplayNumber, formatNoteDisplay, calculatePendingAmount, getOrderEffectiveBilling, getOrderPendingDue, getBookingUrgency, canOrderBeRefunded, getWhatsAppUrl } from "@/lib/utils";
 import { StatusPill } from "@/components/dashboard/status-pill";
@@ -65,6 +65,7 @@ interface CustomerDetailsViewProps {
   onBack: () => void;
   salonName?: string;
   globalOrders?: DashboardOrder[];
+  products?: DashboardProduct[];
   onOpenSettle?: (order: DashboardOrder) => void;
   onOpenRefund?: (order: DashboardOrder) => void;
   onOpenReschedule?: (order: DashboardOrder) => void;
@@ -76,6 +77,7 @@ export function CustomerDetailsView({
   onBack,
   salonName,
   globalOrders,
+  products,
   onOpenSettle,
   onOpenRefund,
   onOpenReschedule,
@@ -772,6 +774,7 @@ export function CustomerDetailsView({
         isOpen={Boolean(selectedOrder)}
         onClose={() => setSelectedOrder(null)}
         salonName={salonName}
+        products={products}
         onOpenSettle={onOpenSettle}
         onOpenRefund={onOpenRefund}
         onOpenReschedule={(ord) => {
@@ -785,6 +788,7 @@ export function CustomerDetailsView({
         isOpen={Boolean(rescheduleOrder)}
         onClose={() => setRescheduleOrder(null)}
         salonName={salonName}
+        products={products}
         onRescheduleSuccess={(updated) => {
           setOrders((prev) =>
             prev.map((o) => (o.id === updated.id ? { ...o, ...updated } : o))

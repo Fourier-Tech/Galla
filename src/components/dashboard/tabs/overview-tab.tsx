@@ -6,7 +6,7 @@ import { DashboardOrder, DashboardProduct, DashboardSupplier, DashboardPurchaseO
 import { StatBlock } from "@/components/dashboard/stat-block";
 import { StatusPill } from "@/components/dashboard/status-pill";
 import { OrderScheduleBadge } from "@/components/dashboard/order-schedule-badge";
-import { formatRupee, calculatePendingAmount, getOrderPendingDue, getOrderEffectiveStatus, getOrderEffectiveBilling, formatBookingDate, formatAppointmentTime, getBookingUrgency, getWhatsAppReminderUrl, formatDisplayNumber, formatNoteDisplay, getBillStatus, canOrderBeRefunded, canOrderBeModified24h, canOrderBeDeleted24h, getOrderRefundBreakdown, checkIsToday, computeOrderTodayPaid } from "@/lib/utils";
+import { formatRupee, calculatePendingAmount, getOrderPendingDue, getOrderEffectiveStatus, getOrderEffectiveBilling, checkOrderProductStockAvailability, formatBookingDate, formatAppointmentTime, getBookingUrgency, getWhatsAppReminderUrl, formatDisplayNumber, formatNoteDisplay, getBillStatus, canOrderBeRefunded, canOrderBeModified24h, canOrderBeDeleted24h, getOrderRefundBreakdown, checkIsToday, computeOrderTodayPaid } from "@/lib/utils";
 import { RescheduleOrderModal } from "@/components/dashboard/modals/reschedule-order-modal";
 import { OrderDetailsModal } from "@/components/dashboard/modals/order-details-modal";
 import { ChangeReplacementDateModal } from "@/components/dashboard/modals/change-replacement-date-modal";
@@ -1253,6 +1253,11 @@ export function OverviewTab({
                             ? (isToday || isOverdue)
                             : (isToday || isTomorrow || isOverdue);
 
+                          const isProductInStock =
+                            isProductSale && showContactOptions && !isReplacementOrder && !isPaymentDueOrder
+                              ? checkOrderProductStockAvailability(order, products).isInStock
+                              : undefined;
+
                           const waUrl = showContactOptions
                             ? getWhatsAppReminderUrl({
                               phone: order.customerPhone,
@@ -1265,6 +1270,7 @@ export function OverviewTab({
                               orderId: order.id,
                               pendingAmount: effectiveDue,
                               isReplacement: isReplacementOrder,
+                              isProductInStock,
                               isTomorrow: isTomorrow,
                               isToday: isToday,
                               isOverdue: isOverdue,
@@ -1322,7 +1328,9 @@ export function OverviewTab({
                                         isReplacementOrder
                                           ? "Notify customer that replacement product has arrived via WhatsApp"
                                           : isProductSale
-                                            ? "Send pickup ready notification via WhatsApp"
+                                            ? isProductInStock === false
+                                              ? "Product out of stock — send delay apology asking customer not to arrive yet via WhatsApp"
+                                              : "Send pickup ready notification via WhatsApp"
                                             : isOverdue
                                               ? "Send overdue booking follow-up via WhatsApp"
                                               : "Send appointment reminder via WhatsApp"
@@ -1678,6 +1686,11 @@ export function OverviewTab({
                         : isToday || isTomorrow || isOverdue)
                 );
 
+                const isProductInStock =
+                  isProductSale && showContactOptions && !isReplacementOrder && !isDueOrder
+                    ? checkOrderProductStockAvailability(order, products).isInStock
+                    : undefined;
+
                 const waUrl = showContactOptions
                   ? getWhatsAppReminderUrl({
                       phone: order.customerPhone,
@@ -1691,6 +1704,7 @@ export function OverviewTab({
                       pendingAmount: effectiveDue,
                       isPaymentDue: isDueOrder,
                       isReplacement: isReplacementOrder,
+                      isProductInStock,
                       isTomorrow: isTomorrow,
                       isToday: isToday,
                       isOverdue: isOverdue,
@@ -1811,7 +1825,9 @@ export function OverviewTab({
                                     : isReplacementOrder
                                       ? "Notify customer replacement product arrived via WhatsApp"
                                       : isProductSale
-                                        ? "Send pickup ready notification via WhatsApp"
+                                        ? isProductInStock === false
+                                          ? "Product out of stock — send delay apology asking customer not to arrive yet via WhatsApp"
+                                          : "Send pickup ready notification via WhatsApp"
                                         : isOverdue
                                           ? "Send overdue booking follow-up via WhatsApp"
                                           : "Send appointment reminder via WhatsApp"
@@ -1951,6 +1967,7 @@ export function OverviewTab({
         isOpen={Boolean(reschedulingOrder)}
         onClose={() => setReschedulingOrder(null)}
         salonName={salonName}
+        products={products}
         onRescheduleSuccess={(updated) => {
           setSelectedOrderDetails((prev) =>
             prev && prev.id === updated.id ? updated : prev
@@ -1966,6 +1983,7 @@ export function OverviewTab({
         order={selectedOrderDetails}
         isOpen={Boolean(selectedOrderDetails)}
         orders={orders}
+        products={products}
         onClose={() => setSelectedOrderDetails(null)}
         salonName={salonName}
         onOpenSettle={onOpenSettle}

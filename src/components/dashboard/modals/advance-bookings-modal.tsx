@@ -21,7 +21,7 @@ import {
   Plus,
   X,
 } from "lucide-react";
-import { DashboardOrder } from "@/types/dashboard";
+import { DashboardOrder, DashboardProduct } from "@/types/dashboard";
 import { getAdvanceBookingsForMonthAction } from "@/app/dashboard/actions";
 import { OrderDetailsModal } from "@/components/dashboard/modals/order-details-modal";
 import { RescheduleOrderModal } from "@/components/dashboard/modals/reschedule-order-modal";
@@ -34,6 +34,7 @@ import {
   formatDisplayNumber,
   formatRupee,
   getWhatsAppReminderUrl,
+  checkOrderProductStockAvailability,
 } from "@/lib/utils";
 
 /**
@@ -142,6 +143,7 @@ interface AdvanceBookingsModalProps {
   isOpen: boolean;
   onClose: () => void;
   salonName?: string;
+  products?: DashboardProduct[];
   onOpenSettle?: (order: DashboardOrder) => void;
   onOpenReschedule?: (order: DashboardOrder) => void;
   onOpenRefund?: (order: DashboardOrder) => void;
@@ -154,6 +156,7 @@ export function AdvanceBookingsModal({
   isOpen,
   onClose,
   salonName,
+  products = [],
   onOpenSettle,
   onOpenReschedule,
   onOpenRefund,
@@ -803,6 +806,10 @@ export function AdvanceBookingsModal({
                   const isReplacement =
                     effStatus === "replacement_pending" || effStatus === "replacement";
                   const isProductSale = order.type === "Product sale";
+                  const isProductInStock =
+                    isProductSale && !isReplacement
+                      ? checkOrderProductStockAvailability(order, products).isInStock
+                      : undefined;
                   const waUrl = getWhatsAppReminderUrl({
                     phone: order.customerPhone,
                     customerName: order.customer,
@@ -814,12 +821,15 @@ export function AdvanceBookingsModal({
                     orderId: order.id,
                     pendingAmount: getOrderPendingDue(order),
                     isReplacement,
+                    isProductInStock,
                     isOverdue: true,
                   });
                   const waTitle = isReplacement
                     ? "Notify customer replacement product is ready via WhatsApp"
                     : isProductSale
-                      ? "Send pickup ready follow-up via WhatsApp"
+                      ? isProductInStock === false
+                        ? "Product out of stock — send delay apology asking customer not to arrive yet via WhatsApp"
+                        : "Send pickup ready follow-up via WhatsApp"
                       : "Send overdue appointment follow-up via WhatsApp";
 
                   return (
@@ -1490,6 +1500,7 @@ export function AdvanceBookingsModal({
           isOpen={!!selectedOrderDetails}
           onClose={() => setSelectedOrderDetails(null)}
           salonName={salonName}
+          products={products}
           onOpenSettle={onOpenSettle}
           onOpenReschedule={(order) => {
             if (onOpenReschedule) {
@@ -1509,6 +1520,7 @@ export function AdvanceBookingsModal({
           order={reschedulingOrder}
           isOpen={Boolean(reschedulingOrder)}
           onClose={() => setReschedulingOrder(null)}
+          products={products}
           onRescheduleSuccess={(updated) => {
             // Update local orders list
             setOrders((prev) =>

@@ -3458,6 +3458,7 @@ export function NewOrderModal({
           order={inspectingOrder}
           isOpen={Boolean(inspectingOrder)}
           onClose={() => setInspectingOrder(null)}
+          products={liveProducts}
           zIndex="z-[70]"
         />
       )}

@@ -1045,6 +1045,7 @@ export function SupplierDetailsView({
       <ReschedulePurchaseOrderModal
         po={reschedulingState?.po || null}
         mode={reschedulingState?.mode}
+        salonName={salonName}
         isOpen={Boolean(reschedulingState)}
         onClose={() => setReschedulingState(null)}
         onRescheduleSuccess={handleRescheduleSuccess}

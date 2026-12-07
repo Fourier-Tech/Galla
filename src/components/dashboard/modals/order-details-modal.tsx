@@ -24,7 +24,7 @@ import {
   ChevronDown,
   ChevronUp,
 } from "lucide-react";
-import { DashboardOrder, OrderStatus } from "@/types/dashboard";
+import { DashboardOrder, DashboardProduct, OrderStatus } from "@/types/dashboard";
 import { StatusPill } from "@/components/dashboard/status-pill";
 import {
   formatRupee,
@@ -33,6 +33,7 @@ import {
   getWhatsAppReminderUrl,
   getWhatsAppUrl,
   getBookingUrgency,
+  checkOrderProductStockAvailability,
   formatDisplayNumber,
   formatNoteDisplay,
   canOrderBeRefunded,
@@ -57,6 +58,7 @@ interface OrderDetailsModalProps {
   onOpenEdit?: (order: DashboardOrder) => void;
   onOpenDelete?: (order: DashboardOrder) => void;
   orders?: DashboardOrder[];
+  products?: DashboardProduct[];
   zIndex?: string;
 }
 
@@ -79,6 +81,7 @@ export function OrderDetailsModal({
   onOpenEdit,
   onOpenDelete,
   orders = [],
+  products = [],
   zIndex = "z-50",
 }: OrderDetailsModalProps) {
   const [returningItemIndex, setReturningItemIndex] = useState<number | null>(null);
@@ -240,14 +243,22 @@ export function OrderDetailsModal({
     (isDueOrder && (!order.scheduledFor || isToday || isOverdue))
   );
 
+  const isProductSale = order.type === "Product sale";
+  const isProductInStock =
+    isAdvance && isProductSale && !isReplacement
+      ? checkOrderProductStockAvailability(order, products).isInStock
+      : undefined;
+
   const waTitle = !shouldPrefillMsg
     ? "Open WhatsApp chat"
     : isReplacement
       ? "Notify customer about replacement via WhatsApp"
       : isDueOrder
         ? "Send pending balance reminder via WhatsApp"
-        : order.type === "Product sale"
-          ? "Send pickup notification via WhatsApp"
+        : isProductSale
+          ? isProductInStock === false
+            ? "Product out of stock — send delay apology asking customer not to arrive yet via WhatsApp"
+            : "Send pickup notification via WhatsApp"
           : isOverdue
             ? "Send overdue booking follow-up via WhatsApp"
             : "Send appointment reminder via WhatsApp";
@@ -266,6 +277,7 @@ export function OrderDetailsModal({
         pendingAmount: dueAmount,
         isPaymentDue: isDueOrder,
         isReplacement: isReplacement,
+        isProductInStock,
         isTomorrow: isTomorrow,
         isToday: isToday,
         isOverdue: isOverdue,
