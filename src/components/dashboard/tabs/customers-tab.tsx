@@ -2,14 +2,15 @@
 
 import React, { useState, useMemo } from "react";
 import { Search, ChevronLeft, ChevronRight, AlertCircle, Phone, MessageSquare, Plus } from "lucide-react";
-import { DashboardCustomer, DashboardOrder } from "@/types/dashboard";
-import { formatRupee, formatNoteDisplay } from "@/lib/utils";
+import { DashboardCustomer, DashboardOrder, DashboardProduct } from "@/types/dashboard";
+import { formatRupee, formatNoteDisplay, getWhatsAppUrl } from "@/lib/utils";
 import { CustomerDetailsView } from "@/components/dashboard/customer-details-view";
 import { CustomerModal } from "@/components/dashboard/modals/customer-modal";
 
 interface CustomersTabProps {
   customers: DashboardCustomer[];
   orders?: DashboardOrder[];
+  products?: DashboardProduct[];
   salonName?: string;
   onOpenSettle?: (order: DashboardOrder) => void;
   onOpenRefund?: (order: DashboardOrder) => void;
@@ -21,6 +22,7 @@ interface CustomersTabProps {
 export function CustomersTab({
   customers,
   orders,
+  products,
   salonName,
   onOpenSettle,
   onOpenRefund,
@@ -113,6 +115,7 @@ export function CustomersTab({
           onBack={() => setSelectedCustomer(null)}
           salonName={salonName}
           globalOrders={orders}
+          products={products}
           onOpenSettle={onOpenSettle}
           onOpenRefund={onOpenRefund}
           onOpenReschedule={onOpenReschedule}
@@ -265,12 +268,7 @@ export function CustomersTab({
               : "C";
 
             const cleanedPhone = customer.phone ? customer.phone.replace(/\D/g, "") : "";
-            const standardNumber =
-              cleanedPhone.length === 10
-                ? `91${cleanedPhone}`
-                : cleanedPhone.startsWith("0") && cleanedPhone.length === 11
-                ? `91${cleanedPhone.slice(1)}`
-                : cleanedPhone;
+            const blankWaUrl = getWhatsAppUrl(customer.phone);
 
             return (
               <div
@@ -344,9 +342,9 @@ export function CustomersTab({
                         <span>Call</span>
                       </a>
                     )}
-                    {cleanedPhone && (
+                    {blankWaUrl && (
                       <a
-                        href={`https://api.whatsapp.com/send/?phone=${standardNumber}`}
+                        href={blankWaUrl}
                         onClick={(e) => e.stopPropagation()}
                         target="_blank"
                         rel="noopener noreferrer"

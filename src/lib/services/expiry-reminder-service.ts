@@ -4,6 +4,7 @@ import { Tenant } from "@/lib/db/models/tenant.model";
 import { User } from "@/lib/db/models/user.model";
 import { Product } from "@/lib/db/models/product.model";
 import { sendEmail, GALLA_EMAIL_IDENTITIES } from "@/lib/email/email-service";
+import { escapeHtml } from "@/lib/email/templates/base-layout";
 
 export interface ExpiryDigestResult {
   success: boolean;
@@ -159,8 +160,8 @@ export async function sendExpiryDigest(
       return `
         <tr style="border-bottom: 1px solid #f1f5f9;">
           <td style="padding: 6px 4px; vertical-align: middle;">
-            <div style="font-weight: 600; color: #0f172a; font-size: 13px;">${item.name}</div>
-            <div style="font-size: 11px; color: #64748b;">${item.category || "General"}</div>
+            <div style="font-weight: 600; color: #0f172a; font-size: 13px;">${escapeHtml(item.name)}</div>
+            <div style="font-size: 11px; color: #64748b;">${escapeHtml(item.category || "General")}</div>
           </td>
           <td style="padding: 6px 4px; text-align: center; vertical-align: middle; font-size: 12px; color: #334155;">
             <div>Sell: <strong>${item.stock ?? 0}</strong></div>
@@ -182,7 +183,7 @@ export async function sendExpiryDigest(
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <title>Stock Expiry Digest — ${tenant.name}</title>
+  <title>Stock Expiry Digest — ${escapeHtml(tenant.name)}</title>
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
 </head>
 <body style="margin: 0; padding: 12px 0; background-color: #f8fafc; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; -webkit-font-smoothing: antialiased;">
@@ -210,7 +211,7 @@ export async function sendExpiryDigest(
 
     <!-- Body text -->
     <p style="margin: 0 0 10px 0; font-size: 13px; line-height: 1.45; color: #334155;">
-      The following products at <strong>${tenant.name}</strong> are reaching expiration within the next <strong>${windowDays} days</strong>. Please review your shelf inventory to prioritize usage or arrange supplier returns.
+      The following products at <strong>${escapeHtml(tenant.name)}</strong> are reaching expiration within the next <strong>${windowDays} days</strong>. Please review your shelf inventory to prioritize usage or arrange supplier returns.
     </p>
 
     <!-- Expiring Items Table -->

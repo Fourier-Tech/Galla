@@ -20,9 +20,9 @@ import {
   RotateCcw,
   MapPin,
 } from "lucide-react";
-import { DashboardCustomer, DashboardOrder } from "@/types/dashboard";
+import { DashboardCustomer, DashboardOrder, DashboardProduct } from "@/types/dashboard";
 import { getCustomerOrdersAction } from "@/app/dashboard/actions";
-import { formatRupee, formatDisplayNumber, formatNoteDisplay, calculatePendingAmount, getOrderEffectiveBilling, getOrderPendingDue, getBookingUrgency, canOrderBeRefunded } from "@/lib/utils";
+import { formatRupee, formatDisplayNumber, formatNoteDisplay, calculatePendingAmount, getOrderEffectiveBilling, getOrderPendingDue, getBookingUrgency, canOrderBeRefunded, getWhatsAppUrl } from "@/lib/utils";
 import { StatusPill } from "@/components/dashboard/status-pill";
 import { ListRowSkeleton } from "@/components/ui/skeleton";
 import { OrderDetailsModal } from "@/components/dashboard/modals/order-details-modal";
@@ -65,6 +65,7 @@ interface CustomerDetailsViewProps {
   onBack: () => void;
   salonName?: string;
   globalOrders?: DashboardOrder[];
+  products?: DashboardProduct[];
   onOpenSettle?: (order: DashboardOrder) => void;
   onOpenRefund?: (order: DashboardOrder) => void;
   onOpenReschedule?: (order: DashboardOrder) => void;
@@ -76,6 +77,7 @@ export function CustomerDetailsView({
   onBack,
   salonName,
   globalOrders,
+  products,
   onOpenSettle,
   onOpenRefund,
   onOpenReschedule,
@@ -280,16 +282,7 @@ export function CustomerDetailsView({
 
   // Direct WhatsApp Link (Blank chat)
   const directWaUrl = useMemo(() => {
-    const cleaned = customer.phone.replace(/\D/g, "");
-    if (!cleaned) return null;
-    // ponytail: Assumes Indian 10-digit mobile numbers (+91). Upgrade path: Add country code support to tenant profile if expanding internationally.
-    const standardNumber =
-      cleaned.length === 10
-        ? `91${cleaned}`
-        : cleaned.startsWith("0") && cleaned.length === 11
-        ? `91${cleaned.slice(1)}`
-        : cleaned;
-    return `https://api.whatsapp.com/send/?phone=${standardNumber}`;
+    return getWhatsAppUrl(customer.phone);
   }, [customer.phone]);
 
   const effectiveAddress = useMemo(() => {
@@ -781,6 +774,7 @@ export function CustomerDetailsView({
         isOpen={Boolean(selectedOrder)}
         onClose={() => setSelectedOrder(null)}
         salonName={salonName}
+        products={products}
         onOpenSettle={onOpenSettle}
         onOpenRefund={onOpenRefund}
         onOpenReschedule={(ord) => {
@@ -794,6 +788,7 @@ export function CustomerDetailsView({
         isOpen={Boolean(rescheduleOrder)}
         onClose={() => setRescheduleOrder(null)}
         salonName={salonName}
+        products={products}
         onRescheduleSuccess={(updated) => {
           setOrders((prev) =>
             prev.map((o) => (o.id === updated.id ? { ...o, ...updated } : o))

@@ -24,14 +24,16 @@ import {
   ChevronDown,
   ChevronUp,
 } from "lucide-react";
-import { DashboardOrder, OrderStatus } from "@/types/dashboard";
+import { DashboardOrder, DashboardProduct, OrderStatus } from "@/types/dashboard";
 import { StatusPill } from "@/components/dashboard/status-pill";
 import {
   formatRupee,
   formatBookingDate,
   formatAppointmentTime,
   getWhatsAppReminderUrl,
+  getWhatsAppUrl,
   getBookingUrgency,
+  checkOrderProductStockAvailability,
   formatDisplayNumber,
   formatNoteDisplay,
   canOrderBeRefunded,
@@ -56,6 +58,7 @@ interface OrderDetailsModalProps {
   onOpenEdit?: (order: DashboardOrder) => void;
   onOpenDelete?: (order: DashboardOrder) => void;
   orders?: DashboardOrder[];
+  products?: DashboardProduct[];
   zIndex?: string;
 }
 
@@ -78,6 +81,7 @@ export function OrderDetailsModal({
   onOpenEdit,
   onOpenDelete,
   orders = [],
+  products = [],
   zIndex = "z-50",
 }: OrderDetailsModalProps) {
   const [returningItemIndex, setReturningItemIndex] = useState<number | null>(null);
@@ -228,8 +232,36 @@ export function OrderDetailsModal({
   const isOverdue = urgency?.tone === "overdue";
   const isScheduledDateArrived = !order.scheduledFor || (urgency !== null && urgency.daysAway <= 0);
 
-  // Prefill reminder text for advance booking, payment due, or replacement orders
-  const shouldPrefillMsg = isAdvance || isDue || isReplacement;
+  // Only treat as a payment-due reminder when the order is not awaiting advance appointment or replacement delivery
+  const isDueOrder = !isAdvance && !isReplacement && isDue;
+
+  // Prefill message ONLY when the order has an immediate actionable reason right now;
+  // completed, cancelled, or far-future orders open a clean blank WhatsApp chat.
+  const shouldPrefillMsg = Boolean(
+    (isReplacement && (isToday || isTomorrow || isOverdue || !order.scheduledFor)) ||
+    (isAdvance && (isToday || isTomorrow || isOverdue)) ||
+    (isDueOrder && (!order.scheduledFor || isToday || isOverdue))
+  );
+
+  const isProductSale = order.type === "Product sale";
+  const isProductInStock =
+    isAdvance && isProductSale && !isReplacement
+      ? checkOrderProductStockAvailability(order, products).isInStock
+      : undefined;
+
+  const waTitle = !shouldPrefillMsg
+    ? "Open WhatsApp chat"
+    : isReplacement
+      ? "Notify customer about replacement via WhatsApp"
+      : isDueOrder
+        ? "Send pending balance reminder via WhatsApp"
+        : isProductSale
+          ? isProductInStock === false
+            ? "Product out of stock — send delay apology asking customer not to arrive yet via WhatsApp"
+            : "Send pickup notification via WhatsApp"
+          : isOverdue
+            ? "Send overdue booking follow-up via WhatsApp"
+            : "Send appointment reminder via WhatsApp";
 
   const waUrl = order.customerPhone
     ? shouldPrefillMsg
@@ -243,22 +275,14 @@ export function OrderDetailsModal({
         productName: order.itemsSummary,
         orderId: order.id,
         pendingAmount: dueAmount,
-        isPaymentDue: isDue,
+        isPaymentDue: isDueOrder,
         isReplacement: isReplacement,
+        isProductInStock,
         isTomorrow: isTomorrow,
         isToday: isToday,
+        isOverdue: isOverdue,
       })
-      : (() => {
-        // ponytail: Assumes Indian 10-digit mobile numbers (+91). Upgrade path: Add country code support to tenant profile if expanding internationally.
-        const cleaned = order.customerPhone.replace(/\D/g, "");
-        const standardNumber =
-          cleaned.length === 10
-            ? `91${cleaned}`
-            : cleaned.startsWith("0") && cleaned.length === 11
-              ? `91${cleaned.slice(1)}`
-              : cleaned;
-        return `https://api.whatsapp.com/send/?phone=${standardNumber}`;
-      })()
+      : getWhatsAppUrl(order.customerPhone)
     : null;
 
   const formatDateTime = (dateStr?: string) => {
@@ -472,10 +496,10 @@ export function OrderDetailsModal({
                       target="_blank"
                       rel="noopener noreferrer"
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[5px] text-[13px] font-medium bg-emerald-50 text-emerald-800 border border-emerald-300 hover:bg-emerald-100 transition-all shadow-2xs"
-                      title="Open WhatsApp message"
+                      title={waTitle}
                     >
                       <MessageSquare className="h-3.5 w-3.5 text-emerald-700" />
-                      <span>WhatsApp</span>
+                      <span>{shouldPrefillMsg ? "WhatsApp Msg" : "WhatsApp"}</span>
                     </a>
                   )}
                 </div>

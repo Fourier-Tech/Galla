@@ -21,7 +21,7 @@ import {
   Plus,
   X,
 } from "lucide-react";
-import { DashboardOrder } from "@/types/dashboard";
+import { DashboardOrder, DashboardProduct } from "@/types/dashboard";
 import { getAdvanceBookingsForMonthAction } from "@/app/dashboard/actions";
 import { OrderDetailsModal } from "@/components/dashboard/modals/order-details-modal";
 import { RescheduleOrderModal } from "@/components/dashboard/modals/reschedule-order-modal";
@@ -34,6 +34,7 @@ import {
   formatDisplayNumber,
   formatRupee,
   getWhatsAppReminderUrl,
+  checkOrderProductStockAvailability,
 } from "@/lib/utils";
 
 /**
@@ -142,6 +143,7 @@ interface AdvanceBookingsModalProps {
   isOpen: boolean;
   onClose: () => void;
   salonName?: string;
+  products?: DashboardProduct[];
   onOpenSettle?: (order: DashboardOrder) => void;
   onOpenReschedule?: (order: DashboardOrder) => void;
   onOpenRefund?: (order: DashboardOrder) => void;
@@ -154,6 +156,7 @@ export function AdvanceBookingsModal({
   isOpen,
   onClose,
   salonName,
+  products = [],
   onOpenSettle,
   onOpenReschedule,
   onOpenRefund,
@@ -799,6 +802,14 @@ export function AdvanceBookingsModal({
             {showOverdueDrawer && (
               <div className="mt-3 pt-3 border-t border-amber-200/80 grid grid-cols-1 md:grid-cols-2 gap-2.5">
                 {overdueOrders.map((order) => {
+                  const effStatus = getOrderEffectiveStatus(order);
+                  const isReplacement =
+                    effStatus === "replacement_pending" || effStatus === "replacement";
+                  const isProductSale = order.type === "Product sale";
+                  const isProductInStock =
+                    isProductSale && !isReplacement
+                      ? checkOrderProductStockAvailability(order, products).isInStock
+                      : undefined;
                   const waUrl = getWhatsAppReminderUrl({
                     phone: order.customerPhone,
                     customerName: order.customer,
@@ -808,7 +819,18 @@ export function AdvanceBookingsModal({
                     orderType: order.type as any,
                     productName: order.itemsSummary,
                     orderId: order.id,
+                    pendingAmount: getOrderPendingDue(order),
+                    isReplacement,
+                    isProductInStock,
+                    isOverdue: true,
                   });
+                  const waTitle = isReplacement
+                    ? "Notify customer replacement product is ready via WhatsApp"
+                    : isProductSale
+                      ? isProductInStock === false
+                        ? "Product out of stock — send delay apology asking customer not to arrive yet via WhatsApp"
+                        : "Send pickup ready follow-up via WhatsApp"
+                      : "Send overdue appointment follow-up via WhatsApp";
 
                   return (
                     <div
@@ -871,7 +893,7 @@ export function AdvanceBookingsModal({
                             target="_blank"
                             rel="noopener noreferrer"
                             className="inline-flex items-center justify-center p-1.5 rounded-[4px] bg-[#25D366]/15 hover:bg-[#25D366]/25 text-[#128C7E] border border-[#25D366]/30 transition-colors cursor-pointer"
-                            title="Send WhatsApp Reminder"
+                            title={waTitle}
                           >
                             <MessageCircle className="h-3.5 w-3.5" />
                           </a>
@@ -1478,6 +1500,7 @@ export function AdvanceBookingsModal({
           isOpen={!!selectedOrderDetails}
           onClose={() => setSelectedOrderDetails(null)}
           salonName={salonName}
+          products={products}
           onOpenSettle={onOpenSettle}
           onOpenReschedule={(order) => {
             if (onOpenReschedule) {
@@ -1497,6 +1520,7 @@ export function AdvanceBookingsModal({
           order={reschedulingOrder}
           isOpen={Boolean(reschedulingOrder)}
           onClose={() => setReschedulingOrder(null)}
+          products={products}
           onRescheduleSuccess={(updated) => {
             // Update local orders list
             setOrders((prev) =>

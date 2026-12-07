@@ -10,6 +10,7 @@ interface ReschedulePurchaseOrderModalProps {
   po: DashboardPurchaseOrder | null;
   isOpen: boolean;
   mode?: "delivery" | "due_date";
+  salonName?: string;
   onClose: () => void;
   onRescheduleSuccess: (updatedPO: DashboardPurchaseOrder) => void;
 }
@@ -18,6 +19,7 @@ export function ReschedulePurchaseOrderModal({
   po,
   isOpen,
   mode,
+  salonName,
   onClose,
   onRescheduleSuccess,
 }: ReschedulePurchaseOrderModalProps) {
@@ -28,6 +30,7 @@ export function ReschedulePurchaseOrderModal({
       key={`${po.id}-${po.expectedDeliveryDate}-${po.deliveryTime}-${po.dueDate}-${mode}`}
       po={po}
       initialMode={mode}
+      salonName={salonName}
       isOpen={isOpen}
       onClose={onClose}
       onRescheduleSuccess={onRescheduleSuccess}
@@ -38,12 +41,14 @@ export function ReschedulePurchaseOrderModal({
 function ReschedulePurchaseOrderModalContent({
   po,
   initialMode,
+  salonName,
   isOpen,
   onClose,
   onRescheduleSuccess,
 }: {
   po: DashboardPurchaseOrder;
   initialMode?: "delivery" | "due_date";
+  salonName?: string;
   isOpen: boolean;
   onClose: () => void;
   onRescheduleSuccess: (updatedPO: DashboardPurchaseOrder) => void;
@@ -109,7 +114,14 @@ function ReschedulePurchaseOrderModalContent({
       title={title}
       referenceText={po.dealerInvoiceNumber ? `Invoice #${po.dealerInvoiceNumber}` : `Bill #${formatDisplayNumber(po.purchaseOrderNumber)}`}
       entityName={po.supplierName}
+      customerPhone={po.supplierPhone}
+      salonName={salonName}
+      isSupplier={true}
+      isPaymentDue={isDueMode}
+      dealerInvoiceNumber={po.dealerInvoiceNumber}
       dueAmount={po.amountPending > 0 ? po.amountPending : undefined}
+      totalAmount={po.totalAmount}
+      amountPaid={po.amountPaid}
       dueAmountLabel="Due"
       currentSlotLabel={currentSlotLabel}
       currentDate={currentScheduledDate}
