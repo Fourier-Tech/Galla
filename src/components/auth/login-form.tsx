@@ -2,6 +2,8 @@
 
 import React, { useState, useEffect, Suspense } from "react";
 import Image from "next/image";
+import Link from "next/link";
+import { LEGAL_NAV_LINKS } from "@/lib/legal/policies";
 import { useSearchParams } from "next/navigation";
 import { signIn } from "next-auth/react";
 import {
@@ -375,6 +377,17 @@ function LoginFormContent() {
         <div className="flex items-center gap-2 text-[11.5px] text-galla-ink-soft">
           <ShieldCheck className="h-3.5 w-3.5 text-galla-teal shrink-0" />
           <span>Two-tier authentication &amp; single-device counter security</span>
+        </div>
+        <div className="pt-2 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[11px] text-galla-ink-soft">
+          {LEGAL_NAV_LINKS.map((link) => (
+            <Link
+              key={link.href}
+              href={link.href}
+              className="hover:text-galla-ink hover:underline transition-colors"
+            >
+              {link.label}
+            </Link>
+          ))}
         </div>
       </div>
 

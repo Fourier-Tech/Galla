@@ -441,3 +441,25 @@ export const hqRefundEventSchema = z.object({
     .default("keep"),
   sendEmailNotice: z.boolean().optional().default(true),
 });
+
+// HQ: Provider Legal & Billing Firm Settings
+export const hqLegalSettingsSchema = z.object({
+  firmName: z.string().trim().min(2, "Firm name is required").max(120),
+  legalForm: z.string().trim().min(2, "Legal entity form is required").max(160),
+  udyamNumber: z.string().trim().min(3, "MSME Udyam number is required").max(60),
+  registeredAddress: z.string().trim().min(5, "Registered office address is required").max(400),
+  authorisedPartnerName: z.string().trim().min(2, "Authorised partner name is required").max(120),
+  grievanceOfficerName: z.string().trim().min(2, "Grievance officer name is required").max(120),
+  jurisdictionCity: z.string().trim().min(2, "Court jurisdiction city/state is required").max(120),
+  contactEmail: z.string().trim().toLowerCase().email("Valid contact email is required"),
+  isGstRegistered: z.boolean().default(false),
+  gstin: z.string().trim().toUpperCase().max(20).optional().default(""),
+});
+
+export const hqGenerateDocumentAuditSchema = z.object({
+  tenantId: z.string().trim().min(1, "Salon ID is required"),
+  docType: z.enum(["agreement", "receipt"]),
+  docRef: z.string().trim().min(1, "Document reference is required").max(60),
+  eventId: z.string().trim().nullable().optional(),
+  amount: z.number().min(0).max(10_000_000).nullable().optional(),
+});
