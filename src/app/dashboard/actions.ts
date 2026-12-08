@@ -5,7 +5,7 @@ import { after } from "next/server";
 import { ClientSession, Types } from "mongoose";
 import { z } from "zod";
 import { auth } from "@/auth";
-import { getRoleSession } from "@/lib/auth/role-session";
+import { getRoleSession, requireRoleSession } from "@/lib/auth/role-session";
 import { connectToDatabase } from "@/lib/db/mongodb";
 import { Tenant } from "@/lib/db/models/tenant.model";
 import { User } from "@/lib/db/models/user.model";
@@ -51,6 +51,7 @@ import {
   updateSupplierSchema,
   createCustomerSchema,
   updateCustomerSchema,
+  toggleCustomerFavoriteSchema,
   openProductUnitSchema,
   markProductUnitEmptySchema,
 } from "@/lib/validations/dashboard";
@@ -8677,6 +8678,7 @@ function mapCustomerToDashboard(customer: any): DashboardCustomer {
       typeof customer.stats?.outstandingBalance === "number"
         ? customer.stats.outstandingBalance
         : 0,
+    isFavorite: Boolean(customer.isFavorite),
     createdAt: customer.createdAt
       ? new Date(customer.createdAt).toISOString()
       : undefined,
@@ -8742,6 +8744,7 @@ export async function createCustomerAction(rawInput: unknown): Promise<{
       gender: input.gender || undefined,
       address: input.address?.trim() || undefined,
       notes: input.notes?.trim() || undefined,
+      isFavorite: Boolean(input.isFavorite),
       isActive: true,
       stats: {
         totalVisits: 0,
@@ -8848,6 +8851,9 @@ export async function updateCustomerAction(rawInput: unknown): Promise<{
     customer.gender = input.gender || undefined;
     customer.address = input.address?.trim() || undefined;
     customer.notes = input.notes?.trim() || undefined;
+    if (typeof input.isFavorite === "boolean") {
+      customer.isFavorite = input.isFavorite;
+    }
 
     await customer.save();
 
@@ -8881,6 +8887,71 @@ export async function updateCustomerAction(rawInput: unknown): Promise<{
   } catch (error) {
     console.error("Failed to update customer:", error);
     return { success: false, error: "Failed to update customer" };
+  }
+}
+
+export async function toggleCustomerFavoriteAction(rawInput: unknown): Promise<{
+  success: boolean;
+  customer?: DashboardCustomer;
+  error?: string;
+}> {
+  try {
+    const roleCheck = await requireRoleSession();
+    if (!roleCheck.ok) {
+      return { success: false, error: roleCheck.error };
+    }
+
+    const parseResult = toggleCustomerFavoriteSchema.safeParse(rawInput);
+    if (!parseResult.success) {
+      return {
+        success: false,
+        error: parseResult.error.issues[0]?.message || "Invalid favourite request",
+      };
+    }
+
+    const input = parseResult.data;
+    await connectToDatabase();
+
+    let filter: Record<string, unknown> | null = null;
+    if (input.id && Types.ObjectId.isValid(input.id)) {
+      filter = {
+        _id: new Types.ObjectId(input.id),
+        tenantId: roleCheck.tenantObjectId,
+        isActive: true,
+      };
+    } else if (input.phone) {
+      const normalizedPhone = formatPhoneNumber(input.phone);
+      filter = {
+        phone: normalizedPhone || input.phone,
+        tenantId: roleCheck.tenantObjectId,
+        isActive: true,
+      };
+    }
+
+    if (!filter) {
+      return { success: false, error: "Customer identifier is required" };
+    }
+
+    const updatedCustomer = await Customer.findOneAndUpdate(
+      filter,
+      { $set: { isFavorite: input.isFavorite } },
+      { returnDocument: "after" },
+    );
+
+    if (!updatedCustomer) {
+      return { success: false, error: "Customer profile not found" };
+    }
+
+    revalidatePath("/dashboard");
+    broadcastUpdate(roleCheck.tenantId, "customer_updated");
+
+    return {
+      success: true,
+      customer: mapCustomerToDashboard(updatedCustomer),
+    };
+  } catch (error) {
+    console.error("Failed to toggle customer favourite:", error);
+    return { success: false, error: "Failed to update favourite status" };
   }
 }
 

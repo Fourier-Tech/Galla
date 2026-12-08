@@ -403,6 +403,7 @@ export const createCustomerSchema = z.object({
   gender: z.enum(["female", "male", "other"]).optional(),
   address: z.string().optional(),
   notes: z.string().optional(),
+  isFavorite: z.boolean().optional(),
 });
 
 export type CreateCustomerInput = z.infer<typeof createCustomerSchema>;
@@ -413,6 +414,18 @@ export const updateCustomerSchema = createCustomerSchema.extend({
 });
 
 export type UpdateCustomerInput = z.infer<typeof updateCustomerSchema>;
+
+export const toggleCustomerFavoriteSchema = z
+  .object({
+    id: z.string().trim().optional(),
+    phone: z.string().trim().optional(),
+    isFavorite: z.boolean(),
+  })
+  .refine((data) => Boolean(data.id || data.phone), {
+    message: "Customer ID or phone number is required",
+  });
+
+export type ToggleCustomerFavoriteInput = z.infer<typeof toggleCustomerFavoriteSchema>;
 
 export const openProductUnitSchema = z.object({
   productId: z.string().min(1, "Product ID is required"),

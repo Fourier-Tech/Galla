@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
-import { X, User, AlertCircle, Loader2 } from "lucide-react";
+import { X, User, AlertCircle, Loader2, Star } from "lucide-react";
 import { DashboardCustomer } from "@/types/dashboard";
 import {
   createCustomerAction,
@@ -33,6 +33,7 @@ export function CustomerModal({
   const [gender, setGender] = useState<"female" | "male" | "other" | "">("");
   const [address, setAddress] = useState("");
   const [notes, setNotes] = useState("");
+  const [isFavorite, setIsFavorite] = useState(false);
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const isSubmittingRef = React.useRef(false);
@@ -47,6 +48,7 @@ export function CustomerModal({
       setGender(customerToEdit.gender || "");
       setAddress(customerToEdit.address || "");
       setNotes(customerToEdit.notes || "");
+      setIsFavorite(Boolean(customerToEdit.isFavorite));
     } else {
       setName("");
       setPhone("");
@@ -54,6 +56,7 @@ export function CustomerModal({
       setGender("");
       setAddress("");
       setNotes("");
+      setIsFavorite(false);
     }
     setErrorMsg(null);
   }, [customerToEdit, isOpen]);
@@ -100,6 +103,7 @@ export function CustomerModal({
         gender: gender ? gender : undefined,
         address: address.trim() || undefined,
         notes: notes.trim() || undefined,
+        isFavorite,
       };
       const res = customerToEdit
         ? await updateCustomerAction({
@@ -270,6 +274,24 @@ export function CustomerModal({
               className="w-full px-3 py-2 rounded-[5px] bg-galla-surface border border-galla-line text-[13px] font-sans text-galla-ink focus:border-galla-teal focus:ring-1 focus:ring-galla-teal outline-none resize-none"
             />
           </div>
+
+          {/* Favourite Group Toggle */}
+          <label className="flex items-center justify-between gap-3 rounded-[6px] border border-galla-line bg-galla-paper/50 px-3 py-2.5 cursor-pointer hover:bg-galla-paper transition-colors">
+            <span className="flex items-center gap-2 text-[13px] font-medium text-galla-ink">
+              <Star
+                className={`h-4 w-4 ${
+                  isFavorite ? "fill-amber-400 text-amber-500" : "text-galla-ink-soft"
+                }`}
+              />
+              <span>Add to Favourites</span>
+            </span>
+            <input
+              type="checkbox"
+              checked={isFavorite}
+              onChange={(e) => setIsFavorite(e.target.checked)}
+              className="h-4 w-4 rounded accent-galla-teal cursor-pointer"
+            />
+          </label>
 
           {/* Footer Actions */}
           <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-galla-line">

@@ -17,6 +17,7 @@ export interface ICustomer extends Document {
   address?: string;
   notes?: string;
   stats: ICustomerStats;
+  isFavorite?: boolean;
   isActive: boolean;
   createdAt: Date;
   updatedAt: Date;
@@ -79,6 +80,11 @@ const CustomerSchema = new Schema<ICustomer>(
         type: Date,
       },
     },
+    isFavorite: {
+      type: Boolean,
+      default: false,
+      index: true,
+    },
     isActive: {
       type: Boolean,
       default: true,
@@ -98,6 +104,11 @@ CustomerSchema.index({ tenantId: 1, isActive: 1, "stats.lastVisitAt": -1, update
 CustomerSchema.index({ tenantId: 1, isActive: 1, "stats.outstandingBalance": 1 });
 CustomerSchema.index({ tenantId: 1, isActive: 1, "stats.totalSpend": -1 });
 CustomerSchema.index({ tenantId: 1, isActive: 1, "stats.totalVisits": 1, "stats.lastVisitAt": -1 });
+CustomerSchema.index({ tenantId: 1, isActive: 1, isFavorite: 1 });
+
+if (process.env.NODE_ENV !== "production" && mongoose.models.Customer) {
+  delete (mongoose.models as Record<string, unknown>).Customer;
+}
 
 export const Customer: Model<ICustomer> =
   mongoose.models.Customer || mongoose.model<ICustomer>("Customer", CustomerSchema);

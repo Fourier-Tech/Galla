@@ -19,6 +19,7 @@ import {
   Pencil,
   RotateCcw,
   MapPin,
+  Star,
 } from "lucide-react";
 import { DashboardCustomer, DashboardOrder, DashboardProduct } from "@/types/dashboard";
 import { getCustomerOrdersAction } from "@/app/dashboard/actions";
@@ -70,6 +71,8 @@ interface CustomerDetailsViewProps {
   onOpenRefund?: (order: DashboardOrder) => void;
   onOpenReschedule?: (order: DashboardOrder) => void;
   onOpenEditCustomer?: (customer: DashboardCustomer) => void;
+  onToggleFavorite?: () => void;
+  isTogglingFavorite?: boolean;
 }
 
 export function CustomerDetailsView({
@@ -82,6 +85,8 @@ export function CustomerDetailsView({
   onOpenRefund,
   onOpenReschedule,
   onOpenEditCustomer,
+  onToggleFavorite,
+  isTogglingFavorite = false,
 }: CustomerDetailsViewProps) {
   const [orders, setOrders] = useState<DashboardOrder[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -309,6 +314,12 @@ export function CustomerDetailsView({
               <h2 className="text-[24px] font-bold tracking-[-0.01em] text-galla-ink">
                 {customer.name}
               </h2>
+              {customer.isFavorite && (
+                <span className="inline-flex items-center gap-1 text-[11.5px] font-medium px-2 py-0.5 rounded-full bg-amber-50 border border-amber-300 text-amber-800">
+                  <Star className="h-3 w-3 fill-amber-400 text-amber-500" />
+                  Favourite
+                </span>
+              )}
               <span className="text-[13px] tabular-nums font-normal px-2 py-0.5 rounded-[4px] bg-galla-paper border border-galla-line text-galla-ink-soft">
                 {customer.phone}
               </span>
@@ -329,7 +340,27 @@ export function CustomerDetailsView({
         </div>
 
         {/* Action Shortcuts */}
-        <div className="flex items-center gap-2 self-start sm:self-auto shrink-0">
+        <div className="flex items-center gap-2 self-start sm:self-auto shrink-0 flex-wrap">
+          {onToggleFavorite && (
+            <button
+              type="button"
+              disabled={isTogglingFavorite}
+              onClick={onToggleFavorite}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[5px] border font-sans text-[12.5px] font-medium shadow-2xs transition-all cursor-pointer disabled:opacity-50 ${
+                customer.isFavorite
+                  ? "bg-amber-50 border-amber-300 text-amber-800 hover:bg-amber-100"
+                  : "bg-galla-surface border-galla-line hover:bg-galla-paper text-galla-ink"
+              }`}
+              title={customer.isFavorite ? "Remove from favourites" : "Add to favourites"}
+            >
+              <Star
+                className={`h-3.5 w-3.5 ${
+                  customer.isFavorite ? "fill-amber-400 text-amber-500" : "text-amber-500"
+                }`}
+              />
+              <span>{customer.isFavorite ? "Favourited" : "Favourite"}</span>
+            </button>
+          )}
           {customer.phone && (
             <a
               href={`tel:${customer.phone.replace(/\s+/g, "")}`}

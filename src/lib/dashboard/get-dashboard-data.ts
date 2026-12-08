@@ -628,6 +628,7 @@ export async function getDashboardInitialData(
         : undefined,
       totalSpent: typeof c.stats?.totalSpend === "number" ? c.stats.totalSpend : 0,
       outstandingDue: typeof c.stats?.outstandingBalance === "number" ? c.stats.outstandingBalance : 0,
+      isFavorite: Boolean(c.isFavorite),
       createdAt: c.createdAt ? new Date(c.createdAt).toISOString() : undefined,
     };
   });

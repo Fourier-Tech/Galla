@@ -1,9 +1,11 @@
 "use client";
 
 import React, { useState, useMemo } from "react";
-import { Search, ChevronLeft, ChevronRight, AlertCircle, Phone, MessageSquare, Plus } from "lucide-react";
+import { Search, ChevronLeft, ChevronRight, AlertCircle, Phone, MessageSquare, Plus, Star } from "lucide-react";
 import { DashboardCustomer, DashboardOrder, DashboardProduct } from "@/types/dashboard";
 import { formatRupee, formatNoteDisplay, getWhatsAppUrl } from "@/lib/utils";
+import { toggleCustomerFavoriteAction } from "@/app/dashboard/actions";
+import { markLocalMutation } from "@/lib/realtime/mutation-guard";
 import { CustomerDetailsView } from "@/components/dashboard/customer-details-view";
 import { CustomerModal } from "@/components/dashboard/modals/customer-modal";
 
@@ -34,6 +36,8 @@ export function CustomersTab({
   const [customerToEdit, setCustomerToEdit] = useState<DashboardCustomer | null>(null);
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [search, setSearch] = useState("");
+  const [customerFilter, setCustomerFilter] = useState<"all" | "favorites" | "dues">("all");
+  const [togglingKey, setTogglingKey] = useState<string | null>(null);
   const [page, setPage] = useState(1);
   const pageSize = 20;
 
@@ -43,16 +47,33 @@ export function CustomersTab({
       phone: c.phone || "",
       outstandingDue: typeof c.outstandingDue === "number" ? c.outstandingDue : 0,
       totalSpent: typeof c.totalSpent === "number" ? c.totalSpent : 0,
+      isFavorite: Boolean(c.isFavorite),
     }));
   }, [customers]);
 
+  const filterCounts = useMemo(() => {
+    const favorites = formattedCustomers.filter((c) => c.isFavorite).length;
+    const dues = formattedCustomers.filter((c) => (c.outstandingDue || 0) > 0).length;
+    return {
+      all: formattedCustomers.length,
+      favorites,
+      dues,
+    };
+  }, [formattedCustomers]);
+
   const filteredCustomers = useMemo(() => {
     const term = search.toLowerCase().trim();
+    const statusFiltered = formattedCustomers.filter((c) => {
+      if (customerFilter === "favorites") return Boolean(c.isFavorite);
+      if (customerFilter === "dues") return (c.outstandingDue || 0) > 0;
+      return true;
+    });
+
     const baseList = !term
-      ? formattedCustomers
+      ? statusFiltered
       : (() => {
           const termDigits = term.replace(/\D/g, "");
-          return formattedCustomers.filter((c) => {
+          return statusFiltered.filter((c) => {
             const nameMatch = c.name.toLowerCase().includes(term);
             const phoneMatch = c.phone.toLowerCase().includes(term);
             const digitMatch = termDigits.length > 0 && c.phone.replace(/\D/g, "").includes(termDigits);
@@ -76,7 +97,62 @@ export function CustomersTab({
       if (nameComp !== 0) return nameComp;
       return (a.name || "").localeCompare(b.name || "");
     });
-  }, [formattedCustomers, search]);
+  }, [formattedCustomers, search, customerFilter]);
+
+  const handleToggleFavorite = async (
+    customer: DashboardCustomer,
+    e?: React.MouseEvent,
+  ) => {
+    e?.stopPropagation();
+    const rowKey = customer.id || customer.phone;
+    if (!rowKey || togglingKey === rowKey) return;
+
+    const nextFavorite = !customer.isFavorite;
+    setTogglingKey(rowKey);
+    markLocalMutation();
+
+    // Optimistic update in list + detail view
+    const optimisticCustomer = { ...customer, isFavorite: nextFavorite };
+    onUpdateCustomer?.(optimisticCustomer);
+    setSelectedCustomer((prev) =>
+      prev && (prev.id === customer.id || prev.phone === customer.phone)
+        ? { ...prev, isFavorite: nextFavorite }
+        : prev,
+    );
+
+    try {
+      const res = await toggleCustomerFavoriteAction({
+        id: customer.id,
+        phone: customer.phone,
+        isFavorite: nextFavorite,
+      });
+      if (res.success && res.customer) {
+        onUpdateCustomer?.(res.customer);
+        setSelectedCustomer((prev) =>
+          prev && (prev.id === res.customer!.id || prev.phone === res.customer!.phone)
+            ? { ...prev, ...res.customer! }
+            : prev,
+        );
+      } else {
+        // Revert optimistic toggle if server rejected
+        onUpdateCustomer?.(customer);
+        setSelectedCustomer((prev) =>
+          prev && (prev.id === customer.id || prev.phone === customer.phone)
+            ? { ...prev, isFavorite: Boolean(customer.isFavorite) }
+            : prev,
+        );
+      }
+    } catch {
+      onUpdateCustomer?.(customer);
+      setSelectedCustomer((prev) =>
+        prev && (prev.id === customer.id || prev.phone === customer.phone)
+          ? { ...prev, isFavorite: Boolean(customer.isFavorite) }
+          : prev,
+      );
+    } finally {
+      setTogglingKey((current) => (current === rowKey ? null : current));
+    }
+  };
 
   const totalCount = filteredCustomers.length;
   const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
@@ -119,6 +195,10 @@ export function CustomersTab({
           onOpenSettle={onOpenSettle}
           onOpenRefund={onOpenRefund}
           onOpenReschedule={onOpenReschedule}
+          onToggleFavorite={() => handleToggleFavorite(selectedCustomer)}
+          isTogglingFavorite={Boolean(
+            togglingKey && togglingKey === (selectedCustomer.id || selectedCustomer.phone),
+          )}
           onOpenEditCustomer={(c) => {
             setCustomerToEdit(c);
             setIsEditModalOpen(true);
@@ -176,6 +256,41 @@ export function CustomersTab({
             <span>Add Customer</span>
           </button>
         </div>
+      </div>
+
+      {/* Group Filter Tabs */}
+      <div className="flex items-center gap-2 overflow-x-auto pb-1">
+        {[
+          { id: "all" as const, label: `All Customers (${filterCounts.all})` },
+          { id: "favorites" as const, label: `Favourites (${filterCounts.favorites})`, hasStar: true },
+          { id: "dues" as const, label: `With Dues (${filterCounts.dues})` },
+        ].map((tab) => {
+          const active = customerFilter === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => {
+                setCustomerFilter(tab.id);
+                setPage(1);
+              }}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[6px] font-sans text-[13px] font-medium whitespace-nowrap border transition-all cursor-pointer shrink-0 ${
+                active
+                  ? "bg-galla-teal text-white border-galla-teal shadow-xs"
+                  : "bg-galla-surface text-galla-ink-soft border-galla-line hover:text-galla-ink hover:bg-galla-paper"
+              }`}
+            >
+              {tab.hasStar && (
+                <Star
+                  className={`h-3.5 w-3.5 ${
+                    active ? "fill-white text-white" : "fill-amber-400 text-amber-500"
+                  }`}
+                />
+              )}
+              <span>{tab.label}</span>
+            </button>
+          );
+        })}
       </div>
 
       {/* Customer List Container */}
@@ -248,6 +363,28 @@ export function CustomersTab({
                       Last visit: {customer.lastVisit}
                     </div>
                   </div>
+                  <button
+                    type="button"
+                    disabled={togglingKey === (customer.id || customer.phone)}
+                    onClick={(e) => handleToggleFavorite(customer, e)}
+                    aria-label={
+                      customer.isFavorite
+                        ? `Remove ${customer.name} from favourites`
+                        : `Add ${customer.name} to favourites`
+                    }
+                    title={
+                      customer.isFavorite ? "Remove from favourites" : "Add to favourites"
+                    }
+                    className={`h-8 w-8 rounded-[6px] flex items-center justify-center border transition-all cursor-pointer disabled:opacity-50 ${
+                      customer.isFavorite
+                        ? "bg-amber-50 border-amber-300 text-amber-500 hover:bg-amber-100"
+                        : "bg-galla-surface border-galla-line text-galla-ink-soft/60 hover:text-amber-500 hover:border-amber-300"
+                    }`}
+                  >
+                    <Star
+                      className={`h-4 w-4 ${customer.isFavorite ? "fill-amber-400 text-amber-500" : ""}`}
+                    />
+                  </button>
                   <ChevronRight className="h-4 w-4 text-galla-ink-soft/40 group-hover:text-galla-teal group-hover:translate-x-0.5 transition-all" />
                 </div>
               </div>
@@ -331,6 +468,28 @@ export function CustomersTab({
                   </div>
 
                   <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={togglingKey === (customer.id || customer.phone)}
+                      onClick={(e) => handleToggleFavorite(customer, e)}
+                      aria-label={
+                        customer.isFavorite
+                          ? `Remove ${customer.name} from favourites`
+                          : `Add ${customer.name} to favourites`
+                      }
+                      title={
+                        customer.isFavorite ? "Remove from favourites" : "Add to favourites"
+                      }
+                      className={`inline-flex items-center justify-center px-2 py-1.5 rounded-[5px] border transition-colors shadow-2xs active:scale-95 cursor-pointer disabled:opacity-50 ${
+                        customer.isFavorite
+                          ? "bg-amber-50 border-amber-300 text-amber-600 hover:bg-amber-100"
+                          : "bg-galla-surface border-galla-line text-galla-ink-soft hover:text-amber-500"
+                      }`}
+                    >
+                      <Star
+                        className={`h-3.5 w-3.5 ${customer.isFavorite ? "fill-amber-400 text-amber-500" : ""}`}
+                      />
+                    </button>
                     {cleanedPhone && (
                       <a
                         href={`tel:${cleanedPhone}`}
@@ -364,7 +523,9 @@ export function CustomersTab({
 
         {filteredCustomers.length === 0 && (
           <div className="p-12 text-center font-sans text-[13px] text-galla-ink-soft">
-            No customers match your search criteria.
+            {customerFilter === "favorites"
+              ? "No favourite customers yet. Click the star icon on any client to add them here."
+              : "No customers match your search criteria."}
           </div>
         )}
 

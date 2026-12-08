@@ -185,6 +185,7 @@ export interface DashboardCustomer {
   lastVisitRaw?: string;
   totalSpent?: number;
   outstandingDue?: number;
+  isFavorite?: boolean;
   createdAt?: string;
 }
 
