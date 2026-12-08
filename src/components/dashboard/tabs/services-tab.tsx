@@ -99,60 +99,70 @@ export function ServicesTab({
     return Array.from(set).sort();
   }, [services]);
 
+  // Services & Packages matched by search query (before category / package filter dropdown)
+  const searchMatchedServices = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return services;
+    return services.filter(
+      (s) =>
+        s.name.toLowerCase().includes(q) ||
+        s.category.toLowerCase().includes(q) ||
+        (s.description && s.description.toLowerCase().includes(q))
+    );
+  }, [services, searchQuery]);
+
   // Filter services
   const filteredServices = useMemo(() => {
-    return services.filter((s) => {
-      const matchesCategory =
-        selectedCategory === "all" || s.category.toLowerCase() === selectedCategory.toLowerCase();
-      const matchesSearch =
-        !searchQuery.trim() ||
-        s.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        s.category.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        (s.description && s.description.toLowerCase().includes(searchQuery.toLowerCase()));
-      return matchesCategory && matchesSearch;
-    });
-  }, [services, selectedCategory, searchQuery]);
+    return searchMatchedServices.filter(
+      (s) => selectedCategory === "all" || s.category.toLowerCase() === selectedCategory.toLowerCase()
+    );
+  }, [searchMatchedServices, selectedCategory]);
+
+  const searchMatchedPackages = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return packages;
+    return packages.filter(
+      (pkg) =>
+        pkg.name.toLowerCase().includes(q) ||
+        (pkg.description && pkg.description.toLowerCase().includes(q)) ||
+        pkg.services.some((s) => s.name.toLowerCase().includes(q)) ||
+        pkg.products.some((p) => p.name.toLowerCase().includes(q))
+    );
+  }, [packages, searchQuery]);
 
   // Filter packages
   const filteredPackages = useMemo(() => {
-    return packages.filter((pkg) => {
-      const matchesFilter =
+    return searchMatchedPackages.filter(
+      (pkg) =>
         packageFilter === "all" ||
         (packageFilter === "active" && pkg.isActive) ||
-        (packageFilter === "fixed" && pkg.pricingType === "fixed");
+        (packageFilter === "fixed" && pkg.pricingType === "fixed")
+    );
+  }, [searchMatchedPackages, packageFilter]);
 
-      const matchesSearch =
-        !searchQuery.trim() ||
-        pkg.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        (pkg.description && pkg.description.toLowerCase().includes(searchQuery.toLowerCase())) ||
-        pkg.services.some((s) => s.name.toLowerCase().includes(searchQuery.toLowerCase())) ||
-        pkg.products.some((p) => p.name.toLowerCase().includes(searchQuery.toLowerCase()));
-      return matchesFilter && matchesSearch;
-    });
-  }, [packages, packageFilter, searchQuery]);
-
-  // Quick stats
-  const activePackagesCount = packages.filter((p) => p.isActive).length;
-
-  // Category dropdown options
+  // Category dropdown options (scoped to active search query)
   const serviceCategoryOptions = useMemo(() => {
     return existingCategories.map((cat) => ({
       value: cat,
       label: cat,
-      count: services.filter((s) => s.category === cat).length,
+      count: searchMatchedServices.filter((s) => s.category === cat).length,
     }));
-  }, [existingCategories, services]);
+  }, [existingCategories, searchMatchedServices]);
 
   const packageFilterOptions = useMemo(
     () => [
-      { value: "active", label: "Active Deals", count: activePackagesCount },
+      {
+        value: "active",
+        label: "Active Deals",
+        count: searchMatchedPackages.filter((p) => p.isActive).length,
+      },
       {
         value: "fixed",
         label: "Fixed Deals",
-        count: packages.filter((p) => p.pricingType === "fixed").length,
+        count: searchMatchedPackages.filter((p) => p.pricingType === "fixed").length,
       },
     ],
-    [activePackagesCount, packages]
+    [searchMatchedPackages]
   );
 
   // Handlers for Services
@@ -313,7 +323,7 @@ export function ServicesTab({
               onChange={setSelectedCategory}
               options={serviceCategoryOptions}
               allLabel="All Categories"
-              totalCount={services.length}
+              totalCount={searchMatchedServices.length}
               className="sm:w-56 lg:w-64 shrink-0"
             />
           ) : (
@@ -322,7 +332,7 @@ export function ServicesTab({
               onChange={(val) => setPackageFilter(val as "all" | "active" | "fixed")}
               options={packageFilterOptions}
               allLabel="All Packages"
-              totalCount={packages.length}
+              totalCount={searchMatchedPackages.length}
               className="sm:w-52 lg:w-60 shrink-0"
             />
           )}

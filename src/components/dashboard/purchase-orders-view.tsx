@@ -202,33 +202,39 @@ export function PurchaseOrdersView({
     };
   }, [purchaseOrders]);
 
-  // Live status counts (matching Orders Tab)
-  const statusCounts = useMemo<Record<PurchaseBillFilterKey, number>>(() => {
-    return {
-      all: orders.length,
-      pending: orders.filter((o) => getBillStatus(o).statusKey === "pending").length,
-      advance: orders.filter((o) => getBillStatus(o).statusKey === "advance").length,
-      completed: orders.filter((o) => getBillStatus(o).statusKey === "completed").length,
-      returns: orders.reduce((sum, o) => sum + (o.returns?.length || 0), 0),
-    };
-  }, [orders]);
+  // Orders filtered by active date range & search query (before status pill filter)
+  const baseFilteredOrders = useMemo(() => {
+    return orders.filter((o) => {
+      if (startDate || endDate) {
+        const candidateDates: string[] = [
+          o.invoiceDate ? getLocalDateString(new Date(o.invoiceDate)) : "",
+          o.createdAt ? getLocalDateString(new Date(o.createdAt)) : "",
+          o.updatedAt ? getLocalDateString(new Date(o.updatedAt)) : "",
+          ...(o.payments || []).map((p) => (p.recordedAt ? getLocalDateString(new Date(p.recordedAt)) : "")),
+        ].filter((d): d is string => Boolean(d));
 
-  // Highlight advance tab strictly when advance order triggers Overview urgency (Today or Overdue)
-  const hasUrgentAdvance = useMemo(() => {
-    return orders.some((po) => {
-      // Must be an active advance bill awaiting delivery
-      if (getBillStatus(po).statusKey !== "advance") return false;
-      const targetDate = po.expectedDeliveryDate || po.dueDate || po.invoiceDate;
-      if (!targetDate) return false;
-      const urgency = getBookingUrgency(targetDate);
-      return urgency && (urgency.tone === "today" || urgency.tone === "overdue");
+        const matchesDateRange = candidateDates.some((d) => {
+          if (startDate && d < startDate) return false;
+          if (endDate && d > endDate) return false;
+          return true;
+        });
+
+        if (!matchesDateRange) return false;
+      }
+
+      const q = activeSearchQuery.trim().toLowerCase();
+      if (!q) return true;
+
+      const poNumMatch =
+        o.purchaseOrderNumber?.toLowerCase().includes(q) ||
+        formatDisplayNumber(o.purchaseOrderNumber)?.toLowerCase().includes(q);
+      const supMatch = o.supplierName?.toLowerCase().includes(q);
+      const invMatch = o.dealerInvoiceNumber?.toLowerCase().includes(q);
+      const noteMatch = o.notes?.toLowerCase().includes(q);
+      const itemMatch = o.items?.some((it) => it.productName.toLowerCase().includes(q));
+      return Boolean(poNumMatch || supMatch || invMatch || noteMatch || itemMatch);
     });
-  }, [orders]);
-
-  const stats = useMemo(() => {
-    const totalPending = orders.reduce((sum, o) => sum + (o.amountPending || 0), 0);
-    return { totalPending, pendingCount: statusCounts.pending };
-  }, [orders, statusCounts]);
+  }, [orders, startDate, endDate, activeSearchQuery]);
 
   // ponytail: In-memory flatten of PO returns for ledger filtering. Ceiling: client-side memory if PO returns exceed thousands. Upgrade path: dedicated indexed server endpoint /api/purchase-orders/returns.
   const filteredReturnEntries = useMemo(() => {
@@ -278,44 +284,45 @@ export function PurchaseOrdersView({
     });
   }, [orders, startDate, endDate, activeSearchQuery, sortOrder]);
 
+  // Live status counts scoped to active date range & search query (matching Orders Tab)
+  const statusCounts = useMemo<Record<PurchaseBillFilterKey, number>>(() => {
+    return {
+      all: baseFilteredOrders.length,
+      pending: baseFilteredOrders.filter((o) => getBillStatus(o).statusKey === "pending").length,
+      advance: baseFilteredOrders.filter((o) => getBillStatus(o).statusKey === "advance").length,
+      completed: baseFilteredOrders.filter((o) => getBillStatus(o).statusKey === "completed").length,
+      returns: filteredReturnEntries.length,
+    };
+  }, [baseFilteredOrders, filteredReturnEntries.length]);
+
+  // Highlight advance tab strictly when advance order triggers Overview urgency (Today or Overdue)
+  const hasUrgentAdvance = useMemo(() => {
+    return baseFilteredOrders.some((po) => {
+      // Must be an active advance bill awaiting delivery
+      if (getBillStatus(po).statusKey !== "advance") return false;
+      const targetDate = po.expectedDeliveryDate || po.dueDate || po.invoiceDate;
+      if (!targetDate) return false;
+      const urgency = getBookingUrgency(targetDate);
+      return urgency && (urgency.tone === "today" || urgency.tone === "overdue");
+    });
+  }, [baseFilteredOrders]);
+
+  const stats = useMemo(() => {
+    const totalPending = orders.reduce((sum, o) => sum + (o.amountPending || 0), 0);
+    const pendingCount = orders.filter((o) => getBillStatus(o).statusKey === "pending").length;
+    return { totalPending, pendingCount };
+  }, [orders]);
+
   // Filtered and sorted orders (for all, pending, advance, completed)
   const filteredOrders = useMemo(() => {
-    const result = orders.filter((o) => {
+    const result = baseFilteredOrders.filter((o) => {
       if (activeFilter === "returns") {
         if (!o.returns || o.returns.length === 0) return false;
       } else if (activeFilter !== "all") {
         const { statusKey } = getBillStatus(o);
         if (statusKey !== activeFilter) return false;
       }
-
-      if (startDate || endDate) {
-        const candidateDates: string[] = [
-          o.invoiceDate ? getLocalDateString(new Date(o.invoiceDate)) : "",
-          o.createdAt ? getLocalDateString(new Date(o.createdAt)) : "",
-          o.updatedAt ? getLocalDateString(new Date(o.updatedAt)) : "",
-          ...(o.payments || []).map((p) => (p.recordedAt ? getLocalDateString(new Date(p.recordedAt)) : "")),
-        ].filter((d): d is string => Boolean(d));
-
-        const matchesDateRange = candidateDates.some((d) => {
-          if (startDate && d < startDate) return false;
-          if (endDate && d > endDate) return false;
-          return true;
-        });
-
-        if (!matchesDateRange) return false;
-      }
-
-      const q = activeSearchQuery.trim().toLowerCase();
-      if (!q) return true;
-
-      const poNumMatch =
-        o.purchaseOrderNumber?.toLowerCase().includes(q) ||
-        formatDisplayNumber(o.purchaseOrderNumber)?.toLowerCase().includes(q);
-      const supMatch = o.supplierName?.toLowerCase().includes(q);
-      const invMatch = o.dealerInvoiceNumber?.toLowerCase().includes(q);
-      const noteMatch = o.notes?.toLowerCase().includes(q);
-      const itemMatch = o.items?.some((it) => it.productName.toLowerCase().includes(q));
-      return Boolean(poNumMatch || supMatch || invMatch || noteMatch || itemMatch);
+      return true;
     });
 
     return result.sort((a, b) => {
@@ -330,7 +337,7 @@ export function PurchaseOrdersView({
       const timeB = getEffectiveTime(b);
       return sortOrder === "newest" ? timeB - timeA : timeA - timeB;
     });
-  }, [orders, activeFilter, startDate, endDate, sortOrder, activeSearchQuery]);
+  }, [baseFilteredOrders, activeFilter, sortOrder]);
 
   const isReturnsFilter = activeFilter === "returns";
   const totalCount = isReturnsFilter ? filteredReturnEntries.length : filteredOrders.length;

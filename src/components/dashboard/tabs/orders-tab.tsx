@@ -194,19 +194,21 @@ export function OrdersTab({
         setTotalCount((prev) => prev + matchingNew.length);
       }
 
-      // Increment status counts instead of wiping them out with orders.length
-      setStatusCounts((prevCounts) => {
-        const next = { ...prevCounts };
-        for (const no of newOrders) {
-          next.all = (next.all || 0) + 1;
-          if (no.status === "advance_paid") {
-            next.advance_paid = (next.advance_paid || 0) + 1;
-          } else if (no.status in next) {
-            next[no.status] = (next[no.status] || 0) + 1;
+      // Only increment unfiltered statusCounts directly when no date/search filters are active
+      if (!searchQuery && !startDate && !endDate) {
+        setStatusCounts((prevCounts) => {
+          const next = { ...prevCounts };
+          for (const no of newOrders) {
+            next.all = (next.all || 0) + 1;
+            if (no.status === "advance_paid") {
+              next.advance_paid = (next.advance_paid || 0) + 1;
+            } else if (no.status in next) {
+              next[no.status] = (next[no.status] || 0) + 1;
+            }
           }
-        }
-        return next;
-      });
+          return next;
+        });
+      }
 
       if (isDefaultView) {
         setDisplayedOrders(orders);
@@ -240,7 +242,9 @@ export function OrdersTab({
 
   if (initialStatusCounts !== undefined && initialStatusCounts !== prevInitialStatusCounts) {
     setPrevInitialStatusCounts(initialStatusCounts);
-    setStatusCounts(initialStatusCounts);
+    if (!searchQuery && !startDate && !endDate) {
+      setStatusCounts(initialStatusCounts);
+    }
   }
 
   const handleComplete = async (id: string) => {
@@ -664,6 +668,12 @@ export function OrdersTab({
               setEndDate("");
               setFilter("all");
               setDisplayedOrders(orders);
+              if (initialStatusCounts) {
+                setStatusCounts(initialStatusCounts);
+              }
+              if (initialTotalCount !== undefined) {
+                setTotalCount(initialTotalCount);
+              }
             }}
             className="ml-auto text-[12.5px] font-sans text-galla-teal hover:underline font-medium cursor-pointer"
           >

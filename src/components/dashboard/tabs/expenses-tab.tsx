@@ -166,17 +166,19 @@ export function ExpensesTab({
 
   if (initialTotalCount !== undefined && initialTotalCount !== prevInitialTotalCount) {
     setPrevInitialTotalCount(initialTotalCount);
-    setTotalCount(initialTotalCount);
+    if (isDefaultView) setTotalCount(initialTotalCount);
   }
 
   if (initialCategoryCounts !== undefined && initialCategoryCounts !== prevInitialCategoryCounts) {
     setPrevInitialCategoryCounts(initialCategoryCounts);
-    setCategoryCounts(initialCategoryCounts);
+    if (!searchQuery && !startDate && !endDate) {
+      setCategoryCounts(initialCategoryCounts);
+    }
   }
 
   if (initialTotalAmount !== undefined && initialTotalAmount !== prevInitialTotalAmount) {
     setPrevInitialTotalAmount(initialTotalAmount);
-    setFilteredTotal(initialTotalAmount);
+    if (isDefaultView) setFilteredTotal(initialTotalAmount);
   }
 
   // Fast GET fetch for expenses pagination & filters (auto-abort stale queries)
@@ -567,7 +569,17 @@ export function ExpensesTab({
               setEndDate("");
               setFilter("all");
               setDisplayedExpenses(expenses);
-              setFilteredTotal(expenses.reduce((sum, e) => sum + e.amount, 0));
+              if (initialCategoryCounts) {
+                setCategoryCounts(initialCategoryCounts);
+              }
+              if (initialTotalCount !== undefined) {
+                setTotalCount(initialTotalCount);
+              }
+              setFilteredTotal(
+                initialTotalAmount !== undefined
+                  ? initialTotalAmount
+                  : expenses.reduce((sum, e) => sum + e.amount, 0)
+              );
             }}
             className="ml-auto text-[12.5px] font-sans text-galla-teal hover:underline font-medium cursor-pointer"
           >

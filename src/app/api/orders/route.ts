@@ -50,23 +50,10 @@ export async function GET(request: Request) {
     const { page, pageSize, status, search, startDate, endDate } = parsedQuery.data;
     const sortOrder = parsedQuery.data.sortOrder === "oldest" ? "oldest" : "newest";
 
-    const conditions: Record<string, unknown>[] = [
+    const baseConditions: Record<string, unknown>[] = [
       { tenantId },
       { isDeleted: { $ne: true } },
     ];
-
-    // Status filter
-    if (status && status !== "all") {
-      if (status === "advance_paid") {
-        conditions.push({ status: "advance_paid" });
-      } else if (status === "replacement") {
-        conditions.push({
-          status: { $in: ["replacement", "replacement_pending", "replacement_completed"] },
-        });
-      } else {
-        conditions.push({ status });
-      }
-    }
 
     // Date range filter: matches creation OR activity date (completion, payment settlement, refund, or updates)
     if (startDate || endDate) {
@@ -81,7 +68,7 @@ export async function GET(request: Request) {
       } else if (endDate) {
         dateFilter.$lte = new Date(`${endDate}T23:59:59.999+05:30`);
       }
-      conditions.push({
+      baseConditions.push({
         $or: [
           { orderDate: dateFilter },
           { createdAt: dateFilter },
@@ -95,7 +82,7 @@ export async function GET(request: Request) {
     // Search filter (orderNumber, customer name, phone, status, or refund reason)
     if (search) {
       const regex = new RegExp(escapeRegex(search), "i");
-      conditions.push({
+      baseConditions.push({
         $or: [
           { orderNumber: regex },
           { "customerSnapshot.name": regex },
@@ -106,7 +93,30 @@ export async function GET(request: Request) {
       });
     }
 
+    const baseQuery =
+      baseConditions.length === 1 ? baseConditions[0] : { $and: baseConditions };
+
+    // Apply status filter on top of date/search base conditions for the paginated list
+    const conditions: Record<string, unknown>[] = [...baseConditions];
+    if (status && status !== "all") {
+      if (status === "advance_paid") {
+        conditions.push({ status: "advance_paid" });
+      } else if (status === "replacement") {
+        conditions.push({
+          status: { $in: ["replacement", "replacement_pending", "replacement_completed"] },
+        });
+      } else {
+        conditions.push({ status });
+      }
+    }
+
     const query = conditions.length === 1 ? conditions[0] : { $and: conditions };
+    const replacementQuery = {
+      $and: [
+        ...baseConditions,
+        { status: { $in: ["replacement", "replacement_pending", "replacement_completed"] } },
+      ],
+    };
 
     const sortDirection = sortOrder === "oldest" ? 1 : -1;
     const sortQuery: Record<string, 1 | -1> =
@@ -124,15 +134,11 @@ export async function GET(request: Request) {
         .limit(pageSize)
         .lean(),
       Order.aggregate([
-        { $match: { tenantId, isDeleted: { $ne: true } } },
+        { $match: baseQuery },
         { $group: { _id: "$status", count: { $sum: 1 } } },
       ]),
-      Order.countDocuments({ tenantId, isDeleted: { $ne: true } }),
-      Order.countDocuments({
-        tenantId,
-        isDeleted: { $ne: true },
-        status: { $in: ["replacement", "replacement_pending", "replacement_completed"] },
-      }),
+      Order.countDocuments(baseQuery),
+      Order.countDocuments(replacementQuery),
     ]);
 
     const statusCounts: Record<string, number> = {

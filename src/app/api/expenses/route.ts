@@ -91,22 +91,12 @@ export async function GET(request: Request) {
     const { page, pageSize, category, search, startDate, endDate } = parsedQuery.data;
     const sortOrder = parsedQuery.data.sortOrder === "oldest" ? "oldest" : "newest";
 
-    const query: Record<string, unknown> = {
-      tenantId,
-    };
-
-    // Category filter
-    if (category && category !== "all") {
-      const mongoCat = getMongoCategoryFilter(category);
-      if (mongoCat) {
-        query.category = mongoCat;
-      }
-    }
+    const baseConditions: Record<string, unknown>[] = [{ tenantId }];
 
     // Privacy invariant: Staff can ONLY view Today's expenses (ignore historical date range)
     if (guard.role === "staff") {
       const { start, end } = getTodayISTBounds();
-      query.expenseDate = { $gte: start, $lte: end };
+      baseConditions.push({ expenseDate: { $gte: start, $lte: end } });
     } else if (startDate || endDate) {
       const dateFilter: { $gte?: Date; $lte?: Date } = {};
       if (startDate && endDate) {
@@ -119,7 +109,7 @@ export async function GET(request: Request) {
       } else if (endDate) {
         dateFilter.$lte = new Date(`${endDate}T23:59:59.999+05:30`);
       }
-      query.expenseDate = dateFilter;
+      baseConditions.push({ expenseDate: dateFilter });
     }
 
     // Search filter (expenseNumber, title, recipient, notes, or exact amount)
@@ -135,18 +125,23 @@ export async function GET(request: Request) {
       if (!isNaN(parsedNum)) {
         searchConditions.push({ amount: parsedNum });
       }
-      query.$or = searchConditions;
+      baseConditions.push({ $or: searchConditions });
     }
+
+    const baseQuery =
+      baseConditions.length === 1 ? baseConditions[0] : { $and: baseConditions };
+
+    // Apply category filter on top of date + search base conditions
+    const mongoCat =
+      category && category !== "all" ? getMongoCategoryFilter(category) : null;
+    const query = mongoCat
+      ? { $and: [...baseConditions, { category: mongoCat }] }
+      : baseQuery;
 
     const sortDirection = sortOrder === "oldest" ? 1 : -1;
 
-    const staffScopedFilter: Record<string, unknown> =
-      guard.role === "staff" && query.expenseDate
-        ? { tenantId, expenseDate: query.expenseDate }
-        : { tenantId };
-
-    // Parallel queries: paginated expenses, filtered count, category counts, and filtered amount sum
-    const [totalCount, rawExpenses, rawCategoryAgg, totalTenantExpenses, sumAgg] =
+    // Parallel queries: paginated expenses, filtered count, category counts (scoped to date + search), and filtered amount sum
+    const [totalCount, rawExpenses, rawCategoryAgg, totalFilteredCategories, sumAgg] =
       await Promise.all([
         Expense.countDocuments(query),
         Expense.find(query)
@@ -155,10 +150,10 @@ export async function GET(request: Request) {
           .limit(pageSize)
           .lean(),
         Expense.aggregate([
-          { $match: staffScopedFilter },
+          { $match: baseQuery },
           { $group: { _id: "$category", count: { $sum: 1 } } },
         ]),
-        Expense.countDocuments(staffScopedFilter),
+        Expense.countDocuments(baseQuery),
         Expense.aggregate([
           { $match: query },
           { $group: { _id: null, total: { $sum: "$amount" } } },
@@ -167,7 +162,7 @@ export async function GET(request: Request) {
 
     // Map category counts to UI categories
     const categoryCounts: Record<string, number> = {
-      all: totalTenantExpenses,
+      all: totalFilteredCategories,
       "Day-to-day": 0,
       "Inventory purchase": 0,
       Salary: 0,

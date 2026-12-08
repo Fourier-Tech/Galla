@@ -273,14 +273,20 @@ export function InventoryTab({
     return cats.sort();
   }, [products]);
 
-  // Options for themed category dropdown
+  // Base inventory filtered by search & low-stock (before category selection)
+  const baseInventoryProducts = useMemo(
+    () => filterInMemory("all", searchQuery, filterLowStockOnly),
+    [filterInMemory, searchQuery, filterLowStockOnly],
+  );
+
+  // Options for themed category dropdown scoped to active search & low-stock filter
   const inventoryCategoryOptions = useMemo(() => {
     return existingCategories.map((cat) => ({
       value: cat,
       label: cat,
-      count: products.filter((p) => p.isActive !== false && p.category === cat).length,
+      count: baseInventoryProducts.filter((p) => p.category === cat).length,
     }));
-  }, [existingCategories, products]);
+  }, [existingCategories, baseInventoryProducts]);
 
   // Identify products with higher profit among old/new batches or price variants
   const higherProfitProductIds = useMemo(() => {
@@ -736,7 +742,7 @@ export function InventoryTab({
               onChange={handleFilterClick}
               options={inventoryCategoryOptions}
               allLabel="All Categories"
-              totalCount={products.filter((p) => p.isActive !== false).length}
+              totalCount={baseInventoryProducts.length}
               className="sm:w-56 lg:w-64 shrink-0"
             />
           )}
