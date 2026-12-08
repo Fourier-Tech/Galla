@@ -14,6 +14,7 @@ import {
   Trash2,
   Sparkles,
   Info,
+  Star,
 } from "lucide-react";
 import {
   DashboardCustomer,
@@ -30,7 +31,7 @@ interface OfferBroadcastModalProps {
   whatsappOffersConfig?: DashboardWhatsappOffersConfig;
 }
 
-type AudienceFilter = "all" | "30d" | "90d" | "top_spenders";
+type AudienceFilter = "all" | "favorites" | "30d" | "90d" | "top_spenders";
 
 interface CampaignFailure {
   customerId?: string | null;
@@ -160,7 +161,9 @@ export function OfferBroadcastModal({
     const termDigits = term.replace(/\D/g, "");
 
     const base = eligibleCustomers.filter((c) => {
-      if (audienceFilter === "30d" || audienceFilter === "90d") {
+      if (audienceFilter === "favorites") {
+        if (!c.isFavorite) return false;
+      } else if (audienceFilter === "30d" || audienceFilter === "90d") {
         if (!c.lastVisitRaw) return false;
         const visitMs = new Date(c.lastVisitRaw).getTime();
         if (Number.isNaN(visitMs)) return false;
@@ -462,14 +465,6 @@ export function OfferBroadcastModal({
         {/* Body */}
         <div className="flex-1 overflow-y-auto p-5 space-y-4">
           {/* Meta Billing Transparency Notice */}
-          <div className="rounded-[8px] border border-galla-line bg-galla-paper/70 px-3.5 py-2.5 flex items-start gap-2.5 text-[12px] text-galla-ink-soft">
-            <Info className="h-4 w-4 text-galla-teal shrink-0 mt-0.5" />
-            <span>
-              Messages are dispatched from <strong className="text-galla-ink">your salon&apos;s Meta account</strong>. Meta bills{" "}
-              <strong className="text-galla-ink">~₹{ESTIMATED_INR_PER_MSG.toFixed(2)} per delivered offer</strong>{" "}
-              directly to your Meta billing card (Galla charges ₹0/message). Target selective customer groups for maximum ROI.
-            </span>
-          </div>
 
           {!wabaConnected && view === "compose" && (
             <div className="rounded-[8px] border border-amber-300 bg-amber-50 p-4 text-[13px] text-amber-950 flex items-start gap-2.5">
@@ -762,23 +757,34 @@ export function OfferBroadcastModal({
                   <div className="flex items-center gap-1.5 flex-wrap">
                     {[
                       { id: "all" as const, label: "All Customers" },
+                      { id: "favorites" as const, label: "Favourites", hasStar: true },
                       { id: "30d" as const, label: "Last 30 Days" },
                       { id: "90d" as const, label: "Last 90 Days" },
                       { id: "top_spenders" as const, label: "Top Spenders" },
-                    ].map((chip) => (
-                      <button
-                        key={chip.id}
-                        type="button"
-                        onClick={() => setAudienceFilter(chip.id)}
-                        className={`px-2.5 py-1 rounded-[5px] text-[11.5px] font-semibold border transition-colors cursor-pointer ${
-                          audienceFilter === chip.id
-                            ? "bg-galla-teal text-white border-galla-teal"
-                            : "bg-galla-paper text-galla-ink-soft border-galla-line hover:text-galla-ink"
-                        }`}
-                      >
-                        {chip.label}
-                      </button>
-                    ))}
+                    ].map((chip) => {
+                      const active = audienceFilter === chip.id;
+                      return (
+                        <button
+                          key={chip.id}
+                          type="button"
+                          onClick={() => setAudienceFilter(chip.id)}
+                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-[5px] text-[11.5px] font-semibold border transition-colors cursor-pointer ${
+                            active
+                              ? "bg-galla-teal text-white border-galla-teal"
+                              : "bg-galla-paper text-galla-ink-soft border-galla-line hover:text-galla-ink"
+                          }`}
+                        >
+                          {"hasStar" in chip && chip.hasStar && (
+                            <Star
+                              className={`h-3 w-3 ${
+                                active ? "fill-white text-white" : "fill-amber-400 text-amber-500"
+                              }`}
+                            />
+                          )}
+                          <span>{chip.label}</span>
+                        </button>
+                      );
+                    })}
                   </div>
 
                   <div className="flex items-center gap-2 text-[11.5px]">
@@ -837,6 +843,9 @@ export function OfferBroadcastModal({
                             <span className="font-semibold text-galla-ink truncate">
                               {c.name}
                             </span>
+                            {c.isFavorite && (
+                              <Star className="h-3 w-3 fill-amber-400 text-amber-500 shrink-0" />
+                            )}
                             <span className="font-mono text-[11.5px] text-galla-ink-soft shrink-0">
                               {c.phone}
                             </span>
