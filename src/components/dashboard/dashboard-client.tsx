@@ -15,6 +15,7 @@ import {
   DashboardSupplier,
   DashboardPurchaseOrder,
   DashboardCustomerReplacement,
+  DashboardWhatsappOffersConfig,
   OrderStatus,
 } from "@/types/dashboard";
 import { Sidebar } from "@/components/dashboard/sidebar";
@@ -83,6 +84,7 @@ interface DashboardClientProps {
   planExpiresAt?: string | null;
   isGracePeriodActive?: boolean;
   gracePeriodRemainingMs?: number;
+  whatsappOffersConfig?: DashboardWhatsappOffersConfig;
 }
 
 function resolveTabFromPathname(pathname: string): TabId {
@@ -129,6 +131,7 @@ export function DashboardClient({
   planExpiresAt,
   isGracePeriodActive: initialIsGracePeriodActive = false,
   gracePeriodRemainingMs: initialGracePeriodRemainingMs = 0,
+  whatsappOffersConfig,
 }: DashboardClientProps) {
   const router = useRouter();
   const [isRefreshing, startRefreshTransition] = useTransition();
@@ -1871,6 +1874,8 @@ export function DashboardClient({
               orders={orders}
               products={products}
               salonName={salonProfile?.name || salonName}
+              isOwner={role === "owner" || role === "admin"}
+              whatsappOffersConfig={whatsappOffersConfig}
               onOpenSettle={(order) => setSettleOrder(order)}
               onOpenRefund={(order) => setRefundOrder(order)}
               onOpenReschedule={handleRescheduleOrder}

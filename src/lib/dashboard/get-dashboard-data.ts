@@ -29,6 +29,8 @@ import {
   getTodayISTBounds,
 } from "@/lib/utils";
 import type { ActiveRole } from "@/lib/auth/role-session";
+import { hasTenantFeature } from "@/lib/features/feature-gate";
+import { WHATSAPP_OFFERS_FEATURE_KEY } from "@/lib/features/feature-registry";
 import {
   DashboardCustomer,
   DashboardExpense,
@@ -41,6 +43,7 @@ import {
   DashboardService,
   DashboardPackage,
   DashboardCustomerReplacement,
+  DashboardWhatsappOffersConfig,
   OrderStatus,
   OrderType,
   DashboardPaymentMode,
@@ -75,6 +78,7 @@ export interface DashboardInitialData {
   planExpiresAt?: string | null;
   isGracePeriodActive: boolean;
   gracePeriodRemainingMs: number;
+  whatsappOffersConfig: DashboardWhatsappOffersConfig;
 }
 
 function formatCustomerVisit(date: Date | string | undefined): string {
@@ -133,7 +137,9 @@ export async function getDashboardInitialData(
 
   // 1. Try finding tenant by session's tenantId
   if (tenantId && Types.ObjectId.isValid(tenantId)) {
-    tenant = await Tenant.findById(new Types.ObjectId(tenantId)).lean();
+    tenant = await Tenant.findById(new Types.ObjectId(tenantId))
+      .select("+whatsappConfig.encryptedAccessToken")
+      .lean();
   }
 
   // 2. If not found, resolve fresh from user record
@@ -141,7 +147,9 @@ export async function getDashboardInitialData(
     const dbUser = await User.findById(new Types.ObjectId(userId)).lean();
     if (dbUser && dbUser.tenantId) {
       tenantId = dbUser.tenantId.toString();
-      tenant = await Tenant.findById(dbUser.tenantId).lean();
+      tenant = await Tenant.findById(dbUser.tenantId)
+        .select("+whatsappConfig.encryptedAccessToken")
+        .lean();
     }
   }
 
@@ -238,6 +246,10 @@ export async function getDashboardInitialData(
       planExpiresAt: tenant.planExpiresAt ? new Date(tenant.planExpiresAt).toISOString() : null,
       isGracePeriodActive,
       gracePeriodRemainingMs,
+      whatsappOffersConfig: {
+        featureEnabled: false,
+        wabaConnected: false,
+      },
     };
   }
 
@@ -270,6 +282,7 @@ export async function getDashboardInitialData(
     customerDuesAgg,
     rawOpenUnits,
     ownerUser,
+    whatsappFeatureEnabled,
   ] = await Promise.all([
     Order.find({ tenantId: tenantObjectId, isDeleted: { $ne: true } }).sort({ createdAt: -1 }).limit(20).lean(),
     Product.find({ tenantId: tenantObjectId }).sort({ createdAt: 1 }).lean(),
@@ -319,6 +332,9 @@ export async function getDashboardInitialData(
     isStaff
       ? Promise.resolve(null)
       : User.findOne({ tenantId: tenantObjectId }).select("ownerEmail").lean(),
+    isStaff
+      ? Promise.resolve(false)
+      : hasTenantFeature(resolvedTenantId, WHATSAPP_OFFERS_FEATURE_KEY),
   ]);
 
   // Only scan recent orders with addresses when at least one active customer lacks an address
@@ -843,5 +859,18 @@ export async function getDashboardInitialData(
     planExpiresAt: tenant.planExpiresAt ? new Date(tenant.planExpiresAt).toISOString() : null,
     isGracePeriodActive,
     gracePeriodRemainingMs,
+    whatsappOffersConfig: isStaff
+      ? { featureEnabled: false, wabaConnected: false }
+      : {
+          featureEnabled: Boolean(whatsappFeatureEnabled),
+          wabaConnected: Boolean(
+            tenant.whatsappConfig?.enabled &&
+              tenant.whatsappConfig?.phoneNumberId &&
+              tenant.whatsappConfig?.encryptedAccessToken &&
+              tenant.whatsappConfig?.textTemplateName,
+          ),
+          displayPhoneNumber: tenant.whatsappConfig?.displayPhoneNumber || undefined,
+          supportsImage: Boolean(tenant.whatsappConfig?.imageTemplateName),
+        },
   };
 }

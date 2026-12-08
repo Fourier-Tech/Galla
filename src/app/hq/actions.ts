@@ -77,8 +77,12 @@ import {
   hqRefundEventSchema,
   hqLegalSettingsSchema,
   hqGenerateDocumentAuditSchema,
+  hqSaveWhatsappConfigSchema,
+  hqTestWhatsappConfigSchema,
   type ProvisionTenantValidatedInput,
 } from "@/lib/validations/auth";
+import { encryptSecretToken, decryptSecretToken } from "@/lib/security/token-crypto";
+import { normalizeWhatsAppPhone, sendMetaTemplateMessage } from "@/lib/whatsapp/meta-cloud";
 import {
   sendBillingEmail,
   sendEmail,
@@ -990,7 +994,7 @@ export async function getSalonDetailsAction(tenantId: string) {
     await connectToDatabase();
     await ensureCatalogSeeded();
     const [tenant, plansCatalog] = await Promise.all([
-      Tenant.findById(tenantId).lean(),
+      Tenant.findById(tenantId).select("+whatsappConfig.encryptedAccessToken").lean(),
       PlanCatalog.find().select("key bundledFeatures").lean(),
     ]);
     if (!tenant) return { success: false, error: "Salon not found." };
@@ -1065,6 +1069,21 @@ export async function getSalonDetailsAction(tenantId: string) {
           passwordChangedAt: user?.passwordChangedAt
             ? new Date(user.passwordChangedAt).toISOString()
             : null,
+          whatsappConfig: {
+            enabled: Boolean(tenant.whatsappConfig?.enabled),
+            wabaId: tenant.whatsappConfig?.wabaId || "",
+            phoneNumberId: tenant.whatsappConfig?.phoneNumberId || "",
+            displayPhoneNumber: tenant.whatsappConfig?.displayPhoneNumber || "",
+            textTemplateName:
+              tenant.whatsappConfig?.textTemplateName || "salon_offer_text",
+            imageTemplateName:
+              tenant.whatsappConfig?.imageTemplateName || "salon_offer_image",
+            templateLanguage: tenant.whatsappConfig?.templateLanguage || "en",
+            hasToken: Boolean(tenant.whatsappConfig?.encryptedAccessToken),
+            connectedAt: tenant.whatsappConfig?.connectedAt
+              ? new Date(tenant.whatsappConfig.connectedAt).toISOString()
+              : null,
+          },
         },
         usageCounts: {
           ordersCount,
@@ -3012,5 +3031,173 @@ export async function recordGeneratedDocumentAction(rawInput: unknown) {
   } catch (err) {
     console.error("[recordGeneratedDocumentAction] Error:", err);
     return { success: false, error: "Failed to log generated document." };
+  }
+}
+
+export async function saveTenantWhatsappConfigAction(rawInput: unknown) {
+  try {
+    const session = await getHqSession();
+    if (!session || session.role !== "superadmin") {
+      return { success: false, error: "Unauthorized." };
+    }
+
+    const parsed = hqSaveWhatsappConfigSchema.safeParse(rawInput);
+    if (!parsed.success) {
+      return {
+        success: false,
+        error: parsed.error.issues[0]?.message || "Invalid WhatsApp configuration.",
+      };
+    }
+
+    const data = parsed.data;
+    await connectToDatabase();
+    const tenant = await Tenant.findById(data.tenantId).select(
+      "+whatsappConfig.encryptedAccessToken",
+    );
+    if (!tenant) {
+      return { success: false, error: "Salon not found." };
+    }
+
+    const nextEncryptedToken = data.accessToken.trim()
+      ? encryptSecretToken(data.accessToken.trim())
+      : tenant.whatsappConfig?.encryptedAccessToken || null;
+
+    if (data.enabled) {
+      if (!data.wabaId.trim() || !data.phoneNumberId.trim()) {
+        return {
+          success: false,
+          error: "WABA ID and Phone Number ID are required before enabling.",
+        };
+      }
+      if (!nextEncryptedToken) {
+        return {
+          success: false,
+          error: "A permanent Meta System User Access Token is required.",
+        };
+      }
+      if (!data.textTemplateName.trim()) {
+        return {
+          success: false,
+          error: "Text offer template name is required.",
+        };
+      }
+    }
+
+    tenant.whatsappConfig = {
+      enabled: data.enabled,
+      wabaId: data.wabaId.trim() || null,
+      phoneNumberId: data.phoneNumberId.trim() || null,
+      displayPhoneNumber: data.displayPhoneNumber.trim() || null,
+      encryptedAccessToken: nextEncryptedToken,
+      textTemplateName: data.textTemplateName.trim() || "salon_offer_text",
+      imageTemplateName: data.imageTemplateName.trim() || "salon_offer_image",
+      templateLanguage: data.templateLanguage.trim() || "en",
+      connectedAt:
+        data.enabled && !tenant.whatsappConfig?.connectedAt
+          ? new Date()
+          : tenant.whatsappConfig?.connectedAt || (data.enabled ? new Date() : null),
+    };
+    await tenant.save();
+
+    await recordAdminAuditLog({
+      adminId: session.adminId,
+      adminEmail: session.email,
+      action: "update_whatsapp_config",
+      tenantId: tenant._id.toString(),
+      tenantName: tenant.name,
+      tenantCode: tenant.tenantCode || null,
+      metadata: {
+        enabled: data.enabled,
+        wabaId: data.wabaId.trim() || null,
+        phoneNumberId: data.phoneNumberId.trim() || null,
+        rotatedToken: Boolean(data.accessToken.trim()),
+      },
+    });
+
+    revalidatePath("/hq/salons");
+    revalidatePath("/dashboard");
+    return { success: true };
+  } catch (err) {
+    console.error("[saveTenantWhatsappConfigAction] Error:", err);
+    return { success: false, error: "Failed to save WhatsApp configuration." };
+  }
+}
+
+export async function testTenantWhatsappConfigAction(rawInput: unknown) {
+  try {
+    const session = await getHqSession();
+    if (!session || session.role !== "superadmin") {
+      return { success: false, error: "Unauthorized." };
+    }
+
+    const parsed = hqTestWhatsappConfigSchema.safeParse(rawInput);
+    if (!parsed.success) {
+      return {
+        success: false,
+        error: parsed.error.issues[0]?.message || "Invalid test details.",
+      };
+    }
+
+    const data = parsed.data;
+    const toPhoneDigits = normalizeWhatsAppPhone(data.testPhone);
+    if (!toPhoneDigits) {
+      return {
+        success: false,
+        error: "Enter a valid phone number (e.g. +91 9876543210).",
+      };
+    }
+
+    await connectToDatabase();
+    const tenant = await Tenant.findById(data.tenantId)
+      .select("name +whatsappConfig.encryptedAccessToken whatsappConfig.phoneNumberId whatsappConfig.templateLanguage")
+      .lean();
+    if (!tenant) {
+      return { success: false, error: "Salon not found." };
+    }
+
+    const phoneNumberId =
+      data.phoneNumberId.trim() || tenant.whatsappConfig?.phoneNumberId || "";
+    if (!phoneNumberId) {
+      return {
+        success: false,
+        error: "Phone Number ID is missing. Enter it first.",
+      };
+    }
+
+    let accessToken = data.accessToken.trim();
+    if (!accessToken && tenant.whatsappConfig?.encryptedAccessToken) {
+      accessToken = decryptSecretToken(tenant.whatsappConfig.encryptedAccessToken);
+    }
+    if (!accessToken) {
+      return {
+        success: false,
+        error: "Meta Access Token is missing. Enter or save a token first.",
+      };
+    }
+
+    const sendRes = await sendMetaTemplateMessage({
+      phoneNumberId,
+      accessToken,
+      toPhoneDigits,
+      templateName: data.templateName.trim(),
+      templateLanguage:
+        data.templateLanguage.trim() ||
+        tenant.whatsappConfig?.templateLanguage ||
+        "en",
+      customerName: tenant.name || "Salon Owner",
+      offerText: "Your Meta WhatsApp offer broadcast setup is verified and ready in Galla.",
+    });
+
+    if (!sendRes.ok) {
+      return { success: false, error: sendRes.message };
+    }
+
+    return {
+      success: true,
+      messageId: sendRes.messageId,
+    };
+  } catch (err) {
+    console.error("[testTenantWhatsappConfigAction] Error:", err);
+    return { success: false, error: "Failed to run Meta WhatsApp connection test." };
   }
 }

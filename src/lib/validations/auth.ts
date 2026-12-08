@@ -463,3 +463,33 @@ export const hqGenerateDocumentAuditSchema = z.object({
   eventId: z.string().trim().nullable().optional(),
   amount: z.number().min(0).max(10_000_000).nullable().optional(),
 });
+
+// HQ: Salon Meta WhatsApp Business Config
+export const hqSaveWhatsappConfigSchema = z.object({
+  tenantId: z.string().trim().min(1, "Salon ID is required"),
+  enabled: z.boolean(),
+  wabaId: z.string().trim().max(80, "WABA ID is too long").default(""),
+  phoneNumberId: z.string().trim().max(80, "Phone Number ID is too long").default(""),
+  displayPhoneNumber: z.string().trim().max(30, "Display phone number is too long").optional().default(""),
+  accessToken: z.string().trim().max(1000, "Access token is too long").optional().default(""),
+  textTemplateName: z
+    .string()
+    .trim()
+    .max(100, "Template name is too long")
+    .default("salon_offer_text"),
+  imageTemplateName: z
+    .string()
+    .trim()
+    .max(100, "Template name is too long")
+    .default("salon_offer_image"),
+  templateLanguage: z.string().trim().min(2).max(20).optional().default("en"),
+});
+
+export const hqTestWhatsappConfigSchema = z.object({
+  tenantId: z.string().trim().min(1, "Salon ID is required"),
+  testPhone: z.string().trim().min(10, "Enter a valid recipient phone number").max(20),
+  phoneNumberId: z.string().trim().max(80).optional().default(""),
+  accessToken: z.string().trim().max(1000).optional().default(""),
+  templateName: z.string().trim().min(1, "Template name is required").max(100),
+  templateLanguage: z.string().trim().min(2).max(20).optional().default("en"),
+});

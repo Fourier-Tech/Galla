@@ -17,6 +17,18 @@ export interface ITenantFeatureEntitlement {
   updatedAt?: Date | null;
 }
 
+export interface ITenantWhatsappConfig {
+  enabled: boolean;
+  wabaId?: string | null;
+  phoneNumberId?: string | null;
+  displayPhoneNumber?: string | null;
+  encryptedAccessToken?: string | null;
+  textTemplateName?: string | null;
+  imageTemplateName?: string | null;
+  templateLanguage?: string | null;
+  connectedAt?: Date | null;
+}
+
 export interface ITenant extends Document {
   tenantCode?: string;
   name: string;
@@ -37,6 +49,7 @@ export interface ITenant extends Document {
   profileImageUrl?: string | null;
   profileImagePublicId?: string | null;
   staffNames?: string[];
+  whatsappConfig?: ITenantWhatsappConfig;
   settings: ITenantSettings;
   createdAt: Date;
   updatedAt: Date;
@@ -160,6 +173,51 @@ const TenantSchema = new Schema<ITenant>(
     staffNames: {
       type: [String],
       default: [],
+    },
+    whatsappConfig: {
+      enabled: {
+        type: Boolean,
+        default: false,
+      },
+      wabaId: {
+        type: String,
+        trim: true,
+        default: null,
+      },
+      phoneNumberId: {
+        type: String,
+        trim: true,
+        default: null,
+      },
+      displayPhoneNumber: {
+        type: String,
+        trim: true,
+        default: null,
+      },
+      encryptedAccessToken: {
+        type: String,
+        default: null,
+        select: false,
+      },
+      textTemplateName: {
+        type: String,
+        trim: true,
+        default: null,
+      },
+      imageTemplateName: {
+        type: String,
+        trim: true,
+        default: null,
+      },
+      templateLanguage: {
+        type: String,
+        trim: true,
+        default: "en",
+      },
+      connectedAt: {
+        type: Date,
+        default: null,
+      },
     },
     settings: {
       allowBackorders: {

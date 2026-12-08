@@ -1,0 +1,953 @@
+"use client";
+
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  X,
+  Send,
+  Image as ImageIcon,
+  Loader2,
+  CheckCircle2,
+  AlertTriangle,
+  Search,
+  Users,
+  History,
+  Trash2,
+  Sparkles,
+  Info,
+} from "lucide-react";
+import {
+  DashboardCustomer,
+  DashboardWhatsappOffersConfig,
+} from "@/types/dashboard";
+import { formatRupee } from "@/lib/utils";
+import { useUiLayer } from "@/lib/ui/layer-stack";
+
+interface OfferBroadcastModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  customers: DashboardCustomer[];
+  salonName?: string;
+  whatsappOffersConfig?: DashboardWhatsappOffersConfig;
+}
+
+type AudienceFilter = "all" | "30d" | "90d" | "top_spenders";
+
+interface CampaignFailure {
+  customerId?: string | null;
+  phone: string;
+  name: string;
+  error: string;
+}
+
+interface CampaignSummaryItem {
+  id: string;
+  templateType: "text" | "image";
+  offerText: string;
+  imageUrl: string | null;
+  targetCount: number;
+  sentCount: number;
+  failedCount: number;
+  status: "sending" | "completed" | "failed" | "halted";
+  haltReason: string | null;
+  failedRecipients: CampaignFailure[];
+  createdAt: string;
+}
+
+const CHUNK_SIZE = 50;
+const ESTIMATED_INR_PER_MSG = 1.02;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+function formatPreviewText(raw: string): string {
+  return raw
+    .replace(/[\r\n\t]+/g, " ")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+}
+
+function getValidBroadcastPhoneDigits(raw: string | undefined): string | null {
+  if (!raw) return null;
+  let digits = raw.replace(/\D/g, "");
+  if (digits.length === 11 && digits.startsWith("0")) {
+    digits = `91${digits.slice(1)}`;
+  } else if (digits.length === 10) {
+    digits = `91${digits}`;
+  }
+  return digits.length >= 10 && digits.length <= 15 ? digits : null;
+}
+
+export function OfferBroadcastModal({
+  isOpen,
+  onClose,
+  customers,
+  salonName = "Our Salon",
+  whatsappOffersConfig,
+}: OfferBroadcastModalProps) {
+  const [view, setView] = useState<"compose" | "history">("compose");
+  const [offerText, setOfferText] = useState("");
+  const [imageUrl, setImageUrl] = useState<string | null>(null);
+  const [imagePublicId, setImagePublicId] = useState<string | null>(null);
+  const [isUploading, setIsUploading] = useState(false);
+
+  const [audienceFilter, setAudienceFilter] = useState<AudienceFilter>("all");
+  const [search, setSearch] = useState("");
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+
+  const [confirming, setConfirming] = useState(false);
+  const [isSending, setIsSending] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const [progress, setProgress] = useState<{
+    processed: number;
+    total: number;
+    sent: number;
+    failed: number;
+    skipped: number;
+    halted: boolean;
+    haltReason: string | null;
+    failures: CampaignFailure[];
+    done: boolean;
+  } | null>(null);
+
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [campaigns, setCampaigns] = useState<CampaignSummaryItem[]>([]);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useUiLayer(isOpen, onClose, { disabled: isSending || isUploading });
+
+  const loadHistory = useCallback(async () => {
+    setHistoryLoading(true);
+    try {
+      const res = await fetch("/api/whatsapp/broadcast");
+      const json = await res.json().catch(() => null);
+      if (res.ok && json?.campaigns) {
+        setCampaigns(json.campaigns);
+      }
+    } catch {
+      // ignore transient history fetch errors
+    } finally {
+      setHistoryLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setErrorMsg(null);
+    setConfirming(false);
+    setProgress(null);
+    setView("compose");
+    setAudienceFilter("all");
+    setSearch("");
+  }, [isOpen]);
+
+  useEffect(() => {
+    if (isOpen && view === "history") {
+      loadHistory();
+    }
+  }, [isOpen, view, loadHistory]);
+
+  const eligibleCustomers = useMemo(() => {
+    const dedup = new Map<string, DashboardCustomer & { id: string }>();
+    for (const c of customers) {
+      if (!c.id || !getValidBroadcastPhoneDigits(c.phone)) continue;
+      if (!dedup.has(c.id)) dedup.set(c.id, { ...c, id: c.id });
+    }
+    return Array.from(dedup.values());
+  }, [customers]);
+
+  const filteredCustomers = useMemo(() => {
+    const nowMs = Date.now();
+    const term = search.trim().toLowerCase();
+    const termDigits = term.replace(/\D/g, "");
+
+    const base = eligibleCustomers.filter((c) => {
+      if (audienceFilter === "30d" || audienceFilter === "90d") {
+        if (!c.lastVisitRaw) return false;
+        const visitMs = new Date(c.lastVisitRaw).getTime();
+        if (Number.isNaN(visitMs)) return false;
+        const limitDays = audienceFilter === "30d" ? 30 : 90;
+        if (nowMs - visitMs > limitDays * DAY_MS) return false;
+      } else if (audienceFilter === "top_spenders") {
+        if ((c.totalSpent || 0) <= 0) return false;
+      }
+
+      if (!term) return true;
+      return (
+        c.name.toLowerCase().includes(term) ||
+        c.phone.toLowerCase().includes(term) ||
+        (termDigits.length > 0 && c.phone.replace(/\D/g, "").includes(termDigits))
+      );
+    });
+
+    if (audienceFilter === "top_spenders") {
+      return [...base].sort((a, b) => (b.totalSpent || 0) - (a.totalSpent || 0));
+    }
+    return base;
+  }, [eligibleCustomers, audienceFilter, search]);
+
+  if (!isOpen) return null;
+
+  const wabaConnected = Boolean(whatsappOffersConfig?.wabaConnected);
+  const supportsImage = whatsappOffersConfig?.supportsImage ?? true;
+  const cleanedOffer = formatPreviewText(offerText);
+  const hasNewlines = /[\r\n]/.test(offerText);
+  const selectedCount = selectedIds.size;
+  const estimatedCostInr = selectedCount * ESTIMATED_INR_PER_MSG;
+
+  const toggleCustomer = (id: string) => {
+    setConfirming(false);
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const handleSelectAllFiltered = () => {
+    setConfirming(false);
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      for (const c of filteredCustomers) next.add(c.id);
+      return next;
+    });
+  };
+
+  const handleClearSelection = () => {
+    setConfirming(false);
+    setSelectedIds(new Set());
+  };
+
+  const handlePosterUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+
+    if (!["image/jpeg", "image/jpg", "image/png"].includes(file.type.toLowerCase())) {
+      setErrorMsg("Only JPEG and PNG poster images are supported by WhatsApp.");
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setErrorMsg("Poster image must be 5 MB or smaller.");
+      return;
+    }
+
+    setErrorMsg(null);
+    setIsUploading(true);
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      const res = await fetch("/api/whatsapp/upload-poster", {
+        method: "POST",
+        body: fd,
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success || !json?.url) {
+        setErrorMsg(json?.error || "Failed to upload offer poster.");
+        return;
+      }
+      setImageUrl(json.url);
+      setImagePublicId(json.publicId || null);
+    } catch {
+      setErrorMsg("Network error while uploading offer poster.");
+    } finally {
+      setIsUploading(false);
+    }
+  };
+
+  const handleStartBroadcast = async () => {
+    if (isSending || !wabaConnected) return;
+    if (cleanedOffer.length < 3) {
+      setErrorMsg("Enter an offer message of at least 3 characters.");
+      return;
+    }
+    if (selectedCount === 0) {
+      setErrorMsg("Select at least one customer.");
+      return;
+    }
+
+    setErrorMsg(null);
+    setConfirming(false);
+    setIsSending(true);
+
+    const targetIds = Array.from(selectedIds);
+    const total = targetIds.length;
+    let campaignId: string | null = null;
+    let totalSent = 0;
+    let totalFailed = 0;
+    let totalSkipped = 0;
+    let processed = 0;
+    let halted = false;
+    let haltReason: string | null = null;
+    const allFailures: CampaignFailure[] = [];
+
+    setProgress({
+      processed: 0,
+      total,
+      sent: 0,
+      failed: 0,
+      skipped: 0,
+      halted: false,
+      haltReason: null,
+      failures: [],
+      done: false,
+    });
+
+    try {
+      const startRes = await fetch("/api/whatsapp/broadcast", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "start",
+          offerText: cleanedOffer,
+          imageUrl: imageUrl || null,
+          imagePublicId: imagePublicId || null,
+          targetCount: total,
+        }),
+      });
+      const startJson = await startRes.json().catch(() => null);
+      if (!startRes.ok || !startJson?.campaignId) {
+        setErrorMsg(startJson?.error || "Unable to start WhatsApp broadcast.");
+        setProgress(null);
+        setIsSending(false);
+        return;
+      }
+      campaignId = startJson.campaignId;
+
+      for (let i = 0; i < targetIds.length; i += CHUNK_SIZE) {
+        const chunkIds = targetIds.slice(i, i + CHUNK_SIZE);
+        const chunkRes = await fetch("/api/whatsapp/broadcast", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "chunk",
+            campaignId,
+            customerIds: chunkIds,
+          }),
+        });
+        const chunkJson = await chunkRes.json().catch(() => null);
+        if (!chunkRes.ok && !chunkJson?.halted) {
+          halted = true;
+          haltReason = chunkJson?.error || "Broadcast batch failed unexpectedly.";
+          break;
+        }
+
+        totalSent += Number(chunkJson?.sentCount || 0);
+        totalFailed += Number(chunkJson?.failedCount || 0);
+        totalSkipped += Number(chunkJson?.skippedCount || 0);
+        processed += chunkIds.length;
+        if (Array.isArray(chunkJson?.failedRecipients)) {
+          allFailures.push(...chunkJson.failedRecipients);
+        }
+        if (chunkJson?.halted) {
+          halted = true;
+          haltReason = chunkJson.haltReason || "Meta stopped this campaign.";
+        }
+
+        setProgress({
+          processed,
+          total,
+          sent: totalSent,
+          failed: totalFailed,
+          skipped: totalSkipped,
+          halted,
+          haltReason,
+          failures: allFailures,
+          done: false,
+        });
+
+        if (halted) break;
+      }
+
+      if (campaignId) {
+        await fetch("/api/whatsapp/broadcast", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "finish",
+            campaignId,
+            halted,
+            haltReason,
+          }),
+        }).catch(() => {});
+      }
+
+      setProgress({
+        processed,
+        total,
+        sent: totalSent,
+        failed: totalFailed,
+        skipped: totalSkipped,
+        halted,
+        haltReason,
+        failures: allFailures,
+        done: true,
+      });
+    } catch {
+      setErrorMsg("Network error interrupted broadcast. Check History for partial counts.");
+    } finally {
+      setIsSending(false);
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-[2px] p-3 sm:p-4 font-sans"
+      onClick={() => {
+        if (!isSending && !isUploading) onClose();
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="WhatsApp Offer Broadcast"
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-3xl max-h-[92vh] bg-galla-surface border border-galla-line rounded-[12px] shadow-2xl flex flex-col overflow-hidden"
+      >
+        {/* Header */}
+        <div className="px-5 py-4 border-b border-galla-line bg-galla-paper/60 flex items-center justify-between gap-3 shrink-0">
+          <div>
+            <div className="flex items-center gap-2">
+              <Sparkles className="h-4 w-4 text-galla-teal" />
+              <h3 className="text-[17px] font-bold text-galla-ink">
+                WhatsApp Offer Broadcast
+              </h3>
+            </div>
+            <p className="text-[12px] text-galla-ink-soft mt-0.5">
+              {whatsappOffersConfig?.displayPhoneNumber
+                ? `Sending from your WhatsApp Business number: ${whatsappOffersConfig.displayPhoneNumber}`
+                : "Sent via your connected Meta WhatsApp Business account"}
+            </p>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <div className="flex rounded-[6px] border border-galla-line bg-white p-0.5 text-[12px]">
+              <button
+                type="button"
+                disabled={isSending}
+                onClick={() => setView("compose")}
+                className={`px-2.5 py-1 rounded-[4px] font-medium transition-colors cursor-pointer ${
+                  view === "compose"
+                    ? "bg-galla-teal text-white"
+                    : "text-galla-ink-soft hover:text-galla-ink"
+                }`}
+              >
+                Compose
+              </button>
+              <button
+                type="button"
+                disabled={isSending}
+                onClick={() => setView("history")}
+                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-[4px] font-medium transition-colors cursor-pointer ${
+                  view === "history"
+                    ? "bg-galla-teal text-white"
+                    : "text-galla-ink-soft hover:text-galla-ink"
+                }`}
+              >
+                <History className="h-3 w-3" />
+                History
+              </button>
+            </div>
+            <button
+              type="button"
+              disabled={isSending || isUploading}
+              onClick={onClose}
+              aria-label="Close modal"
+              className="rounded-[6px] p-1.5 text-galla-ink-soft hover:bg-galla-paper hover:text-galla-ink cursor-pointer disabled:opacity-40"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+
+        {/* Body */}
+        <div className="flex-1 overflow-y-auto p-5 space-y-4">
+          {/* Meta Billing Transparency Notice */}
+          <div className="rounded-[8px] border border-galla-line bg-galla-paper/70 px-3.5 py-2.5 flex items-start gap-2.5 text-[12px] text-galla-ink-soft">
+            <Info className="h-4 w-4 text-galla-teal shrink-0 mt-0.5" />
+            <span>
+              Messages are dispatched from <strong className="text-galla-ink">your salon&apos;s Meta account</strong>. Meta bills{" "}
+              <strong className="text-galla-ink">~₹{ESTIMATED_INR_PER_MSG.toFixed(2)} per delivered offer</strong>{" "}
+              directly to your Meta billing card (Galla charges ₹0/message). Target selective customer groups for maximum ROI.
+            </span>
+          </div>
+
+          {!wabaConnected && view === "compose" && (
+            <div className="rounded-[8px] border border-amber-300 bg-amber-50 p-4 text-[13px] text-amber-950 flex items-start gap-2.5">
+              <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
+              <div>
+                <p className="font-semibold">Meta WhatsApp Account Not Linked Yet</p>
+                <p className="text-[12px] mt-1">
+                  Your WhatsApp Offer Broadcasts add-on is active, but your Meta WABA credentials have not been configured in HQ yet. Contact FourierTech support with your Meta Phone Number ID, WABA ID, and permanent token to finish setup.
+                </p>
+              </div>
+            </div>
+          )}
+
+          {errorMsg && (
+            <div className="rounded-[8px] border border-red-300 bg-red-50 px-3.5 py-2.5 text-[12.5px] text-red-900 flex items-start gap-2">
+              <AlertTriangle className="h-4 w-4 text-red-600 shrink-0 mt-0.5" />
+              <span>{errorMsg}</span>
+            </div>
+          )}
+
+          {view === "history" ? (
+            <div className="space-y-2.5">
+              {historyLoading ? (
+                <div className="py-12 flex items-center justify-center gap-2 text-[13px] text-galla-ink-soft">
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  Loading past broadcasts...
+                </div>
+              ) : campaigns.length === 0 ? (
+                <div className="rounded-[8px] border border-dashed border-galla-line p-8 text-center text-[13px] text-galla-ink-soft">
+                  No offer broadcasts sent yet for {salonName}.
+                </div>
+              ) : (
+                campaigns.map((camp) => (
+                  <div
+                    key={camp.id}
+                    className="rounded-[8px] border border-galla-line bg-white p-3.5 space-y-2"
+                  >
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[11px] font-semibold uppercase ${
+                            camp.status === "completed"
+                              ? "bg-green-50 text-green-800 border border-green-200"
+                              : camp.status === "halted" || camp.status === "failed"
+                                ? "bg-red-50 text-red-800 border border-red-200"
+                                : "bg-amber-50 text-amber-800 border border-amber-200"
+                          }`}
+                        >
+                          {camp.status}
+                        </span>
+                        <span className="text-[11.5px] font-mono text-galla-ink-soft">
+                          {camp.templateType === "image" ? "Poster + Text" : "Text Only"}
+                        </span>
+                      </div>
+                      <span className="text-[11.5px] font-mono text-galla-ink-soft">
+                        {camp.createdAt
+                          ? new Date(camp.createdAt).toLocaleString("en-IN", {
+                              day: "2-digit",
+                              month: "short",
+                              hour: "2-digit",
+                              minute: "2-digit",
+                            })
+                          : "—"}
+                      </span>
+                    </div>
+                    <p className="text-[13px] text-galla-ink">{camp.offerText}</p>
+                    {camp.haltReason && (
+                      <p className="text-[12px] text-red-700 font-medium">{camp.haltReason}</p>
+                    )}
+                    <div className="flex items-center gap-4 text-[12px] text-galla-ink-soft">
+                      <span>
+                        Targeted: <strong className="text-galla-ink">{camp.targetCount}</strong>
+                      </span>
+                      <span className="text-green-700">
+                        Sent: <strong>{camp.sentCount}</strong>
+                      </span>
+                      {camp.failedCount > 0 && (
+                        <span className="text-red-700">
+                          Failed: <strong>{camp.failedCount}</strong>
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          ) : progress ? (
+            <div className="space-y-4">
+              <div className="rounded-[10px] border border-galla-line bg-white p-5 space-y-3">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    {progress.done ? (
+                      progress.halted ? (
+                        <AlertTriangle className="h-5 w-5 text-red-600" />
+                      ) : (
+                        <CheckCircle2 className="h-5 w-5 text-green-600" />
+                      )
+                    ) : (
+                      <Loader2 className="h-5 w-5 animate-spin text-galla-teal" />
+                    )}
+                    <h4 className="text-[15px] font-bold text-galla-ink">
+                      {progress.done
+                        ? progress.halted
+                          ? "Broadcast Stopped Early"
+                          : "Offer Broadcast Complete"
+                        : `Sending Offers (${progress.processed}/${progress.total})...`}
+                    </h4>
+                  </div>
+                  <span className="font-mono text-[12.5px] font-semibold text-galla-teal">
+                    {Math.min(100, Math.round((progress.processed / Math.max(1, progress.total)) * 100))}%
+                  </span>
+                </div>
+
+                <div className="w-full h-2.5 rounded-full bg-galla-paper overflow-hidden border border-galla-line/60">
+                  <div
+                    className={`h-full transition-all duration-300 ${
+                      progress.halted ? "bg-red-500" : "bg-galla-teal"
+                    }`}
+                    style={{
+                      width: `${Math.min(100, Math.round((progress.processed / Math.max(1, progress.total)) * 100))}%`,
+                    }}
+                  />
+                </div>
+
+                <div className="grid grid-cols-3 gap-3 pt-1">
+                  <div className="rounded-[8px] border border-green-200 bg-green-50 p-3 text-center">
+                    <p className="text-[11px] uppercase tracking-wide text-green-800 font-semibold">
+                      Sent
+                    </p>
+                    <p className="text-[20px] font-bold text-green-900 font-mono mt-0.5">
+                      {progress.sent}
+                    </p>
+                  </div>
+                  <div className="rounded-[8px] border border-red-200 bg-red-50 p-3 text-center">
+                    <p className="text-[11px] uppercase tracking-wide text-red-800 font-semibold">
+                      Failed
+                    </p>
+                    <p className="text-[20px] font-bold text-red-900 font-mono mt-0.5">
+                      {progress.failed}
+                    </p>
+                  </div>
+                  <div className="rounded-[8px] border border-galla-line bg-galla-paper p-3 text-center">
+                    <p className="text-[11px] uppercase tracking-wide text-galla-ink-soft font-semibold">
+                      Skipped Dupes
+                    </p>
+                    <p className="text-[20px] font-bold text-galla-ink font-mono mt-0.5">
+                      {progress.skipped}
+                    </p>
+                  </div>
+                </div>
+
+                {progress.haltReason && (
+                  <div className="rounded-[6px] border border-red-300 bg-red-50 p-3 text-[12.5px] text-red-900">
+                    <strong>Reason stopped:</strong> {progress.haltReason}
+                  </div>
+                )}
+
+                {progress.failures.length > 0 && (
+                  <div className="space-y-1.5 pt-2">
+                    <p className="text-[12px] font-semibold text-galla-ink">
+                      Failed Recipients ({progress.failures.length})
+                    </p>
+                    <div className="max-h-40 overflow-y-auto divide-y divide-galla-line border border-galla-line rounded-[6px] bg-galla-paper/40">
+                      {progress.failures.slice(0, 50).map((f, idx) => (
+                        <div key={`${f.phone}-${idx}`} className="px-3 py-2 text-[12px]">
+                          <span className="font-semibold text-galla-ink">{f.name}</span>{" "}
+                          <span className="font-mono text-galla-ink-soft">({f.phone})</span>:{" "}
+                          <span className="text-red-700">{f.error}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          ) : (
+            <>
+              {/* Compose Offer + Optional Poster */}
+              <div className="grid grid-cols-1 lg:grid-cols-5 gap-4">
+                <div className="lg:col-span-3 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <label className="text-[12px] font-semibold uppercase tracking-wide text-galla-ink-soft">
+                      Offer Message (maps to {"{{2}}"})
+                    </label>
+                    <span className="text-[11px] font-mono text-galla-ink-soft">
+                      {cleanedOffer.length}/900
+                    </span>
+                  </div>
+                  <textarea
+                    rows={4}
+                    maxLength={900}
+                    disabled={!wabaConnected || isSending}
+                    value={offerText}
+                    onChange={(e) => {
+                      setConfirming(false);
+                      setOfferText(e.target.value);
+                    }}
+                    placeholder="Flat 20% off on Hair Spa & Keratin this weekend! Reply or call us to book your slot."
+                    className="w-full rounded-[8px] border border-galla-line bg-white p-3 text-[13.5px] text-galla-ink placeholder:text-galla-ink-soft/50 focus:border-galla-teal focus:outline-none disabled:opacity-60"
+                  />
+                  {hasNewlines && (
+                    <p className="text-[11px] text-amber-700">
+                      Note: Line breaks automatically collapse to spaces because Meta rejects newlines in template parameters.
+                    </p>
+                  )}
+
+                  {/* Live Preview */}
+                  <div className="rounded-[8px] border border-emerald-200 bg-emerald-50/70 p-3 text-[12.5px] text-emerald-950 space-y-1">
+                    <p className="text-[10.5px] font-bold uppercase tracking-wider text-emerald-800">
+                      WhatsApp Preview
+                    </p>
+                    <p className="leading-relaxed break-words">
+                      Hi <span className="font-semibold">Aarav</span>,{" "}
+                      {cleanedOffer || (
+                        <span className="text-emerald-800/60 italic">
+                          your offer message will appear here...
+                        </span>
+                      )}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Optional Poster Uploader */}
+                <div className="lg:col-span-2 space-y-2">
+                  <label className="block text-[12px] font-semibold uppercase tracking-wide text-galla-ink-soft">
+                    Offer Poster (Optional · ≤ 5 MB)
+                  </label>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept="image/jpeg,image/png"
+                    onChange={handlePosterUpload}
+                    className="hidden"
+                  />
+
+                  {imageUrl ? (
+                    <div className="relative rounded-[8px] border border-galla-line bg-white overflow-hidden">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={imageUrl}
+                        alt="Offer poster preview"
+                        className="w-full h-40 object-contain bg-galla-paper"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setConfirming(false);
+                          setImageUrl(null);
+                          setImagePublicId(null);
+                        }}
+                        className="absolute top-2 right-2 inline-flex items-center gap-1 rounded-[5px] bg-white/95 border border-galla-line px-2 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-50 cursor-pointer shadow-xs"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                        Remove
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={!wabaConnected || !supportsImage || isUploading || isSending}
+                      onClick={() => fileInputRef.current?.click()}
+                      className="w-full h-40 rounded-[8px] border border-dashed border-galla-line bg-galla-paper/50 hover:bg-galla-paper flex flex-col items-center justify-center gap-1.5 p-4 text-center cursor-pointer transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                    >
+                      {isUploading ? (
+                        <>
+                          <Loader2 className="h-5 w-5 animate-spin text-galla-teal" />
+                          <span className="text-[12px] font-medium text-galla-ink">
+                            Uploading poster...
+                          </span>
+                        </>
+                      ) : (
+                        <>
+                          <ImageIcon className="h-6 w-6 text-galla-teal" />
+                          <span className="text-[12.5px] font-semibold text-galla-ink">
+                            {supportsImage ? "Upload Poster Image" : "Image Template Not Configured"}
+                          </span>
+                          <span className="text-[11px] text-galla-ink-soft">
+                            JPEG or PNG up to 5 MB (no extra Meta fee)
+                          </span>
+                        </>
+                      )}
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Audience Picker */}
+              <div className="rounded-[8px] border border-galla-line bg-white p-3.5 space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    {[
+                      { id: "all" as const, label: "All Customers" },
+                      { id: "30d" as const, label: "Last 30 Days" },
+                      { id: "90d" as const, label: "Last 90 Days" },
+                      { id: "top_spenders" as const, label: "Top Spenders" },
+                    ].map((chip) => (
+                      <button
+                        key={chip.id}
+                        type="button"
+                        onClick={() => setAudienceFilter(chip.id)}
+                        className={`px-2.5 py-1 rounded-[5px] text-[11.5px] font-semibold border transition-colors cursor-pointer ${
+                          audienceFilter === chip.id
+                            ? "bg-galla-teal text-white border-galla-teal"
+                            : "bg-galla-paper text-galla-ink-soft border-galla-line hover:text-galla-ink"
+                        }`}
+                      >
+                        {chip.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="flex items-center gap-2 text-[11.5px]">
+                    <button
+                      type="button"
+                      onClick={handleSelectAllFiltered}
+                      className="font-semibold text-galla-teal hover:underline cursor-pointer"
+                    >
+                      Select Shown ({filteredCustomers.length})
+                    </button>
+                    <span className="text-galla-line">|</span>
+                    <button
+                      type="button"
+                      onClick={handleClearSelection}
+                      className="font-medium text-galla-ink-soft hover:text-galla-ink cursor-pointer"
+                    >
+                      Clear
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2 px-3 py-1.5 rounded-[6px] border border-galla-line bg-galla-paper/50">
+                  <Search className="h-3.5 w-3.5 text-galla-ink-soft shrink-0" />
+                  <input
+                    type="text"
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    placeholder="Filter recipients by name or phone..."
+                    className="w-full bg-transparent text-[12.5px] text-galla-ink placeholder:text-galla-ink-soft/60 outline-none"
+                  />
+                  <span className="text-[11px] font-mono text-galla-ink-soft shrink-0">
+                    {selectedCount} selected
+                  </span>
+                </div>
+
+                <div className="max-h-52 overflow-y-auto divide-y divide-galla-line border border-galla-line rounded-[6px]">
+                  {filteredCustomers.length === 0 ? (
+                    <div className="p-6 text-center text-[12.5px] text-galla-ink-soft">
+                      No customers with valid phone numbers match this filter.
+                    </div>
+                  ) : (
+                    filteredCustomers.map((c) => {
+                      const checked = selectedIds.has(c.id);
+                      return (
+                        <label
+                          key={c.id}
+                          className="flex items-center justify-between gap-3 px-3 py-2 hover:bg-galla-paper/50 cursor-pointer text-[12.5px]"
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => toggleCustomer(c.id)}
+                              className="h-4 w-4 rounded accent-galla-teal cursor-pointer"
+                            />
+                            <span className="font-semibold text-galla-ink truncate">
+                              {c.name}
+                            </span>
+                            <span className="font-mono text-[11.5px] text-galla-ink-soft shrink-0">
+                              {c.phone}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-2 text-[11px] text-galla-ink-soft shrink-0">
+                            {(c.totalSpent || 0) > 0 && (
+                              <span className="font-semibold text-galla-ink">
+                                {formatRupee(c.totalSpent || 0)}
+                              </span>
+                            )}
+                            <span>{c.lastVisit}</span>
+                          </div>
+                        </label>
+                      );
+                    })
+                  )}
+                </div>
+
+                {selectedCount > 250 && (
+                  <p className="text-[11.5px] text-amber-800 bg-amber-50 border border-amber-200 rounded-[6px] px-3 py-1.5">
+                    Heads up: Brand-new Meta WhatsApp numbers start with a 250 business-initiated messages / 24h limit until Meta increases your messaging tier.
+                  </p>
+                )}
+              </div>
+            </>
+          )}
+        </div>
+
+        {/* Footer */}
+        <div className="px-5 py-3.5 border-t border-galla-line bg-galla-paper/70 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shrink-0">
+          {progress?.done ? (
+            <>
+              <span className="text-[12.5px] text-galla-ink-soft">
+                Broadcast logged to your campaign history.
+              </span>
+              <button
+                type="button"
+                onClick={onClose}
+                className="inline-flex items-center justify-center rounded-[6px] bg-galla-teal px-4 py-2 text-[13px] font-semibold text-white hover:opacity-95 cursor-pointer"
+              >
+                Done
+              </button>
+            </>
+          ) : view === "history" ? (
+            <>
+              <span className="text-[12px] text-galla-ink-soft">
+                Showing last 10 promotional campaigns for this salon.
+              </span>
+              <button
+                type="button"
+                onClick={() => setView("compose")}
+                className="inline-flex items-center justify-center rounded-[6px] border border-galla-line bg-white px-4 py-2 text-[13px] font-semibold text-galla-ink hover:bg-galla-paper cursor-pointer"
+              >
+                Back to Compose
+              </button>
+            </>
+          ) : (
+            <>
+              <div className="flex items-center gap-2 text-[12.5px] text-galla-ink">
+                <Users className="h-4 w-4 text-galla-teal shrink-0" />
+                <span>
+                  <strong>{selectedCount}</strong> recipient{selectedCount === 1 ? "" : "s"} • Est. Meta bill:{" "}
+                  <strong className="font-mono text-galla-teal">
+                    ~₹{estimatedCostInr.toFixed(2)}
+                  </strong>
+                </span>
+              </div>
+
+              <div className="flex items-center gap-2 self-end sm:self-auto">
+                {confirming ? (
+                  <>
+                    <button
+                      type="button"
+                      disabled={isSending}
+                      onClick={() => setConfirming(false)}
+                      className="rounded-[6px] border border-galla-line bg-white px-3 py-2 text-[12.5px] font-semibold text-galla-ink hover:bg-galla-paper cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isSending}
+                      onClick={handleStartBroadcast}
+                      className="inline-flex items-center gap-1.5 rounded-[6px] bg-galla-teal px-4 py-2 text-[13px] font-semibold text-white hover:opacity-95 cursor-pointer shadow-sm"
+                    >
+                      <Send className="h-3.5 w-3.5" />
+                      Confirm &amp; Send ({selectedCount})
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={
+                      !wabaConnected ||
+                      isSending ||
+                      isUploading ||
+                      cleanedOffer.length < 3 ||
+                      selectedCount === 0
+                    }
+                    onClick={() => setConfirming(true)}
+                    className="inline-flex items-center gap-1.5 rounded-[6px] bg-galla-teal px-4 py-2 text-[13px] font-semibold text-white hover:opacity-95 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer shadow-sm"
+                  >
+                    <Send className="h-3.5 w-3.5" />
+                    Review &amp; Send Offer
+                  </button>
+                )}
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
