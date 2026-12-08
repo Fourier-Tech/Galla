@@ -1,19 +1,25 @@
 "use client";
 
 import React, { useState, useMemo, useEffect } from "react";
-import { Plus, AlertTriangle, AlertCircle, Wallet, Check, Loader2, Search, X, ArrowRight, Calendar, Phone, MessageSquare, Truck, CheckCircle2, Package } from "lucide-react";
-import { DashboardOrder, DashboardProduct, DashboardSupplier, DashboardPurchaseOrder, DashboardCustomerReplacement, OrderStatus } from "@/types/dashboard";
+import { Plus, AlertTriangle, AlertCircle, Wallet, Check, Loader2, Search, X, ArrowRight, Calendar, Phone, MessageSquare, Truck, CheckCircle2, Pencil, Trash2 } from "lucide-react";
+import { DashboardOrder, DashboardProduct, DashboardSupplier, DashboardPurchaseOrder, DashboardCustomerReplacement, DashboardService, DashboardPackage, DashboardCustomer, OrderStatus } from "@/types/dashboard";
 import { StatBlock } from "@/components/dashboard/stat-block";
 import { StatusPill } from "@/components/dashboard/status-pill";
-import { formatRupee, calculatePendingAmount, getOrderPendingDue, getOrderEffectiveStatus, getOrderEffectiveBilling, formatBookingDate, formatAppointmentTime, getBookingUrgency, getWhatsAppReminderUrl, formatPhoneNumber, formatDisplayNumber, formatNoteDisplay, getBillStatus, canOrderBeRefunded, getOrderRefundBreakdown, checkIsToday } from "@/lib/utils";
+import { OrderScheduleBadge } from "@/components/dashboard/order-schedule-badge";
+import { formatRupee, calculatePendingAmount, getOrderPendingDue, getOrderEffectiveStatus, getOrderEffectiveBilling, checkOrderProductStockAvailability, formatBookingDate, formatAppointmentTime, getBookingUrgency, getWhatsAppReminderUrl, formatDisplayNumber, formatNoteDisplay, getBillStatus, canOrderBeRefunded, canOrderBeModified24h, canOrderBeDeleted24h, getOrderRefundBreakdown, checkIsToday, computeOrderTodayPaid } from "@/lib/utils";
 import { RescheduleOrderModal } from "@/components/dashboard/modals/reschedule-order-modal";
 import { OrderDetailsModal } from "@/components/dashboard/modals/order-details-modal";
 import { ChangeReplacementDateModal } from "@/components/dashboard/modals/change-replacement-date-modal";
+import { DeleteOrderModal } from "@/components/dashboard/modals/delete-order-modal";
+import { NewOrderModal } from "@/components/dashboard/modals/new-order-modal";
 import { markCustomerReplacementCollectedAction } from "@/app/dashboard/actions";
 
 interface OverviewTabProps {
   orders: DashboardOrder[];
   products: DashboardProduct[];
+  services?: DashboardService[];
+  packages?: DashboardPackage[];
+  customers?: DashboardCustomer[];
   suppliers?: DashboardSupplier[];
   purchaseOrders?: DashboardPurchaseOrder[];
   expensesTotal: number;
@@ -35,11 +41,26 @@ interface OverviewTabProps {
   onRescheduleOrder?: (updatedOrder: DashboardOrder) => void;
   onUpdateReplacement?: (updated: DashboardCustomerReplacement) => void;
   onRemoveReplacement?: (id: string) => void;
+  onDeleteOrder?: (
+    orderId: string,
+    updatedProducts?: DashboardProduct[],
+    revertedClearedOrderIds?: string[],
+    deletedExpenseIds?: string[],
+  ) => void;
+  onEditOrder?: (
+    updatedOrder: DashboardOrder,
+    clearedDueOrderIds?: string[],
+    revertedClearedOrderIds?: string[],
+    updatedProducts?: DashboardProduct[],
+  ) => void;
 }
 
 export function OverviewTab({
   orders,
   products,
+  services = [],
+  packages = [],
+  customers = [],
   suppliers = [],
   purchaseOrders = [],
   expensesTotal,
@@ -61,10 +82,14 @@ export function OverviewTab({
   customerReplacements = [],
   onUpdateReplacement,
   onRemoveReplacement,
+  onDeleteOrder,
+  onEditOrder,
 }: OverviewTabProps) {
   const [loadingId, setLoadingId] = useState<string | null>(null);
   const [reschedulingOrder, setReschedulingOrder] = useState<DashboardOrder | null>(null);
   const [selectedOrderDetails, setSelectedOrderDetails] = useState<DashboardOrder | null>(null);
+  const [orderToEdit, setOrderToEdit] = useState<DashboardOrder | null>(null);
+  const [orderToDelete, setOrderToDelete] = useState<DashboardOrder | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
 
   useEffect(() => {
@@ -132,13 +157,7 @@ export function OverviewTab({
   const todayIncome =
     typeof propsTodayIncome === "number"
       ? propsTodayIncome
-      : orders.reduce((sum, o) => {
-          if (o.status === "cancelled_refunded") {
-            const breakdown = getOrderRefundBreakdown(o);
-            return sum + (o.isToday ? breakdown.retainedAmount : 0);
-          }
-          return sum + (o.todayPaid ?? (o.isToday ? o.paid : 0));
-        }, 0) +
+      : orders.reduce((sum, o) => sum + (o.todayPaid ?? computeOrderTodayPaid(o)), 0) +
         (purchaseOrders || []).reduce((sum, po) => {
           if (!po.payments || !Array.isArray(po.payments)) return sum;
           const poRefunds = po.payments.reduce((pSum: number, p: any) => {
@@ -192,7 +211,7 @@ export function OverviewTab({
     typeof propsAdvancePayment === "number"
       ? propsAdvancePayment
       : orders
-          .filter((o) => (o.status === "advance_paid" || o.status === "paid_full") && o.isToday)
+          .filter((o) => o.status === "advance_paid" && o.isToday)
           .reduce((sum, o) => sum + (o.advanceAmount ?? o.paid), 0);
 
   // Recent 24h Orders
@@ -223,13 +242,74 @@ export function OverviewTab({
     });
   }, [orders, searchQuery]);
 
-  // Advance bookings due near (Today, Tomorrow, or Day after tomorrow)
+  // Advance bookings due near (Today, Tomorrow, or Day after tomorrow) - excludes completed & cancelled orders
   const upcomingAdvanceOrders = useMemo(() => {
     return orders.filter((o) => {
-      if ((o.status !== "advance_paid" && o.status !== "paid_full") || !o.scheduledFor) return false;
+      const effStatus = getOrderEffectiveStatus(o);
+      if (
+        effStatus === "completed" ||
+        effStatus === "replacement_completed" ||
+        effStatus === "fulfilled" ||
+        effStatus === "cancelled_refunded" ||
+        effStatus === "cancelled_converted"
+      ) {
+        return false;
+      }
+      if (o.status !== "advance_paid" || !o.scheduledFor) return false;
       const urgency = getBookingUrgency(o.scheduledFor);
       if (!urgency) return false;
       return urgency.daysAway >= 0 && urgency.daysAway <= 2;
+    });
+  }, [orders]);
+
+  // Advance orders scheduled for TODAY - only pending/uncompleted orders highlight the button
+  const todayAdvanceOrders = useMemo(() => {
+    return orders.filter((o) => {
+      if (!o.scheduledFor) return false;
+      const effStatus = getOrderEffectiveStatus(o);
+      if (
+        effStatus === "completed" ||
+        effStatus === "replacement_completed" ||
+        effStatus === "fulfilled" ||
+        effStatus === "cancelled_refunded" ||
+        effStatus === "cancelled_converted"
+      ) {
+        return false;
+      }
+      // Must be an advance booking order (NOT a pending payment due / debt collection order)
+      const isAdvance =
+        effStatus === "advance_paid" ||
+        effStatus === "replacement" ||
+        effStatus === "replacement_pending";
+      if (!isAdvance) return false;
+
+      const urgency = getBookingUrgency(o.scheduledFor);
+      return urgency?.tone === "today";
+    });
+  }, [orders]);
+
+  // Advance orders scheduled for past dates that are not yet settled or completed
+  const overdueAdvanceOrders = useMemo(() => {
+    return orders.filter((o) => {
+      if (!o.scheduledFor) return false;
+      const effStatus = getOrderEffectiveStatus(o);
+      if (
+        effStatus === "completed" ||
+        effStatus === "replacement_completed" ||
+        effStatus === "fulfilled" ||
+        effStatus === "cancelled_refunded" ||
+        effStatus === "cancelled_converted"
+      ) {
+        return false;
+      }
+      const isAdvance =
+        effStatus === "advance_paid" ||
+        effStatus === "replacement" ||
+        effStatus === "replacement_pending";
+      if (!isAdvance) return false;
+
+      const urgency = getBookingUrgency(o.scheduledFor);
+      return urgency !== null && urgency.daysAway < 0;
     });
   }, [orders]);
 
@@ -238,8 +318,7 @@ export function OverviewTab({
     return orders.filter((o) => {
       const isDue =
         getOrderPendingDue(o) > 0 &&
-        o.status !== "advance_paid" &&
-        o.status !== "paid_full";
+        o.status !== "advance_paid";
       if (!isDue || !o.scheduledFor) return false;
       const urgency = getBookingUrgency(o.scheduledFor);
       if (!urgency) return false;
@@ -290,10 +369,41 @@ export function OverviewTab({
     });
   }, [urgentSupplierItems]);
 
+  const handleStockDeliveriesClick = () => {
+    if (!onNavigateToStockDeliveries) return;
+    const hasUrgentPending = urgentSupplierDues.length > 0;
+    const hasUrgentAdvance = urgentSupplierDeliveries.length > 0;
+
+    let targetFilter: "pending" | "advance" = "pending";
+
+    if (hasUrgentPending && hasUrgentAdvance) {
+      // Both pending and advance are urgent for today/overdue -> redirect to pending, Advance tab shows red dot
+      targetFilter = "pending";
+    } else if (hasUrgentAdvance && !hasUrgentPending) {
+      // Only advance order date matches today -> redirect directly to advance tab
+      targetFilter = "advance";
+    } else if (hasUrgentPending && !hasUrgentAdvance) {
+      // Only pending order date matches today -> redirect to pending tab
+      targetFilter = "pending";
+    } else {
+      // Neither is urgent today: fallback based on available bills
+      const hasAdvanceBills = (purchaseOrders || []).some((po) => getBillStatus(po).statusKey === "advance");
+      const hasPendingBills = (purchaseOrders || []).some((po) => getBillStatus(po).statusKey === "pending");
+
+      if (!hasPendingBills && hasAdvanceBills) {
+        targetFilter = "advance";
+      } else {
+        targetFilter = "pending";
+      }
+    }
+
+    onNavigateToStockDeliveries(targetFilter);
+  };
+
   return (
     <div className="flex flex-col h-full min-h-0 space-y-3.5 w-full">
       {/* Section Header (Fixed) */}
-      <div className="shrink-0 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div className="shrink-0 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         <div>
           <h2 className="font-bold text-[24px] tracking-[-0.01em] text-galla-ink">
             Today&apos;s Counter
@@ -304,36 +414,58 @@ export function OverviewTab({
         </div>
 
         {/* Desktop Header Action Buttons */}
-        <div className="hidden md:flex items-center gap-2.5">
+        <div className="hidden lg:flex flex-wrap items-center justify-end gap-2">
           {onNavigateToAdvanceOrders && (
             <button
               onClick={onNavigateToAdvanceOrders}
-              className={`relative inline-flex items-center gap-1.5 font-sans text-[13px] font-medium px-[13px] py-[7px] rounded-[5px] shadow-xs transition-all cursor-pointer border ${upcomingAdvanceOrders.length > 0
-                  ? "bg-amber-50/90 hover:bg-amber-100 border-amber-300 text-amber-900 ring-2 ring-amber-400/40"
-                  : "bg-galla-surface hover:bg-galla-paper border-galla-line text-galla-ink"
-                }`}
+              className={`relative inline-flex items-center gap-1.5 whitespace-nowrap font-sans text-[13px] font-medium px-[13px] py-[7px] rounded-[5px] shadow-xs transition-all cursor-pointer border ${
+                todayAdvanceOrders.length > 0
+                  ? "bg-rose-50/90 hover:bg-rose-100 border-rose-300 text-rose-900 ring-2 ring-rose-400/40"
+                  : overdueAdvanceOrders.length > 0
+                    ? "bg-amber-50/90 hover:bg-amber-100 border-amber-300 text-amber-900 ring-2 ring-amber-400/40"
+                    : "bg-galla-surface hover:bg-galla-paper border-galla-line text-galla-ink"
+              }`}
               title={
-                upcomingAdvanceOrders.length > 0
-                  ? `${upcomingAdvanceOrders.length} advance booking(s) near (Today - 2 days)`
-                  : "View Advance Bookings"
+                todayAdvanceOrders.length > 0
+                  ? `${todayAdvanceOrders.length} advance order(s) scheduled for Today!`
+                  : overdueAdvanceOrders.length > 0
+                    ? `${overdueAdvanceOrders.length} past advance booking(s) pending resolution`
+                    : "View Advance Bookings"
               }
             >
               <div className="relative flex items-center justify-center">
-                <Calendar className={`h-4 w-4 ${upcomingAdvanceOrders.length > 0 ? "text-amber-700" : "text-galla-ink-soft"}`} />
-                {upcomingAdvanceOrders.length > 0 && (
+                <Calendar
+                  className={`h-4 w-4 ${
+                    todayAdvanceOrders.length > 0
+                      ? "text-rose-700"
+                      : overdueAdvanceOrders.length > 0
+                        ? "text-amber-700"
+                        : "text-galla-ink-soft"
+                  }`}
+                />
+                {(todayAdvanceOrders.length > 0 || overdueAdvanceOrders.length > 0) && (
                   <span className="absolute -top-1 -right-1 flex h-2 w-2">
-                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-75"></span>
-                    <span className="relative inline-flex rounded-full h-2 w-2 bg-amber-600"></span>
+                    <span
+                      className={`animate-ping absolute inline-flex h-full w-full rounded-full opacity-75 ${
+                        todayAdvanceOrders.length > 0 ? "bg-rose-400" : "bg-amber-400"
+                      }`}
+                    ></span>
+                    <span
+                      className={`relative inline-flex rounded-full h-2 w-2 ${
+                        todayAdvanceOrders.length > 0 ? "bg-rose-600" : "bg-amber-600"
+                      }`}
+                    ></span>
                   </span>
                 )}
               </div>
               <span>Advance Bookings</span>
-              {upcomingAdvanceOrders.length > 0 && (
+              {(todayAdvanceOrders.length > 0 || overdueAdvanceOrders.length > 0) && (
                 <span
-                  className={`ml-1 inline-flex items-center justify-center h-5 rounded-full text-[11px] font-bold bg-amber-600 text-white leading-none shadow-2xs shrink-0 tabular-nums ${upcomingAdvanceOrders.length > 9 ? "min-w-5 px-1.5" : "w-5"
-                    }`}
+                  className={`ml-1 inline-flex items-center justify-center h-5 rounded-full text-[11px] font-bold text-white leading-none shadow-2xs shrink-0 tabular-nums ${
+                    todayAdvanceOrders.length > 0 ? "bg-rose-600" : "bg-amber-600"
+                  } ${(todayAdvanceOrders.length > 0 ? todayAdvanceOrders.length : overdueAdvanceOrders.length) > 9 ? "min-w-5 px-1.5" : "w-5"}`}
                 >
-                  {upcomingAdvanceOrders.length}
+                  {todayAdvanceOrders.length > 0 ? todayAdvanceOrders.length : overdueAdvanceOrders.length}
                 </span>
               )}
             </button>
@@ -341,7 +473,7 @@ export function OverviewTab({
           {onNavigateToDueOrders && (
             <button
               onClick={onNavigateToDueOrders}
-              className={`relative inline-flex items-center gap-1.5 font-sans text-[13px] font-medium px-[13px] py-[7px] rounded-[5px] shadow-xs transition-all cursor-pointer border ${dueOrdersToClear.length > 0
+              className={`relative inline-flex items-center gap-1.5 whitespace-nowrap font-sans text-[13px] font-medium px-[13px] py-[7px] rounded-[5px] shadow-xs transition-all cursor-pointer border ${dueOrdersToClear.length > 0
                   ? "bg-rose-50/90 hover:bg-rose-100 border-rose-300 text-rose-900 ring-2 ring-rose-400/40"
                   : "bg-galla-surface hover:bg-galla-paper border-galla-line text-galla-ink"
                 }`}
@@ -373,36 +505,8 @@ export function OverviewTab({
           )}
           {onNavigateToStockDeliveries && (
             <button
-              onClick={() => {
-                const hasUrgentPending = urgentSupplierDues.length > 0;
-                const hasUrgentAdvance = urgentSupplierDeliveries.length > 0;
-
-                let targetFilter: "pending" | "advance" = "pending";
-
-                if (hasUrgentPending && hasUrgentAdvance) {
-                  // Both pending and advance are urgent for today/overdue -> redirect to pending, Advance tab shows red dot
-                  targetFilter = "pending";
-                } else if (hasUrgentAdvance && !hasUrgentPending) {
-                  // Only advance order date matches today -> redirect directly to advance tab
-                  targetFilter = "advance";
-                } else if (hasUrgentPending && !hasUrgentAdvance) {
-                  // Only pending order date matches today -> redirect to pending tab
-                  targetFilter = "pending";
-                } else {
-                  // Neither is urgent today: fallback based on available bills
-                  const hasAdvanceBills = (purchaseOrders || []).some((po) => getBillStatus(po).statusKey === "advance");
-                  const hasPendingBills = (purchaseOrders || []).some((po) => getBillStatus(po).statusKey === "pending");
-
-                  if (!hasPendingBills && hasAdvanceBills) {
-                    targetFilter = "advance";
-                  } else {
-                    targetFilter = "pending";
-                  }
-                }
-
-                onNavigateToStockDeliveries(targetFilter);
-              }}
-              className={`relative inline-flex items-center gap-1.5 font-sans text-[13px] font-medium px-[13px] py-[7px] rounded-[5px] shadow-xs transition-all cursor-pointer border ${supplierItemsToday.length > 0
+              onClick={handleStockDeliveriesClick}
+              className={`relative inline-flex items-center gap-1.5 whitespace-nowrap font-sans text-[13px] font-medium px-[13px] py-[7px] rounded-[5px] shadow-xs transition-all cursor-pointer border ${supplierItemsToday.length > 0
                   ? "bg-rose-50/90 hover:bg-rose-100 border-rose-300 text-rose-900 ring-2 ring-rose-400/40"
                   : urgentSupplierItems.length > 0
                     ? "bg-amber-50/90 hover:bg-amber-100 border-amber-300 text-amber-900 ring-2 ring-amber-400/40"
@@ -451,132 +555,184 @@ export function OverviewTab({
           )}
           <button
             onClick={onOpenNewExpense}
-            className="inline-flex items-center gap-1.5 bg-galla-surface hover:bg-galla-paper border border-galla-line text-galla-ink font-sans text-[13px] font-medium px-[13px] py-[7px] rounded-[5px] shadow-xs transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1.5 whitespace-nowrap bg-galla-surface hover:bg-galla-paper border border-galla-line text-galla-ink font-sans text-[13px] font-medium px-[13px] py-[7px] rounded-[5px] shadow-xs transition-colors cursor-pointer"
           >
             <Wallet className="h-4 w-4 text-galla-ink-soft" />
             <span>Add Expense</span>
           </button>
           <button
             onClick={onOpenNewOrder}
-            className="inline-flex items-center gap-1.5 bg-galla-teal hover:opacity-95 text-white font-sans text-[13px] font-medium px-[13px] py-[7px] rounded-[5px] shadow-sm transition-all cursor-pointer"
+            className="inline-flex items-center gap-1.5 whitespace-nowrap bg-galla-teal hover:opacity-95 text-white font-sans text-[13px] font-medium px-[13px] py-[7px] rounded-[5px] shadow-sm transition-all cursor-pointer"
           >
             <Plus className="h-4 w-4" />
             <span>New Order</span>
           </button>
         </div>
 
-        {/* Mobile Urgent Action Chips Carousel */}
-        {(upcomingAdvanceOrders.length > 0 || dueOrdersToClear.length > 0 || urgentSupplierItems.length > 0 || urgentDealerReplacements.length > 0) && (
-          <div className="flex md:hidden items-center gap-2 overflow-x-auto pb-1 no-scrollbar w-full">
-            {upcomingAdvanceOrders.length > 0 && onNavigateToAdvanceOrders && (
-              <button
-                type="button"
-                onClick={onNavigateToAdvanceOrders}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-amber-50 border border-amber-300 text-amber-900 text-[12px] font-semibold shrink-0 active:scale-95 shadow-xs"
-              >
-                <Calendar className="h-3.5 w-3.5 text-amber-700" />
-                <span>{upcomingAdvanceOrders.length} Advance Booking{upcomingAdvanceOrders.length > 1 ? "s" : ""}</span>
-              </button>
-            )}
-
-            {dueOrdersToClear.length > 0 && onNavigateToDueOrders && (
-              <button
-                type="button"
-                onClick={onNavigateToDueOrders}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-rose-50 border border-rose-300 text-rose-900 text-[12px] font-semibold shrink-0 active:scale-95 shadow-xs"
-              >
-                <AlertTriangle className="h-3.5 w-3.5 text-rose-700" />
-                <span>{dueOrdersToClear.length} Dues to Clear</span>
-              </button>
-            )}
-
-            {urgentSupplierItems.length > 0 && onNavigateToStockDeliveries && (
-              <button
-                type="button"
-                onClick={() => onNavigateToStockDeliveries("pending")}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-rose-50 border border-rose-300 text-rose-900 text-[12px] font-semibold shrink-0 active:scale-95 shadow-xs"
-              >
-                <Truck className="h-3.5 w-3.5 text-rose-700" />
-                <span>{urgentSupplierItems.length} Stock Deliver{urgentSupplierItems.length > 1 ? "ies" : "y"}</span>
-              </button>
-            )}
-
-            {urgentDealerReplacements.length > 0 && onNavigateToReplacementOrders && (
-              <button
-                type="button"
-                onClick={onNavigateToReplacementOrders}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-purple-50 border border-purple-300 text-purple-900 text-[12px] font-semibold shrink-0 active:scale-95 shadow-xs"
-              >
-                <ArrowRight className="h-3.5 w-3.5 text-purple-700" />
-                <span>{urgentDealerReplacements.length} Replacement{urgentDealerReplacements.length > 1 ? "s" : ""}</span>
-              </button>
-            )}
+        {/* Mobile Urgent Replacement Pill (only when dealer replacements are pending) */}
+        {urgentDealerReplacements.length > 0 && onNavigateToReplacementOrders && (
+          <div className="flex lg:hidden items-center gap-2 overflow-x-auto pb-0.5 no-scrollbar w-full">
+            <button
+              type="button"
+              onClick={onNavigateToReplacementOrders}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-purple-50 border border-purple-300 text-purple-900 text-[12px] font-semibold shrink-0 active:scale-95 shadow-xs"
+            >
+              <ArrowRight className="h-3.5 w-3.5 text-purple-700" />
+              <span>{urgentDealerReplacements.length} Replacement{urgentDealerReplacements.length > 1 ? "s" : ""}</span>
+            </button>
           </div>
         )}
 
-        {/* Mobile Quick Insight Tiles: Fast human lookup for Stock & Incoming Deliveries */}
-        <div className="grid grid-cols-2 gap-2 pt-0.5 md:hidden w-full">
-          {/* Quick Product Stock Finder */}
-          {onNavigateToInventory && (
+        {/* Mobile Action Grid: Advance Bookings, Dues to Clear, Stock Deliveries & Dues, New Order */}
+        <div className="grid grid-cols-2 gap-2 pt-0.5 lg:hidden w-full">
+          {onNavigateToAdvanceOrders && (
             <button
               type="button"
-              onClick={onNavigateToInventory}
-              className="flex items-center gap-2.5 p-2.5 rounded-[9px] bg-galla-surface border border-galla-line hover:border-galla-teal/40 active:scale-95 transition-all text-left shadow-2xs"
+              onClick={onNavigateToAdvanceOrders}
+              className={`relative flex items-center justify-between gap-2 px-3 py-2.5 rounded-[7px] font-sans text-[12.5px] font-medium shadow-2xs transition-all active:scale-95 cursor-pointer border ${
+                todayAdvanceOrders.length > 0
+                  ? "bg-rose-50/90 border-rose-300 text-rose-900 ring-1 ring-rose-400/40"
+                  : overdueAdvanceOrders.length > 0
+                    ? "bg-amber-50/90 border-amber-300 text-amber-900 ring-1 ring-amber-400/40"
+                    : "bg-galla-surface border-galla-line text-galla-ink"
+              }`}
             >
-              <div className="h-8 w-8 rounded-[7px] bg-teal-50 border border-teal-200 text-galla-teal flex items-center justify-center shrink-0">
-                <Package className="h-4 w-4" />
-              </div>
-              <div className="min-w-0">
-                <span className="font-semibold text-[12.5px] text-galla-ink block leading-tight truncate">
-                  Check Stock
+              <span className="flex items-center gap-1.5 min-w-0">
+                <span className="relative flex items-center justify-center shrink-0">
+                  <Calendar
+                    className={`h-4 w-4 ${
+                      todayAdvanceOrders.length > 0
+                        ? "text-rose-700"
+                        : overdueAdvanceOrders.length > 0
+                          ? "text-amber-700"
+                          : "text-galla-ink-soft"
+                    }`}
+                  />
+                  {(todayAdvanceOrders.length > 0 || overdueAdvanceOrders.length > 0) && (
+                    <span className="absolute -top-1 -right-1 flex h-2 w-2">
+                      <span
+                        className={`animate-ping absolute inline-flex h-full w-full rounded-full opacity-75 ${
+                          todayAdvanceOrders.length > 0 ? "bg-rose-400" : "bg-amber-400"
+                        }`}
+                      />
+                      <span
+                        className={`relative inline-flex rounded-full h-2 w-2 ${
+                          todayAdvanceOrders.length > 0 ? "bg-rose-600" : "bg-amber-600"
+                        }`}
+                      />
+                    </span>
+                  )}
                 </span>
-                <span className="text-[11px] text-galla-ink-soft truncate block mt-0.5">
-                  {products.length} products
+                <span className="truncate">Advance Bookings</span>
+              </span>
+              {(todayAdvanceOrders.length > 0 || overdueAdvanceOrders.length > 0) && (
+                <span
+                  className={`inline-flex items-center justify-center h-5 rounded-full text-[11px] font-bold text-white leading-none shadow-2xs shrink-0 tabular-nums ${
+                    todayAdvanceOrders.length > 0 ? "bg-rose-600" : "bg-amber-600"
+                  } ${(todayAdvanceOrders.length > 0 ? todayAdvanceOrders.length : overdueAdvanceOrders.length) > 9 ? "min-w-5 px-1.5" : "w-5"}`}
+                >
+                  {todayAdvanceOrders.length > 0 ? todayAdvanceOrders.length : overdueAdvanceOrders.length}
                 </span>
-              </div>
+              )}
             </button>
           )}
 
-          {/* Incoming Stock Deliveries */}
+          {onNavigateToDueOrders && (
+            <button
+              type="button"
+              onClick={onNavigateToDueOrders}
+              className={`relative flex items-center justify-between gap-2 px-3 py-2.5 rounded-[7px] font-sans text-[12.5px] font-medium shadow-2xs transition-all active:scale-95 cursor-pointer border ${
+                dueOrdersToClear.length > 0
+                  ? "bg-rose-50/90 border-rose-300 text-rose-900 ring-1 ring-rose-400/40"
+                  : "bg-galla-surface border-galla-line text-galla-ink"
+              }`}
+            >
+              <span className="flex items-center gap-1.5 min-w-0">
+                <span className="relative flex items-center justify-center shrink-0">
+                  <AlertTriangle
+                    className={`h-4 w-4 ${dueOrdersToClear.length > 0 ? "text-rose-700" : "text-galla-ink-soft"}`}
+                  />
+                  {dueOrdersToClear.length > 0 && (
+                    <span className="absolute -top-1 -right-1 flex h-2 w-2">
+                      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-400 opacity-75" />
+                      <span className="relative inline-flex rounded-full h-2 w-2 bg-rose-600" />
+                    </span>
+                  )}
+                </span>
+                <span className="truncate">Dues to Clear</span>
+              </span>
+              {dueOrdersToClear.length > 0 && (
+                <span
+                  className={`inline-flex items-center justify-center h-5 rounded-full text-[11px] font-bold bg-rose-600 text-white leading-none shadow-2xs shrink-0 tabular-nums ${
+                    dueOrdersToClear.length > 9 ? "min-w-5 px-1.5" : "w-5"
+                  }`}
+                >
+                  {dueOrdersToClear.length}
+                </span>
+              )}
+            </button>
+          )}
+
           {onNavigateToStockDeliveries && (
             <button
               type="button"
-              onClick={() => onNavigateToStockDeliveries("advance")}
-              className={`flex items-center gap-2.5 p-2.5 rounded-[9px] border active:scale-95 transition-all text-left shadow-2xs ${
+              onClick={handleStockDeliveriesClick}
+              className={`relative flex items-center justify-between gap-2 px-3 py-2.5 rounded-[7px] font-sans text-[12.5px] font-medium shadow-2xs transition-all active:scale-95 cursor-pointer border ${
                 supplierItemsToday.length > 0
-                  ? "bg-rose-50/90 border-rose-300"
+                  ? "bg-rose-50/90 border-rose-300 text-rose-900 ring-1 ring-rose-400/40"
                   : urgentSupplierItems.length > 0
-                  ? "bg-amber-50/90 border-amber-300"
-                  : "bg-galla-surface border-galla-line hover:border-galla-teal/40"
+                    ? "bg-amber-50/90 border-amber-300 text-amber-900 ring-1 ring-amber-400/40"
+                    : "bg-galla-surface border-galla-line text-galla-ink"
               }`}
             >
-              <div
-                className={`h-8 w-8 rounded-[7px] flex items-center justify-center shrink-0 border ${
-                  supplierItemsToday.length > 0
-                    ? "bg-rose-100 border-rose-300 text-rose-700"
-                    : urgentSupplierItems.length > 0
-                    ? "bg-amber-100 border-amber-300 text-amber-800"
-                    : "bg-amber-50/70 border-amber-200 text-amber-700"
-                }`}
-              >
-                <Truck className="h-4 w-4" />
-              </div>
-              <div className="min-w-0">
-                <span className="font-semibold text-[12.5px] text-galla-ink block leading-tight truncate">
-                  Deliveries
-                </span>
-                <span className="text-[11px] truncate block mt-0.5 font-sans">
-                  {supplierItemsToday.length > 0 ? (
-                    <strong className="text-rose-700 font-semibold">{supplierItemsToday.length} due today</strong>
-                  ) : urgentSupplierDeliveries.length > 0 ? (
-                    <strong className="text-amber-800 font-semibold">{urgentSupplierDeliveries.length} expected</strong>
-                  ) : (
-                    <span className="text-galla-ink-soft">None pending</span>
+              <span className="flex items-center gap-1.5 min-w-0">
+                <span className="relative flex items-center justify-center shrink-0">
+                  <Truck
+                    className={`h-4 w-4 ${
+                      supplierItemsToday.length > 0
+                        ? "text-rose-700"
+                        : urgentSupplierItems.length > 0
+                          ? "text-amber-700"
+                          : "text-galla-ink-soft"
+                    }`}
+                  />
+                  {urgentSupplierItems.length > 0 && (
+                    <span className="absolute -top-1 -right-1 flex h-2 w-2">
+                      <span
+                        className={`animate-ping absolute inline-flex h-full w-full rounded-full opacity-75 ${
+                          supplierItemsToday.length > 0 ? "bg-rose-400" : "bg-amber-400"
+                        }`}
+                      />
+                      <span
+                        className={`relative inline-flex rounded-full h-2 w-2 ${
+                          supplierItemsToday.length > 0 ? "bg-rose-600" : "bg-amber-600"
+                        }`}
+                      />
+                    </span>
                   )}
                 </span>
-              </div>
+                <span className="truncate">Stock Deliveries &amp; Dues</span>
+              </span>
+              {urgentSupplierItems.length > 0 && (
+                <span
+                  className={`inline-flex items-center justify-center h-5 rounded-full text-[11px] font-bold text-white leading-none shadow-2xs shrink-0 tabular-nums ${
+                    supplierItemsToday.length > 0 ? "bg-rose-600" : "bg-amber-600"
+                  } ${urgentSupplierItems.length > 9 ? "min-w-5 px-1.5" : "w-5"}`}
+                >
+                  {urgentSupplierItems.length}
+                </span>
+              )}
             </button>
           )}
+
+          <button
+            type="button"
+            onClick={onOpenNewOrder}
+            className="flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-[7px] bg-galla-teal hover:opacity-95 text-white font-sans text-[12.5px] font-semibold shadow-sm transition-all active:scale-95 cursor-pointer"
+          >
+            <Plus className="h-4 w-4 shrink-0" />
+            <span className="truncate">New Order</span>
+          </button>
         </div>
       </div>
 
@@ -802,12 +958,12 @@ export function OverviewTab({
           </div>
         </div>
 
-        <div className="flex-1 flex flex-col min-h-0 md:bg-galla-surface md:border md:border-galla-line md:rounded-[6px] md:overflow-hidden md:shadow-2xs">
-          <div className="md:overflow-x-auto flex-1 flex flex-col min-h-0">
-            {/* Desktop Table View (Hidden on mobile) */}
-            <div className="hidden md:flex min-w-[900px] flex-1 flex-col">
+        <div className="flex-1 flex flex-col min-h-0 xl:bg-galla-surface xl:border xl:border-galla-line xl:rounded-[6px] xl:overflow-hidden xl:shadow-2xs">
+          <div className="xl:overflow-x-auto flex-1 flex flex-col min-h-0">
+            {/* Desktop Table View (Visible on 1280px+) */}
+            <div className="hidden xl:flex min-w-0 flex-1 flex-col">
               {/* Sticky Table Header */}
-              <div className="shrink-0 grid grid-cols-[115px_minmax(180px,1.5fr)_165px_140px_185px] gap-x-6 items-center px-[21px] py-[11px] bg-galla-paper/70 border-b border-galla-line text-[12px] font-medium text-galla-ink-soft z-10">
+              <div className="shrink-0 grid grid-cols-[95px_minmax(175px,1fr)_185px_125px_210px] gap-x-4 items-center px-[21px] py-[11px] bg-galla-paper/70 border-b border-galla-line text-[12px] font-medium text-galla-ink-soft z-10">
                 <span>Order</span>
                 <span>Customer &amp; service</span>
                 <span className="text-right">Settlement</span>
@@ -816,7 +972,7 @@ export function OverviewTab({
               </div>
 
               {/* Scrollable Table Rows */}
-              <div className="flex-1 min-h-0 overflow-y-auto divide-y divide-galla-line">
+              <div data-bg-scroll="true" className="flex-1 min-h-0 overflow-y-auto divide-y divide-galla-line">
                 {recent24hOrders.map((order) => {
                   const refundBreakdown = getOrderRefundBreakdown(order);
                   const isPartialRefund = refundBreakdown.isPartialRefund;
@@ -825,21 +981,21 @@ export function OverviewTab({
                   const isReplacementOrder =
                     effectiveStatus === "replacement" ||
                     effectiveStatus === "replacement_pending";
-                  const isDueOrder = getOrderPendingDue(order) > 0;
+                  const isAdvanceOrder = effectiveStatus === "advance_paid";
+                  const isDueOrder = getOrderPendingDue(order) > 0 && !isAdvanceOrder;
                   const isPendingOrder =
-                    effectiveStatus === "advance_paid" ||
-                    effectiveStatus === "paid_full" ||
+                    isAdvanceOrder ||
                     isReplacementOrder ||
                     (effectiveStatus === "created" && isDueOrder);
                   const urgency = (isPendingOrder || isDueOrder) && order.scheduledFor ? getBookingUrgency(order.scheduledFor) : null;
-                  // ponytail: Settle/Done actions only show once appointment date has arrived (today or overdue). Upgrade path: tenant config for strictly today if past-date locks are requested.
-                  const isAppointmentDue = !isPendingOrder || !order.scheduledFor || (urgency !== null && urgency.daysAway <= 0);
+                  // ponytail: Settle/Done actions only show once appointment date has arrived (today or overdue), except Pay Later ("created") dues which can always be settled early.
+                  const isAppointmentDue = effectiveStatus === "created" || !isPendingOrder || !order.scheduledFor || (urgency !== null && urgency.daysAway <= 0);
 
                   return (
                     <div
                       key={order.id}
                       onClick={() => setSelectedOrderDetails(order)}
-                      className="grid grid-cols-[115px_minmax(180px,1.5fr)_165px_140px_185px] gap-x-6 items-center px-[21px] py-[14px] hover:bg-galla-paper/50 transition-colors cursor-pointer"
+                      className="grid grid-cols-[95px_minmax(175px,1fr)_185px_125px_210px] gap-x-4 items-center px-[21px] py-[14px] hover:bg-galla-paper/50 transition-colors cursor-pointer"
                     >
                       <span className="tabular-nums text-[13px] font-normal text-galla-ink-soft">
                         {formatDisplayNumber(order.id)}
@@ -849,18 +1005,6 @@ export function OverviewTab({
                         <div className="font-semibold text-[15px] text-galla-ink leading-snug truncate">
                           {order.customer}
                         </div>
-                        {order.customerPhone && (
-                          <div className="tabular-nums text-[13px] font-normal text-galla-ink-soft mt-0.5 truncate">
-                            <a
-                              href={`tel:${order.customerPhone.replace(/\s+/g, "")}`}
-                              onClick={(e) => e.stopPropagation()}
-                              className="hover:text-galla-teal hover:underline transition-colors"
-                              title={`Call ${order.customer}: ${order.customerPhone}`}
-                            >
-                              {formatPhoneNumber(order.customerPhone)}
-                            </a>
-                          </div>
-                        )}
                         <div className="font-sans text-[12px] text-galla-ink-soft truncate">
                           {order.type} &bull; {order.time}
                         </div>
@@ -930,9 +1074,9 @@ export function OverviewTab({
                             const fullSlotStr = timeStr ? `${dateStr}, ${timeStr}` : dateStr;
 
                             const badgeStyle = isOverdue
-                              ? "text-red-900 bg-red-100 border-red-300 font-semibold"
+                              ? "text-red-900 bg-red-100 border-red-300"
                               : isToday
-                                ? "text-rose-800 bg-rose-50 border-rose-300 font-semibold"
+                                ? "text-rose-800 bg-rose-50 border-rose-300"
                                 : "text-galla-ink-soft bg-galla-paper border-galla-line/80 font-normal";
 
                             const badgeLabel = isOverdue
@@ -953,39 +1097,43 @@ export function OverviewTab({
                                 orderType: order.type,
                                 productName: order.itemsSummary,
                                 orderId: order.id,
-                                pendingAmount: Math.max(0, order.amount - order.paid),
+                                pendingAmount: effectiveDue,
                                 isPaymentDue: true,
+                                isToday,
+                                isOverdue,
                               })
                               : null;
 
                             return (
-                              <div className="space-y-1 mt-0.5">
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    setReschedulingOrder(order);
-                                  }}
-                                  className={`inline-flex items-center gap-1 font-sans text-[11px] border px-1.5 py-0.2 rounded-[4px] font-medium shadow-2xs hover:opacity-85 transition-all cursor-pointer group ${badgeStyle}`}
-                                  title="Click to reschedule payment due date"
-                                >
-                                  <Calendar className="h-3 w-3 shrink-0" />
-                                  <span>{badgeLabel}</span>
-                                  <span className="text-[10px] opacity-75 underline ml-0.5 group-hover:opacity-100 font-normal">
-                                    Reschedule
-                                  </span>
-                                </button>
+                              <div className="mt-1.5 space-y-1.5">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setReschedulingOrder(order);
+                                    }}
+                                    className={`inline-flex items-center gap-1 font-sans text-[11.5px] border px-2 py-0.5 rounded-[4px] font-medium shadow-2xs hover:opacity-85 hover:shadow-xs transition-all cursor-pointer group ${badgeStyle}`}
+                                    title="Click to reschedule payment due date"
+                                  >
+                                    <Calendar className="h-3 w-3 shrink-0" />
+                                    <span>{badgeLabel}</span>
+                                    <span className="text-[10px] opacity-75 underline ml-0.5 group-hover:opacity-100 font-normal">
+                                      Reschedule
+                                    </span>
+                                  </button>
+                                </div>
 
                                 {showContactOptions && (
-                                  <div className="flex items-center gap-1.5 pt-0.5">
+                                  <div className="flex flex-wrap items-center gap-2 pt-0.5">
                                     {order.customerPhone ? (
                                       <a
                                         href={`tel:${order.customerPhone.replace(/\s+/g, "")}`}
                                         onClick={(e) => e.stopPropagation()}
-                                        className="inline-flex items-center gap-0.5 text-[10.5px] font-sans font-medium px-1.5 py-0.2 rounded bg-amber-100/70 hover:bg-amber-100 text-amber-900 border border-amber-300 transition-colors shadow-2xs"
+                                        className="inline-flex items-center gap-1 text-[11.5px] font-sans font-medium px-2 py-0.5 rounded-[4px] bg-amber-100/70 hover:bg-amber-100 text-amber-900 border border-amber-300 transition-colors shadow-2xs cursor-pointer"
                                         title={`Call client: ${order.customerPhone}`}
                                       >
-                                        <Phone className="h-2.5 w-2.5 text-amber-800 shrink-0" />
+                                        <Phone className="h-3 w-3 text-amber-800 shrink-0" />
                                         <span>Call</span>
                                       </a>
                                     ) : null}
@@ -996,23 +1144,52 @@ export function OverviewTab({
                                         onClick={(e) => e.stopPropagation()}
                                         target="_blank"
                                         rel="noopener noreferrer"
-                                        className="inline-flex items-center gap-0.5 text-[10.5px] font-sans font-medium px-1.5 py-0.2 rounded bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 transition-colors shadow-2xs"
+                                        className="inline-flex items-center gap-1 text-[11.5px] font-sans font-medium px-2 py-0.5 rounded-[4px] bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 transition-colors shadow-2xs cursor-pointer"
                                         title="Send pending balance reminder via WhatsApp"
                                       >
-                                        <MessageSquare className="h-2.5 w-2.5 text-emerald-700 shrink-0" />
+                                        <MessageSquare className="h-3 w-3 text-emerald-700 shrink-0" />
                                         <span>WhatsApp Msg</span>
                                       </a>
                                     ) : null}
+
+                                    {!order.customerPhone && (
+                                      <span className="text-[11px] text-galla-ink-soft/70 italic">
+                                        No phone recorded
+                                      </span>
+                                    )}
                                   </div>
                                 )}
                               </div>
                             );
                           }
 
+                          if (!urgency) {
+                            return (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setReschedulingOrder(order);
+                                }}
+                                className="inline-flex items-center gap-1 font-sans text-[11.5px] text-galla-ink-soft bg-galla-paper border border-galla-line/80 px-2 py-0.5 rounded-[4px] mt-1 font-normal hover:opacity-85 transition-all cursor-pointer group"
+                                title="Click to reschedule appointment date and time"
+                              >
+                                <Calendar className="h-3 w-3 text-galla-ink-soft shrink-0" />
+                                <span>
+                                  Booked for: {formatBookingDate(order.scheduledFor)}
+                                  {order.scheduledTime ? ` at ${formatAppointmentTime(order.scheduledTime)}` : ""}
+                                </span>
+                                <span className="text-[10px] opacity-75 underline ml-0.5 group-hover:opacity-100 font-normal">
+                                  Reschedule
+                                </span>
+                              </button>
+                            );
+                          }
+
                           const isProductSale = order.type === "Product sale";
-                          const isToday = urgency?.tone === "today";
-                          const isTomorrow = urgency?.tone === "tomorrow";
-                          const isOverdue = urgency?.tone === "overdue";
+                          const isToday = urgency.tone === "today";
+                          const isTomorrow = urgency.tone === "tomorrow";
+                          const isOverdue = urgency.tone === "overdue";
 
                           const badgeStyle = isReplacementOrder
                             ? isTomorrow
@@ -1023,19 +1200,20 @@ export function OverviewTab({
                               ? "text-red-900 bg-red-100 border-red-300 font-semibold"
                               : "text-galla-ink-soft bg-galla-paper border-galla-line/80 font-normal"
                             : (isProductSale && isTomorrow)
-                            ? "text-rose-800 bg-rose-50/90 border-rose-300 font-semibold"
+                            ? "text-rose-800 bg-rose-50 border-rose-300 font-semibold"
                             : isToday
-                              ? "text-rose-800 bg-rose-50/90 border-rose-200"
+                              ? "text-rose-800 bg-rose-50 border-rose-200"
                               : isTomorrow
-                                ? "text-amber-800 bg-amber-50/90 border-amber-200"
+                                ? "text-amber-900 bg-amber-50 border-amber-300"
                                 : isOverdue
                                   ? "text-red-900 bg-red-100 border-red-300 font-semibold"
                                   : "text-galla-ink-soft bg-galla-paper border-galla-line/80 font-normal";
 
                           const dateStr = formatBookingDate(order.scheduledFor);
                           const timeStr = order.scheduledTime ? formatAppointmentTime(order.scheduledTime) : null;
-                          const suffix = timeStr ? ` • ${timeStr}` : "";
                           const fullSlotStr = timeStr ? `${dateStr}, ${timeStr}` : dateStr;
+
+                          const isPaymentDueOrder = isDueOrder;
 
                           const badgeLabel = isReplacementOrder
                             ? isTomorrow
@@ -1045,23 +1223,40 @@ export function OverviewTab({
                               : isOverdue
                               ? `Replacement Delivery Overdue (${fullSlotStr})`
                               : `Expected Delivery: ${fullSlotStr}`
-                            : isOverdue
-                              ? `Overdue (${dateStr}${suffix})`
-                              : isProductSale && isTomorrow
-                              ? `Urgent (Tomorrow${suffix})`
-                              : isProductSale && isToday
-                                ? `Pickup Today${suffix}`
-                                : isToday
-                                  ? `Today${suffix}`
-                                  : isTomorrow
-                                    ? `Tomorrow${suffix}`
-                                    : `Booked: ${dateStr}${suffix}`;
+                            : isPaymentDueOrder
+                            ? isTomorrow
+                              ? `Urgent: Due Tomorrow (${fullSlotStr})`
+                              : isToday
+                              ? `Payment Due Today (${fullSlotStr})`
+                              : isOverdue
+                              ? `Payment Overdue (${fullSlotStr})`
+                              : `Payment Due: ${fullSlotStr}`
+                            : isProductSale
+                            ? isTomorrow
+                              ? `Urgent: Expected Tomorrow (${fullSlotStr})`
+                              : isToday
+                                ? `Ready for Pickup Today (${fullSlotStr})`
+                                : isOverdue
+                                  ? `Pickup Overdue (${fullSlotStr})`
+                                  : `Expected Pickup: ${fullSlotStr}`
+                            : isToday
+                              ? `Today (${fullSlotStr})`
+                              : isTomorrow
+                                ? `Tomorrow (${fullSlotStr})`
+                                : isOverdue
+                                  ? `Overdue (${fullSlotStr})`
+                                  : `Booked for: ${fullSlotStr}`;
 
                           const showContactOptions = isReplacementOrder
                             ? (isToday || isOverdue)
                             : isProductSale
                             ? (isToday || isOverdue)
-                            : isTomorrow;
+                            : (isToday || isTomorrow || isOverdue);
+
+                          const isProductInStock =
+                            isProductSale && showContactOptions && !isReplacementOrder && !isPaymentDueOrder
+                              ? checkOrderProductStockAvailability(order, products).isInStock
+                              : undefined;
 
                           const waUrl = showContactOptions
                             ? getWhatsAppReminderUrl({
@@ -1073,15 +1268,17 @@ export function OverviewTab({
                               orderType: order.type,
                               productName: order.itemsSummary,
                               orderId: order.id,
-                              pendingAmount: Math.max(0, order.amount - order.paid),
+                              pendingAmount: effectiveDue,
                               isReplacement: isReplacementOrder,
+                              isProductInStock,
                               isTomorrow: isTomorrow,
                               isToday: isToday,
+                              isOverdue: isOverdue,
                             })
                             : null;
 
                           return (
-                            <div className="space-y-1 mt-0.5">
+                            <div className="mt-1.5 space-y-1.5">
                               <div className="flex flex-wrap items-center gap-1.5">
                                 <button
                                   type="button"
@@ -1089,7 +1286,7 @@ export function OverviewTab({
                                     e.stopPropagation();
                                     setReschedulingOrder(order);
                                   }}
-                                  className={`inline-flex items-center gap-1 font-sans text-[11px] border px-1.5 py-0.2 rounded-[4px] font-medium shadow-2xs hover:opacity-85 transition-all cursor-pointer group ${badgeStyle}`}
+                                  className={`inline-flex items-center gap-1 font-sans text-[11.5px] border px-2 py-0.5 rounded-[4px] font-medium shadow-2xs hover:opacity-85 hover:shadow-xs transition-all cursor-pointer group ${badgeStyle}`}
                                   title={
                                     isReplacementOrder
                                       ? "Click to reschedule replacement delivery date"
@@ -1107,15 +1304,15 @@ export function OverviewTab({
                               </div>
 
                               {showContactOptions && (
-                                <div className="flex items-center gap-1.5 pt-0.5">
+                                <div className="flex flex-wrap items-center gap-2 pt-0.5">
                                   {order.customerPhone ? (
                                     <a
                                       href={`tel:${order.customerPhone.replace(/\s+/g, "")}`}
                                       onClick={(e) => e.stopPropagation()}
-                                      className="inline-flex items-center gap-0.5 text-[10.5px] font-sans font-medium px-1.5 py-0.2 rounded bg-amber-100/70 hover:bg-amber-100 text-amber-900 border border-amber-300 transition-colors shadow-2xs"
+                                      className="inline-flex items-center gap-1 text-[11.5px] font-sans font-medium px-2 py-0.5 rounded-[4px] bg-amber-100/70 hover:bg-amber-100 text-amber-900 border border-amber-300 transition-colors shadow-2xs cursor-pointer"
                                       title={`Call client: ${order.customerPhone}`}
                                     >
-                                      <Phone className="h-2.5 w-2.5 text-amber-800 shrink-0" />
+                                      <Phone className="h-3 w-3 text-amber-800 shrink-0" />
                                       <span>Call</span>
                                     </a>
                                   ) : null}
@@ -1126,13 +1323,29 @@ export function OverviewTab({
                                       onClick={(e) => e.stopPropagation()}
                                       target="_blank"
                                       rel="noopener noreferrer"
-                                      className="inline-flex items-center gap-0.5 text-[10.5px] font-sans font-medium px-1.5 py-0.2 rounded bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 transition-colors shadow-2xs"
-                                      title={isReplacementOrder ? "Notify customer that replacement product has arrived via WhatsApp" : isProductSale ? "Send pickup ready notification via WhatsApp" : "Send reminder via WhatsApp"}
+                                      className="inline-flex items-center gap-1 text-[11.5px] font-sans font-medium px-2 py-0.5 rounded-[4px] bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 transition-colors shadow-2xs cursor-pointer"
+                                      title={
+                                        isReplacementOrder
+                                          ? "Notify customer that replacement product has arrived via WhatsApp"
+                                          : isProductSale
+                                            ? isProductInStock === false
+                                              ? "Product out of stock — send delay apology asking customer not to arrive yet via WhatsApp"
+                                              : "Send pickup ready notification via WhatsApp"
+                                            : isOverdue
+                                              ? "Send overdue booking follow-up via WhatsApp"
+                                              : "Send appointment reminder via WhatsApp"
+                                      }
                                     >
-                                      <MessageSquare className="h-2.5 w-2.5 text-emerald-700 shrink-0" />
-                                      <span>{isReplacementOrder ? "WhatsApp Msg" : isProductSale ? "WhatsApp Msg" : "Reminder"}</span>
+                                      <MessageSquare className="h-3 w-3 text-emerald-700 shrink-0" />
+                                      <span>WhatsApp Msg</span>
                                     </a>
                                   ) : null}
+
+                                  {!order.customerPhone && (
+                                    <span className="text-[11px] text-galla-ink-soft/70 italic">
+                                      No phone recorded
+                                    </span>
+                                  )}
                                 </div>
                               )}
                             </div>
@@ -1158,7 +1371,7 @@ export function OverviewTab({
                         </div>
                         {order.status === "cancelled_refunded" ? (
                           <div className="space-y-0.5 mt-0.5">
-                            {order.advanceAmount && order.advanceAmount > 0 && (
+                            {typeof order.advanceAmount === "number" && order.advanceAmount > 0 && (
                               <div className="font-sans text-[12px] text-galla-ink-soft font-medium flex items-center justify-end gap-1 tabular-nums">
                                 <span>{formatRupee(order.advanceAmount)} adv. paid</span>
                                 {(order.advancePaymentMode || order.paymentMode) && (
@@ -1196,7 +1409,7 @@ export function OverviewTab({
                               <div className="font-sans text-[12px] text-galla-teal font-medium flex items-center justify-end gap-1 tabular-nums">
                                 <span>
                                   {formatRupee(effectivePaid)}{" "}
-                                  {order.status === "advance_paid" || order.status === "paid_full" || order.scheduledFor
+                                  {order.status === "advance_paid" || order.scheduledFor
                                     ? "adv."
                                     : "paid"}
                                 </span>
@@ -1270,7 +1483,7 @@ export function OverviewTab({
                           ) : (
                             <span className="text-[12px] font-sans text-galla-ink-soft/40">—</span>
                           )
-                        ) : effectiveStatus === "paid_full" || effectiveStatus === "replacement_pending" || effectiveStatus === "replacement" ? (
+                        ) : effectiveStatus === "replacement_pending" || effectiveStatus === "replacement" ? (
                           <>
                             {isAppointmentDue && (
                               <button
@@ -1367,6 +1580,44 @@ export function OverviewTab({
                         ) : (
                           <span className="text-[12px] font-sans text-galla-ink-soft/40">—</span>
                         )}
+
+                        {/* 24-Hour Quick Edit & Delete Actions */}
+                        {(() => {
+                          const canEdit = canOrderBeModified24h(order).allowed;
+                          const canDel = canOrderBeDeleted24h(order).allowed;
+                          if (!canEdit && !canDel) return null;
+
+                          return (
+                            <div className="flex items-center gap-1 shrink-0 ml-1.5 pl-1.5 border-l border-galla-line/60">
+                              {canEdit && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setOrderToEdit(order);
+                                  }}
+                                  className="p-1.5 rounded-[4px] text-galla-ink-soft hover:text-galla-teal hover:bg-galla-paper transition-colors cursor-pointer"
+                                  title="Edit Order (within 24h)"
+                                >
+                                  <Pencil className="h-3.5 w-3.5" />
+                                </button>
+                              )}
+                              {canDel && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setOrderToDelete(order);
+                                  }}
+                                  className="p-1.5 rounded-[4px] text-galla-ink-soft hover:text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
+                                  title="Delete / Void Order (within 24h)"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              )}
+                            </div>
+                          );
+                        })()}
                       </div>
                     </div>
                   );
@@ -1394,8 +1645,15 @@ export function OverviewTab({
               </div>
             </div>
 
-            {/* Mobile Card Deck View (Independent Elevated Cards on Phone) */}
-            <div className="block md:hidden overflow-y-auto flex-1 min-h-0 space-y-3 p-1 pb-8">
+            {/* Mobile & Compact Laptop Card Deck (Visible below 1280px) */}
+            <div
+              data-bg-scroll="true"
+              className={`xl:hidden overflow-y-auto flex-1 min-h-0 p-1 pb-8 ${
+                recent24hOrders.length > 0
+                  ? "grid grid-cols-1 md:grid-cols-2 gap-3 content-start"
+                  : "space-y-3"
+              }`}
+            >
               {recent24hOrders.map((order) => {
                 const refundBreakdown = getOrderRefundBreakdown(order);
                 const isPartialRefund = refundBreakdown.isPartialRefund;
@@ -1404,33 +1662,54 @@ export function OverviewTab({
                 const isReplacementOrder =
                   effectiveStatus === "replacement" ||
                   effectiveStatus === "replacement_pending";
-                const isDueOrder = getOrderPendingDue(order) > 0;
+                const isAdvanceOrder = effectiveStatus === "advance_paid";
+                const isDueOrder = getOrderPendingDue(order) > 0 && !isAdvanceOrder;
                 const isPendingOrder =
-                  effectiveStatus === "advance_paid" ||
-                  effectiveStatus === "paid_full" ||
+                  isAdvanceOrder ||
                   isReplacementOrder ||
                   (effectiveStatus === "created" && isDueOrder);
                 const urgency = (isPendingOrder || isDueOrder) && order.scheduledFor ? getBookingUrgency(order.scheduledFor) : null;
-                const isAppointmentDue = !isPendingOrder || !order.scheduledFor || (urgency !== null && urgency.daysAway <= 0);
+                const isAppointmentDue = effectiveStatus === "created" || !isPendingOrder || !order.scheduledFor || (urgency !== null && urgency.daysAway <= 0);
 
                 const isToday = urgency?.tone === "today";
                 const isTomorrow = urgency?.tone === "tomorrow";
+                const isOverdue = urgency?.tone === "overdue";
+                const isProductSale = order.type === "Product sale";
 
-                const waUrl = getWhatsAppReminderUrl({
-                  phone: order.customerPhone,
-                  customerName: order.customer,
-                  salonName: salonName || "our salon",
-                  bookingDate: order.scheduledFor,
-                  bookingTime: order.scheduledTime,
-                  orderType: order.type,
-                  productName: order.itemsSummary,
-                  orderId: order.id,
-                  pendingAmount: Math.max(0, order.amount - order.paid),
-                  isPaymentDue: isDueOrder,
-                  isReplacement: isReplacementOrder,
-                  isTomorrow: isTomorrow,
-                  isToday: isToday,
-                });
+                const showContactOptions = Boolean(
+                  (isPendingOrder || isDueOrder) &&
+                    order.scheduledFor &&
+                    (isDueOrder
+                      ? isToday || isOverdue
+                      : isReplacementOrder || isProductSale
+                        ? isToday || isOverdue
+                        : isToday || isTomorrow || isOverdue)
+                );
+
+                const isProductInStock =
+                  isProductSale && showContactOptions && !isReplacementOrder && !isDueOrder
+                    ? checkOrderProductStockAvailability(order, products).isInStock
+                    : undefined;
+
+                const waUrl = showContactOptions
+                  ? getWhatsAppReminderUrl({
+                      phone: order.customerPhone,
+                      customerName: order.customer,
+                      salonName: salonName || "our salon",
+                      bookingDate: order.scheduledFor,
+                      bookingTime: order.scheduledTime,
+                      orderType: order.type,
+                      productName: order.itemsSummary,
+                      orderId: order.id,
+                      pendingAmount: effectiveDue,
+                      isPaymentDue: isDueOrder,
+                      isReplacement: isReplacementOrder,
+                      isProductInStock,
+                      isTomorrow: isTomorrow,
+                      isToday: isToday,
+                      isOverdue: isOverdue,
+                    })
+                  : null;
 
                 return (
                   <div
@@ -1472,6 +1751,14 @@ export function OverviewTab({
                           <span className="truncate">{formatNoteDisplay(order.notes)}</span>
                         </div>
                       )}
+                      <OrderScheduleBadge
+                        order={order}
+                        isPendingOrder={isPendingOrder}
+                        isDueOrder={isDueOrder}
+                        isReplacementOrder={isReplacementOrder}
+                        urgency={urgency}
+                        onReschedule={setReschedulingOrder}
+                      />
                     </div>
 
                     {/* Financial Figures Bar */}
@@ -1501,38 +1788,60 @@ export function OverviewTab({
                     </div>
 
                     {/* Quick Action Buttons Row */}
-                    <div className="flex items-center justify-between gap-2 pt-2.5 border-t border-galla-line/50">
-                      {/* Contact Actions */}
-                      <div className="flex items-center gap-1.5">
-                        {order.customerPhone && (
-                          <a
-                            href={`tel:${order.customerPhone.replace(/\s+/g, "")}`}
-                            onClick={(e) => e.stopPropagation()}
-                            className="inline-flex items-center gap-1 text-[11.5px] font-sans font-medium px-2.5 py-1.5 rounded-[5px] bg-galla-surface hover:bg-galla-paper border border-galla-line text-galla-ink transition-colors shadow-2xs active:scale-95"
-                            title={`Call ${order.customer}`}
-                          >
-                            <Phone className="h-3.5 w-3.5 text-galla-teal" />
-                            <span>Call</span>
-                          </a>
-                        )}
-                        {waUrl && order.customerPhone && (
-                          <a
-                            href={waUrl}
-                            onClick={(e) => e.stopPropagation()}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1 text-[11.5px] font-sans font-medium px-2.5 py-1.5 rounded-[5px] bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 text-emerald-800 transition-colors shadow-2xs active:scale-95"
-                            title="Send WhatsApp update"
-                          >
-                            <MessageSquare className="h-3.5 w-3.5 text-emerald-700" />
-                            <span>WhatsApp</span>
-                          </a>
-                        )}
-                      </div>
+                    {(() => {
+                      const canShowComplete = isAppointmentDue && (effectiveStatus === "advance_paid" || isReplacementOrder);
+                      const canShowSettle = effectiveDue > 0 && Boolean(onOpenSettle);
+                      const canShowRefund = canOrderBeRefunded(order) && Boolean(onOpenRefund) && (effectiveStatus === "completed" || effectiveStatus === "replacement_completed");
+                      const canShowEditDelete = canOrderBeModified24h(order).allowed || canOrderBeDeleted24h(order).allowed;
+                      const hasContactBtns = Boolean(showContactOptions && order.customerPhone);
+                      if (!hasContactBtns && !canShowComplete && !canShowSettle && !canShowRefund && !canShowEditDelete) {
+                        return null;
+                      }
+                      return (
+                        <div className="flex items-center justify-between gap-2 pt-2.5 border-t border-galla-line/50">
+                          {/* Contact Actions */}
+                          <div className="flex items-center gap-1.5">
+                            {showContactOptions && order.customerPhone && (
+                              <a
+                                href={`tel:${order.customerPhone.replace(/\s+/g, "")}`}
+                                onClick={(e) => e.stopPropagation()}
+                                className="inline-flex items-center gap-1 text-[11.5px] font-sans font-medium px-2.5 py-1.5 rounded-[5px] bg-galla-surface hover:bg-galla-paper border border-galla-line text-galla-ink transition-colors shadow-2xs active:scale-95"
+                                title={`Call ${order.customer}`}
+                              >
+                                <Phone className="h-3.5 w-3.5 text-galla-teal" />
+                                <span>Call</span>
+                              </a>
+                            )}
+                            {showContactOptions && waUrl && order.customerPhone && (
+                              <a
+                                href={waUrl}
+                                onClick={(e) => e.stopPropagation()}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 text-[11.5px] font-sans font-medium px-2.5 py-1.5 rounded-[5px] bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 text-emerald-800 transition-colors shadow-2xs active:scale-95"
+                                title={
+                                  isDueOrder
+                                    ? "Send pending balance reminder via WhatsApp"
+                                    : isReplacementOrder
+                                      ? "Notify customer replacement product arrived via WhatsApp"
+                                      : isProductSale
+                                        ? isProductInStock === false
+                                          ? "Product out of stock — send delay apology asking customer not to arrive yet via WhatsApp"
+                                          : "Send pickup ready notification via WhatsApp"
+                                        : isOverdue
+                                          ? "Send overdue booking follow-up via WhatsApp"
+                                          : "Send appointment reminder via WhatsApp"
+                                }
+                              >
+                                <MessageSquare className="h-3.5 w-3.5 text-emerald-700" />
+                                <span>WhatsApp Msg</span>
+                              </a>
+                            )}
+                          </div>
 
                       {/* Settlement / Complete Actions */}
                       <div className="flex items-center gap-1.5">
-                        {isAppointmentDue && (effectiveStatus === "paid_full" || effectiveStatus === "advance_paid" || isReplacementOrder) && (
+                        {isAppointmentDue && (effectiveStatus === "advance_paid" || isReplacementOrder) && (
                           <button
                             type="button"
                             onClick={(e) => {
@@ -1584,8 +1893,48 @@ export function OverviewTab({
                             Refund
                           </button>
                         )}
+
+                        {/* 24-Hour Quick Edit & Delete for Mobile */}
+                        {(() => {
+                          const canEdit = canOrderBeModified24h(order).allowed;
+                          const canDel = canOrderBeDeleted24h(order).allowed;
+                          if (!canEdit && !canDel) return null;
+
+                          return (
+                            <div className="flex items-center gap-1 shrink-0 ml-1">
+                              {canEdit && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setOrderToEdit(order);
+                                  }}
+                                  className="p-1.5 rounded-[4px] border border-galla-line bg-galla-surface text-galla-ink hover:text-galla-teal transition-colors cursor-pointer"
+                                  title="Edit Order (within 24h)"
+                                >
+                                  <Pencil className="h-3.5 w-3.5" />
+                                </button>
+                              )}
+                              {canDel && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setOrderToDelete(order);
+                                  }}
+                                  className="p-1.5 rounded-[4px] border border-red-200 bg-red-50 text-red-700 hover:bg-red-100 transition-colors cursor-pointer"
+                                  title="Delete / Void Order (within 24h)"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              )}
+                            </div>
+                          );
+                        })()}
                       </div>
                     </div>
+                      );
+                    })()}
                   </div>
                 );
               })}
@@ -1618,6 +1967,7 @@ export function OverviewTab({
         isOpen={Boolean(reschedulingOrder)}
         onClose={() => setReschedulingOrder(null)}
         salonName={salonName}
+        products={products}
         onRescheduleSuccess={(updated) => {
           setSelectedOrderDetails((prev) =>
             prev && prev.id === updated.id ? updated : prev
@@ -1632,6 +1982,8 @@ export function OverviewTab({
       <OrderDetailsModal
         order={selectedOrderDetails}
         isOpen={Boolean(selectedOrderDetails)}
+        orders={orders}
+        products={products}
         onClose={() => setSelectedOrderDetails(null)}
         salonName={salonName}
         onOpenSettle={onOpenSettle}
@@ -1639,7 +1991,43 @@ export function OverviewTab({
           setReschedulingOrder(ord);
         }}
         onOpenRefund={onOpenRefund}
+        onOpenEdit={(ord) => setOrderToEdit(ord)}
+        onOpenDelete={(ord) => setOrderToDelete(ord)}
       />
+
+      {/* Delete / Void Order Modal (24h) */}
+      {orderToDelete && (
+        <DeleteOrderModal
+          order={orderToDelete}
+          onClose={() => setOrderToDelete(null)}
+          onDeleteSuccess={(deletedId, updatedProducts, revertedClearedOrderIds, deletedExpenseIds) => {
+            onDeleteOrder?.(deletedId, updatedProducts, revertedClearedOrderIds, deletedExpenseIds);
+            setOrderToDelete(null);
+            if (selectedOrderDetails?.id === deletedId) {
+              setSelectedOrderDetails(null);
+            }
+          }}
+        />
+      )}
+
+      {/* Edit Order Modal (24h) */}
+      {orderToEdit && (
+        <NewOrderModal
+          isOpen={true}
+          editingOrder={orderToEdit}
+          services={services}
+          packages={packages}
+          initialProducts={products}
+          customers={customers}
+          orders={orders}
+          onClose={() => setOrderToEdit(null)}
+          onEditOrder={(updated, clearedDueOrderIds, revertedClearedOrderIds, updatedProducts) => {
+            onEditOrder?.(updated, clearedDueOrderIds, revertedClearedOrderIds, updatedProducts);
+            setSelectedOrderDetails((prev) => (prev?.id === updated.id ? updated : prev));
+            setOrderToEdit(null);
+          }}
+        />
+      )}
 
       {/* Change Replacement Date Modal */}
       <ChangeReplacementDateModal

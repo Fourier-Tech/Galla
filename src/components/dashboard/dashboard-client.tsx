@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useRef, useCallback } from "react";
+import React, { useState, useEffect, useRef, useCallback, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import {
   DashboardOrder,
@@ -29,18 +29,25 @@ import { AnalyticsTab } from "@/components/dashboard/tabs/analytics-tab";
 import { ProfileTab } from "@/components/dashboard/tabs/profile-tab";
 import { ServicesTab } from "@/components/dashboard/tabs/services-tab";
 import { NewOrderModal } from "@/components/dashboard/modals/new-order-modal";
+import { AdvanceBookingsModal } from "@/components/dashboard/modals/advance-bookings-modal";
 import { NewExpenseModal } from "@/components/dashboard/modals/new-expense-modal";
 import { RefundOrderModal } from "@/components/dashboard/modals/refund-order-modal";
 import { SettleOrderModal } from "@/components/dashboard/modals/settle-order-modal";
+import { RescheduleOrderModal } from "@/components/dashboard/modals/reschedule-order-modal";
 import { RoleKeypadModal } from "@/components/auth/role-keypad-modal";
 import { ChangePinModal } from "@/components/dashboard/modals/change-pin-modal";
 import { lockRoleSessionAction } from "@/app/actions/auth-actions";
-import { transferStockAction, completeOrderAction } from "@/app/dashboard/actions";
-import { formatPhoneNumber, getPhoneDigits, BillStatusKey, formatDisplayNumber, getOrderPendingDue } from "@/lib/utils";
+import { completeOrderAction } from "@/app/dashboard/actions";
+import { formatPhoneNumber, getPhoneDigits, BillStatusKey, formatDisplayNumber, getOrderPendingDue, applyClearedDueOrderUpdate, performShopSignOut, getOrderEffectiveStatus, getBookingUrgency } from "@/lib/utils";
 import { useTenantSubscription } from "@/lib/realtime/pusher-client";
-import { signOut } from "next-auth/react";
+import { markLocalMutation, isRecentLocalMutation } from "@/lib/realtime/mutation-guard";
+import { registerTabPopStateHandler } from "@/lib/ui/layer-stack";
 import { MobileBottomNav } from "@/components/dashboard/mobile-bottom-nav";
-import { MobileMoreDrawer } from "@/components/dashboard/mobile-more-drawer";
+import {
+  MobileMoreDrawer,
+  getPromotedMoreCount,
+  getVisibleSecondaryItems,
+} from "@/components/dashboard/mobile-more-drawer";
 import { MobileSpeedDialFab } from "@/components/dashboard/mobile-speed-dial-fab";
 
 interface DashboardClientProps {
@@ -124,10 +131,14 @@ export function DashboardClient({
   gracePeriodRemainingMs: initialGracePeriodRemainingMs = 0,
 }: DashboardClientProps) {
   const router = useRouter();
+  const [isRefreshing, startRefreshTransition] = useTransition();
 
   const [role, setRole] = useState<UserRole>(initialRole);
   const [isRoleLocked, setIsRoleLocked] = useState<boolean>(initialRole === "admin" ? false : initialIsRoleLocked);
   const [isEvicted, setIsEvicted] = useState<boolean>(initialRole === "admin" ? false : initialIsEvicted);
+  const [isRoleSessionChecked, setIsRoleSessionChecked] = useState<boolean>(
+    initialRole === "admin" || initialIsRoleLocked || initialIsEvicted
+  );
   const [currentSessionId, setCurrentSessionId] = useState<string | undefined>(initialActiveSessionId);
   const [isChangePinOpen, setIsChangePinOpen] = useState(false);
   const [isMobileNavOpen, setIsMobileNavOpen] = useState(false);
@@ -190,34 +201,52 @@ export function DashboardClient({
       const rawStored = sessionStorage.getItem("galla_role_session");
       if (rawStored) {
         const parsed = JSON.parse(rawStored);
-        if (parsed?.role === "admin") {
-          setRole("admin");
-          roleRef.current = "admin";
-          setIsRoleLocked(false);
-          isRoleLockedRef.current = false;
-          return;
-        }
-        if (parsed?.role && parsed?.activeSessionId) {
-          // Keep window unlocked across in-place page refreshes
-          setRole(parsed.role);
-          roleRef.current = parsed.role;
-          setCurrentSessionId(parsed.activeSessionId);
-          currentSessionIdRef.current = parsed.activeSessionId;
+        if (parsed?.activeSessionId && parsed.activeSessionId === initialActiveSessionId) {
+          // Keep window unlocked using ONLY server-verified role (never trust client-stored role)
+          setRole(initialRole);
+          roleRef.current = initialRole;
+          setCurrentSessionId(initialActiveSessionId);
+          currentSessionIdRef.current = initialActiveSessionId;
           setIsRoleLocked(false);
           isRoleLockedRef.current = false;
           return;
         }
       }
 
-      // If sessionStorage has no role session, this window was closed & reopened -> lock counter
-      if (!rawStored) {
-        setIsRoleLocked(true);
-        isRoleLockedRef.current = true;
-      }
+      // If sessionStorage has no matching activeSessionId, this window was closed & reopened -> lock counter
+      sessionStorage.removeItem("galla_role_session");
+      setIsRoleLocked(true);
+      isRoleLockedRef.current = true;
+      lockRoleSessionAction().catch(() => {});
     } catch {
       // Fallback to server props
+    } finally {
+      setIsRoleSessionChecked(true);
     }
   }, [initialIsEvicted, initialIsRoleLocked, initialRole, initialActiveSessionId]);
+
+  // Gracefully lock counter (or redirect if shop login expired) when any API route responds 401
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const handleRoleUnauthorized = (event: Event) => {
+      const detail = (event as CustomEvent<{ error?: string }>).detail;
+      const errMsg = detail?.error || "";
+      sessionStorage.removeItem("galla_role_session");
+      if (errMsg === "Unauthorized session") {
+        window.location.assign("/login?error=session_expired");
+        return;
+      }
+      if (errMsg.toLowerCase().includes("displaced")) {
+        setIsEvicted(true);
+      }
+      setIsRoleLocked(true);
+      isRoleLockedRef.current = true;
+    };
+    window.addEventListener("galla:role-unauthorized", handleRoleUnauthorized);
+    return () => {
+      window.removeEventListener("galla:role-unauthorized", handleRoleUnauthorized);
+    };
+  }, []);
 
   const handleLockCounter = async () => {
     if (roleRef.current === "admin") {
@@ -237,17 +266,24 @@ export function DashboardClient({
     isRoleLockedRef.current = true;
   };
 
-  const handleSignOut = async () => {
-    if (typeof window !== "undefined") {
-      sessionStorage.removeItem("galla_role_session");
-      try {
-        const bc = new BroadcastChannel("galla_role_channel");
-        bc.postMessage({ type: "ROLE_LOGOUT" });
-        bc.close();
-      } catch { }
-    }
-    await lockRoleSessionAction();
-    await signOut({ callbackUrl: "/login" });
+  const [isSigningOut, setIsSigningOut] = useState(false);
+  const [viewportWidth, setViewportWidth] = useState(0);
+
+  useEffect(() => {
+    const syncWidth = () => setViewportWidth(window.innerWidth);
+    syncWidth();
+    window.addEventListener("resize", syncWidth);
+    return () => window.removeEventListener("resize", syncWidth);
+  }, []);
+
+  const visibleMoreItems = getVisibleSecondaryItems(role);
+  const promotedMoreCount = getPromotedMoreCount(viewportWidth, visibleMoreItems.length);
+  const promotedTabIds = visibleMoreItems.slice(0, promotedMoreCount).map((item) => item.id);
+
+  const handleSignOut = () => {
+    if (isSigningOut) return;
+    setIsSigningOut(true);
+    performShopSignOut();
   };
 
   const handleRoleVerified = (newRole: UserRole, newActiveSessionId?: string) => {
@@ -296,6 +332,11 @@ export function DashboardClient({
     } catch {
       // Ignore broadcast errors
     }
+
+    // Hydrate full dashboard data from the server now that role cookie is verified
+    startRefreshTransition(() => {
+      router.refresh();
+    });
   };
 
   // Instant in-memory tab state initialized directly from server props or URL path
@@ -321,15 +362,20 @@ export function DashboardClient({
     return "all";
   });
   const [billsNavKey, setBillsNavKey] = useState(0);
+  const [isAdvanceBookingsOpen, setIsAdvanceBookingsOpen] = useState(false);
 
   // Handle browser Back / Forward buttons without server round trips
+  const mainContainerRef = useRef<HTMLElement | null>(null);
+
   useEffect(() => {
     if (typeof window === "undefined") return;
     const handlePopState = () => {
       const matchedTab = resolveTabFromPathname(window.location.pathname);
       const params = new URLSearchParams(window.location.search);
       const filterParam = params.get("filter");
+      const viewParam = params.get("view");
 
+      setIsAdvanceBookingsOpen(viewParam === "advance_bookings");
       setActiveTab(matchedTab);
       if (matchedTab === "orders") {
         setOrdersFilter((filterParam as any) || "all");
@@ -340,8 +386,14 @@ export function DashboardClient({
         setBillsNavKey((k) => k + 1);
       }
     };
-    window.addEventListener("popstate", handlePopState);
-    return () => window.removeEventListener("popstate", handlePopState);
+
+    // Check initial view param on load
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("view") === "advance_bookings") {
+      setIsAdvanceBookingsOpen(true);
+    }
+
+    return registerTabPopStateHandler(handlePopState);
   }, []);
 
   // Instant 0ms tab navigation handler: updates state immediately and syncs URL with pushState
@@ -355,6 +407,10 @@ export function DashboardClient({
 
     setActiveTab(tab);
     setIsMobileNavOpen(false);
+    if (typeof window !== "undefined") {
+      window.scrollTo({ top: 0 });
+      mainContainerRef.current?.scrollTo({ top: 0 });
+    }
 
     if (tab === "orders") {
       setOrdersFilter((targetFilter as any) || "all");
@@ -377,8 +433,8 @@ export function DashboardClient({
   }, []);
 
   const handleNavigateToAdvanceOrders = useCallback(() => {
-    handleSelectTab("orders", "advance_paid");
-  }, [handleSelectTab]);
+    setIsAdvanceBookingsOpen(true);
+  }, []);
 
   const handleNavigateToReplacementOrders = useCallback(() => {
     handleSelectTab("orders", "replacement");
@@ -413,12 +469,30 @@ export function DashboardClient({
   const [packages, setPackages] = useState<DashboardPackage[]>(initialPackages);
   const [customerReplacements, setCustomerReplacements] = useState<DashboardCustomerReplacement[]>(initialCustomerReplacements);
 
-  // Urgent counts for mobile bottom navigation badges
+  // Urgent counts for mobile bottom navigation badges (mirrors top Advance Bookings & Dues to Clear highlight conditions)
   const urgentOrdersCount = React.useMemo(() => {
     return orders.filter((o) => {
-      const isDue = (getOrderPendingDue(o) || 0) > 0;
-      const isAdvance = o.status === "advance_paid" || o.status === "paid_full";
-      return isDue || isAdvance;
+      if (!o.scheduledFor) return false;
+      const effStatus = getOrderEffectiveStatus(o);
+      if (
+        effStatus === "completed" ||
+        effStatus === "replacement_completed" ||
+        effStatus === "fulfilled" ||
+        effStatus === "cancelled_refunded" ||
+        effStatus === "cancelled_converted"
+      ) {
+        return false;
+      }
+      const urgency = getBookingUrgency(o.scheduledFor);
+      if (!urgency || urgency.daysAway > 0) return false;
+
+      const isAdvanceUrgent =
+        effStatus === "advance_paid" ||
+        effStatus === "replacement" ||
+        effStatus === "replacement_pending";
+      const isDueUrgent = getOrderPendingDue(o) > 0 && o.status !== "advance_paid";
+
+      return isAdvanceUrgent || isDueUrgent;
     }).length;
   }, [orders]);
   const [salonProfile, setSalonProfile] = useState<DashboardSalonProfile>(
@@ -553,15 +627,26 @@ export function DashboardClient({
     setCustomerDues(initialCustomerDues || 0);
   }
 
-  // Debounced real-time Pusher updates from remote devices
+  // Debounced real-time Pusher updates from remote devices (ignore self-echoes and defer while modal is active)
   const refreshTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const pendingRemoteRefreshRef = useRef(false);
+  const isInteractiveModalOpenRef = useRef(false);
+
   useTenantSubscription({
     tenantId,
     event: "data_updated",
     onEvent: () => {
+      if (isRecentLocalMutation()) return;
       if (refreshTimeoutRef.current) clearTimeout(refreshTimeoutRef.current);
       refreshTimeoutRef.current = setTimeout(() => {
-        router.refresh();
+        if (isRecentLocalMutation()) return;
+        if (isInteractiveModalOpenRef.current) {
+          pendingRemoteRefreshRef.current = true;
+          return;
+        }
+        startRefreshTransition(() => {
+          router.refresh();
+        });
       }, 2000);
     },
   });
@@ -691,13 +776,49 @@ export function DashboardClient({
   }, []);
 
   const [isNewOrderOpen, setIsNewOrderOpen] = useState(false);
+  const [newOrderDefaults, setNewOrderDefaults] = useState<{
+    settlementMode?: "completed" | "pay_later" | "advance";
+    bookingDate?: string;
+  }>({});
+  const [lastCreatedAdvanceOrder, setLastCreatedAdvanceOrder] = useState<DashboardOrder | null>(null);
   const [isNewExpenseOpen, setIsNewExpenseOpen] = useState(false);
   const [refundOrder, setRefundOrder] = useState<DashboardOrder | null>(null);
   const [settleOrder, setSettleOrder] = useState<DashboardOrder | null>(null);
+  const [rescheduleOrder, setRescheduleOrder] = useState<DashboardOrder | null>(null);
+  const [lastSettledOrder, setLastSettledOrder] = useState<DashboardOrder | null>(null);
+
+  const isInteractiveModalOpen =
+    isNewOrderOpen ||
+    isNewExpenseOpen ||
+    Boolean(settleOrder) ||
+    Boolean(refundOrder) ||
+    Boolean(rescheduleOrder);
+
+  useEffect(() => {
+    isInteractiveModalOpenRef.current = isInteractiveModalOpen;
+    if (!isInteractiveModalOpen && pendingRemoteRefreshRef.current) {
+      pendingRemoteRefreshRef.current = false;
+      startRefreshTransition(() => {
+        router.refresh();
+      });
+    }
+  }, [isInteractiveModalOpen, router]);
 
   // Directly use pre-saved O(1) persisted metrics (no client-side recomputation)
   const expensesTotal = todayExpense;
   const pendingAmount = customerDues;
+
+  const mergeProducts = useCallback((updatedProducts?: DashboardProduct[]) => {
+    if (!updatedProducts || updatedProducts.length === 0) return;
+    setProducts((prev) => {
+      const map = new Map(prev.map((p) => [String(p.id), p]));
+      for (const up of updatedProducts) {
+        const existing = map.get(String(up.id));
+        map.set(String(up.id), existing ? { ...existing, ...up } : up);
+      }
+      return Array.from(map.values());
+    });
+  }, []);
 
   const handleAddOrder = (
     order: DashboardOrder,
@@ -705,19 +826,30 @@ export function DashboardClient({
     clearedDueOrderIds?: string[],
     updatedProducts?: DashboardProduct[]
   ) => {
+    markLocalMutation();
     const enrichedOrder = customerPhone && !order.customerPhone ? { ...order, customerPhone } : order;
     const phoneDigits = customerPhone ? getPhoneDigits(customerPhone) : "";
+    const clearedAmountMap = new Map((order.clearedDues || []).map((cd) => [cd.id, cd.amount]));
+    const statusDeltas: Record<string, number> = {};
+
+    if (clearedDueOrderIds && clearedDueOrderIds.length > 0) {
+      for (const o of orders) {
+        if (!clearedDueOrderIds.includes(o.id)) continue;
+        const settledAmt = clearedAmountMap.get(o.id) ?? Math.max(0, (o.amount || 0) - (o.paid || 0));
+        const nextStatus = applyClearedDueOrderUpdate(o, { settleAmount: settledAmt }).status;
+        if (nextStatus !== o.status) {
+          statusDeltas[o.status] = (statusDeltas[o.status] || 0) - 1;
+          statusDeltas[nextStatus] = (statusDeltas[nextStatus] || 0) + 1;
+        }
+      }
+    }
 
     setOrders((prev) => {
       const updated = prev.map((o) => {
         let mod = o;
         if (clearedDueOrderIds && clearedDueOrderIds.includes(o.id)) {
-          mod = {
-            ...mod,
-            paid: mod.amount,
-            status: "completed" as const,
-            latestActivityAt: new Date().toISOString(),
-          };
+          const settledAmt = clearedAmountMap.get(o.id) ?? Math.max(0, (o.amount || 0) - (o.paid || 0));
+          mod = applyClearedDueOrderUpdate(mod, { settleAmount: settledAmt });
         }
         if (
           phoneDigits &&
@@ -736,15 +868,29 @@ export function DashboardClient({
       return [enrichedOrder, ...updated];
     });
 
-    if (order.paid > 0) {
-      setTodayIncome((prev) => prev + order.paid);
+    const todayCollected =
+      typeof order.todayPaid === "number"
+        ? order.todayPaid
+        : order.isToday
+          ? (order.paid || 0)
+          : 0;
+    if (todayCollected > 0) {
+      setTodayIncome((prev) => prev + todayCollected);
     }
-    if (order.status === "advance_paid" || order.status === "paid_full") {
-      setTodayAdvance((prev) => prev + (order.advanceAmount ?? order.paid));
+    if (order.status === "advance_paid") {
+      if (order.isToday) {
+        setTodayAdvance((prev) => prev + (order.advanceAmount ?? order.paid));
+      }
+      setLastCreatedAdvanceOrder(enrichedOrder);
     }
     const orderDue = Math.max(0, order.amount - order.paid);
-    if (orderDue > 0) {
-      setCustomerDues((prev) => prev + orderDue);
+    const clearedDuesTotal = (order.clearedDues || []).reduce(
+      (s, cd) => s + (cd.amount || 0),
+      0,
+    );
+    const addDueDelta = orderDue - clearedDuesTotal;
+    if (addDueDelta !== 0) {
+      setCustomerDues((prev) => Math.max(0, prev + addDueDelta));
     }
 
     setTotalOrdersCount((prev) => prev + 1);
@@ -752,19 +898,13 @@ export function DashboardClient({
       const counts = { ...(prev || {}) };
       counts.all = (counts.all || 0) + 1;
       counts[order.status] = (counts[order.status] || 0) + 1;
-      if (clearedDueOrderIds && clearedDueOrderIds.length > 0) {
-        counts.created = Math.max(0, (counts.created || 0) - clearedDueOrderIds.length);
-        counts.completed = (counts.completed || 0) + clearedDueOrderIds.length;
+      for (const [k, d] of Object.entries(statusDeltas)) {
+        counts[k] = Math.max(0, (counts[k] || 0) + d);
       }
       return counts;
     });
 
-    if (updatedProducts && updatedProducts.length > 0) {
-      setProducts((prev) => {
-        const map = new Map(updatedProducts.map((p) => [p.id, p]));
-        return prev.map((p) => (map.has(p.id) ? map.get(p.id)! : p));
-      });
-    }
+    mergeProducts(updatedProducts);
 
     if (order.customer && order.customer !== "Walk-in Guest") {
       const formatted = customerPhone ? formatPhoneNumber(customerPhone) : "";
@@ -802,6 +942,7 @@ export function DashboardClient({
   };
 
   const handleAddExpense = (expense: DashboardExpense) => {
+    markLocalMutation();
     setExpenses((prev) => [expense, ...prev]);
     setTotalExpensesCount((prev) => prev + 1);
     setExpensesTotalAmount((prev) => prev + (expense.amount || 0));
@@ -821,6 +962,21 @@ export function DashboardClient({
     updatedProducts?: DashboardProduct[],
     linkedOrders?: DashboardOrder[]
   ) => {
+    markLocalMutation();
+    const prevOrder = orders.find((o) => o.id === updatedOrder.id);
+    if (prevOrder) {
+      const prevTodayPaid = prevOrder.todayPaid ?? (prevOrder.isToday ? prevOrder.paid : 0);
+      const nextTodayPaid = updatedOrder.todayPaid ?? 0;
+      const incomeDelta = prevTodayPaid - nextTodayPaid;
+      if (incomeDelta !== 0) {
+        setTodayIncome((prev) => Math.max(0, prev - incomeDelta));
+      }
+      const clearedPending = getOrderPendingDue(prevOrder);
+      if (clearedPending > 0) {
+        setCustomerDues((prev) => Math.max(0, prev - clearedPending));
+      }
+    }
+
     const linkedIds = new Set(
       (linkedOrders || []).flatMap((lo) => [lo.id, formatDisplayNumber(lo.id)].filter(Boolean))
     );
@@ -847,11 +1003,13 @@ export function DashboardClient({
     );
     setOrderStatusCounts((prev) => {
       if (!prev) return prev;
-      return {
-        ...prev,
-        cancelled_refunded: (prev.cancelled_refunded || 0) + 1 + (linkedOrders?.length || 0),
-        replacement: Math.max(0, (prev.replacement || 0) - (linkedOrders?.length || 0)),
-      };
+      const next = { ...prev };
+      if (prevOrder?.status && next[prevOrder.status] !== undefined) {
+        next[prevOrder.status] = Math.max(0, (next[prevOrder.status] || 0) - 1);
+      }
+      next.cancelled_refunded = (next.cancelled_refunded || 0) + 1 + (linkedOrders?.length || 0);
+      next.replacement = Math.max(0, (next.replacement || 0) - (linkedOrders?.length || 0));
+      return next;
     });
     if (updatedProducts && updatedProducts.length > 0) {
       setProducts((prev) => {
@@ -863,82 +1021,320 @@ export function DashboardClient({
       });
     }
     if (newExpense) {
-      setExpenses((prev) => [newExpense, ...prev]);
-      setTotalExpensesCount((prev) => prev + 1);
-      setExpensesTotalAmount((prev) => prev + (newExpense.amount || 0));
-      setTodayExpense((prev) => prev + (newExpense.amount || 0));
-      setExpenseCategoryCounts((prev) => {
-        const counts = { ...(prev || {}) };
-        counts.all = (counts.all || 0) + 1;
-        const cat = newExpense.category || "Refund";
-        counts[cat] = (counts[cat] || 0) + 1;
-        return counts;
-      });
+      const shouldShowInList = role !== "staff" || Boolean(newExpense.isToday);
+      if (shouldShowInList) {
+        setExpenses((prev) => [newExpense, ...prev]);
+        setTotalExpensesCount((prev) => prev + 1);
+        setExpensesTotalAmount((prev) => prev + (newExpense.amount || 0));
+        setExpenseCategoryCounts((prev) => {
+          const counts = { ...(prev || {}) };
+          counts.all = (counts.all || 0) + 1;
+          const cat = newExpense.category || "Refund";
+          counts[cat] = (counts[cat] || 0) + 1;
+          return counts;
+        });
+      }
+      // Same-day refunds reduce purchase-day income directly instead of double-counting into Today's Expense.
+      if (newExpense.isToday && !newExpense.isSameDay) {
+        setTodayExpense((prev) => prev + (newExpense.amount || 0));
+      }
     }
   };
 
   const handleRescheduleOrder = (updatedOrder: DashboardOrder) => {
+    markLocalMutation();
     setOrders((prev) =>
       prev.map((o) => (o.id === updatedOrder.id ? updatedOrder : o))
     );
+    setRescheduleOrder(null);
   };
 
+  const handleDeleteOrder = useCallback(
+    (
+      deletedId: string,
+      updatedProducts?: DashboardProduct[],
+      revertedClearedOrderIds?: string[],
+      deletedExpenseIds?: string[],
+    ) => {
+      markLocalMutation();
+      const targetOrder = orders.find((o) => o.id === deletedId);
+      const clearedByDeleted = new Map(
+        (targetOrder?.clearedDues || []).map((cd) => [cd.id, cd.amount]),
+      );
+      const revertedSet = new Set(revertedClearedOrderIds || []);
+      const statusDeltas: Record<string, number> = {};
+      for (const o of orders) {
+        if (!revertedSet.has(o.id)) continue;
+        const nextStatus = applyClearedDueOrderUpdate(o, { revertAmount: clearedByDeleted.get(o.id) || 0 }).status;
+        if (nextStatus !== o.status) {
+          statusDeltas[o.status] = (statusDeltas[o.status] || 0) - 1;
+          statusDeltas[nextStatus] = (statusDeltas[nextStatus] || 0) + 1;
+        }
+      }
+
+      setOrders((prev) =>
+        prev
+          .filter((o) => o.id !== deletedId)
+          .map((o) =>
+            revertedSet.has(o.id)
+              ? applyClearedDueOrderUpdate(o, { revertAmount: clearedByDeleted.get(o.id) || 0 })
+              : o,
+          ),
+      );
+      setTotalOrdersCount((prev) => Math.max(0, prev - 1));
+
+      if (targetOrder) {
+        if (targetOrder.isToday && (targetOrder.todayPaid ?? targetOrder.paid) > 0) {
+          setTodayIncome((prev) =>
+            Math.max(0, prev - (targetOrder.todayPaid ?? targetOrder.paid ?? 0)),
+          );
+        }
+        if (targetOrder.isToday && targetOrder.status === "advance_paid") {
+          setTodayAdvance((prev) =>
+            Math.max(0, prev - (targetOrder.advanceAmount ?? targetOrder.paid ?? 0)),
+          );
+        }
+        const ownDue = Math.max(0, (targetOrder.amount || 0) - (targetOrder.paid || 0));
+        const restoredDue = (revertedClearedOrderIds || []).reduce(
+          (s, id) => s + (clearedByDeleted.get(id) || 0),
+          0,
+        );
+        if (ownDue !== 0 || restoredDue !== 0) {
+          setCustomerDues((prev) => Math.max(0, prev - ownDue + restoredDue));
+        }
+
+        setOrderStatusCounts((prev) => {
+          if (!prev) return prev;
+          const next = { ...prev };
+          next.all = Math.max(0, (next.all || 0) - 1);
+          if (targetOrder.status && next[targetOrder.status] !== undefined) {
+            next[targetOrder.status] = Math.max(0, (next[targetOrder.status] || 0) - 1);
+          }
+          for (const [k, d] of Object.entries(statusDeltas)) {
+            next[k] = Math.max(0, (next[k] || 0) + d);
+          }
+          return next;
+        });
+      }
+
+      if (deletedExpenseIds && deletedExpenseIds.length > 0) {
+        const delSet = new Set(deletedExpenseIds.map(String));
+        const removed = expenses.filter((e) => delSet.has(String(e.id)));
+        setExpenses((prev) => prev.filter((e) => !delSet.has(String(e.id))));
+        if (removed.length > 0) {
+          const todayStr = new Date().toDateString();
+          const removedTotal = removed.reduce((s, e) => s + (e.amount || 0), 0);
+          const removedToday = removed.reduce(
+            (s, e) =>
+              s +
+              (!e.isSameDay &&
+              (e.isToday ||
+                (e.createdAt ? new Date(e.createdAt).toDateString() === todayStr : false))
+                ? e.amount || 0
+                : 0),
+            0,
+          );
+          setTotalExpensesCount((prev) => Math.max(0, prev - removed.length));
+          setExpensesTotalAmount((prev) => Math.max(0, prev - removedTotal));
+          if (removedToday > 0) {
+            setTodayExpense((prev) => Math.max(0, prev - removedToday));
+          }
+          setExpenseCategoryCounts((prev) => {
+            if (!prev) return prev;
+            const next = { ...prev };
+            next.all = Math.max(0, (next.all || 0) - removed.length);
+            for (const e of removed) {
+              const cat = e.category || "Day-to-day";
+              if (next[cat] !== undefined) {
+                next[cat] = Math.max(0, (next[cat] || 0) - 1);
+              }
+            }
+            return next;
+          });
+        }
+      }
+
+      mergeProducts(updatedProducts);
+    },
+    [orders, expenses],
+  );
+
+  const handleEditOrder = useCallback(
+    (
+      updatedOrder: DashboardOrder,
+      clearedDueOrderIds?: string[],
+      revertedClearedOrderIds?: string[],
+      updatedProducts?: DashboardProduct[],
+    ) => {
+      markLocalMutation();
+      const oldOrder = orders.find((o) => o.id === updatedOrder.id);
+      const oldClearedMap = new Map(
+        (oldOrder?.clearedDues || []).map((cd) => [cd.id, cd.amount]),
+      );
+      const newClearedMap = new Map(
+        (updatedOrder.clearedDues || []).map((cd) => [cd.id, cd.amount]),
+      );
+      const clearedSet = new Set(clearedDueOrderIds || []);
+      const revertedSet = new Set(revertedClearedOrderIds || []);
+
+      const statusDeltas: Record<string, number> = {};
+      if (oldOrder && oldOrder.status !== updatedOrder.status) {
+        statusDeltas[oldOrder.status] = (statusDeltas[oldOrder.status] || 0) - 1;
+        statusDeltas[updatedOrder.status] = (statusDeltas[updatedOrder.status] || 0) + 1;
+      }
+
+      const transformOrder = (o: DashboardOrder) => {
+        if (o.id === updatedOrder.id) return updatedOrder;
+        if (clearedSet.has(o.id)) {
+          // Only add net delta if o wasn't already holding oldClearedAmt in client state
+          const settledAmt =
+            (newClearedMap.get(o.id) ?? Math.max(0, (o.amount || 0) - (o.paid || 0))) -
+            (oldClearedMap.get(o.id) || 0);
+          return settledAmt > 0 ? applyClearedDueOrderUpdate(o, { settleAmount: settledAmt }) : o;
+        }
+        if (revertedSet.has(o.id)) {
+          return applyClearedDueOrderUpdate(o, { revertAmount: oldClearedMap.get(o.id) || 0 });
+        }
+        return o;
+      };
+
+      for (const o of orders) {
+        if (o.id === updatedOrder.id) continue;
+        const nextStatus = transformOrder(o).status;
+        if (nextStatus !== o.status) {
+          statusDeltas[o.status] = (statusDeltas[o.status] || 0) - 1;
+          statusDeltas[nextStatus] = (statusDeltas[nextStatus] || 0) + 1;
+        }
+      }
+
+      setOrders((prev) => prev.map(transformOrder));
+
+      if (oldOrder) {
+        const oldTodayPaid = oldOrder.isToday ? (oldOrder.todayPaid ?? oldOrder.paid ?? 0) : 0;
+        const newTodayPaid = updatedOrder.isToday ? (updatedOrder.todayPaid ?? updatedOrder.paid ?? 0) : 0;
+        if (newTodayPaid !== oldTodayPaid) {
+          setTodayIncome((prev) => Math.max(0, prev + (newTodayPaid - oldTodayPaid)));
+        }
+
+        const oldTodayAdv =
+          oldOrder.isToday && oldOrder.status === "advance_paid"
+            ? (oldOrder.advanceAmount ?? oldOrder.paid ?? 0)
+            : 0;
+        const newTodayAdv =
+          updatedOrder.isToday && updatedOrder.status === "advance_paid"
+            ? (updatedOrder.advanceAmount ?? updatedOrder.paid ?? 0)
+            : 0;
+        if (newTodayAdv !== oldTodayAdv) {
+          setTodayAdvance((prev) => Math.max(0, prev + (newTodayAdv - oldTodayAdv)));
+        }
+
+        const oldDue = Math.max(0, (oldOrder.amount || 0) - (oldOrder.paid || 0));
+        const newDue = Math.max(0, (updatedOrder.amount || 0) - (updatedOrder.paid || 0));
+        const newlyClearedDues = (updatedOrder.clearedDues || []).reduce(
+          (s, cd) => s + (cd.amount || 0),
+          0,
+        );
+        const oldAlreadyCleared = (oldOrder.clearedDues || []).reduce(
+          (s, cd) => s + (cd.amount || 0),
+          0,
+        );
+        // clearedDues changes cancel symmetrically on cleared orders, so net change across shop dues excludes separate restoredOldDues addition
+        const dueDelta =
+          newDue - oldDue - (newlyClearedDues - oldAlreadyCleared);
+        if (dueDelta !== 0) {
+          setCustomerDues((prev) => Math.max(0, prev + dueDelta));
+        }
+      }
+
+      setOrderStatusCounts((prev) => {
+        if (!prev) return prev;
+        const counts = { ...prev };
+        for (const [k, d] of Object.entries(statusDeltas)) {
+          if (d !== 0) counts[k] = Math.max(0, (counts[k] || 0) + d);
+        }
+        return counts;
+      });
+
+      mergeProducts(updatedProducts);
+    },
+    [orders],
+  );
+
   const handleSettleSuccess = (updatedOrder: DashboardOrder) => {
+    markLocalMutation();
+    const oldOrder = orders.find((o) => o.id === updatedOrder.id);
+    setLastSettledOrder(updatedOrder);
     setOrders((prev) =>
       prev.map((o) => (o.id === updatedOrder.id ? { ...o, ...updatedOrder } : o))
     );
-    setOrderStatusCounts((prev) => {
-      if (!prev) return prev;
-      return {
-        ...prev,
-        created: Math.max(0, (prev.created || 0) - 1),
-        completed: (prev.completed || 0) + 1,
-      };
-    });
-  };
 
-  const handleMoveStock = async (id: number | string) => {
-    try {
-      const res = await transferStockAction({ productId: String(id), quantity: 1 });
-      if (res.success && res.updatedProduct) {
-        setProducts((prev) =>
-          prev.map((p) => (p.id === id ? res.updatedProduct! : p))
+    if (oldOrder) {
+      const oldTodayPaid = oldOrder.isToday ? (oldOrder.todayPaid ?? oldOrder.paid ?? 0) : 0;
+      const newTodayPaid = updatedOrder.isToday ? (updatedOrder.todayPaid ?? updatedOrder.paid ?? 0) : 0;
+      if (newTodayPaid !== oldTodayPaid) {
+        setTodayIncome((prev) => Math.max(0, prev + (newTodayPaid - oldTodayPaid)));
+      }
+
+      const oldTodayAdv =
+        oldOrder.isToday && oldOrder.status === "advance_paid"
+          ? (oldOrder.advanceAmount ?? oldOrder.paid ?? 0)
+          : 0;
+      const newTodayAdv =
+        updatedOrder.isToday && updatedOrder.status === "advance_paid"
+          ? (updatedOrder.advanceAmount ?? updatedOrder.paid ?? 0)
+          : 0;
+      if (newTodayAdv !== oldTodayAdv) {
+        setTodayAdvance((prev) => Math.max(0, prev + (newTodayAdv - oldTodayAdv)));
+      }
+
+      const oldDue = getOrderPendingDue(oldOrder);
+      const newDue = getOrderPendingDue(updatedOrder);
+      const dueDelta = newDue - oldDue;
+      if (dueDelta !== 0) {
+        setCustomerDues((prev) => Math.max(0, prev + dueDelta));
+      }
+
+      const collectedDelta = (updatedOrder.paid || 0) - (oldOrder.paid || 0);
+      if (collectedDelta !== 0 || dueDelta !== 0) {
+        const targetPhoneDigits = updatedOrder.customerPhone
+          ? getPhoneDigits(updatedOrder.customerPhone)
+          : oldOrder.customerPhone
+            ? getPhoneDigits(oldOrder.customerPhone)
+            : "";
+        setCustomers((prev) =>
+          prev.map((c) => {
+            const cDigits = c.phone ? getPhoneDigits(c.phone) : "";
+            const isMatch = targetPhoneDigits
+              ? cDigits === targetPhoneDigits
+              : c.name.toLowerCase() === updatedOrder.customer.toLowerCase();
+            if (!isMatch) return c;
+            return {
+              ...c,
+              totalSpent: Math.max(0, (c.totalSpent || 0) + collectedDelta),
+              outstandingDue: Math.max(0, (c.outstandingDue || 0) + dueDelta),
+            };
+          }),
         );
       }
-    } catch (err) {
-      console.error("Failed to move stock:", err);
     }
-  };
 
-  const handleTransferSuccess = (
-    updatedProduct: DashboardProduct,
-    newExpense?: DashboardExpense,
-    updatedSupplier?: DashboardSupplier,
-    refundAmount?: number,
-    updatedPO?: DashboardPurchaseOrder
-  ) => {
-    setProducts((prev) =>
-      prev.map((p) => (p.id === updatedProduct.id ? updatedProduct : p))
-    );
-    if (newExpense) {
-      setExpenses((prev) => [newExpense, ...prev]);
-      setTotalExpensesCount((prev) => prev + 1);
-      setExpensesTotalAmount((prev) => prev + (newExpense.amount || 0));
-      setTodayExpense((prev) => prev + (newExpense.amount || 0));
-    }
-    if (refundAmount && refundAmount > 0) {
-      setTodayIncome((prev) => prev + refundAmount);
-    }
-    if (updatedSupplier) {
-      setSuppliers((prev) =>
-        prev.map((s) => (s.id === updatedSupplier.id ? updatedSupplier : s))
-      );
-    }
-    if (updatedPO) {
-      setPurchaseOrders((prev) =>
-        prev.map((po) => (po.id === updatedPO.id ? updatedPO : po))
-      );
-    }
+    setOrderStatusCounts((prev) => {
+      if (!prev || !oldOrder || oldOrder.status === updatedOrder.status) return prev;
+      const mapCountKey = (s?: string) => {
+        if (!s) return "";
+        if (s === "paid_full") return "completed";
+        if (s === "replacement_pending" || s === "replacement_completed") return "replacement";
+        return s;
+      };
+      const oldKey = mapCountKey(oldOrder.status);
+      const newKey = mapCountKey(updatedOrder.status);
+      if (!oldKey || !newKey || oldKey === newKey) return prev;
+      return {
+        ...prev,
+        ...(prev[oldKey] !== undefined ? { [oldKey]: Math.max(0, prev[oldKey] - 1) } : {}),
+        ...(prev[newKey] !== undefined ? { [newKey]: (prev[newKey] || 0) + 1 } : {}),
+      };
+    });
   };
 
   const handleStockInSuccess = (
@@ -947,12 +1343,22 @@ export function DashboardClient({
     newExpense?: DashboardExpense,
     updatedSupplier?: DashboardSupplier
   ) => {
+    markLocalMutation();
     setProducts((prev) => {
       const map = new Map(updatedBatch.map((p) => [p.id, p]));
-      return prev.map((p) => (map.has(p.id) ? map.get(p.id)! : p));
+      const updatedExisting = prev.map((p) => (map.has(p.id) ? map.get(p.id)! : p));
+      const existingIds = new Set(prev.map((p) => p.id));
+      const newlyAdded = updatedBatch.filter((p) => !existingIds.has(p.id));
+      return newlyAdded.length > 0
+        ? [...newlyAdded, ...updatedExisting]
+        : updatedExisting;
     });
     if (newPO) {
-      setPurchaseOrders((prev) => [newPO, ...prev]);
+      setPurchaseOrders((prev) =>
+        prev.some((po) => po.id === newPO.id)
+          ? prev.map((po) => (po.id === newPO.id ? newPO : po))
+          : [newPO, ...prev]
+      );
     }
     if (newExpense) {
       setExpenses((prev) => [newExpense, ...prev]);
@@ -969,7 +1375,9 @@ export function DashboardClient({
     }
     if (updatedSupplier) {
       setSuppliers((prev) =>
-        prev.map((s) => (s.id === updatedSupplier.id ? updatedSupplier : s))
+        prev.some((s) => s.id === updatedSupplier.id)
+          ? prev.map((s) => (s.id === updatedSupplier.id ? updatedSupplier : s))
+          : [updatedSupplier, ...prev]
       );
       const supplierPhoneDigits = updatedSupplier.phone ? getPhoneDigits(updatedSupplier.phone) : "";
       setPurchaseOrders((prev) =>
@@ -1033,6 +1441,7 @@ export function DashboardClient({
     updatedPO: DashboardPurchaseOrder,
     updatedProducts?: DashboardProduct[]
   ) => {
+    markLocalMutation();
     setPurchaseOrders((prev) =>
       prev.map((po) => (po.id === updatedPO.id ? updatedPO : po))
     );
@@ -1048,12 +1457,14 @@ export function DashboardClient({
   };
 
   const handleReschedulePurchaseOrder = (updatedPO: DashboardPurchaseOrder) => {
+    markLocalMutation();
     setPurchaseOrders((prev) =>
       prev.map((po) => (po.id === updatedPO.id ? updatedPO : po))
     );
   };
 
   const handleAddProduct = (newProduct: DashboardProduct) => {
+    markLocalMutation();
     setProducts((prev) => [newProduct, ...prev]);
   };
 
@@ -1063,8 +1474,9 @@ export function DashboardClient({
     refundAmount?: number,
     updatedPO?: DashboardPurchaseOrder
   ) => {
+    markLocalMutation();
     setProducts((prev) =>
-      prev.map((p) => (String(p.id) === String(updatedProduct.id) ? updatedProduct : p))
+      prev.map((p) => (String(p.id) === String(updatedProduct.id) ? { ...p, ...updatedProduct } : p))
     );
     if (updatedSupplier) {
       setSuppliers((prev) =>
@@ -1082,24 +1494,16 @@ export function DashboardClient({
   };
 
   const handleDeleteProduct = (productId: string | number) => {
+    markLocalMutation();
     setProducts((prev) => prev.filter((p) => String(p.id) !== String(productId)));
   };
 
   const handleCompleteOrder = async (orderId: string) => {
+    markLocalMutation();
     try {
       const res = await completeOrderAction({ orderId });
       if (res.success && res.order) {
-        setOrders((prev) =>
-          prev.map((o) => (o.id === orderId ? { ...o, ...res.order } : o))
-        );
-        setOrderStatusCounts((prev) => {
-          if (!prev) return prev;
-          return {
-            ...prev,
-            created: Math.max(0, (prev.created || 0) - 1),
-            completed: (prev.completed || 0) + 1,
-          };
-        });
+        handleSettleSuccess(res.order);
       }
     } catch (err) {
       console.error("Failed to complete order:", err);
@@ -1107,34 +1511,41 @@ export function DashboardClient({
   };
 
   const handleAddService = (newService: DashboardService) => {
+    markLocalMutation();
     setServices((prev) => [newService, ...prev]);
   };
 
   const handleUpdateService = (updatedService: DashboardService) => {
+    markLocalMutation();
     setServices((prev) =>
       prev.map((s) => (s.id === updatedService.id ? updatedService : s))
     );
   };
 
   const handleDeleteService = (serviceId: string) => {
+    markLocalMutation();
     setServices((prev) => prev.filter((s) => s.id !== serviceId));
   };
 
   const handleAddPackage = (newPkg: DashboardPackage) => {
+    markLocalMutation();
     setPackages((prev) => [newPkg, ...prev]);
   };
 
   const handleUpdatePackage = (updatedPkg: DashboardPackage) => {
+    markLocalMutation();
     setPackages((prev) =>
       prev.map((p) => (p.id === updatedPkg.id ? updatedPkg : p))
     );
   };
 
   const handleDeletePackage = (packageId: string) => {
+    markLocalMutation();
     setPackages((prev) => prev.filter((p) => p.id !== packageId));
   };
 
   const handleAddSupplier = (newSupplier: DashboardSupplier) => {
+    markLocalMutation();
     const newDigits = newSupplier.phone ? getPhoneDigits(newSupplier.phone) : "";
     setSuppliers((prev) => {
       const existingIdx = prev.findIndex((s) => {
@@ -1170,6 +1581,7 @@ export function DashboardClient({
   };
 
   const handleUpdateSupplier = (updatedSupplier: DashboardSupplier) => {
+    markLocalMutation();
     setSuppliers((prev) =>
       prev.map((s) => (s.id === updatedSupplier.id ? updatedSupplier : s))
     );
@@ -1192,7 +1604,18 @@ export function DashboardClient({
     );
   };
 
+  const handleAddCustomer = (newCustomer: DashboardCustomer) => {
+    markLocalMutation();
+    setCustomers((prev) => {
+      if (prev.some((c) => c.id === newCustomer.id || c.phone === newCustomer.phone)) {
+        return prev;
+      }
+      return [newCustomer, ...prev];
+    });
+  };
+
   const handleUpdateCustomer = (updatedCustomer: DashboardCustomer) => {
+    markLocalMutation();
     setCustomers((prev) =>
       prev.map((c) =>
         c.id === updatedCustomer.id || c.phone === updatedCustomer.phone
@@ -1238,13 +1661,15 @@ export function DashboardClient({
 
       {/* Main Tab Canvas (Full screen on mobile, table scrollable on overview, full scroll on other tabs) */}
       <main
-        className={`flex-1 min-w-0 min-h-screen md:h-screen px-3 sm:px-6 md:px-8 lg:px-12 pt-3 sm:pt-5 lg:pt-6 pb-24 md:pb-6 ${activeTab === "overview"
-            ? "overflow-y-auto md:overflow-hidden flex flex-col"
+        ref={mainContainerRef}
+        data-bg-scroll="true"
+        className={`flex-1 min-w-0 min-h-screen lg:h-screen px-3 sm:px-6 lg:px-12 pt-3 sm:pt-5 lg:pt-6 pb-24 lg:pb-6 ${activeTab === "overview"
+            ? "overflow-y-auto lg:overflow-hidden flex flex-col"
             : "overflow-y-auto"
           }`}
       >
-        {/* Mobile Header Bar (burger button to toggle left panel, shop name, active tab & role) */}
-        <div className="md:hidden flex items-center justify-between bg-galla-surface border border-galla-line rounded-[8px] px-3.5 py-2.5 mb-3 shadow-2xs">
+        {/* Mobile & Tablet Header Bar (burger button to toggle left panel, shop name, active tab & role) */}
+        <div className="lg:hidden flex items-center justify-between bg-galla-surface border border-galla-line rounded-[8px] px-3.5 py-2.5 mb-3 shadow-2xs">
           <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
@@ -1277,23 +1702,29 @@ export function DashboardClient({
             </span>
           </div>
         </div>
-        {/* HQ Admin Impersonation Top Banner */}
+        {/* FourierTech Support / Impersonation Top Banner */}
         {role === "admin" && (
-          <div className="mb-4 bg-gradient-to-r from-purple-950 via-indigo-950 to-purple-950 text-white px-4 py-2.5 rounded-[8px] text-[13px] flex items-center justify-between shadow-sm border border-purple-800/80 shrink-0">
-            <div className="flex items-center gap-2.5">
+          <div className="mb-4 bg-gradient-to-r from-purple-950 via-indigo-950 to-purple-950 text-white px-4 py-2.5 rounded-[8px] text-[13px] flex flex-wrap items-center justify-between gap-2 shadow-sm border border-purple-800/80 shrink-0">
+            <div className="flex flex-wrap items-center gap-2.5">
               <span className="bg-purple-500/30 text-purple-200 border border-purple-400/40 px-2 py-0.5 rounded text-[11px] font-bold tracking-wider uppercase">
-                HQ Admin Mode
+                FourierTech Support Session
               </span>
               <span className="text-purple-100">
-                Viewing <strong>{salonProfile.name || salonName}</strong> with full Platform Administrator privileges.
+                Viewing <strong>{salonProfile.name || salonName}</strong> in support mode.
               </span>
             </div>
-            <a
-              href="/hq/salons"
-              className="text-[12px] bg-white/10 hover:bg-white/20 text-white font-medium px-3 py-1 rounded-[5px] transition-colors border border-white/20 shrink-0"
+            <button
+              type="button"
+              onClick={() => {
+                const h = window.location.host;
+                window.location.href = h.startsWith("hq.")
+                  ? "/salons"
+                  : `${window.location.protocol}//hq.${h}/salons`;
+              }}
+              className="text-[12px] bg-white/10 hover:bg-white/20 text-white font-medium px-3 py-1 rounded-[5px] transition-colors border border-white/20 shrink-0 cursor-pointer"
             >
               Return to HQ
-            </a>
+            </button>
           </div>
         )}
 
@@ -1314,10 +1745,15 @@ export function DashboardClient({
           className={`w-full max-w-7xl mx-auto ${activeTab === "overview" ? "h-full flex flex-col min-h-0" : "space-y-6"
             }`}
         >
-          {activeTab === "overview" && (
+          {!isRoleLocked && isRoleSessionChecked && (
+            <>
+              {activeTab === "overview" && (
             <OverviewTab
               orders={orders}
               products={products}
+              services={services}
+              packages={packages}
+              customers={customers}
               suppliers={suppliers}
               purchaseOrders={purchaseOrders}
               expensesTotal={expensesTotal}
@@ -1326,7 +1762,10 @@ export function DashboardClient({
               pendingAmount={customerDues}
               salonName={salonProfile.name || salonName}
               customerReplacements={customerReplacements}
-              onOpenNewOrder={() => setIsNewOrderOpen(true)}
+              onOpenNewOrder={() => {
+                setNewOrderDefaults({});
+                setIsNewOrderOpen(true);
+              }}
               onOpenNewExpense={() => setIsNewExpenseOpen(true)}
               onNavigateToAdvanceOrders={handleNavigateToAdvanceOrders}
               onNavigateToDueOrders={handleNavigateToDueOrders}
@@ -1345,6 +1784,8 @@ export function DashboardClient({
               onRemoveReplacement={(id) => {
                 setCustomerReplacements((prev) => prev.filter((c) => c.id !== id));
               }}
+              onDeleteOrder={handleDeleteOrder}
+              onEditOrder={handleEditOrder}
             />
           )}
 
@@ -1352,15 +1793,25 @@ export function DashboardClient({
             <OrdersTab
               key={`orders-${ordersNavKey}`}
               orders={orders}
+              services={services}
+              packages={packages}
+              customers={customers}
+              products={products}
               initialTotalCount={totalOrdersCount}
               initialStatusCounts={orderStatusCounts}
               initialFilter={ordersFilter}
               salonName={salonProfile.name}
-              onOpenNewOrder={() => setIsNewOrderOpen(true)}
+              onOpenNewOrder={() => {
+                setNewOrderDefaults({});
+                setIsNewOrderOpen(true);
+              }}
               onCompleteOrder={handleCompleteOrder}
               onOpenRefund={(order) => setRefundOrder(order)}
               onRescheduleOrder={handleRescheduleOrder}
               onOpenSettle={(order) => setSettleOrder(order)}
+              onDeleteOrder={handleDeleteOrder}
+              onEditOrder={handleEditOrder}
+              isRefreshing={isRefreshing}
             />
           )}
 
@@ -1384,13 +1835,14 @@ export function DashboardClient({
               products={products}
               suppliers={suppliers}
               purchaseOrders={purchaseOrders}
+              salonGstin={salonProfile?.gstin}
+              salonStateCode={salonProfile?.stateCode}
               onNavigateToDeliveries={() => handleNavigateToStockDeliveries("advance")}
-              onMoveStock={handleMoveStock}
-              onTransferSuccess={handleTransferSuccess}
               onStockInSuccess={handleStockInSuccess}
               onAddProduct={handleAddProduct}
               onUpdateProduct={handleUpdateProduct}
               onDeleteProduct={handleDeleteProduct}
+              isRefreshing={isRefreshing}
             />
           )}
 
@@ -1401,6 +1853,8 @@ export function DashboardClient({
               products={products}
               purchaseOrders={purchaseOrders}
               salonName={salonProfile?.name || salonName}
+              salonGstin={salonProfile?.gstin}
+              salonStateCode={salonProfile?.stateCode}
               initialFilter={billsFilter}
               onAddSupplier={handleAddSupplier}
               onUpdateSupplier={handleUpdateSupplier}
@@ -1415,10 +1869,12 @@ export function DashboardClient({
             <CustomersTab
               customers={customers}
               orders={orders}
+              products={products}
               salonName={salonProfile?.name || salonName}
               onOpenSettle={(order) => setSettleOrder(order)}
               onOpenRefund={(order) => setRefundOrder(order)}
               onOpenReschedule={handleRescheduleOrder}
+              onAddCustomer={handleAddCustomer}
               onUpdateCustomer={handleUpdateCustomer}
             />
           )}
@@ -1433,6 +1889,8 @@ export function DashboardClient({
               orders={orders}
               purchaseOrders={purchaseOrders}
               salonName={salonName}
+              isStaff={role === "staff"}
+              isRefreshing={isRefreshing}
             />
           )}
 
@@ -1440,6 +1898,7 @@ export function DashboardClient({
             <AnalyticsTab
               orders={orders}
               expenses={expenses}
+              products={products}
               pendingAmount={pendingAmount}
             />
           )}
@@ -1450,19 +1909,48 @@ export function DashboardClient({
               onUpdateProfile={setSalonProfile}
             />
           )}
+            </>
+          )}
         </div>
       </main>
 
       {/* Action Modals */}
+      {!isRoleLocked && isRoleSessionChecked && (
+        <AdvanceBookingsModal
+          isOpen={isAdvanceBookingsOpen}
+          onClose={() => setIsAdvanceBookingsOpen(false)}
+          salonName={salonProfile.name || salonName}
+          products={products}
+          onOpenSettle={(order) => setSettleOrder(order)}
+          onOpenReschedule={(order) => setRescheduleOrder(order)}
+          onOpenRefund={(order) => setRefundOrder(order)}
+          onOpenNewAdvanceOrder={(dateStr) => {
+            setNewOrderDefaults({
+              settlementMode: "advance",
+              bookingDate: dateStr,
+            });
+            setIsNewOrderOpen(true);
+          }}
+          lastSettledOrder={lastSettledOrder}
+          lastCreatedAdvanceOrder={lastCreatedAdvanceOrder}
+        />
+      )}
+
       <NewOrderModal
         isOpen={isNewOrderOpen}
-        onClose={() => setIsNewOrderOpen(false)}
+        onClose={() => {
+          setIsNewOrderOpen(false);
+          setNewOrderDefaults({});
+        }}
         onAddOrder={handleAddOrder}
         customers={customers}
         services={services}
         packages={packages}
         initialProducts={products}
         orders={orders}
+        defaultSettlementMode={newOrderDefaults.settlementMode}
+        defaultBookingDate={newOrderDefaults.bookingDate}
+        onProductsSync={mergeProducts}
       />
 
       <NewExpenseModal
@@ -1485,6 +1973,20 @@ export function DashboardClient({
         isOpen={Boolean(settleOrder)}
         onClose={() => setSettleOrder(null)}
         onSettleSuccess={handleSettleSuccess}
+        services={services}
+        packages={packages}
+        initialProducts={products}
+      />
+
+      <RescheduleOrderModal
+        key={rescheduleOrder?.id || "reschedule-modal"}
+        order={rescheduleOrder}
+        isOpen={Boolean(rescheduleOrder)}
+        onClose={() => setRescheduleOrder(null)}
+        salonName={salonProfile.name || salonName}
+        products={products}
+        onRescheduleSuccess={handleRescheduleOrder}
+        zIndex="z-[80]"
       />
 
       {/* Role PIN Gate Keypad (Session / Window Lock) */}
@@ -1507,6 +2009,8 @@ export function DashboardClient({
         activeTab={activeTab}
         onSelectTab={handleSelectTab}
         onOpenMore={() => setIsMobileMoreOpen(true)}
+        role={role}
+        promotedCount={promotedMoreCount}
         urgentOrdersCount={urgentOrdersCount}
       />
 
@@ -1519,14 +2023,19 @@ export function DashboardClient({
         role={role}
         salonName={salonProfile.name || salonName}
         profileImageUrl={salonProfile.profileImageUrl}
+        promotedTabIds={promotedTabIds}
         onLockCounter={handleLockCounter}
         onOpenChangePins={() => setIsChangePinOpen(true)}
         onSignOut={handleSignOut}
+        isSigningOut={isSigningOut}
       />
 
       {/* Mobile Context-Aware Speed Dial FAB */}
       <MobileSpeedDialFab
-        onOpenNewOrder={() => setIsNewOrderOpen(true)}
+        onOpenNewOrder={() => {
+          setNewOrderDefaults({});
+          setIsNewOrderOpen(true);
+        }}
         onOpenNewExpense={() => setIsNewExpenseOpen(true)}
         onOpenStockIn={() => {
           handleSelectTab("inventory");

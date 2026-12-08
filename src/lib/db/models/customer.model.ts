@@ -1,5 +1,5 @@
 import mongoose, { Document, Model, Schema, Types } from "mongoose";
-import { formatCustomerName } from "@/lib/utils";
+import { formatCustomerName, formatPhoneNumber } from "@/lib/utils";
 
 export interface ICustomerStats {
   totalVisits: number;
@@ -14,8 +14,10 @@ export interface ICustomer extends Document {
   phone: string;
   email?: string;
   gender?: "female" | "male" | "other";
+  address?: string;
   notes?: string;
   stats: ICustomerStats;
+  isFavorite?: boolean;
   isActive: boolean;
   createdAt: Date;
   updatedAt: Date;
@@ -40,6 +42,7 @@ const CustomerSchema = new Schema<ICustomer>(
       type: String,
       required: [true, "Customer phone number is required"],
       trim: true,
+      set: (val: string) => formatPhoneNumber(val) || val?.trim() || "",
     },
     email: {
       type: String,
@@ -49,6 +52,10 @@ const CustomerSchema = new Schema<ICustomer>(
     gender: {
       type: String,
       enum: ["female", "male", "other"],
+    },
+    address: {
+      type: String,
+      trim: true,
     },
     notes: {
       type: String,
@@ -73,6 +80,11 @@ const CustomerSchema = new Schema<ICustomer>(
         type: Date,
       },
     },
+    isFavorite: {
+      type: Boolean,
+      default: false,
+      index: true,
+    },
     isActive: {
       type: Boolean,
       default: true,
@@ -88,6 +100,15 @@ const CustomerSchema = new Schema<ICustomer>(
 CustomerSchema.index({ tenantId: 1, phone: 1 }, { unique: true });
 CustomerSchema.index({ tenantId: 1, name: 1 });
 CustomerSchema.index({ tenantId: 1, "stats.lastVisitAt": -1 });
+CustomerSchema.index({ tenantId: 1, isActive: 1, "stats.lastVisitAt": -1, updatedAt: -1 });
+CustomerSchema.index({ tenantId: 1, isActive: 1, "stats.outstandingBalance": 1 });
+CustomerSchema.index({ tenantId: 1, isActive: 1, "stats.totalSpend": -1 });
+CustomerSchema.index({ tenantId: 1, isActive: 1, "stats.totalVisits": 1, "stats.lastVisitAt": -1 });
+CustomerSchema.index({ tenantId: 1, isActive: 1, isFavorite: 1 });
+
+if (process.env.NODE_ENV !== "production" && mongoose.models.Customer) {
+  delete (mongoose.models as Record<string, unknown>).Customer;
+}
 
 export const Customer: Model<ICustomer> =
   mongoose.models.Customer || mongoose.model<ICustomer>("Customer", CustomerSchema);

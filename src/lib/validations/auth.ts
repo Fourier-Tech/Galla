@@ -100,17 +100,344 @@ export const accessCodeSchema = z.object({
 
 export type AccessCodeInput = z.infer<typeof accessCodeSchema>;
 
-export const registerSchema = z
+// HQ: Salon Provisioning Input & Email OTP Verification
+export const provisionTenantSchema = z
   .object({
-    salonName: z.string().min(2, "Salon name must be at least 2 characters"),
-    ownerEmail: z.string().email("Please enter a valid owner email address"),
-    password: z.string().min(6, "Password must be at least 6 characters").optional(),
-    ownerPin: z.string().regex(/^\d{6}$/, "Owner PIN must be exactly 6 digits").optional(),
-    staffPin: z.string().regex(/^\d{6}$/, "Staff PIN must be exactly 6 digits").optional(),
+    name: z.string().trim().min(2, "Salon name must be at least 2 characters"),
+    ownerEmail: z
+      .string()
+      .trim()
+      .toLowerCase()
+      .email("Please enter a valid owner email address"),
+    phone: z.string().trim().optional(),
+    address: z.string().trim().optional(),
+    currency: z.string().trim().min(1).default("INR"),
+    password: z
+      .string()
+      .trim()
+      .min(6, "Default password must be at least 6 characters")
+      .optional(),
+    ownerPin: z
+      .string()
+      .trim()
+      .regex(/^\d{6}$/, "Owner PIN must be exactly 6 digits")
+      .optional(),
+    staffPin: z
+      .string()
+      .trim()
+      .regex(/^\d{6}$/, "Staff PIN must be exactly 6 digits")
+      .optional(),
+    planType: z.enum(["trial", "active", "lifetime"]),
+    trialDays: z.number().int().min(1).optional(),
+    expiresAt: z.string().trim().optional(),
+    amountPaid: z.number().min(0).max(10_000_000).optional(),
+    paymentMode: z
+      .enum(["upi", "bank_transfer", "cash", "card", "complimentary"])
+      .optional(),
+    paymentNote: z.string().trim().max(300).optional(),
   })
   .refine(
-    (data) => !data.ownerPin || !data.staffPin || data.ownerPin !== data.staffPin,
-    { message: "Owner PIN and Staff PIN cannot be the same", path: ["staffPin"] }
+    (data) =>
+      !(data.ownerPin && data.staffPin && data.ownerPin === data.staffPin),
+    {
+      message: "Owner PIN and Staff PIN cannot be the same",
+      path: ["staffPin"],
+    },
+  )
+  .refine(
+    (data) =>
+      data.planType === "lifetime" ||
+      Boolean(data.expiresAt) ||
+      Boolean(data.trialDays && data.trialDays > 0),
+    {
+      message: "Please specify duration in days or an expiry date",
+      path: ["expiresAt"],
+    },
   );
 
-export type RegisterInput = z.infer<typeof registerSchema>;
+export type ProvisionTenantValidatedInput = z.infer<typeof provisionTenantSchema>;
+
+export const verifyProvisionOtpSchema = z.object({
+  verificationToken: z.string().min(1, "Verification session missing or expired"),
+  otp: z
+    .string()
+    .transform((val) => val.replace(/\s+/g, ""))
+    .pipe(z.string().regex(/^\d{6}$/, "Verification code must be exactly 6 digits")),
+  data: provisionTenantSchema,
+});
+
+export type VerifyProvisionOtpInput = z.infer<typeof verifyProvisionOtpSchema>;
+
+// Main Shop Password Reset via Email OTP (Login & Manage Passwords modal)
+export const requestMainPasswordResetOtpSchema = z.object({
+  email: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .email("Please enter a valid shop email address"),
+  mode: z.enum(["login", "manage"]).default("login"),
+});
+
+export const verifyMainPasswordResetOtpSchema = z.object({
+  resetToken: z.string().min(1, "Verification session expired. Please request a new OTP."),
+  otp: z
+    .string()
+    .transform((val) => val.replace(/\s+/g, ""))
+    .pipe(z.string().regex(/^\d{6}$/, "Verification code must be exactly 6 digits")),
+});
+
+export const completeMainPasswordResetSchema = z
+  .object({
+    verifiedResetToken: z
+      .string()
+      .min(1, "Password reset session expired. Please verify OTP again."),
+    newPassword: z
+      .string()
+      .trim()
+      .min(6, "New main password must be at least 6 characters"),
+    confirmPassword: z.string().trim().min(1, "Please confirm your new password"),
+    newOwnerPin: z
+      .string()
+      .transform((val) => val.replace(/\s+/g, ""))
+      .pipe(z.string().regex(/^\d{6}$/, "New Owner PIN must be exactly 6 digits"))
+      .optional()
+      .or(z.literal("")),
+    newStaffPin: z
+      .string()
+      .transform((val) => val.replace(/\s+/g, ""))
+      .pipe(z.string().regex(/^\d{6}$/, "New Staff PIN must be exactly 6 digits"))
+      .optional()
+      .or(z.literal("")),
+  })
+  .refine((data) => data.newPassword === data.confirmPassword, {
+    message: "New password and confirm password do not match",
+    path: ["confirmPassword"],
+  })
+  .refine(
+    (data) =>
+      !(data.newOwnerPin && data.newStaffPin && data.newOwnerPin === data.newStaffPin),
+    {
+      message: "Owner PIN and Staff PIN cannot be the same",
+      path: ["newStaffPin"],
+    },
+  );
+
+export type RequestMainPasswordResetOtpInput = z.infer<
+  typeof requestMainPasswordResetOtpSchema
+>;
+export type VerifyMainPasswordResetOtpInput = z.infer<
+  typeof verifyMainPasswordResetOtpSchema
+>;
+export type CompleteMainPasswordResetInput = z.infer<
+  typeof completeMainPasswordResetSchema
+>;
+
+// HQ SuperAdmin: Change Password (in Settings)
+export const hqPasswordChangeSchema = z
+  .object({
+    currentPassword: z.string().min(1, "Current password is required"),
+    newPassword: z
+      .string()
+      .trim()
+      .min(8, "New password must be at least 8 characters"),
+    confirmPassword: z.string().trim().optional(),
+  })
+  .refine(
+    (data) =>
+      data.confirmPassword === undefined ||
+      data.newPassword === data.confirmPassword,
+    {
+      message: "New password and confirmation do not match",
+      path: ["confirmPassword"],
+    },
+  );
+
+// HQ SuperAdmin: Forgot Password via Email OTP
+export const hqRequestResetOtpSchema = z.object({
+  email: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .email("Please enter a valid admin email address"),
+});
+
+export const hqVerifyResetOtpSchema = z.object({
+  email: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .email("Please enter a valid admin email address"),
+  otp: z
+    .string()
+    .transform((val) => val.replace(/\s+/g, ""))
+    .pipe(z.string().regex(/^\d{6}$/, "Verification code must be exactly 6 digits")),
+});
+
+export const hqCompleteResetSchema = z
+  .object({
+    verifiedResetToken: z
+      .string()
+      .min(1, "Reset session expired. Please verify the OTP again."),
+    newPassword: z
+      .string()
+      .trim()
+      .min(8, "New password must be at least 8 characters"),
+    confirmPassword: z.string().trim().min(1, "Please confirm your new password"),
+  })
+  .refine((data) => data.newPassword === data.confirmPassword, {
+    message: "New password and confirmation do not match",
+    path: ["confirmPassword"],
+  });
+
+// HQ: Salon Management Mutations
+export const hqUpdateTenantSchema = z
+  .object({
+    tenantId: z.string().trim().min(1, "Salon ID is required"),
+    name: z.string().trim().min(2, "Salon name must be at least 2 characters").optional(),
+    phone: z.string().trim().optional(),
+    address: z.string().trim().optional(),
+    ownerEmail: z
+      .string()
+      .trim()
+      .toLowerCase()
+      .email("Please enter a valid owner email address")
+      .optional(),
+    planType: z.enum(["trial", "active", "lifetime"]),
+    status: z.enum(["active", "suspended", "trial"]),
+    expiresAt: z.string().trim().nullable().optional(),
+    durationDays: z.number().int().min(1).max(3650).optional(),
+    amountPaid: z.number().min(0).max(10_000_000).nullable().optional(),
+    paymentMode: z
+      .enum(["upi", "bank_transfer", "cash", "card", "complimentary"])
+      .nullable()
+      .optional(),
+    paymentNote: z.string().trim().max(300).nullable().optional(),
+    resetPassword: z
+      .string()
+      .trim()
+      .min(6, "New shop password must be at least 6 characters")
+      .optional()
+      .or(z.literal("")),
+    resetOwnerPin: z
+      .string()
+      .transform((val) => val.replace(/\s+/g, ""))
+      .pipe(z.string().regex(/^\d{6}$/, "Owner PIN must be exactly 6 digits"))
+      .optional()
+      .or(z.literal("")),
+    resetStaffPin: z
+      .string()
+      .transform((val) => val.replace(/\s+/g, ""))
+      .pipe(z.string().regex(/^\d{6}$/, "Staff PIN must be exactly 6 digits"))
+      .optional()
+      .or(z.literal("")),
+  })
+  .refine(
+    (data) =>
+      !(data.resetOwnerPin && data.resetStaffPin && data.resetOwnerPin === data.resetStaffPin),
+    {
+      message: "Owner PIN and Staff PIN cannot be the same",
+      path: ["resetStaffPin"],
+    },
+  );
+
+export const hqToggleStatusSchema = z.object({
+  tenantId: z.string().trim().min(1, "Salon ID is required"),
+  targetStatus: z.enum(["active", "suspended"]),
+  reason: z.string().trim().max(300).optional(),
+});
+
+export const hqImpersonateSchema = z.object({
+  tenantId: z.string().trim().min(1, "Salon ID is required"),
+  reason: z
+    .string()
+    .trim()
+    .min(3, "Please state the support reason (at least 3 characters)")
+    .max(300, "Support reason must be under 300 characters"),
+});
+
+// HQ: Fast Salon Recharge / Renewal
+export const hqRechargeTenantSchema = z.object({
+  tenantId: z.string().trim().min(1, "Salon ID is required"),
+  planKey: z.string().trim().toLowerCase().min(1, "Plan is required"),
+  durationDays: z.number().int().min(1).max(3650).nullable().optional(),
+  customExpiresAt: z.string().trim().nullable().optional(),
+  amountPaid: z.number().min(0).max(10_000_000),
+  paymentMode: z.enum(["upi", "bank_transfer", "cash", "card", "complimentary"]),
+  paymentNote: z.string().trim().max(300).nullable().optional(),
+  sendEmailNotice: z.boolean().optional().default(true),
+});
+
+// HQ: Per-Tenant Feature Toggle
+export const hqToggleTenantFeatureSchema = z.object({
+  tenantId: z.string().trim().min(1, "Salon ID is required"),
+  featureKey: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .regex(/^[a-z][a-z0-9_]{1,48}$/, "Invalid feature key"),
+  enabled: z.boolean(),
+  source: z.enum(["plan", "addon", "promo", "manual"]).default("addon"),
+  priceOverrideInr: z.number().min(0).max(1_000_000).nullable().optional(),
+  expiresAt: z.string().trim().nullable().optional(),
+  note: z.string().trim().max(300).nullable().optional(),
+  recordBillingAmount: z.number().min(0).max(1_000_000).nullable().optional(),
+  paymentMode: z
+    .enum(["upi", "bank_transfer", "cash", "card", "complimentary"])
+    .nullable()
+    .optional(),
+});
+
+// HQ: Upsert Plan Catalog Tier
+export const hqUpsertPlanSchema = z.object({
+  key: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .regex(/^[a-z][a-z0-9_]{1,32}$/, "Plan key must be lowercase alphanumeric/underscores"),
+  name: z.string().trim().min(2, "Plan name must be at least 2 characters").max(60),
+  description: z.string().trim().max(200).optional().default(""),
+  tenantPlanType: z.enum(["trial", "active", "lifetime"]),
+  durationDays: z.number().int().min(1).max(3650).nullable(),
+  defaultPriceInr: z.number().min(0).max(10_000_000),
+  bundledFeatures: z.array(z.string().trim().toLowerCase()).optional().default([]),
+  isActive: z.boolean().optional().default(true),
+});
+
+// HQ: Upsert Feature Add-On Registry Item
+export const hqUpsertFeatureSchema = z.object({
+  key: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .regex(/^[a-z][a-z0-9_]{1,48}$/, "Feature key must be lowercase snake_case"),
+  name: z.string().trim().min(2, "Feature name must be at least 2 characters").max(80),
+  description: z.string().trim().max(240).optional().default(""),
+  category: z
+    .enum(["operations", "analytics", "automation", "branding", "general"])
+    .default("general"),
+  accessType: z.enum(["core_all", "plan_bundled", "paid_addon"]).default("paid_addon"),
+  defaultAddonPriceInr: z.number().min(0).max(1_000_000),
+  billingCycle: z
+    .enum(["monthly", "yearly", "one_time", "included"])
+    .default("monthly"),
+  rolloutStage: z.enum(["disabled", "beta", "live"]).default("live"),
+});
+
+// HQ: Subscription Payment Refund
+export const hqRefundEventSchema = z.object({
+  eventId: z.string().trim().min(1, "Transaction ID is required"),
+  refundAmount: z
+    .number()
+    .positive("Refund amount must be greater than ₹0")
+    .max(10_000_000),
+  paymentMode: z.enum(["upi", "bank_transfer", "cash", "card", "complimentary"]),
+  reason: z
+    .string()
+    .trim()
+    .min(3, "Please provide a refund reason (at least 3 characters)")
+    .max(300),
+  planAction: z
+    .enum(["keep", "rollback_days", "suspend_salon", "disable_addon"])
+    .default("keep"),
+  sendEmailNotice: z.boolean().optional().default(true),
+});

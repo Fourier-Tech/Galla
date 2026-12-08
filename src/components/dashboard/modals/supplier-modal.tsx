@@ -4,7 +4,12 @@ import React, { useState, useEffect, useMemo } from "react";
 import { X, Truck, AlertCircle, Loader2 } from "lucide-react";
 import { DashboardSupplier } from "@/types/dashboard";
 import { createSupplierAction, updateSupplierAction } from "@/app/dashboard/actions";
-import { formatPhoneNumber, getPhoneDigits } from "@/lib/utils";
+import {
+  formatPhoneNumber,
+  formatPhoneInput,
+  getPhoneDigits,
+} from "@/lib/utils";
+import { useUiLayer } from "@/lib/ui/layer-stack";
 
 interface SupplierModalProps {
   isOpen: boolean;
@@ -85,17 +90,8 @@ export function SupplierModal({
     setErrorMsg(null);
   }, [supplierToEdit, isOpen]);
 
-  // Close on Escape key press
-  useEffect(() => {
-    if (!isOpen) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !isSubmitting) {
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isOpen, isSubmitting, onClose]);
+  // Close on Escape / mobile Back press
+  useUiLayer(isOpen, onClose, { disabled: isSubmitting });
 
   // Lock scroll
   useEffect(() => {
@@ -181,7 +177,7 @@ export function SupplierModal({
       aria-modal="true"
       className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-[2px] overscroll-contain"
     >
-      <div className="w-full max-w-[480px] max-h-[90vh] flex flex-col bg-galla-surface border border-galla-line rounded-[5px] shadow-xl overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+      <div className="w-full max-w-[480px] max-h-[90dvh] flex flex-col bg-galla-surface border border-galla-line rounded-[5px] shadow-xl overflow-hidden animate-in fade-in zoom-in-95 duration-150">
         {/* Header */}
         <div className="flex items-center justify-between px-[21px] py-[16px] border-b border-galla-line bg-galla-paper/30 shrink-0">
           <div className="flex items-center gap-2">
@@ -203,14 +199,14 @@ export function SupplierModal({
             type="button"
             onClick={onClose}
             disabled={isSubmitting}
-            className="p-1 text-galla-ink-soft hover:text-galla-ink rounded-[4px] transition-colors cursor-pointer"
+            className="h-9 w-9 rounded-[6px] bg-galla-surface border border-galla-line hover:bg-galla-paper flex items-center justify-center text-galla-ink shadow-2xs transition-all cursor-pointer shrink-0 disabled:opacity-50"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
         {/* Scrollable Form Body */}
-        <form onSubmit={handleSubmit} className="overflow-y-auto p-[21px] space-y-4">
+        <form onSubmit={handleSubmit} className="flex-1 min-h-0 overflow-y-auto p-[21px] space-y-4">
           {errorMsg && (
             <div className="flex items-start gap-2 p-3 rounded-[4px] bg-red-50 border border-red-200 text-red-800 text-[13px] font-sans">
               <AlertCircle className="h-4 w-4 shrink-0 mt-0.5 text-red-600" />
@@ -259,10 +255,17 @@ export function SupplierModal({
               </label>
               <input
                 type="tel"
+                autoComplete="off"
+                maxLength={15}
                 required
                 value={phone}
-                onChange={(e) => setPhone(e.target.value)}
-                placeholder="98250 12345"
+                onChange={(e) => setPhone(formatPhoneInput(e.target.value))}
+                onBlur={() => {
+                  if (phone.trim()) {
+                    setPhone(formatPhoneInput(phone));
+                  }
+                }}
+                placeholder="+91 98250 12345"
                 className={`w-full px-3 py-2 rounded-[5px] bg-galla-surface border text-[13.5px] font-sans tabular-nums text-galla-ink focus:ring-1 outline-none ${(existingExactSupplier && !isEditMode) || phoneConflictSupplier
                   ? "border-amber-400 focus:border-amber-500 focus:ring-amber-400"
                   : "border-galla-line focus:border-galla-teal focus:ring-galla-teal"
@@ -275,7 +278,7 @@ export function SupplierModal({
                     <span>A supplier with name </span>
                     <strong className="font-semibold">{existingExactSupplier.name}</strong>
                     <span> and mobile number </span>
-                    <strong className="font-semibold">{formatPhoneNumber(existingExactSupplier.phone)}</strong>
+                    <strong className="font-semibold">{existingExactSupplier.phone}</strong>
                     <span> is already registered.</span>
                   </div>
                 </div>

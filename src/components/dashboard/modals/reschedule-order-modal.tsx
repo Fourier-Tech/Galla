@@ -1,9 +1,13 @@
 "use client";
 
 import React from "react";
-import { DashboardOrder } from "@/types/dashboard";
+import { DashboardOrder, DashboardProduct } from "@/types/dashboard";
 import { rescheduleOrderAction } from "@/app/dashboard/actions";
-import { formatDisplayNumber } from "@/lib/utils";
+import {
+  formatDisplayNumber,
+  getOrderPendingDue,
+  checkOrderProductStockAvailability,
+} from "@/lib/utils";
 import { BaseRescheduleModal } from "./base-reschedule-modal";
 
 interface RescheduleOrderModalProps {
@@ -12,6 +16,8 @@ interface RescheduleOrderModalProps {
   onClose: () => void;
   onRescheduleSuccess: (updatedOrder: DashboardOrder) => void;
   salonName?: string;
+  products?: DashboardProduct[];
+  zIndex?: string;
 }
 
 export function RescheduleOrderModal({
@@ -20,21 +26,29 @@ export function RescheduleOrderModal({
   onClose,
   onRescheduleSuccess,
   salonName,
+  products,
+  zIndex,
 }: RescheduleOrderModalProps) {
   if (!isOpen || !order) return null;
-
-  const isDueOrder =
-    order.status === "created" ||
-    (order.paid < order.amount &&
-      order.status !== "advance_paid" &&
-      order.status !== "paid_full" &&
-      order.status !== "cancelled_refunded" &&
-      order.status !== "cancelled_converted");
 
   const isReplacementOrder =
     order.status === "replacement_pending" || order.status === "replacement";
 
+  const isDueOrder =
+    !isReplacementOrder &&
+    (order.status === "created" ||
+      (order.paid < order.amount &&
+        order.status !== "advance_paid" &&
+        order.status !== "cancelled_refunded" &&
+        order.status !== "cancelled_converted"));
+
+  const effectiveDueAmount = getOrderPendingDue(order);
+
   const isProductSale = order.type === "Product sale";
+  const isProductInStock =
+    isProductSale && !isReplacementOrder && !isDueOrder
+      ? checkOrderProductStockAvailability(order, products).isInStock
+      : undefined;
 
   const title = isReplacementOrder
     ? order.scheduledFor
@@ -85,9 +99,11 @@ export function RescheduleOrderModal({
       salonName={salonName}
       orderType={order.type}
       isReplacement={isReplacementOrder}
+      isPaymentDue={isDueOrder}
+      isProductInStock={isProductInStock}
       productName={order.itemsSummary}
       orderNumber={formatDisplayNumber(order.id)}
-      dueAmount={order.amount > order.paid ? order.amount - order.paid : undefined}
+      dueAmount={effectiveDueAmount > 0 ? effectiveDueAmount : undefined}
       dueAmountLabel="Due"
       currentSlotLabel={currentSlotLabel}
       currentDate={order.scheduledFor}
@@ -95,8 +111,9 @@ export function RescheduleOrderModal({
       dateLabel={dateLabel}
       initialDate={order.scheduledFor}
       initialTime={order.scheduledTime}
-      showTimePicker={true}
+      showTimePicker={!isDueOrder}
       submitButtonLabel={submitButtonLabel}
+      zIndex={zIndex}
       onSave={async ({ newDate, newTime }) => {
         const res = await rescheduleOrderAction({
           orderId: order.id,

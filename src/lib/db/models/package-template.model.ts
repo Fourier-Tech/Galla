@@ -130,6 +130,7 @@ const PackageTemplateSchema = new Schema<IPackageTemplate>(
 
 PackageTemplateSchema.index({ tenantId: 1, name: 1 });
 PackageTemplateSchema.index({ tenantId: 1, isActive: 1 });
+PackageTemplateSchema.index({ tenantId: 1, createdAt: -1 });
 
 export const PackageTemplate: Model<IPackageTemplate> =
   mongoose.models.PackageTemplate ||

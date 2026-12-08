@@ -23,8 +23,10 @@ import {
   formatDisplayDate,
   formatDisplayNumber,
   formatNoteDisplay,
+  handleUnauthorizedResponse,
 } from "@/lib/utils";
 import { ExpenseDetailsModal } from "@/components/dashboard/modals/expense-details-modal";
+import { ListRowSkeleton, MobileCardSkeleton } from "@/components/ui/skeleton";
 import { PurchaseBillDetailsModal } from "@/components/dashboard/modals/purchase-bill-details-modal";
 import { OrderDetailsModal } from "@/components/dashboard/modals/order-details-modal";
 import {
@@ -41,7 +43,17 @@ interface ExpensesTabProps {
   orders?: DashboardOrder[];
   purchaseOrders?: DashboardPurchaseOrder[];
   salonName?: string;
+  isStaff?: boolean;
+  isRefreshing?: boolean;
 }
+
+const CATEGORY_BADGE_CLASSES: Record<DashboardExpense["category"], string> = {
+  Refund: "bg-red-50 text-red-800 border-red-200",
+  "Inventory purchase": "bg-blue-50 text-blue-800 border-blue-200",
+  Salary: "bg-purple-50 text-purple-800 border-purple-200",
+  Rent: "bg-indigo-50 text-indigo-800 border-indigo-200",
+  "Day-to-day": "bg-galla-paper text-galla-ink-soft border-galla-line",
+};
 
 const FILTER_OPTIONS: {
   id: "all" | DashboardExpense["category"];
@@ -64,6 +76,8 @@ export function ExpensesTab({
   orders = [],
   purchaseOrders = [],
   salonName,
+  isStaff = false,
+  isRefreshing = false,
 }: ExpensesTabProps) {
   const [filter, setFilter] = useState<"all" | DashboardExpense["category"]>("all");
   const [searchQuery, setSearchQuery] = useState("");
@@ -152,17 +166,19 @@ export function ExpensesTab({
 
   if (initialTotalCount !== undefined && initialTotalCount !== prevInitialTotalCount) {
     setPrevInitialTotalCount(initialTotalCount);
-    setTotalCount(initialTotalCount);
+    if (isDefaultView) setTotalCount(initialTotalCount);
   }
 
   if (initialCategoryCounts !== undefined && initialCategoryCounts !== prevInitialCategoryCounts) {
     setPrevInitialCategoryCounts(initialCategoryCounts);
-    setCategoryCounts(initialCategoryCounts);
+    if (!searchQuery && !startDate && !endDate) {
+      setCategoryCounts(initialCategoryCounts);
+    }
   }
 
   if (initialTotalAmount !== undefined && initialTotalAmount !== prevInitialTotalAmount) {
     setPrevInitialTotalAmount(initialTotalAmount);
-    setFilteredTotal(initialTotalAmount);
+    if (isDefaultView) setFilteredTotal(initialTotalAmount);
   }
 
   // Fast GET fetch for expenses pagination & filters (auto-abort stale queries)
@@ -197,6 +213,9 @@ export function ExpensesTab({
           signal: controller.signal,
         });
 
+        if (await handleUnauthorizedResponse(res)) {
+          return;
+        }
         if (!res.ok) {
           throw new Error(`HTTP error ${res.status}`);
         }
@@ -219,7 +238,9 @@ export function ExpensesTab({
         }
         console.error("Failed to load page of expenses:", err);
       } finally {
-        setIsFetching(false);
+        if (abortControllerRef.current === controller) {
+          setIsFetching(false);
+        }
       }
     },
     [pageSize]
@@ -379,9 +400,9 @@ export function ExpensesTab({
       </div>
 
       {/* Search, Date Picker & Sort Controls */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         {/* Search Bar */}
-        <div className="flex items-center gap-2 px-3 py-2 rounded-[5px] bg-galla-surface border border-galla-line w-full md:w-72 focus-within:border-galla-teal focus-within:ring-1 focus-within:ring-galla-teal transition-all shadow-xs">
+        <div className="flex items-center gap-2 px-3 py-2 rounded-[5px] bg-galla-surface border border-galla-line w-full lg:w-72 focus-within:border-galla-teal focus-within:ring-1 focus-within:ring-galla-teal transition-all shadow-xs">
           <Search className="h-4 w-4 text-galla-ink-soft shrink-0" />
           <input
             type="text"
@@ -407,89 +428,98 @@ export function ExpensesTab({
 
         {/* Date Range & Sort Controls */}
         <div className="flex flex-wrap items-center gap-2.5">
-          {/* Date Range Inputs */}
-          <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-[5px] bg-galla-surface border border-galla-line text-galla-ink text-[12px] shadow-xs focus-within:border-galla-teal focus-within:ring-1 focus-within:ring-galla-teal transition-all">
-            <Calendar className="h-3.5 w-3.5 text-galla-ink-soft shrink-0" />
-            <span className="text-[11px] font-medium text-galla-ink-soft">From</span>
-            <input
-              type="date"
-              value={startDate}
-              onChange={(e) => setStartDate(e.target.value)}
-              className="bg-transparent text-galla-ink text-[12px] outline-none cursor-pointer tabular-nums"
-              title="Filter from date (e.g. 1st September)"
-            />
-            <span className="text-[11px] font-medium text-galla-ink-soft/70">&ndash;</span>
-            <span className="text-[11px] font-medium text-galla-ink-soft">To</span>
-            <input
-              type="date"
-              value={endDate}
-              min={startDate || undefined}
-              onChange={(e) => setEndDate(e.target.value)}
-              className="bg-transparent text-galla-ink text-[12px] outline-none cursor-pointer tabular-nums"
-              title="Filter to date (e.g. 15th September)"
-            />
-            {(startDate || endDate) && (
-              <button
-                type="button"
-                onClick={() => {
-                  setStartDate("");
-                  setEndDate("");
-                }}
-                className="text-galla-ink-soft hover:text-galla-ink cursor-pointer p-0.5 ml-0.5"
-                title="Clear date range"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            )}
-          </div>
+          {isStaff ? (
+            <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-[5px] bg-galla-surface border border-galla-line text-galla-ink-soft text-[12px] shadow-xs">
+              <Calendar className="h-3.5 w-3.5 text-galla-teal shrink-0" />
+              <span className="font-medium text-galla-ink">Today&apos;s Expenses Only</span>
+            </div>
+          ) : (
+            <>
+              {/* Date Range Inputs */}
+              <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-[5px] bg-galla-surface border border-galla-line text-galla-ink text-[12px] shadow-xs focus-within:border-galla-teal focus-within:ring-1 focus-within:ring-galla-teal transition-all">
+                <Calendar className="h-3.5 w-3.5 text-galla-ink-soft shrink-0" />
+                <span className="text-[11px] font-medium text-galla-ink-soft">From</span>
+                <input
+                  type="date"
+                  value={startDate}
+                  onChange={(e) => setStartDate(e.target.value)}
+                  className="bg-transparent text-galla-ink text-[12px] outline-none cursor-pointer tabular-nums"
+                  title="Filter from date (e.g. 1st September)"
+                />
+                <span className="text-[11px] font-medium text-galla-ink-soft/70">&ndash;</span>
+                <span className="text-[11px] font-medium text-galla-ink-soft">To</span>
+                <input
+                  type="date"
+                  value={endDate}
+                  min={startDate || undefined}
+                  onChange={(e) => setEndDate(e.target.value)}
+                  className="bg-transparent text-galla-ink text-[12px] outline-none cursor-pointer tabular-nums"
+                  title="Filter to date (e.g. 15th September)"
+                />
+                {(startDate || endDate) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setStartDate("");
+                      setEndDate("");
+                    }}
+                    className="text-galla-ink-soft hover:text-galla-ink cursor-pointer p-0.5 ml-0.5"
+                    title="Clear date range"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
 
-          {/* Quick Presets */}
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => {
-                const todayStr = getLocalDateString(new Date()) || "";
-                if (startDate === todayStr && endDate === todayStr) {
-                  setStartDate("");
-                  setEndDate("");
-                } else {
-                  setStartDate(todayStr);
-                  setEndDate(todayStr);
-                }
-              }}
-              className={`px-2.5 py-1.5 rounded-[5px] text-[12px] font-sans font-medium transition-all cursor-pointer border ${
-                startDate === getLocalDateString(new Date()) && endDate === getLocalDateString(new Date())
-                  ? "bg-galla-teal text-white border-galla-teal shadow-xs"
-                  : "bg-galla-surface text-galla-ink-soft border-galla-line hover:text-galla-ink hover:border-galla-ink-soft/40"
-              }`}
-              title="Filter expenses for today only"
-            >
-              Today
-            </button>
+              {/* Quick Presets */}
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const todayStr = getLocalDateString(new Date()) || "";
+                    if (startDate === todayStr && endDate === todayStr) {
+                      setStartDate("");
+                      setEndDate("");
+                    } else {
+                      setStartDate(todayStr);
+                      setEndDate(todayStr);
+                    }
+                  }}
+                  className={`px-2.5 py-1.5 rounded-[5px] text-[12px] font-sans font-medium transition-all cursor-pointer border ${
+                    startDate === getLocalDateString(new Date()) && endDate === getLocalDateString(new Date())
+                      ? "bg-galla-teal text-white border-galla-teal shadow-xs"
+                      : "bg-galla-surface text-galla-ink-soft border-galla-line hover:text-galla-ink hover:border-galla-ink-soft/40"
+                  }`}
+                  title="Filter expenses for today only"
+                >
+                  Today
+                </button>
 
-            <button
-              type="button"
-              onClick={() => {
-                const firstDay = getFirstDayOfCurrentMonth();
-                const todayStr = getLocalDateString(new Date()) || "";
-                if (startDate === firstDay && endDate === todayStr) {
-                  setStartDate("");
-                  setEndDate("");
-                } else {
-                  setStartDate(firstDay);
-                  setEndDate(todayStr);
-                }
-              }}
-              className={`px-2.5 py-1.5 rounded-[5px] text-[12px] font-sans font-medium transition-all cursor-pointer border ${
-                startDate === getFirstDayOfCurrentMonth() && endDate === getLocalDateString(new Date())
-                  ? "bg-galla-teal text-white border-galla-teal shadow-xs"
-                  : "bg-galla-surface text-galla-ink-soft border-galla-line hover:text-galla-ink hover:border-galla-ink-soft/40"
-              }`}
-              title="Filter expenses from the 1st of this month to today"
-            >
-              This Month
-            </button>
-          </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const firstDay = getFirstDayOfCurrentMonth();
+                    const todayStr = getLocalDateString(new Date()) || "";
+                    if (startDate === firstDay && endDate === todayStr) {
+                      setStartDate("");
+                      setEndDate("");
+                    } else {
+                      setStartDate(firstDay);
+                      setEndDate(todayStr);
+                    }
+                  }}
+                  className={`px-2.5 py-1.5 rounded-[5px] text-[12px] font-sans font-medium transition-all cursor-pointer border ${
+                    startDate === getFirstDayOfCurrentMonth() && endDate === getLocalDateString(new Date())
+                      ? "bg-galla-teal text-white border-galla-teal shadow-xs"
+                      : "bg-galla-surface text-galla-ink-soft border-galla-line hover:text-galla-ink hover:border-galla-ink-soft/40"
+                  }`}
+                  title="Filter expenses from the 1st of this month to today"
+                >
+                  This Month
+                </button>
+              </div>
+            </>
+          )}
 
           {/* Sort By Date */}
           <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-[5px] bg-galla-surface border border-galla-line text-galla-ink shadow-xs">
@@ -509,7 +539,7 @@ export function ExpensesTab({
 
       {/* Filter Pills & Reset Action */}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar flex-nowrap md:flex-wrap pb-1 max-w-full">
+        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar flex-nowrap lg:flex-wrap pb-1 max-w-full">
           {FILTER_OPTIONS.map((opt) => {
             const isActive = filter === opt.id;
             const count = categoryCounts[opt.id] ?? 0;
@@ -539,7 +569,17 @@ export function ExpensesTab({
               setEndDate("");
               setFilter("all");
               setDisplayedExpenses(expenses);
-              setFilteredTotal(expenses.reduce((sum, e) => sum + e.amount, 0));
+              if (initialCategoryCounts) {
+                setCategoryCounts(initialCategoryCounts);
+              }
+              if (initialTotalCount !== undefined) {
+                setTotalCount(initialTotalCount);
+              }
+              setFilteredTotal(
+                initialTotalAmount !== undefined
+                  ? initialTotalAmount
+                  : expenses.reduce((sum, e) => sum + e.amount, 0)
+              );
             }}
             className="ml-auto text-[12.5px] font-sans text-galla-teal hover:underline font-medium cursor-pointer"
           >
@@ -564,14 +604,129 @@ export function ExpensesTab({
       )}
 
       {/* Expenses List */}
-      <div className="md:bg-galla-surface md:border md:border-galla-line md:rounded-[5px] overflow-hidden bg-transparent border-0 rounded-none shadow-none">
-        <div className={`md:divide-y md:divide-galla-line space-y-2.5 md:space-y-0 ${isFetching ? "opacity-60 transition-opacity" : "transition-opacity"}`}>
-          {displayedExpenses.map((expense) => {
+      <div className="xl:bg-galla-surface xl:border xl:border-galla-line xl:rounded-[6px] xl:overflow-hidden xl:shadow-2xs bg-transparent border-0 rounded-none overflow-visible shadow-none">
+        <div className="overflow-x-auto">
+          {/* Desktop Table View (Visible on 1280px+) */}
+          <div className="hidden xl:block">
+            {/* Table Header */}
+            <div className="grid grid-cols-[105px_minmax(220px,1fr)_145px_145px_125px] gap-x-4 items-center px-[21px] py-[12px] bg-galla-paper/60 border-b border-galla-line text-[12px] font-medium text-galla-ink-soft">
+              <span>Expense</span>
+              <span>Description</span>
+              <span>Category</span>
+              <span>Date &amp; Time</span>
+              <span className="text-right">Amount</span>
+            </div>
+
+            {isFetching || isRefreshing ? (
+              <ListRowSkeleton rows={6} />
+            ) : (
+              <div className="divide-y divide-galla-line">
+                {displayedExpenses.map((expense) => {
+                const isLoading = loadingDetailsId === expense.id;
+                const badgeClass = CATEGORY_BADGE_CLASSES[expense.category] || CATEGORY_BADGE_CLASSES["Day-to-day"];
+
+                return (
+                  <div
+                    key={expense.id || expense.desc + expense.time + expense.amount}
+                    onClick={() => handleExpenseClick(expense)}
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        handleExpenseClick(expense);
+                      }
+                    }}
+                    className="grid grid-cols-[105px_minmax(220px,1fr)_145px_145px_125px] gap-x-4 items-center px-[21px] py-[16px] hover:bg-galla-paper/50 transition-colors cursor-pointer group select-none"
+                    title="Click to view details"
+                  >
+                    {/* Column 1: Expense No */}
+                    <span className="tabular-nums text-[13px] font-normal text-galla-ink-soft">
+                      {expense.expenseNumber ? formatDisplayNumber(expense.expenseNumber) : "—"}
+                    </span>
+
+                    {/* Column 2: Description & Note */}
+                    <div className="min-w-0 pr-2">
+                      <div className="flex items-center gap-2">
+                        <span className="font-sans font-semibold text-[15px] text-galla-ink group-hover:text-galla-teal transition-colors leading-snug truncate">
+                          {expense.desc}
+                        </span>
+                        {isLoading && (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin text-galla-teal shrink-0" />
+                        )}
+                      </div>
+                      {expense.notes && (
+                        <div
+                          className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-[4px] bg-amber-50/90 border border-amber-200 text-amber-950 font-sans text-[11.5px] mt-1 max-w-full shadow-2xs"
+                          title={`Note: ${formatNoteDisplay(expense.notes)}`}
+                        >
+                          <span className="font-semibold not-italic text-[10px] bg-amber-200 text-amber-950 px-1.5 py-0.5 rounded shrink-0">
+                            Note
+                          </span>
+                          <span className="truncate font-medium">{formatNoteDisplay(expense.notes)}</span>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Column 3: Category */}
+                    <div>
+                      <span
+                        className={`inline-block px-2 py-0.5 rounded-[3px] border text-[11.5px] font-medium ${badgeClass}`}
+                      >
+                        {expense.category}
+                      </span>
+                      {expense.isSameDay && (
+                        <div className="text-[10.5px] text-galla-ink-soft/80 mt-0.5">
+                          Same-day &bull; adjusted in income
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Column 4: Date & Time */}
+                    <span className="font-sans text-[12.5px] text-galla-ink-soft truncate">
+                      {expense.time}
+                    </span>
+
+                    {/* Column 5: Amount */}
+                    <div className="flex items-center justify-end gap-2.5">
+                      <div className="text-right">
+                        <div className="font-semibold text-[15px] text-galla-brick tabular-nums">
+                          &minus;{formatRupee(expense.amount)}
+                        </div>
+                        {expense.paymentMode && (
+                          <div className="font-sans text-[11px] text-galla-ink-soft mt-0.5 capitalize">
+                            {expense.paymentMode === "upi" ? "UPI" : expense.paymentMode.replace(/_/g, " ")}
+                          </div>
+                        )}
+                      </div>
+                      <ChevronRight className="h-4 w-4 text-galla-ink-soft/40 group-hover:text-galla-teal group-hover:translate-x-0.5 transition-all shrink-0" />
+                    </div>
+                  </div>
+                );
+              })}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Mobile & Compact Laptop Card View (Visible below 1280px) */}
+        <div
+          className={`xl:hidden ${
+            !(isFetching || isRefreshing) && displayedExpenses.length > 0
+              ? "grid grid-cols-1 md:grid-cols-2 gap-3"
+              : "space-y-2.5"
+          }`}
+        >
+          {isFetching || isRefreshing ? (
+            <MobileCardSkeleton cards={4} className="grid grid-cols-1 md:grid-cols-2 gap-3 space-y-0" />
+          ) : (
+            displayedExpenses.map((expense) => {
             const isLoading = loadingDetailsId === expense.id;
+            const badgeClass = CATEGORY_BADGE_CLASSES[expense.category] || CATEGORY_BADGE_CLASSES["Day-to-day"];
 
             return (
-               <div
-                key={expense.id || expense.desc + expense.time + expense.amount}
+              <div
+                key={`m-${expense.id || expense.desc + expense.time + expense.amount}`}
                 onClick={() => handleExpenseClick(expense)}
                 role="button"
                 tabIndex={0}
@@ -581,10 +736,10 @@ export function ExpensesTab({
                     handleExpenseClick(expense);
                   }
                 }}
-                className="flex items-center justify-between px-[20px] py-[15px] hover:bg-galla-paper/60 transition-colors cursor-pointer group select-none bg-galla-surface md:bg-transparent border border-galla-line/80 md:border-0 rounded-[10px] md:rounded-none shadow-xs md:shadow-none"
+                className="flex items-center justify-between px-[16px] py-[14px] hover:bg-galla-paper/60 transition-colors cursor-pointer group select-none bg-galla-surface border border-galla-line/80 rounded-[10px] shadow-xs"
                 title="Click to view details"
               >
-                <div className="min-w-0 flex-1 pr-4">
+                <div className="min-w-0 flex-1 pr-3">
                   <div className="flex items-center gap-2">
                     <span className="font-sans font-semibold text-[15px] text-galla-ink group-hover:text-galla-teal transition-colors">
                       {expense.desc}
@@ -595,25 +750,20 @@ export function ExpensesTab({
                   </div>
                   <div className="font-sans text-[12px] text-galla-ink-soft mt-0.5 flex items-center gap-1.5 flex-wrap">
                     {expense.expenseNumber && (
-                      <span className="tabular-nums text-[12px] font-semibold text-galla-brick mr-1">
+                      <span className="tabular-nums text-[13px] font-normal text-galla-ink-soft mr-1">
                         {formatDisplayNumber(expense.expenseNumber)}
                       </span>
                     )}
                     <span
-                      className={`inline-block px-2 py-0.5 rounded-[3px] border mr-2 text-[11.5px] font-medium ${
-                        expense.category === "Refund"
-                          ? "bg-red-50 text-red-800 border-red-200"
-                          : expense.category === "Inventory purchase"
-                          ? "bg-blue-50 text-blue-800 border-blue-200"
-                          : expense.category === "Salary"
-                          ? "bg-purple-50 text-purple-800 border-purple-200"
-                          : expense.category === "Rent"
-                          ? "bg-indigo-50 text-indigo-800 border-indigo-200"
-                          : "bg-galla-paper text-galla-ink-soft border-galla-line"
-                      }`}
+                      className={`inline-block px-2 py-0.5 rounded-[3px] border mr-1 text-[11.5px] font-medium ${badgeClass}`}
                     >
                       {expense.category}
                     </span>
+                    {expense.isSameDay && (
+                      <span className="text-[10.5px] text-galla-ink-soft/80">
+                        Same-day &bull; adjusted in income
+                      </span>
+                    )}
                     <span>{expense.time}</span>
                   </div>
                   {expense.notes && (
@@ -629,7 +779,7 @@ export function ExpensesTab({
                   )}
                 </div>
 
-                <div className="flex items-center gap-3 shrink-0">
+                <div className="flex items-center gap-2.5 shrink-0">
                   <div className="font-semibold text-[15px] text-galla-brick tabular-nums">
                     &minus;{formatRupee(expense.amount)}
                   </div>
@@ -637,9 +787,11 @@ export function ExpensesTab({
                 </div>
               </div>
             );
-          })}
+          })
+          )}
+        </div>
 
-          {displayedExpenses.length === 0 && (
+        {!(isFetching || isRefreshing) && displayedExpenses.length === 0 && (
             <div className="p-12 text-center font-sans text-[13px] text-galla-ink-soft space-y-2">
               <p>
                 {startDate && endDate
@@ -674,7 +826,6 @@ export function ExpensesTab({
               )}
             </div>
           )}
-        </div>
 
         {/* Standard Pagination Footer */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-[21px] py-3 bg-galla-paper/30 border-t border-galla-line">

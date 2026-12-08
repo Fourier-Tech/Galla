@@ -20,36 +20,40 @@ import {
   Truck,
   ShoppingBag,
   Scissors,
+  Wallet,
 } from "lucide-react";
 import { DashboardProduct, DashboardExpense, DashboardSupplier, DashboardPurchaseOrder } from "@/types/dashboard";
-import { formatRupee, formatBookingDate, formatDisplayNumber, getBillStatus } from "@/lib/utils";
-import { TransferStockModal } from "@/components/dashboard/modals/transfer-stock-modal";
+import {
+  formatRupee,
+  formatBookingDate,
+  formatDisplayNumber,
+  getBillStatus,
+  computeInventoryValuation,
+  handleUnauthorizedResponse,
+} from "@/lib/utils";
+import { ProductDetailsView } from "@/components/dashboard/product-details-view";
+import { TableRowSkeleton, MobileCardSkeleton } from "@/components/ui/skeleton";
 import { StockInModal } from "@/components/dashboard/modals/stock-in-modal";
 import { ProductModal } from "@/components/dashboard/modals/product-modal";
 import { ConfirmModal } from "@/components/dashboard/modals/confirm-modal";
 import { SettleReplacementModal } from "@/components/dashboard/modals/settle-replacement-modal";
 import { PurchaseBillDetailsModal } from "@/components/dashboard/modals/purchase-bill-details-modal";
 import { ThemedFilterDropdown } from "@/components/dashboard/themed-filter-dropdown";
-import { deleteProductAction } from "@/app/dashboard/actions";
+import { deleteProductAction, openProductUnitAction, markProductUnitEmptyAction } from "@/app/dashboard/actions";
+import { markLocalMutation } from "@/lib/realtime/mutation-guard";
 
 interface InventoryTabProps {
   products: DashboardProduct[];
   suppliers?: DashboardSupplier[];
   purchaseOrders?: DashboardPurchaseOrder[];
+  salonGstin?: string;
+  salonStateCode?: string;
   onNavigateToDeliveries?: () => void;
-  onMoveStock?: (id: number | string) => void;
   onStockInSuccess?: (
     updatedProducts: DashboardProduct[],
     createdPO?: DashboardPurchaseOrder,
     newExpense?: DashboardExpense,
     updatedSupplier?: DashboardSupplier
-  ) => void;
-  onTransferSuccess?: (
-    updatedProduct: DashboardProduct,
-    newExpense?: DashboardExpense,
-    updatedSupplier?: DashboardSupplier,
-    refundAmount?: number,
-    updatedPO?: DashboardPurchaseOrder
   ) => void;
   onAddProduct?: (newProduct: DashboardProduct) => void;
   onUpdateProduct?: (
@@ -59,19 +63,21 @@ interface InventoryTabProps {
     updatedPO?: DashboardPurchaseOrder
   ) => void;
   onDeleteProduct?: (productId: string | number) => void;
+  isRefreshing?: boolean;
 }
 
 export function InventoryTab({
   products,
   suppliers = [],
   purchaseOrders = [],
+  salonGstin,
+  salonStateCode,
   onNavigateToDeliveries,
-  onMoveStock,
   onStockInSuccess,
-  onTransferSuccess,
   onAddProduct,
   onUpdateProduct,
   onDeleteProduct,
+  isRefreshing = false,
 }: InventoryTabProps) {
   const [searchQuery, setSearchQuery] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
@@ -90,15 +96,72 @@ export function InventoryTab({
   const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
 
   // Modals & View state
-  const [transferTargetProduct, setTransferTargetProduct] = useState<DashboardProduct | null>(null);
+  const [selectedProductDetails, setSelectedProductDetails] = useState<DashboardProduct | null>(null);
   const [settleTargetProduct, setSettleTargetProduct] = useState<DashboardProduct | null>(null);
   const [isStockInModalOpen, setIsStockInModalOpen] = useState(false);
+  const [advancePOToComplete, setAdvancePOToComplete] = useState<DashboardPurchaseOrder | null>(null);
   const [isProductModalOpen, setIsProductModalOpen] = useState(false);
   const [productToEdit, setProductToEdit] = useState<DashboardProduct | null>(null);
   const [productToDelete, setProductToDelete] = useState<DashboardProduct | null>(null);
+  const [deleteProductError, setDeleteProductError] = useState<string | null>(null);
   const [selectedIncomingPO, setSelectedIncomingPO] = useState<DashboardPurchaseOrder | null>(null);
   const [expandedProductId, setExpandedProductId] = useState<string | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [unitToMarkEmpty, setUnitToMarkEmpty] = useState<{ unitId: string; unitNumber: number; productName: string } | null>(null);
+  const [isMarkingEmpty, setIsMarkingEmpty] = useState(false);
+  const [isOpeningUnitId, setIsOpeningUnitId] = useState<string | null>(null);
+
+  const handleOpenUnit = async (product: DashboardProduct) => {
+    const prodId = String(product.id);
+    if (isOpeningUnitId === prodId) return;
+    markLocalMutation();
+    setIsOpeningUnitId(prodId);
+    try {
+      const res = await openProductUnitAction({ productId: prodId });
+      if (res.success && res.updatedProduct) {
+        markLocalMutation();
+        if (onUpdateProduct) {
+          onUpdateProduct(res.updatedProduct);
+        } else {
+          setDisplayedProducts((prev: DashboardProduct[]) =>
+            prev.map((p: DashboardProduct) => (String(p.id) === prodId ? { ...p, ...res.updatedProduct! } : p))
+          );
+        }
+      } else {
+        alert(res.error || "Failed to open new unit");
+      }
+    } catch {
+      alert("An unexpected error occurred");
+    } finally {
+      setIsOpeningUnitId(null);
+    }
+  };
+
+  const handleConfirmMarkEmpty = async () => {
+    if (!unitToMarkEmpty) return;
+    markLocalMutation();
+    setIsMarkingEmpty(true);
+    try {
+      const res = await markProductUnitEmptyAction({ unitId: unitToMarkEmpty.unitId });
+      if (res.success && res.updatedProduct) {
+        markLocalMutation();
+        if (onUpdateProduct) {
+          onUpdateProduct(res.updatedProduct);
+        } else {
+          setDisplayedProducts((prev: DashboardProduct[]) =>
+            prev.map((p: DashboardProduct) => (String(p.id) === String(res.updatedProduct!.id) ? { ...p, ...res.updatedProduct! } : p))
+          );
+        }
+        setUnitToMarkEmpty(null);
+      } else {
+        alert(res.error || "Failed to mark unit as empty");
+      }
+    } catch {
+      alert("An unexpected error occurred");
+    } finally {
+      setIsMarkingEmpty(false);
+    }
+  };
 
   // Collapse expanded descriptions whenever filter, search, or pagination changes
   useEffect(() => {
@@ -132,7 +195,7 @@ export function InventoryTab({
 
   // Lock background scrolling when any inventory modal is open
   const isAnyModalOpen = Boolean(
-    transferTargetProduct || settleTargetProduct || isStockInModalOpen || isProductModalOpen || productToDelete || selectedIncomingPO
+    settleTargetProduct || isStockInModalOpen || isProductModalOpen || productToDelete || selectedIncomingPO
   );
 
   useEffect(() => {
@@ -210,14 +273,20 @@ export function InventoryTab({
     return cats.sort();
   }, [products]);
 
-  // Options for themed category dropdown
+  // Base inventory filtered by search & low-stock (before category selection)
+  const baseInventoryProducts = useMemo(
+    () => filterInMemory("all", searchQuery, filterLowStockOnly),
+    [filterInMemory, searchQuery, filterLowStockOnly],
+  );
+
+  // Options for themed category dropdown scoped to active search & low-stock filter
   const inventoryCategoryOptions = useMemo(() => {
     return existingCategories.map((cat) => ({
       value: cat,
       label: cat,
-      count: products.filter((p) => p.isActive !== false && p.category === cat).length,
+      count: baseInventoryProducts.filter((p) => p.category === cat).length,
     }));
-  }, [existingCategories, products]);
+  }, [existingCategories, baseInventoryProducts]);
 
   // Identify products with higher profit among old/new batches or price variants
   const higherProfitProductIds = useMemo(() => {
@@ -369,6 +438,9 @@ export function InventoryTab({
           signal: controller.signal,
         });
 
+        if (await handleUnauthorizedResponse(res)) {
+          return;
+        }
         if (!res.ok) {
           throw new Error(`HTTP error ${res.status}`);
         }
@@ -390,7 +462,9 @@ export function InventoryTab({
         setPage(targetPage);
         setDisplayedProducts(inMem.slice((targetPage - 1) * pageSize, targetPage * pageSize));
       } finally {
-        setIsFetching(false);
+        if (abortControllerRef.current === controller) {
+          setIsFetching(false);
+        }
       }
     },
     [pageSize, filterInMemory]
@@ -424,6 +498,25 @@ export function InventoryTab({
   };
 
 
+  const inventoryValuation = useMemo(
+    () => computeInventoryValuation(products),
+    [products],
+  );
+
+  const filteredProducts = useMemo(
+    () => filterInMemory(selectedCategory, searchQuery, filterLowStockOnly),
+    [filterInMemory, selectedCategory, searchQuery, filterLowStockOnly],
+  );
+
+  const isFilteredView = Boolean(
+    searchQuery.trim() || selectedCategory !== "all" || filterLowStockOnly,
+  );
+  const showSkeleton = isFetching || Boolean(isOpeningUnitId) || isMarkingEmpty || isRefreshing;
+  const filteredValuation = useMemo(
+    () => (isFilteredView ? computeInventoryValuation(filteredProducts) : inventoryValuation),
+    [isFilteredView, filteredProducts, inventoryValuation],
+  );
+
   const handleResetFilters = () => {
     setSelectedCategory("all");
     setSearchQuery("");
@@ -433,27 +526,6 @@ export function InventoryTab({
     const inMem = filterInMemory("all", "", false);
     setTotalCount(inMem.length);
     setDisplayedProducts(inMem.slice(0, pageSize));
-  };
-
-  const handleOpenTransfer = (product: DashboardProduct) => {
-    setTransferTargetProduct(product);
-  };
-
-  const handleTransferComplete = (
-    updatedProduct: DashboardProduct,
-    newExpense?: DashboardExpense,
-    updatedSupplier?: DashboardSupplier,
-    refundAmount?: number,
-    updatedPO?: DashboardPurchaseOrder
-  ) => {
-    setDisplayedProducts((prev) =>
-      prev.map((p) => (p.id === updatedProduct.id ? updatedProduct : p))
-    );
-    if (onTransferSuccess) {
-      onTransferSuccess(updatedProduct, newExpense, updatedSupplier, refundAmount, updatedPO);
-    } else if (onMoveStock) {
-      onMoveStock(updatedProduct.id);
-    }
   };
 
   const handleOpenCreate = () => {
@@ -469,21 +541,83 @@ export function InventoryTab({
   const executeDeleteProduct = async () => {
     if (!productToDelete) return;
 
+    setDeleteProductError(null);
     setIsDeleting(true);
     try {
       const res = await deleteProductAction({ id: String(productToDelete.id) });
       if (res.success) {
         onDeleteProduct?.(productToDelete.id);
         setProductToDelete(null);
+        setDeleteProductError(null);
       } else {
-        alert(res.error || "Failed to delete product");
+        setDeleteProductError(res.error || "Failed to delete product");
       }
     } catch {
-      alert("A network error occurred while deleting product");
+      setDeleteProductError("A network error occurred while deleting product");
     } finally {
       setIsDeleting(false);
     }
   };
+
+  // Sub-view: Product Detail View (Units ledger, usage economics, margin analytics & defective handling)
+  if (selectedProductDetails) {
+    return (
+      <>
+        <ProductDetailsView
+          product={selectedProductDetails}
+          onBack={() => setSelectedProductDetails(null)}
+          onUpdateProduct={(updated) => {
+            setSelectedProductDetails(updated);
+            onUpdateProduct?.(updated);
+            setDisplayedProducts((prev: DashboardProduct[]) =>
+              prev.map((p: DashboardProduct) => (String(p.id) === String(updated.id) ? { ...p, ...updated } : p))
+            );
+          }}
+          onOpenEditProduct={(prod) => {
+            setProductToEdit(prod);
+            setIsProductModalOpen(true);
+          }}
+          onOpenSettleReplacement={(prod) => {
+            setSettleTargetProduct(prod);
+          }}
+        />
+
+        {/* Product Modal (Create & Edit) */}
+        <ProductModal
+          isOpen={isProductModalOpen}
+          zIndex="z-[70]"
+          onClose={() => {
+            setIsProductModalOpen(false);
+            setProductToEdit(null);
+          }}
+          productToEdit={productToEdit}
+          existingProducts={products}
+          onSaveProduct={(savedProduct) => {
+            setSelectedProductDetails(savedProduct);
+            onUpdateProduct?.(savedProduct);
+            setDisplayedProducts((prev: DashboardProduct[]) =>
+              prev.map((p: DashboardProduct) => (String(p.id) === String(savedProduct.id) ? { ...p, ...savedProduct } : p))
+            );
+            setIsProductModalOpen(false);
+            setProductToEdit(null);
+          }}
+        />
+
+        {/* Settle Replacement Modal */}
+        <SettleReplacementModal
+          product={settleTargetProduct}
+          isOpen={Boolean(settleTargetProduct)}
+          zIndex="z-[70]"
+          onClose={() => setSettleTargetProduct(null)}
+          onSuccess={(updatedProduct, updatedSupplier, refundAmount, updatedPO) => {
+            setSelectedProductDetails(updatedProduct);
+            onUpdateProduct?.(updatedProduct, updatedSupplier, refundAmount, updatedPO);
+            setSettleTargetProduct(null);
+          }}
+        />
+      </>
+    );
+  }
 
   return (
     <div className="space-y-6 w-full">
@@ -494,7 +628,7 @@ export function InventoryTab({
             Retail &amp; Salon Inventory
           </h2>
           <p className="text-[13px] font-normal text-galla-ink-soft mt-0.5">
-            Dual split stock: Retail for customer sale &bull; Internal consumption for treatments
+            Sealed stock for retail sale &bull; Open units in use for salon treatments
           </p>
         </div>
 
@@ -515,6 +649,50 @@ export function InventoryTab({
             <PackagePlus className="h-4 w-4 text-galla-teal" />
             <span>Stock In (PO)</span>
           </button>
+        </div>
+      </div>
+
+      {/* Live Inventory Valuation Strip */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-px bg-galla-line border border-galla-line rounded-[6px] overflow-hidden shadow-2xs">
+        <div className="bg-galla-surface p-4 flex flex-col justify-between">
+          <div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-sans text-[12px] font-medium text-galla-ink-soft">
+                Current Inventory Value (At Cost)
+              </span>
+              <Wallet className="h-3.5 w-3.5 text-galla-teal shrink-0" />
+            </div>
+            <div className="mt-1 font-bold text-[22px] tracking-tight text-galla-teal tabular-nums">
+              {formatRupee(inventoryValuation.totalPurchaseValue)}
+            </div>
+          </div>
+          <div className="mt-2 pt-2 border-t border-galla-line/70 flex flex-wrap items-center justify-between gap-1 font-sans text-[11px] text-galla-ink-soft tabular-nums">
+            <span>
+              {inventoryValuation.totalSealedUnits} sealed pcs across {inventoryValuation.activeSkuCount} products
+            </span>
+            {isFilteredView && (
+              <span className="font-semibold text-galla-ink">
+                Filtered: {formatRupee(filteredValuation.totalPurchaseValue)} ({filteredValuation.totalSealedUnits} pcs)
+              </span>
+            )}
+          </div>
+        </div>
+
+        <div className="bg-galla-surface p-4 flex flex-col justify-between">
+          <div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-sans text-[12px] font-medium text-galla-ink-soft">
+                Expected Retail Value
+              </span>
+              <TrendingUp className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
+            </div>
+            <div className="mt-1 font-bold text-[22px] tracking-tight text-galla-ink tabular-nums">
+              {formatRupee(inventoryValuation.totalRetailValue)}
+            </div>
+          </div>
+          <div className="mt-2 pt-2 border-t border-galla-line/70 font-sans text-[11px] text-emerald-700 font-medium tabular-nums">
+            Potential retail margin: +{formatRupee(inventoryValuation.potentialMarginValue)}
+          </div>
         </div>
       </div>
 
@@ -564,7 +742,7 @@ export function InventoryTab({
               onChange={handleFilterClick}
               options={inventoryCategoryOptions}
               allLabel="All Categories"
-              totalCount={products.filter((p) => p.isActive !== false).length}
+              totalCount={baseInventoryProducts.length}
               className="sm:w-56 lg:w-64 shrink-0"
             />
           )}
@@ -583,31 +761,56 @@ export function InventoryTab({
       </div>
 
       {/* Inventory Table */}
-      <div className="md:bg-galla-surface md:border md:border-galla-line md:rounded-[6px] md:overflow-hidden md:shadow-2xs bg-transparent border-0 rounded-none overflow-visible shadow-none">
-        {/* Desktop Table View (Hidden on mobile) */}
-        <div className="hidden md:block overflow-x-auto">
-          <table className="w-full text-left border-collapse min-w-[980px] table-fixed">
+      <div className="xl:bg-galla-surface xl:border xl:border-galla-line xl:rounded-[6px] xl:overflow-hidden xl:shadow-2xs bg-transparent border-0 rounded-none overflow-visible shadow-none">
+        {/* Desktop Table View (Visible on 1280px+ wide screens where full 7 columns fit cleanly) */}
+        <div className="hidden xl:block overflow-x-auto">
+          <table className="w-full text-left border-collapse">
             <thead>
               <tr className="border-b border-galla-line bg-galla-paper/70 text-[12px] font-medium text-galla-ink-soft">
-                <th className="w-[25%] py-3.5 pl-6 pr-4 text-left font-medium">Product</th>
-                <th className="w-[12%] py-3.5 px-4 text-left font-semibold">Category</th>
-                <th className="w-[11%] py-3.5 px-4 text-right font-semibold whitespace-nowrap">Purchase Price</th>
-                <th className="w-[12%] py-3.5 px-4 text-right font-semibold whitespace-nowrap">Sell Price</th>
-                <th className="w-[11%] py-3.5 px-4 text-center font-semibold whitespace-nowrap">Sell Stock</th>
-                <th className="w-[8%] py-3.5 px-4 text-center font-semibold whitespace-nowrap">Use Stock</th>
-                <th className="w-[11%] min-w-[110px] py-3.5 px-3 text-center font-semibold whitespace-nowrap">Move / Use</th>
-                <th className="w-[10%] min-w-[90px] py-3.5 pl-2 pr-6 text-right font-semibold whitespace-nowrap">Actions</th>
+                <th className="py-3.5 pl-4 pr-2 2xl:pl-5 2xl:pr-3 text-left font-medium min-w-[170px] 2xl:min-w-[210px]">Product</th>
+                <th className="py-3.5 px-2 2xl:px-3 text-left font-semibold whitespace-nowrap">Category</th>
+                <th className="py-3.5 px-2 2xl:px-3 text-right font-semibold whitespace-nowrap">Purchase Price</th>
+                <th className="py-3.5 px-2 2xl:px-3 text-right font-semibold whitespace-nowrap">Sell Price</th>
+                <th className="py-3.5 px-2 2xl:px-3 text-center font-semibold whitespace-nowrap">Stock (Sealed)</th>
+                <th className="py-3.5 px-2 2xl:px-3 text-center font-semibold whitespace-nowrap">In-Use</th>
+                <th className="py-3.5 pl-2 pr-4 2xl:pl-3 2xl:pr-5 text-right font-semibold whitespace-nowrap">Actions</th>
               </tr>
             </thead>
 
             <tbody className="divide-y divide-galla-line">
-              {displayedProducts.length === 0 ? (
+              {showSkeleton ? (
+                <TableRowSkeleton rows={Math.min(Math.max(displayedProducts.length, 4), 6)} cols={7} />
+              ) : displayedProducts.length === 0 ? (
                 <tr>
                   <td
-                    colSpan={8}
+                    colSpan={7}
                     className="py-16 text-center text-galla-ink-soft text-[14px] font-sans"
                   >
-                    No products found matching your search or category filter.
+                    <div className="space-y-2">
+                      <p>
+                        {filterLowStockOnly
+                          ? "No low-stock products found."
+                          : searchQuery.trim()
+                          ? `No products matching "${searchQuery}".`
+                          : selectedCategory !== "all"
+                          ? `No products found in "${selectedCategory}" category.`
+                          : "No products added to inventory yet."}
+                      </p>
+                      {(searchQuery || selectedCategory !== "all" || filterLowStockOnly) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSearchQuery("");
+                            setDebouncedSearch("");
+                            setSelectedCategory("all");
+                            setFilterLowStockOnly(false);
+                          }}
+                          className="text-galla-teal hover:underline text-[12.5px] font-medium cursor-pointer"
+                        >
+                          Reset all filters
+                        </button>
+                      )}
+                    </div>
                   </td>
                 </tr>
               ) : (
@@ -624,19 +827,17 @@ export function InventoryTab({
                     <tr
                       key={product.id}
                       onClick={() => {
-                        if (hasDesc) {
-                          setExpandedProductId((prev) => (prev === String(product.id) ? null : String(product.id)));
-                        }
+                        setSelectedProductDetails(product);
                       }}
-                      className={`transition-colors select-none ${isInactive ? "opacity-60 bg-gray-50/50" : ""} ${
-                        hasDesc ? "cursor-pointer" : ""
-                      } ${isExpanded ? "bg-galla-paper/60" : "hover:bg-galla-paper/40"}`}
-                      title={hasDesc ? (isExpanded ? "Click to collapse description" : "Click to view full description") : undefined}
+                      className={`transition-colors select-none cursor-pointer group ${isInactive ? "opacity-60 bg-gray-50/50" : ""} hover:bg-galla-paper/40`}
+                      title="Click to view product details & unit history"
                     >
                       {/* Product Name */}
-                      <td className="py-3.5 pl-6 pr-4 align-top">
+                      <td className="py-3.5 pl-4 pr-2 2xl:pl-5 2xl:pr-3 align-top">
                         <div className="flex items-center gap-2 flex-wrap">
-                          <span className="font-sans font-semibold text-[14px] text-galla-ink">
+                          <span
+                            className="font-sans font-semibold text-[14px] text-galla-ink group-hover:text-galla-teal group-hover:underline text-left transition-colors"
+                          >
                             {product.name}
                           </span>
                           {product.name.includes("(Old)") && (
@@ -662,24 +863,18 @@ export function InventoryTab({
 
                         {hasDesc && (
                           <div className="mt-1">
-                            {isExpanded ? (
-                              <div className="text-[12px] font-sans text-galla-ink leading-relaxed bg-galla-paper/90 p-2.5 rounded-[5px] border border-galla-line/80 whitespace-normal break-words shadow-2xs">
-                                <p>{product.description}</p>
-                                <span className="text-[10px] text-galla-teal font-medium mt-1 inline-flex items-center gap-1 hover:underline">
-                                  <ChevronUp className="h-3 w-3" />
-                                  <span>Click row to collapse</span>
-                                </span>
-                              </div>
-                            ) : (
-                              <div className="font-sans text-[12px] text-galla-ink-soft truncate max-w-full hover:text-galla-ink transition-colors flex items-center gap-1">
-                                <span className="truncate">{product.description}</span>
-                                <ChevronDown className="h-3 w-3 shrink-0 text-galla-ink-soft/60" />
-                              </div>
-                            )}
+                            <p className="font-sans text-[12px] text-galla-ink-soft truncate max-w-full">
+                              {product.description}
+                            </p>
                           </div>
                         )}
 
                         <div className="mt-1 flex items-center gap-2 flex-wrap">
+                          {product.hsnCode && (
+                            <span className="inline-flex items-center text-[10.5px] font-mono text-galla-teal bg-galla-teal-soft/70 border border-galla-teal/20 px-1.5 py-0.5 rounded-[3px]">
+                              HSN: {product.hsnCode}
+                            </span>
+                          )}
                           {product.expiryDate && (
                             <span className="inline-flex items-center gap-1 text-[10.5px] font-sans text-amber-800 bg-amber-50/90 border border-amber-200/80 px-1.5 py-0.5 rounded-[3px]">
                               <Calendar className="h-3 w-3 text-amber-600 shrink-0" />
@@ -710,20 +905,23 @@ export function InventoryTab({
                       </td>
 
                       {/* Category Badge */}
-                      <td className="py-3.5 px-4 align-top">
-                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[4px] bg-galla-paper border border-galla-line text-[12px] font-sans text-galla-ink whitespace-nowrap">
+                      <td className="py-3.5 px-2 2xl:px-3 align-top">
+                        <span
+                          className="inline-flex items-center gap-1.5 px-2 2xl:px-2.5 py-1 rounded-[4px] bg-galla-paper border border-galla-line text-[12px] font-sans text-galla-ink max-w-[130px] 2xl:max-w-[180px] overflow-hidden"
+                          title={product.category || "General Supplies"}
+                        >
                           <Tag className="h-3.5 w-3.5 text-galla-ink-soft shrink-0" />
-                          <span>{product.category || "General Supplies"}</span>
+                          <span className="truncate">{product.category || "General Supplies"}</span>
                         </span>
                       </td>
 
                       {/* Purchase Price */}
-                      <td className="py-3.5 px-4 text-right align-top font-normal text-[14px] text-galla-ink-soft tabular-nums whitespace-nowrap">
+                      <td className="py-3.5 px-2 2xl:px-3 text-right align-top font-normal text-[14px] text-galla-ink-soft tabular-nums whitespace-nowrap">
                         {formatRupee(product.purchaseCost || 0)}
                       </td>
 
                       {/* Sell Price & Margin */}
-                      <td className="py-3.5 px-4 text-right align-top whitespace-nowrap">
+                      <td className="py-3.5 px-2 2xl:px-3 text-right align-top whitespace-nowrap">
                         <div className="font-semibold text-[15px] text-galla-ink tabular-nums">
                           {formatRupee(product.price)}
                         </div>
@@ -740,15 +938,15 @@ export function InventoryTab({
                         )}
                       </td>
 
-                      {/* Sell Stock */}
-                      <td className="py-3.5 px-4 text-center align-top whitespace-nowrap">
+                      {/* Sealed Stock */}
+                      <td className="py-3.5 px-2 2xl:px-3 text-center align-top whitespace-nowrap">
                         <div className="flex flex-col items-center justify-center gap-1.5">
                           <div className="inline-flex items-center justify-center gap-2">
                             <span
                               className={`font-sans text-[13.5px] tabular-nums ${isLowStock ? "text-red-700 font-bold" : "text-galla-ink font-medium"
                                 }`}
                             >
-                              {product.sell} pcs
+                              {product.stock ?? product.sell} pcs
                             </span>
                             {isLowStock && (
                               <span className="bg-red-50 text-red-800 border border-red-200 text-[10px] font-medium px-1.5 py-0.5 rounded-[3px]">
@@ -773,31 +971,33 @@ export function InventoryTab({
                         </div>
                       </td>
 
-                      {/* Use Stock */}
-                      <td className="py-3.5 px-4 text-center align-top font-sans text-[13.5px] text-galla-ink-soft tabular-nums whitespace-nowrap">
-                        {product.use} pcs
-                      </td>
-
-                      {/* Transfer / Use */}
-                      <td className="py-3.5 px-3 text-center align-top whitespace-nowrap">
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleOpenTransfer(product);
-                          }}
-                          disabled={product.sell <= 0 && product.use <= 0}
-                          className="inline-flex items-center gap-1.5 text-[12.5px] font-sans font-medium text-galla-teal hover:opacity-80 disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer transition-opacity"
-                          title="Transfer between retail and salon use, or deduct consumed stock"
-                        >
-                          <span>Move / Use</span>
-                          <ArrowRightLeft className="h-3.5 w-3.5" />
-                        </button>
+                      {/* In-Use (Open Units) */}
+                      <td className="py-3.5 px-2 2xl:px-3 text-center align-top whitespace-nowrap">
+                        <span className="font-sans text-[13.5px] tabular-nums text-galla-ink font-medium">
+                          {product.openUnits?.length || 0} pcs
+                        </span>
                       </td>
 
                       {/* Actions */}
-                      <td className="py-3.5 pl-2 pr-6 text-right align-top whitespace-nowrap">
-                        <div className="flex items-center justify-end gap-1">
+                      <td className="py-3.5 pl-2 pr-4 2xl:pl-3 2xl:pr-5 text-right align-top whitespace-nowrap">
+                        <div className="flex items-center justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleOpenUnit(product);
+                            }}
+                            disabled={((product.stock ?? product.sell) <= 0) || isOpeningUnitId === String(product.id)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 text-[11.5px] font-semibold rounded-[4px] bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 transition-colors disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer shadow-2xs"
+                            title="Open new unit: Stock -1, In-Use +1"
+                          >
+                            {isOpeningUnitId === String(product.id) ? (
+                              <Loader2 className="h-3 w-3 animate-spin text-emerald-800" />
+                            ) : (
+                              <Plus className="h-3 w-3 text-emerald-800" />
+                            )}
+                            <span>Open Unit</span>
+                          </button>
                           <button
                             type="button"
                             onClick={(e) => {
@@ -808,6 +1008,17 @@ export function InventoryTab({
                             title="Edit product details"
                           >
                             <Pencil className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setSelectedProductDetails(product);
+                            }}
+                            className="p-1.5 text-galla-ink-soft hover:text-galla-teal hover:bg-galla-paper rounded transition-colors cursor-pointer"
+                            title="View dedicated product page & unit ledger"
+                          >
+                            <ChevronRight className="h-4 w-4" />
                           </button>
 
                           {zeroStockOldBatchProductIds.has(String(product.id)) ? (
@@ -848,11 +1059,41 @@ export function InventoryTab({
           </table>
         </div>
 
-        {/* Mobile Product Cards (Visible on phones only) */}
-        <div className={`block md:hidden space-y-3 p-1 pb-8 ${isFetching ? "opacity-60 transition-opacity" : "transition-opacity"}`}>
-          {displayedProducts.length === 0 ? (
-            <div className="py-12 text-center text-galla-ink-soft text-[13px] font-sans">
-              No products found matching your search or category filter.
+        {/* Mobile & Compact Laptop Cards (Visible below 1280px so 7 columns never clip or overlap) */}
+        <div
+          className={`xl:hidden p-1 pb-8 ${
+            !showSkeleton && displayedProducts.length > 0
+              ? "grid grid-cols-1 md:grid-cols-2 gap-3"
+              : "space-y-3"
+          }`}
+        >
+          {showSkeleton ? (
+            <MobileCardSkeleton cards={4} className="grid grid-cols-1 md:grid-cols-2 gap-3 space-y-0" />
+          ) : displayedProducts.length === 0 ? (
+            <div className="py-12 text-center text-galla-ink-soft text-[13px] font-sans space-y-2">
+              <p>
+                {filterLowStockOnly
+                  ? "No low-stock products found."
+                  : searchQuery.trim()
+                  ? `No products matching "${searchQuery}".`
+                  : selectedCategory !== "all"
+                  ? `No products found in "${selectedCategory}" category.`
+                  : "No products added to inventory yet."}
+              </p>
+              {(searchQuery || selectedCategory !== "all" || filterLowStockOnly) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchQuery("");
+                    setDebouncedSearch("");
+                    setSelectedCategory("all");
+                    setFilterLowStockOnly(false);
+                  }}
+                  className="text-galla-teal hover:underline text-[12.5px] font-medium cursor-pointer"
+                >
+                  Reset all filters
+                </button>
+              )}
             </div>
           ) : (
             displayedProducts.map((product) => {
@@ -869,17 +1110,11 @@ export function InventoryTab({
                 <div
                   key={`m-prod-${product.id}`}
                   onClick={() => {
-                    if (hasDesc) {
-                      setExpandedProductId((prev) => (prev === String(product.id) ? null : String(product.id)));
-                    }
+                    setSelectedProductDetails(product);
                   }}
-                  className={`bg-galla-surface border rounded-[12px] p-4 shadow-xs space-y-3 transition-all ${
+                  className={`bg-galla-surface border rounded-[12px] p-4 shadow-xs space-y-3 transition-all cursor-pointer select-none ${
                     isInactive ? "opacity-60 bg-gray-50/50" : ""
-                  } ${hasDesc ? "cursor-pointer" : ""} ${
-                    isExpanded
-                      ? "border-galla-teal/60 ring-1 ring-galla-teal/30"
-                      : "border-galla-line/80 hover:border-galla-teal/40"
-                  }`}
+                  } border-galla-line/80 hover:border-galla-teal/40`}
                 >
                   {/* Top Row: Name, Category & Immediate Stock Status Badge */}
                   <div className="flex items-start justify-between gap-2.5">
@@ -928,10 +1163,19 @@ export function InventoryTab({
                         </div>
                       )}
 
-                      {product.category && (
-                        <div className="flex items-center gap-1 text-[11px] font-sans text-galla-ink-soft mt-1">
-                          <Tag className="h-3 w-3 text-galla-ink-soft shrink-0" />
-                          <span>{product.category}</span>
+                      {(product.category || product.hsnCode) && (
+                        <div className="flex items-center gap-2 flex-wrap text-[11px] font-sans text-galla-ink-soft mt-1">
+                          {product.category && (
+                            <span className="inline-flex items-center gap-1">
+                              <Tag className="h-3 w-3 text-galla-ink-soft shrink-0" />
+                              <span>{product.category}</span>
+                            </span>
+                          )}
+                          {product.hsnCode && (
+                            <span className="inline-flex items-center text-[10.5px] font-mono text-galla-teal bg-galla-teal-soft/70 border border-galla-teal/20 px-1.5 py-0.2 rounded-[3px]">
+                              HSN: {product.hsnCode}
+                            </span>
+                          )}
                         </div>
                       )}
                     </div>
@@ -989,32 +1233,34 @@ export function InventoryTab({
                     </button>
                   )}
 
-                  {/* Dual Stock Indicators Box */}
-                  <div className="grid grid-cols-2 gap-2 p-2.5 rounded-[8px] bg-galla-paper/70 border border-galla-line/70 text-[12px]">
-                    {/* Retail Shelf Stock */}
-                    <div className="flex items-center justify-between border-r border-galla-line/60 pr-2.5">
-                      <span className="inline-flex items-center gap-1.5 text-galla-ink-soft text-[11.5px] font-medium">
-                        <ShoppingBag className="h-3.5 w-3.5 text-galla-ink-soft shrink-0" />
-                        <span>Retail Shelf</span>
-                      </span>
-                      <span
-                        className={`font-bold tabular-nums text-[13px] ${
-                          isLowStock ? "text-rose-700" : "text-galla-ink"
-                        }`}
-                      >
-                        {product.sell} pcs
-                      </span>
-                    </div>
+                  {/* Stock Indicators Box */}
+                  <div className="space-y-2 p-2.5 rounded-[8px] bg-galla-paper/70 border border-galla-line/70 text-[12px]">
+                    <div className="grid grid-cols-2 gap-2">
+                      {/* Sealed Stock */}
+                      <div className="flex items-center justify-between border-r border-galla-line/60 pr-2.5">
+                        <span className="inline-flex items-center gap-1.5 text-galla-ink-soft text-[11.5px] font-medium">
+                          <ShoppingBag className="h-3.5 w-3.5 text-galla-ink-soft shrink-0" />
+                          <span>Sealed Stock</span>
+                        </span>
+                        <span
+                          className={`font-bold tabular-nums text-[13px] ${
+                            isLowStock ? "text-rose-700" : "text-galla-ink"
+                          }`}
+                        >
+                          {product.stock ?? product.sell} pcs
+                        </span>
+                      </div>
 
-                    {/* Salon Internal Use Stock */}
-                    <div className="flex items-center justify-between pl-1">
-                      <span className="inline-flex items-center gap-1.5 text-galla-ink-soft text-[11.5px] font-medium">
-                        <Scissors className="h-3.5 w-3.5 text-galla-ink-soft shrink-0" />
-                        <span>Salon Use</span>
-                      </span>
-                      <span className="font-bold text-galla-ink tabular-nums text-[13px]">
-                        {product.use} pcs
-                      </span>
+                      {/* In-Use Open Units */}
+                      <div className="flex items-center justify-between pl-1">
+                        <span className="inline-flex items-center gap-1.5 text-galla-ink-soft text-[11.5px] font-medium">
+                          <Scissors className="h-3.5 w-3.5 text-galla-ink-soft shrink-0" />
+                          <span>In-Use</span>
+                        </span>
+                        <span className="font-bold text-galla-ink text-[12.5px] tabular-nums">
+                          {product.openUnits?.length || 0} pcs
+                        </span>
+                      </div>
                     </div>
                   </div>
 
@@ -1066,13 +1312,17 @@ export function InventoryTab({
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
-                        handleOpenTransfer(product);
+                        handleOpenUnit(product);
                       }}
-                      disabled={product.sell <= 0 || isInactive}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[5px] bg-galla-teal-soft/80 hover:bg-galla-teal-soft text-galla-teal border border-galla-teal/30 font-sans text-[12px] font-semibold transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shadow-2xs active:scale-95"
+                      disabled={((product.stock ?? product.sell) <= 0) || isInactive || isOpeningUnitId === String(product.id)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[5px] bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 font-sans text-[12px] font-semibold transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shadow-2xs active:scale-95"
                     >
-                      <ArrowRightLeft className="h-3.5 w-3.5" />
-                      <span>Move to Salon Use</span>
+                      {isOpeningUnitId === String(product.id) ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin text-emerald-800" />
+                      ) : (
+                        <Plus className="h-3.5 w-3.5 text-emerald-800" />
+                      )}
+                      <span>Open Unit</span>
                     </button>
 
                     <div className="flex items-center gap-1">
@@ -1169,15 +1419,6 @@ export function InventoryTab({
         </div>
       </div>
 
-      {/* Transfer Stock Modal (Pillar 2: Stock Move with custom quantity) */}
-      <TransferStockModal
-        product={transferTargetProduct}
-        allProducts={products}
-        isOpen={Boolean(transferTargetProduct)}
-        onClose={() => setTransferTargetProduct(null)}
-        onTransferSuccess={handleTransferComplete}
-      />
-
       {/* Settle Dealer Replacement Modal */}
       <SettleReplacementModal
         product={settleTargetProduct}
@@ -1189,12 +1430,18 @@ export function InventoryTab({
         }}
       />
 
-      {/* Stock In Modal (Pillar 1: Purchase Order Entry) */}
+      {/* Stock In Modal (Pillar 1: Purchase Order Entry & Advance Delivery Completion) */}
       <StockInModal
         isOpen={isStockInModalOpen}
-        onClose={() => setIsStockInModalOpen(false)}
+        onClose={() => {
+          setIsStockInModalOpen(false);
+          setAdvancePOToComplete(null);
+        }}
         products={products}
         suppliers={suppliers}
+        salonGstin={salonGstin}
+        salonStateCode={salonStateCode}
+        advancePO={advancePOToComplete}
         onStockInSuccess={(updatedBatch, newPO, newExpense, updatedSupplier) => {
           onStockInSuccess?.(updatedBatch, newPO, newExpense, updatedSupplier);
         }}
@@ -1240,6 +1487,14 @@ export function InventoryTab({
                   Note: This old batch has 0 stock. Deleting it will keep your inventory clean and automatically restore the active new batch to its clean original product name.
                 </p>
               )}
+              {deleteProductError && (
+                <div
+                  role="alert"
+                  className="p-2.5 rounded-[5px] bg-red-50 border border-red-200 text-red-900 text-[12px] font-medium leading-relaxed"
+                >
+                  {deleteProductError}
+                </div>
+              )}
             </div>
           ) : null
         }
@@ -1248,7 +1503,38 @@ export function InventoryTab({
         isLoading={isDeleting}
         onConfirm={executeDeleteProduct}
         onClose={() => {
-          if (!isDeleting) setProductToDelete(null);
+          if (!isDeleting) {
+            setProductToDelete(null);
+            setDeleteProductError(null);
+          }
+        }}
+      />
+
+      {/* Mark Unit Empty Confirmation Modal */}
+      <ConfirmModal
+        isOpen={Boolean(unitToMarkEmpty)}
+        title="Mark Unit as Empty"
+        isDestructive={false}
+        description={
+          unitToMarkEmpty ? (
+            <div className="space-y-2 text-left">
+              <p>
+                Are you sure you want to mark Unit{" "}
+                <strong className="font-semibold text-galla-ink">#{unitToMarkEmpty.unitNumber}</strong> of{" "}
+                <strong className="font-semibold text-galla-ink">&ldquo;{unitToMarkEmpty.productName}&rdquo;</strong> as empty?
+              </p>
+              <p className="text-[12px] text-galla-ink-soft">
+                This unit will be closed, stamped with the current date/time, and removed from In-Use stock. Its complete history will be preserved for margin and customer analytics.
+              </p>
+            </div>
+          ) : null
+        }
+        confirmLabel="Yes, Mark as Empty"
+        cancelLabel="Cancel"
+        isLoading={isMarkingEmpty}
+        onConfirm={handleConfirmMarkEmpty}
+        onClose={() => {
+          if (!isMarkingEmpty) setUnitToMarkEmpty(null);
         }}
       />
 
@@ -1257,6 +1543,13 @@ export function InventoryTab({
         bill={selectedIncomingPO}
         isOpen={Boolean(selectedIncomingPO)}
         onClose={() => setSelectedIncomingPO(null)}
+        onOpenPayNow={(bill) => {
+          if (bill.stockAllocated === false) {
+            setSelectedIncomingPO(null);
+            setAdvancePOToComplete(bill);
+            setIsStockInModalOpen(true);
+          }
+        }}
       />
     </div>
   );

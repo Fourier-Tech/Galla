@@ -2,6 +2,7 @@
 
 @theme {
   --font-sans: var(--font-sans), system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-display: var(--font-display), Georgia, serif;
 
   --color-galla-paper: #FAF8F9;
   --color-galla-surface: #FFFFFF;
@@ -61,5 +62,74 @@ button {
 input::placeholder,
 textarea::placeholder {
   font-family: inherit;
+}
+
+/* Prevent browser autofill from turning inputs light blue / purple */
+input:-webkit-autofill,
+input:-webkit-autofill:hover,
+input:-webkit-autofill:focus,
+input:-webkit-autofill:active,
+textarea:-webkit-autofill,
+textarea:-webkit-autofill:hover,
+textarea:-webkit-autofill:focus,
+textarea:-webkit-autofill:active {
+  -webkit-box-shadow: 0 0 0 1000px #FFFFFF inset !important;
+  -webkit-text-fill-color: #1E1217 !important;
+  box-shadow: 0 0 0 1000px #FFFFFF inset !important;
+  transition: background-color 5000s ease-in-out 0s;
+}
+
+/* ponytail: Global CSS scroll lock assumes every active overlay uses .fixed.inset-0 without .pointer-events-none; non-modal overlays must set pointer-events-none when closed. */
+html:has(.fixed.inset-0:not(.pointer-events-none)),
+body:has(.fixed.inset-0:not(.pointer-events-none)) {
+  overflow: hidden !important;
+  overscroll-behavior: none;
+}
+
+body:has(.fixed.inset-0:not(.pointer-events-none)) [data-bg-scroll="true"] {
+  overflow-y: hidden !important;
+  overscroll-behavior: none;
+}
+
+.fixed.inset-0:not(.pointer-events-none) {
+  overscroll-behavior: contain;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html {
+    scroll-behavior: smooth;
+  }
+
+  .galla-marquee-track {
+    animation: galla-marquee 38s linear infinite;
+  }
+
+  .galla-marquee-wrap:hover .galla-marquee-track {
+    animation-play-state: paused;
+  }
+
+  .galla-panel-enter {
+    animation: galla-panel-enter 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+}
+
+@keyframes galla-marquee {
+  from {
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+@keyframes galla-panel-enter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 

@@ -1,9 +1,10 @@
-import nodemailer from "nodemailer";
 import { Types } from "mongoose";
 import { connectToDatabase } from "@/lib/db/mongodb";
 import { Tenant } from "@/lib/db/models/tenant.model";
 import { User } from "@/lib/db/models/user.model";
 import { Product } from "@/lib/db/models/product.model";
+import { sendEmail, GALLA_EMAIL_IDENTITIES } from "@/lib/email/email-service";
+import { escapeHtml } from "@/lib/email/templates/base-layout";
 
 export interface ExpiryDigestResult {
   success: boolean;
@@ -23,51 +24,6 @@ export interface ExpiryCronSummary {
   emailsSent: number;
   totalItemsNotified: number;
   failures: Array<{ shopId: string; shopName?: string; error: string }>;
-}
-
-function createTransporter() {
-  let user = process.env.SMTP_USER?.trim();
-  let pass = process.env.SMTP_PASS?.trim();
-
-  if (user && user.startsWith('"') && user.endsWith('"')) {
-    user = user.slice(1, -1).trim();
-  }
-  if (user) {
-    user = user.replace(/\s+/g, "");
-  }
-  if (pass && pass.startsWith('"') && pass.endsWith('"')) {
-    pass = pass.slice(1, -1).trim();
-  }
-
-  if (!user || !pass) {
-    return null;
-  }
-
-  const isGmail = user.includes("@gmail.com");
-  if (isGmail) {
-    pass = pass.replace(/\s+/g, "");
-    return nodemailer.createTransport({
-      service: "gmail",
-      auth: { user, pass },
-      connectionTimeout: 10000,
-      greetingTimeout: 10000,
-      socketTimeout: 15000,
-    });
-  }
-
-  const host = process.env.SMTP_HOST || "smtp.gmail.com";
-  const port = parseInt(process.env.SMTP_PORT || "587", 10);
-  const secure = port === 465;
-
-  return nodemailer.createTransport({
-    host,
-    port,
-    secure,
-    auth: { user, pass },
-    connectionTimeout: 10000,
-    greetingTimeout: 10000,
-    socketTimeout: 15000,
-  });
 }
 
 function formatDate(date: Date): string {
@@ -180,22 +136,6 @@ export async function sendExpiryDigest(
     };
   }
 
-  const transporter = createTransporter();
-  if (!transporter) {
-    console.warn(
-      `[ExpiryDigest] SMTP not configured. Unable to send digest email for ${tenant.name}.`
-    );
-    return {
-      success: false,
-      shopId: tenant._id.toString(),
-      shopName: tenant.name,
-      recipientEmail,
-      itemsFound: expiringItems.length,
-      emailSent: false,
-      error: "SMTP credentials missing on server",
-    };
-  }
-
   // Build compact HTML email (90% mobile width, low margin/padding)
   const itemsRows = expiringItems
     .map((item) => {
@@ -220,12 +160,12 @@ export async function sendExpiryDigest(
       return `
         <tr style="border-bottom: 1px solid #f1f5f9;">
           <td style="padding: 6px 4px; vertical-align: middle;">
-            <div style="font-weight: 600; color: #0f172a; font-size: 13px;">${item.name}</div>
-            <div style="font-size: 11px; color: #64748b;">${item.category || "General"}</div>
+            <div style="font-weight: 600; color: #0f172a; font-size: 13px;">${escapeHtml(item.name)}</div>
+            <div style="font-size: 11px; color: #64748b;">${escapeHtml(item.category || "General")}</div>
           </td>
           <td style="padding: 6px 4px; text-align: center; vertical-align: middle; font-size: 12px; color: #334155;">
-            <div>Sell: <strong>${item.sellStock}</strong></div>
-            <div style="font-size: 10.5px; color: #64748b;">Use: ${item.useStock}</div>
+            <div>Sell: <strong>${item.stock ?? 0}</strong></div>
+            <div style="font-size: 10.5px; color: #64748b;">Use: ${item.inUseUnitsCount ?? 0}</div>
           </td>
           <td style="padding: 6px 4px; text-align: right; vertical-align: middle;">
             <div style="font-size: 12px; font-weight: 500; color: #0f172a;">${formatDate(expiry)}</div>
@@ -243,7 +183,7 @@ export async function sendExpiryDigest(
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <title>Stock Expiry Digest — ${tenant.name}</title>
+  <title>Stock Expiry Digest — ${escapeHtml(tenant.name)}</title>
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
 </head>
 <body style="margin: 0; padding: 12px 0; background-color: #f8fafc; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; -webkit-font-smoothing: antialiased;">
@@ -271,7 +211,7 @@ export async function sendExpiryDigest(
 
     <!-- Body text -->
     <p style="margin: 0 0 10px 0; font-size: 13px; line-height: 1.45; color: #334155;">
-      The following products at <strong>${tenant.name}</strong> are reaching expiration within the next <strong>${windowDays} days</strong>. Please review your shelf inventory to prioritize usage or arrange supplier returns.
+      The following products at <strong>${escapeHtml(tenant.name)}</strong> are reaching expiration within the next <strong>${windowDays} days</strong>. Please review your shelf inventory to prioritize usage or arrange supplier returns.
     </p>
 
     <!-- Expiring Items Table -->
@@ -311,13 +251,7 @@ export async function sendExpiryDigest(
   `.trim();
 
   try {
-    const fromAddress =
-      process.env.EMAIL_FROM ||
-      process.env.SMTP_FROM ||
-      `"Galla Platform" <${process.env.SMTP_USER || "no-reply@galla.app"}>`;
-
-    const info = await transporter.sendMail({
-      from: fromAddress,
+    const result = await sendEmail({
       to: recipientEmail,
       subject: `Stock Expiry Alert: ${expiringItems.length} item${expiringItems.length > 1 ? "s" : ""} nearing expiry — ${tenant.name}`,
       html: htmlContent,
@@ -325,19 +259,34 @@ export async function sendExpiryDigest(
         expiringItems
           .map(
             (item) =>
-              `- ${item.name} (${item.category}): Sell ${item.sellStock}, Use ${item.useStock} | Expires: ${formatDate(new Date(item.expiryDate!))}`
+              `- ${item.name} (${item.category}): Sell ${item.stock ?? 0}, Use ${item.inUseUnitsCount ?? 0} | Expires: ${formatDate(new Date(item.expiryDate!))}`
           )
           .join("\n"),
+      replyTo: GALLA_EMAIL_IDENTITIES.SUPPORT,
+      tags: ["stock-expiry-digest"],
     });
 
+    if (!result.success) {
+      console.error(`[ExpiryDigest] Failed to send digest email for ${tenant.name}:`, result.error);
+      return {
+        success: false,
+        shopId: tenant._id.toString(),
+        shopName: tenant.name,
+        recipientEmail,
+        itemsFound: expiringItems.length,
+        emailSent: false,
+        error: result.error,
+      };
+    }
+
     console.log(
-      `[ExpiryDigest] Digest email sent for ${tenant.name} to ${recipientEmail} (${expiringItems.length} items) [Message-ID: ${info.messageId}]`
+      `[ExpiryDigest] Digest email sent for ${tenant.name} to ${recipientEmail} (${expiringItems.length} items) [Message-ID: ${result.messageId || "n/a"}]`
     );
 
     // Duplicate prevention: Mark notified items in DB
     const itemIds = expiringItems.map((item) => item._id);
     await Product.updateMany(
-      { _id: { $in: itemIds } },
+      { _id: { $in: itemIds }, tenantId: tenant._id },
       { $set: { expiryNotifiedAt: new Date() } }
     );
 

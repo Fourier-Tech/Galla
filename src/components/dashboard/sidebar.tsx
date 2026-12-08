@@ -1,11 +1,11 @@
 "use client";
 
-import React from "react";
+import React, { useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { signOut } from "next-auth/react";
-import { lockRoleSessionAction } from "@/app/actions/auth-actions";
+import { useUiLayer } from "@/lib/ui/layer-stack";
+import { performShopSignOut } from "@/lib/utils";
 import {
   Home,
   Receipt,
@@ -21,6 +21,7 @@ import {
   Lock,
   KeyRound,
   X,
+  Loader2,
 } from "lucide-react";
 import { TabId, UserRole } from "@/types/dashboard";
 
@@ -69,17 +70,8 @@ export function Sidebar({
 }: SidebarProps) {
   const pathname = usePathname();
 
-  // Close mobile drawer on Escape key press
-  React.useEffect(() => {
-    if (!isOpenMobile) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        onCloseMobile?.();
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isOpenMobile, onCloseMobile]);
+  // Close mobile drawer on Escape / mobile Back press
+  useUiLayer(isOpenMobile, () => onCloseMobile?.());
 
   // Lock body scroll when mobile drawer is open
   React.useEffect(() => {
@@ -113,17 +105,12 @@ export function Sidebar({
     return pathname.startsWith(`/dashboard/${id}`);
   };
 
-  const handleSignOut = async () => {
-    if (typeof window !== "undefined") {
-      sessionStorage.removeItem("galla_role_session");
-      try {
-        const bc = new BroadcastChannel("galla_role_channel");
-        bc.postMessage({ type: "ROLE_LOGOUT" });
-        bc.close();
-      } catch {}
-    }
-    await lockRoleSessionAction();
-    await signOut({ callbackUrl: "/login" });
+  const [isSigningOut, setIsSigningOut] = useState(false);
+
+  const handleSignOut = () => {
+    if (isSigningOut) return;
+    setIsSigningOut(true);
+    performShopSignOut();
   };
 
   const renderNavContent = (isMobile = false) => (
@@ -152,9 +139,9 @@ export function Sidebar({
                 type="button"
                 onClick={onCloseMobile}
                 aria-label="Close navigation"
-                className="p-1.5 -mr-2 rounded-[5px] text-galla-ink-soft hover:text-galla-ink hover:bg-galla-paper transition-colors cursor-pointer"
+                className="h-9 w-9 rounded-[6px] bg-galla-surface border border-galla-line hover:bg-galla-paper flex items-center justify-center text-galla-ink shadow-2xs transition-all cursor-pointer shrink-0"
               >
-                <X className="h-5 w-5" />
+                <X className="h-4 w-4" />
               </button>
             )}
           </div>
@@ -266,14 +253,19 @@ export function Sidebar({
 
         <button
           type="button"
+          disabled={isSigningOut}
           onClick={() => {
-            if (isMobile && onCloseMobile) onCloseMobile();
+            if (isSigningOut) return;
             handleSignOut();
           }}
-          className="w-full flex items-center gap-2 px-[11px] py-[6px] rounded-[5px] text-[12.5px] font-sans font-medium text-galla-ink-soft hover:text-red-700 hover:bg-red-50/60 transition-colors cursor-pointer"
+          className="w-full flex items-center gap-2 px-[11px] py-[6px] rounded-[5px] text-[12.5px] font-sans font-medium text-galla-ink-soft hover:text-red-700 hover:bg-red-50/60 transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
         >
-          <LogOut className="h-3.5 w-3.5" />
-          <span>Sign Out</span>
+          {isSigningOut ? (
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          ) : (
+            <LogOut className="h-3.5 w-3.5" />
+          )}
+          <span>{isSigningOut ? "Signing Out..." : "Sign Out"}</span>
         </button>
       </div>
     </div>
@@ -281,14 +273,14 @@ export function Sidebar({
 
   return (
     <>
-      {/* Desktop Sticky Sidebar (Hidden on mobile) */}
-      <aside className="hidden md:flex flex-col w-[233px] shrink-0 h-screen sticky top-0 bg-galla-surface border-r border-galla-sidebar-border py-6 z-20">
+      {/* Desktop Sticky Sidebar (Hidden on mobile & tablet) */}
+      <aside className="hidden lg:flex flex-col w-[233px] shrink-0 h-screen sticky top-0 bg-galla-surface border-r border-galla-sidebar-border py-6 z-20">
         {renderNavContent(false)}
       </aside>
 
       {/* Mobile Drawer Backdrop */}
       <div
-        className={`fixed inset-0 z-40 bg-black/40 backdrop-blur-xs transition-opacity duration-200 md:hidden ${
+        className={`fixed inset-0 z-40 bg-black/40 backdrop-blur-xs transition-opacity duration-200 lg:hidden ${
           isOpenMobile
             ? "opacity-100 pointer-events-auto"
             : "opacity-0 pointer-events-none"
@@ -299,7 +291,7 @@ export function Sidebar({
 
       {/* Mobile Drawer Panel */}
       <aside
-        className={`fixed inset-y-0 left-0 z-50 w-[270px] max-w-[85vw] bg-galla-surface border-r border-galla-sidebar-border py-6 shadow-2xl flex flex-col transition-transform duration-250 ease-in-out md:hidden ${
+        className={`fixed inset-y-0 left-0 z-50 w-[270px] max-w-[85vw] bg-galla-surface border-r border-galla-sidebar-border py-6 shadow-2xl flex flex-col transition-transform duration-250 ease-in-out lg:hidden ${
           isOpenMobile ? "translate-x-0" : "-translate-x-full"
         }`}
         aria-label="Navigation Menu"

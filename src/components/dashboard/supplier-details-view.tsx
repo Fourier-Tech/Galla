@@ -15,7 +15,6 @@ import {
   TrendingUp,
   CreditCard,
   Pencil,
-  Loader2,
   Calendar,
   Clock,
 } from "lucide-react";
@@ -26,21 +25,25 @@ import {
 } from "@/app/dashboard/actions";
 import {
   formatRupee,
-  formatPhoneNumber,
   formatBookingDate,
   formatAppointmentTime,
   formatOrderTime,
   getBookingUrgency,
   getSupplierWhatsAppReminderUrl,
+  getWhatsAppUrl,
   getBillStatus,
   getBillLastUpdatedTime,
   formatDisplayNumber,
   formatNoteDisplay,
+  extractGstStateCode,
+  getGstStateInfo,
 } from "@/lib/utils";
 import { PurchaseBillDetailsModal } from "@/components/dashboard/modals/purchase-bill-details-modal";
 import { ReschedulePurchaseOrderModal } from "@/components/dashboard/modals/reschedule-purchase-order-modal";
 import { SettlePurchaseBillModal } from "@/components/dashboard/modals/settle-purchase-bill-modal";
 import { StatusPill } from "@/components/dashboard/status-pill";
+import { ListRowSkeleton } from "@/components/ui/skeleton";
+import { useUiLayer } from "@/lib/ui/layer-stack";
 
 
 interface SupplierDetailsViewProps {
@@ -48,6 +51,7 @@ interface SupplierDetailsViewProps {
   initialBills?: DashboardPurchaseOrder[];
   onBack: () => void;
   onOpenEditSupplier?: (supplier: DashboardSupplier) => void;
+  onOpenCompleteAdvance?: (po: DashboardPurchaseOrder) => void;
   onSupplierUpdated?: (updatedSupplier: DashboardSupplier) => void;
   salonName?: string;
 }
@@ -57,6 +61,7 @@ export function SupplierDetailsView({
   initialBills,
   onBack,
   onOpenEditSupplier,
+  onOpenCompleteAdvance,
   onSupplierUpdated,
   salonName,
 }: SupplierDetailsViewProps) {
@@ -76,6 +81,11 @@ export function SupplierDetailsView({
     po: DashboardPurchaseOrder;
     mode: "delivery" | "due_date";
   } | null>(null);
+
+  useUiLayer(true, onBack);
+  useEffect(() => {
+    if (typeof window !== "undefined") window.scrollTo({ top: 0 });
+  }, [supplier.id]);
 
   const handleOpenReschedule = (po: DashboardPurchaseOrder, mode: "delivery" | "due_date") => {
     setReschedulingState({ po, mode });
@@ -129,6 +139,37 @@ export function SupplierDetailsView({
     };
   }, [supplier.id, supplier.phone, supplier.name]);
 
+  // Sync changes when parent purchaseOrders updates (e.g. completing an advance PO in StockInModal)
+  useEffect(() => {
+    if (!initialBills) return;
+    setBills((prev) => {
+      const initialMap = new Map(initialBills.map((b) => [b.id, b]));
+      let changed = false;
+      const merged = prev.map((b) => {
+        const fresh = initialMap.get(b.id);
+        if (
+          fresh &&
+          fresh !== b &&
+          (fresh.updatedAt !== b.updatedAt ||
+            fresh.stockAllocated !== b.stockAllocated ||
+            fresh.totalAmount !== b.totalAmount ||
+            fresh.amountPaid !== b.amountPaid ||
+            fresh.amountPending !== b.amountPending)
+        ) {
+          changed = true;
+          return fresh;
+        }
+        return b;
+      });
+      const prevIds = new Set(prev.map((b) => b.id));
+      const added = initialBills.filter((b) => !prevIds.has(b.id));
+      if (added.length > 0) {
+        return [...added, ...merged];
+      }
+      return changed ? merged : prev;
+    });
+  }, [initialBills]);
+
   // Keep bills synchronized whenever supplier contact info (phone, name, company) updates
   useEffect(() => {
     if (!supplier) return;
@@ -136,7 +177,7 @@ export function SupplierDetailsView({
       prev.map((b) => ({
         ...b,
         supplierName: supplier.name || b.supplierName,
-        supplierPhone: supplier.phone ? formatPhoneNumber(supplier.phone) : b.supplierPhone,
+        supplierPhone: supplier.phone || b.supplierPhone,
         supplierCompany: supplier.companyName !== undefined ? supplier.companyName : b.supplierCompany,
       }))
     );
@@ -261,18 +302,14 @@ export function SupplierDetailsView({
 
   // Direct WhatsApp Link (Blank Chat)
   const directWaUrl = useMemo(() => {
-    const cleaned = (supplier.phone || "").replace(/\D/g, "");
-    if (!cleaned) return null;
-    const standardNumber =
-      cleaned.length === 10
-        ? `91${cleaned}`
-        : cleaned.startsWith("0") && cleaned.length === 11
-          ? `91${cleaned.slice(1)}`
-          : cleaned;
-    return `https://api.whatsapp.com/send/?phone=${standardNumber}`;
+    return getWhatsAppUrl(supplier.phone);
   }, [supplier.phone]);
 
   const handleOpenPayNow = (bill: DashboardPurchaseOrder) => {
+    if (getBillStatus(bill).statusKey === "advance" && onOpenCompleteAdvance) {
+      onOpenCompleteAdvance(bill);
+      return;
+    }
     setSelectedPOForPayment(bill);
   };
 
@@ -323,7 +360,7 @@ export function SupplierDetailsView({
               </h2>
               {supplier.phone && (
                 <span className="text-[13px] tabular-nums font-normal px-2 py-0.5 rounded-[4px] bg-galla-paper border border-galla-line text-galla-ink-soft">
-                  {formatPhoneNumber(supplier.phone)}
+                  {supplier.phone}
                 </span>
               )}
               {supplier.companyName && (
@@ -352,7 +389,15 @@ export function SupplierDetailsView({
                 <>
                   {" "}
                   &bull; GSTIN:{" "}
-                  <span className="tabular-nums text-galla-ink font-medium">{supplier.gstin}</span>
+                  <span className="tabular-nums font-mono text-galla-ink font-medium">
+                    {supplier.gstin}
+                  </span>
+                  {(() => {
+                    const st = getGstStateInfo(extractGstStateCode(supplier.gstin));
+                    return st ? (
+                      <span className="text-galla-teal font-medium"> ({st.name})</span>
+                    ) : null;
+                  })()}
                 </>
               )}
               {supplier.address && (
@@ -629,14 +674,11 @@ export function SupplierDetailsView({
         </div>
 
         {/* Bills Table / List */}
-        <div className="md:bg-galla-surface md:border md:border-galla-line md:rounded-[8px] md:overflow-hidden md:shadow-2xs bg-transparent border-0 rounded-none shadow-none">
+        <div className="lg:bg-galla-surface lg:border lg:border-galla-line lg:rounded-[8px] lg:overflow-hidden lg:shadow-2xs bg-transparent border-0 rounded-none shadow-none">
           {isLoading ? (
-            <div className="p-12 text-center font-sans text-[13px] text-galla-ink-soft">
-              <Loader2 className="h-5 w-5 animate-spin mx-auto mb-2 text-galla-teal" />
-              <span>Loading purchase bills...</span>
-            </div>
+            <ListRowSkeleton rows={5} />
           ) : filteredBills.length > 0 ? (
-            <div className="md:divide-y md:divide-galla-line space-y-3 md:space-y-0">
+            <div className="lg:divide-y lg:divide-galla-line space-y-3 lg:space-y-0">
               {filteredBills.map((bill) => {
                 const isPaidFull = bill.paymentStatus === "paid" || bill.amountPending <= 0;
                 const pendingBalance = Math.max(0, bill.amountPending);
@@ -706,6 +748,16 @@ export function SupplierDetailsView({
                   isDelivToday || isDelivOverdue || isDueToday || isDueOverdue
                 );
 
+                const isDeliveryContact = Boolean(isDelivToday || isDelivOverdue);
+                const billWaMode: "delivery" | "payment_due" | "advance" = isDeliveryContact
+                  ? pendingBalance > 0
+                    ? "advance"
+                    : "delivery"
+                  : "payment_due";
+                const billWaTitle = isDeliveryContact
+                  ? "Ask supplier for delivery / dispatch update via WhatsApp"
+                  : "Message supplier about pending bill payment via WhatsApp";
+
                 const billWaUrl = showContactOptions
                   ? getSupplierWhatsAppReminderUrl({
                       phone: supplier.phone,
@@ -721,8 +773,8 @@ export function SupplierDetailsView({
                       amountPending: pendingBalance,
                       itemsSummary,
                       items: bill.items,
-                      mode: isAdvance ? "advance" : isPendingPayment ? "payment_due" : "delivery",
-                      isAdvance,
+                      mode: billWaMode,
+                      isAdvance: isDeliveryContact,
                     })
                   : null;
 
@@ -730,7 +782,7 @@ export function SupplierDetailsView({
                   <div
                     key={bill.id}
                     onClick={() => setSelectedBill(bill)}
-                    className="p-3.5 sm:p-4 hover:bg-galla-paper/40 transition-colors cursor-pointer flex flex-col sm:flex-row sm:items-center justify-between gap-3 group bg-galla-surface md:bg-transparent border border-galla-line/80 md:border-0 rounded-[10px] md:rounded-none shadow-xs md:shadow-none"
+                    className="p-3.5 sm:p-4 hover:bg-galla-paper/40 transition-colors cursor-pointer flex flex-col sm:flex-row sm:items-center justify-between gap-3 group bg-galla-surface lg:bg-transparent border border-galla-line/80 lg:border-0 rounded-[10px] lg:rounded-none shadow-xs lg:shadow-none"
                   >
                     <div className="flex items-start gap-3 min-w-0">
                       <div className="h-8 w-8 rounded-[6px] bg-galla-paper border border-galla-line flex items-center justify-center shrink-0 mt-0.5 group-hover:border-galla-teal/40 transition-colors">
@@ -738,7 +790,7 @@ export function SupplierDetailsView({
                       </div>
                       <div className="min-w-0">
                         <div className="flex items-center gap-2 flex-wrap">
-                          <span className="tabular-nums text-[13px] font-semibold text-galla-ink group-hover:text-galla-teal transition-colors">
+                          <span className="tabular-nums text-[13px] font-normal text-galla-ink-soft">
                             {formatDisplayNumber(bill.purchaseOrderNumber)}
                           </span>
                           {bill.dealerInvoiceNumber && (
@@ -747,7 +799,7 @@ export function SupplierDetailsView({
                             </span>
                           )}
                           <span className="text-[11.5px] font-sans text-galla-ink-soft">
-                            Stock Order &bull; {formatOrderTime(bill.createdAt || bill.invoiceDate)}
+                            Stock Order &bull; {formatOrderTime(bill.invoiceDate || bill.createdAt)}
                           </span>
                         </div>
                         {getBillLastUpdatedTime(bill) && (
@@ -849,7 +901,7 @@ export function SupplierDetailsView({
                                 target="_blank"
                                 rel="noopener noreferrer"
                                 className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-[4px] bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 transition-colors shadow-2xs cursor-pointer"
-                                title="Send WhatsApp message regarding this bill"
+                                title={billWaTitle}
                               >
                                 <MessageSquare className="h-3 w-3 text-emerald-700" />
                                 <span>WhatsApp Msg</span>
@@ -863,21 +915,29 @@ export function SupplierDetailsView({
                     <div className="flex items-center justify-between sm:justify-end gap-3.5 shrink-0">
                       <div className="text-right">
                         <div className="font-semibold text-[15px] text-galla-ink tabular-nums">
-                          {formatRupee(
-                            Math.max(
-                              0,
-                              bill.totalAmount -
-                                (Array.isArray(bill.returns)
-                                  ? bill.returns.reduce(
-                                      (sum, r) => sum + (r.amountDeductedFromDue || 0),
-                                      0
-                                    )
-                                  : 0)
+                          {billStatus.statusKey === "advance" && bill.totalAmount === 0 ? (
+                            <span className="text-galla-brass font-semibold">Price TBD</span>
+                          ) : (
+                            formatRupee(
+                              Math.max(
+                                0,
+                                bill.totalAmount -
+                                  (Array.isArray(bill.returns)
+                                    ? bill.returns.reduce(
+                                        (sum, r) => sum + (r.amountDeductedFromDue || 0),
+                                        0
+                                      )
+                                    : 0)
+                              )
                             )
                           )}
                         </div>
                         <div className="text-[11px] font-sans text-galla-ink-soft">
-                          {isPaidFull ? (
+                          {billStatus.statusKey === "advance" && isPaidFull ? (
+                            <span className="text-amber-800 font-medium">
+                              {formatRupee(bill.amountPaid)} adv. &bull; Delivery pending
+                            </span>
+                          ) : isPaidFull ? (
                             <span className="text-galla-ink-soft/80 font-medium">
                               Settled
                               {bill.paymentMode && ` • ${bill.paymentMode.toUpperCase()}`}
@@ -891,11 +951,11 @@ export function SupplierDetailsView({
                       </div>
 
                       <StatusPill
-                        status={getBillStatus(bill).pillStatus}
-                        customLabel={getBillStatus(bill).label}
+                        status={billStatus.pillStatus}
+                        customLabel={billStatus.label}
                       />
 
-                      {!isPaidFull && (
+                      {!isBillCompleted && (
                         <button
                           type="button"
                           onClick={(e) => {
@@ -905,7 +965,7 @@ export function SupplierDetailsView({
                           className="inline-flex items-center gap-1 px-2.5 py-1 text-[12px] font-sans font-medium rounded-[4px] bg-galla-teal hover:opacity-95 text-white transition-all cursor-pointer shadow-2xs"
                         >
                           <CreditCard className="h-3.5 w-3.5" />
-                          <span>Pay Now</span>
+                          <span>{billStatus.statusKey === "advance" ? "Complete Order" : "Pay Now"}</span>
                         </button>
                       )}
                     </div>
@@ -914,10 +974,26 @@ export function SupplierDetailsView({
               })}
             </div>
           ) : (
-            <div className="p-12 text-center font-sans text-[13px] text-galla-ink-soft">
-              {search || statusFilter !== "all"
-                ? "No purchase bills match your search criteria."
-                : "No purchase bills found for this supplier."}
+            <div className="p-12 text-center font-sans text-[13px] text-galla-ink-soft space-y-2">
+              <p>
+                {search.trim()
+                  ? `No purchase bills matching "${search}" for this supplier.`
+                  : statusFilter !== "all"
+                  ? `No ${statusFilter} purchase bills found for this supplier.`
+                  : "No purchase bills found for this supplier."}
+              </p>
+              {(search || statusFilter !== "all") && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearch("");
+                    setStatusFilter("all");
+                  }}
+                  className="text-galla-teal hover:underline text-[12.5px] font-medium cursor-pointer"
+                >
+                  Reset filters
+                </button>
+              )}
             </div>
           )}
         </div>
@@ -930,7 +1006,7 @@ export function SupplierDetailsView({
             ? {
               ...selectedBill,
               supplierName: supplier.name || selectedBill.supplierName,
-              supplierPhone: supplier.phone ? formatPhoneNumber(supplier.phone) : selectedBill.supplierPhone,
+              supplierPhone: supplier.phone || selectedBill.supplierPhone,
               supplierCompany: supplier.companyName !== undefined ? supplier.companyName : selectedBill.supplierCompany,
             }
             : null
@@ -954,7 +1030,7 @@ export function SupplierDetailsView({
             ? {
               ...selectedPOForPayment,
               supplierName: supplier.name || selectedPOForPayment.supplierName,
-              supplierPhone: supplier.phone ? formatPhoneNumber(supplier.phone) : selectedPOForPayment.supplierPhone,
+              supplierPhone: supplier.phone || selectedPOForPayment.supplierPhone,
               supplierCompany: supplier.companyName !== undefined ? supplier.companyName : selectedPOForPayment.supplierCompany,
             }
             : null
@@ -969,6 +1045,7 @@ export function SupplierDetailsView({
       <ReschedulePurchaseOrderModal
         po={reschedulingState?.po || null}
         mode={reschedulingState?.mode}
+        salonName={salonName}
         isOpen={Boolean(reschedulingState)}
         onClose={() => setReschedulingState(null)}
         onRescheduleSuccess={handleRescheduleSuccess}

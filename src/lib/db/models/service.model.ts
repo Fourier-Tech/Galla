@@ -5,6 +5,7 @@ export interface IServiceProductItem {
   name: string;
   quantity: number;
   unitCost?: number;
+  usageType?: "one_time" | "partial";
 }
 
 export interface IService extends Document {
@@ -45,6 +46,11 @@ const ServiceProductItemSchema = new Schema<IServiceProductItem>(
       type: Number,
       min: 0,
       default: 0,
+    },
+    usageType: {
+      type: String,
+      enum: ["one_time", "partial"],
+      default: "one_time",
     },
   },
   { _id: false }
@@ -97,6 +103,7 @@ const ServiceSchema = new Schema<IService>(
 
 ServiceSchema.index({ tenantId: 1, name: 1 });
 ServiceSchema.index({ tenantId: 1, category: 1 });
+ServiceSchema.index({ tenantId: 1, category: 1, name: 1 });
 ServiceSchema.index({ tenantId: 1, isActive: 1 });
 
 if (process.env.NODE_ENV !== "production") {

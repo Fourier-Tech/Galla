@@ -1,10 +1,20 @@
 import mongoose, { Document, Model, Schema } from "mongoose";
-import bcrypt from "bcryptjs";
+import { formatPhoneNumber } from "@/lib/utils";
 
 export interface ITenantSettings {
   allowBackorders: boolean;
   lowStockNotification: boolean;
   currency: string;
+}
+
+export interface ITenantFeatureEntitlement {
+  enabled: boolean;
+  source?: "plan" | "addon" | "promo" | "manual";
+  priceOverrideInr?: number | null;
+  expiresAt?: Date | null;
+  note?: string | null;
+  updatedBy?: string | null;
+  updatedAt?: Date | null;
 }
 
 export interface ITenant extends Document {
@@ -13,15 +23,20 @@ export interface ITenant extends Document {
   slug: string;
   status: "active" | "suspended" | "trial";
   planType: "trial" | "active" | "lifetime";
+  planKey?: string | null;
   planExpiresAt?: Date | null;
   expiryNotificationStages?: string[];
   suspendedReason?: string | null;
+  features?: Map<string, ITenantFeatureEntitlement> | Record<string, ITenantFeatureEntitlement>;
   ownerPinHash?: string | null;
   staffPinHash?: string | null;
   phone?: string | null;
   address?: string | null;
+  gstin?: string | null;
+  stateCode?: string | null;
   profileImageUrl?: string | null;
   profileImagePublicId?: string | null;
+  staffNames?: string[];
   settings: ITenantSettings;
   createdAt: Date;
   updatedAt: Date;
@@ -61,6 +76,12 @@ const TenantSchema = new Schema<ITenant>(
       default: "trial",
       index: true,
     },
+    planKey: {
+      type: String,
+      default: null,
+      lowercase: true,
+      trim: true,
+    },
     planExpiresAt: {
       type: Date,
       default: null,
@@ -73,20 +94,55 @@ const TenantSchema = new Schema<ITenant>(
       type: String,
       default: null,
     },
+    features: {
+      type: Map,
+      of: new Schema<ITenantFeatureEntitlement>(
+        {
+          enabled: { type: Boolean, required: true },
+          source: {
+            type: String,
+            enum: ["plan", "addon", "promo", "manual"],
+            default: "addon",
+          },
+          priceOverrideInr: { type: Number, default: null },
+          expiresAt: { type: Date, default: null },
+          note: { type: String, default: null, trim: true, maxlength: 300 },
+          updatedBy: { type: String, default: null, trim: true },
+          updatedAt: { type: Date, default: null },
+        },
+        { _id: false },
+      ),
+      default: {},
+    },
     ownerPinHash: {
       type: String,
       default: null,
+      select: false,
     },
     staffPinHash: {
       type: String,
       default: null,
+      select: false,
     },
     phone: {
       type: String,
       trim: true,
       default: null,
+      set: (val?: string | null) =>
+        val?.trim() ? formatPhoneNumber(val) || val.trim() : null,
     },
     address: {
+      type: String,
+      trim: true,
+      default: null,
+    },
+    gstin: {
+      type: String,
+      trim: true,
+      uppercase: true,
+      default: null,
+    },
+    stateCode: {
       type: String,
       trim: true,
       default: null,
@@ -100,6 +156,10 @@ const TenantSchema = new Schema<ITenant>(
       type: String,
       trim: true,
       default: null,
+    },
+    staffNames: {
+      type: [String],
+      default: [],
     },
     settings: {
       allowBackorders: {
@@ -121,16 +181,10 @@ const TenantSchema = new Schema<ITenant>(
   }
 );
 
-TenantSchema.pre("save", async function () {
-  if (!this.ownerPinHash) {
-    this.ownerPinHash = await bcrypt.hash("888888", 10);
-  }
-  if (!this.staffPinHash) {
-    this.staffPinHash = await bcrypt.hash("567890", 10);
-  }
-});
+TenantSchema.index({ planType: 1, planExpiresAt: 1 });
+TenantSchema.index({ planKey: 1 });
 
-if (mongoose.models.Tenant) {
+if (process.env.NODE_ENV !== "production" && mongoose.models.Tenant) {
   delete (mongoose.models as Record<string, unknown>).Tenant;
 }
 

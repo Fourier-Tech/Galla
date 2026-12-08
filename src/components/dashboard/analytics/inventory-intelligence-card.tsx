@@ -8,11 +8,13 @@ import { ShoppingBag, AlertTriangle } from "lucide-react";
 interface InventoryIntelligenceCardProps {
   topRetail: TopRetailProductItem[];
   slowMoving: SlowMovingStockItem[];
+  rangeLabel?: string;
 }
 
 export function InventoryIntelligenceCard({
   topRetail,
   slowMoving,
+  rangeLabel,
 }: InventoryIntelligenceCardProps) {
   return (
     <div className="space-y-6">
@@ -32,13 +34,13 @@ export function InventoryIntelligenceCard({
 
             {topRetail.length === 0 ? (
               <div className="py-8 text-center font-sans text-[12px] text-galla-ink-soft">
-                No retail merchandise sales in this period
+                No retail merchandise sales found for {rangeLabel || "this period"}.
               </div>
             ) : (
               <div className="space-y-3">
                 {topRetail.map((prod, idx) => (
                   <div
-                    key={prod.id || idx}
+                    key={`${prod.id || "prod"}-${prod.name}-${idx}`}
                     className="flex items-center justify-between p-2.5 rounded-[5px] bg-galla-paper border border-galla-line/60"
                   >
                     <div className="flex items-center gap-3">
@@ -91,7 +93,7 @@ export function InventoryIntelligenceCard({
 
             {slowMoving.length === 0 ? (
               <div className="py-8 text-center font-sans text-[12px] text-galla-ink-soft">
-                No slow-moving products detected
+                No slow-moving stock alerts found for {rangeLabel || "this period"}.
               </div>
             ) : (
               <div className="space-y-2.5 max-h-[300px] overflow-y-auto pr-1">

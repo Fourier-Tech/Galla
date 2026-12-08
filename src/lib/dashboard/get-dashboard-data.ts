@@ -3,6 +3,7 @@ import { Tenant } from "@/lib/db/models/tenant.model";
 import { User } from "@/lib/db/models/user.model";
 import { Order } from "@/lib/db/models/order.model";
 import { Product } from "@/lib/db/models/product.model";
+import { ProductUnit } from "@/lib/db/models/product-unit.model";
 import { Customer } from "@/lib/db/models/customer.model";
 import { Expense } from "@/lib/db/models/expense.model";
 import { Supplier } from "@/lib/db/models/supplier.model";
@@ -13,20 +14,27 @@ import { CustomerReplacement } from "@/lib/db/models/customer-replacement.model"
 import { connectToDatabase } from "@/lib/db/mongodb";
 import { getOrSyncTodayRollup } from "@/lib/analytics/rollup-service";
 import {
-  formatPhoneNumber,
   checkIsToday,
   checkIsLast24Hours,
   formatOrderTime,
   getBillLastUpdatedTime,
   resolveOrderLineItems,
   resolvePurchaseOrderItems,
+  resolvePurchaseOrderGstBreakdown,
+  resolveProductStock,
   formatNoteDisplay,
+  canOrderBeModified24h,
+  computeOrderTodayPaid,
+  serializeClearedDues,
+  getTodayISTBounds,
 } from "@/lib/utils";
+import type { ActiveRole } from "@/lib/auth/role-session";
 import {
   DashboardCustomer,
   DashboardExpense,
   DashboardOrder,
   DashboardProduct,
+  DashboardOpenUnit,
   DashboardSupplier,
   DashboardPurchaseOrder,
   DashboardSalonProfile,
@@ -115,7 +123,8 @@ export async function getDashboardInitialData(
   userId: string,
   sessionTenantId?: string,
   userEmail?: string,
-  userName?: string
+  userName?: string,
+  verifiedRole: ActiveRole | null = null
 ): Promise<DashboardInitialData | null> {
   await connectToDatabase();
 
@@ -173,6 +182,74 @@ export async function getDashboardInitialData(
     }
   }
 
+  // Zero-trust PIN gate: never serialize operational or financial data when counter is locked
+  if (!verifiedRole) {
+    return {
+      resolvedTenantId,
+      salonName,
+      initialOrders: [],
+      initialTotalOrdersCount: 0,
+      initialProducts: [],
+      initialSuppliers: [],
+      initialPurchaseOrders: [],
+      initialCustomers: [],
+      initialExpenses: [],
+      initialTotalExpensesCount: 0,
+      initialExpenseCategoryCounts: {
+        all: 0,
+        "Day-to-day": 0,
+        "Inventory purchase": 0,
+        Salary: 0,
+        Rent: 0,
+        Refund: 0,
+      },
+      initialExpensesTotalAmount: 0,
+      initialSalonProfile: {
+        id: tenant._id.toString(),
+        tenantCode: tenant.tenantCode || "",
+        name: tenant.name || "",
+        slug: tenant.slug || "",
+        email: "",
+        phone: "",
+        address: "",
+        profileImageUrl: tenant.profileImageUrl || "",
+        status: tenantStatus,
+        currency: tenant.settings?.currency || "INR",
+        ownerName: "",
+      },
+      initialServices: [],
+      initialPackages: [],
+      initialCustomerReplacements: [],
+      initialOrderStatusCounts: {
+        all: 0,
+        created: 0,
+        advance_paid: 0,
+        completed: 0,
+        cancelled_refunded: 0,
+        replacement: 0,
+      },
+      initialTodayIncome: 0,
+      initialTodayExpense: 0,
+      initialTodayAdvance: 0,
+      initialTodayNetProfit: 0,
+      initialCustomerDues: 0,
+      tenantStatus,
+      planType: tenant.planType || "trial",
+      planExpiresAt: tenant.planExpiresAt ? new Date(tenant.planExpiresAt).toISOString() : null,
+      isGracePeriodActive,
+      gracePeriodRemainingMs,
+    };
+  }
+
+  const isStaff = verifiedRole === "staff";
+  const todayBounds = isStaff ? getTodayISTBounds() : null;
+  const expenseQueryFilter = todayBounds
+    ? {
+        tenantId: tenantObjectId,
+        expenseDate: { $gte: todayBounds.start, $lte: todayBounds.end },
+      }
+    : { tenantId: tenantObjectId };
+
   const [
     rawOrders,
     rawProducts,
@@ -191,30 +268,32 @@ export async function getDashboardInitialData(
     replacementOrdersCount,
     todayRollup,
     customerDuesAgg,
+    rawOpenUnits,
+    ownerUser,
   ] = await Promise.all([
-    Order.find({ tenantId: tenantObjectId }).sort({ createdAt: -1 }).limit(20).lean(),
+    Order.find({ tenantId: tenantObjectId, isDeleted: { $ne: true } }).sort({ createdAt: -1 }).limit(20).lean(),
     Product.find({ tenantId: tenantObjectId }).sort({ createdAt: 1 }).lean(),
     Customer.find({ tenantId: tenantObjectId, isActive: true })
       .sort({ "stats.lastVisitAt": -1, updatedAt: -1 })
       .lean(),
-    Expense.find({ tenantId: tenantObjectId })
+    Expense.find(expenseQueryFilter)
       .sort({ expenseDate: -1, createdAt: -1 })
       .limit(20)
       .lean(),
-    Order.countDocuments({ tenantId: tenantObjectId }),
+    Order.countDocuments({ tenantId: tenantObjectId, isDeleted: { $ne: true } }),
     Service.find({ tenantId: tenantObjectId }).sort({ category: 1, name: 1 }).lean(),
     PackageTemplate.find({ tenantId: tenantObjectId }).sort({ createdAt: -1 }).lean(),
     Order.aggregate([
-      { $match: { tenantId: tenantObjectId } },
+      { $match: { tenantId: tenantObjectId, isDeleted: { $ne: true } } },
       { $group: { _id: "$status", count: { $sum: 1 } } },
     ]),
-    Expense.countDocuments({ tenantId: tenantObjectId }),
+    Expense.countDocuments(expenseQueryFilter),
     Expense.aggregate([
-      { $match: { tenantId: tenantObjectId } },
+      { $match: expenseQueryFilter },
       { $group: { _id: "$category", count: { $sum: 1 } } },
     ]),
     Expense.aggregate([
-      { $match: { tenantId: tenantObjectId } },
+      { $match: expenseQueryFilter },
       { $group: { _id: null, total: { $sum: "$amount" } } },
     ]),
     Supplier.find({
@@ -228,6 +307,7 @@ export async function getDashboardInitialData(
     }).sort({ expectedDate: 1 }).lean(),
     Order.countDocuments({
       tenantId: tenantObjectId,
+      isDeleted: { $ne: true },
       status: { $in: ["replacement", "replacement_pending", "replacement_completed"] },
     }),
     getOrSyncTodayRollup(tenantObjectId),
@@ -235,12 +315,34 @@ export async function getDashboardInitialData(
       { $match: { tenantId: tenantObjectId, isActive: true } },
       { $group: { _id: null, total: { $sum: "$stats.outstandingBalance" } } },
     ]),
+    ProductUnit.find({ tenantId: tenantObjectId, status: "open" }).sort({ unitNumber: 1 }).lean(),
+    isStaff
+      ? Promise.resolve(null)
+      : User.findOne({ tenantId: tenantObjectId }).select("ownerEmail").lean(),
   ]);
+
+  // Only scan recent orders with addresses when at least one active customer lacks an address
+  const missingAddressIds = rawCustomers
+    .filter((c) => !c.address || !c.address.trim())
+    .map((c) => c._id);
+  const rawOrdersWithAddress =
+    missingAddressIds.length > 0
+      ? await Order.find({
+          tenantId: tenantObjectId,
+          isDeleted: { $ne: true },
+          customerId: { $in: missingAddressIds },
+          "customerSnapshot.address": { $exists: true, $nin: [null, ""] },
+        })
+          .sort({ createdAt: -1 })
+          .limit(missingAddressIds.length * 2)
+          .select("customerId customerSnapshot.phone customerSnapshot.address")
+          .lean()
+      : [];
 
   const initialTodayIncome = todayRollup?.metrics?.revenue?.total ?? 0;
   const initialTodayExpense = todayRollup?.metrics?.expenses?.total ?? 0;
   const initialTodayAdvance = todayRollup?.metrics?.advancePayment ?? 0;
-  const initialTodayNetProfit = todayRollup?.metrics?.netProfit ?? 0;
+  const initialTodayNetProfit = isStaff ? 0 : (todayRollup?.metrics?.netProfit ?? 0);
   const initialCustomerDues = customerDuesAgg[0]?.total ?? 0;
 
   const initialTotalOrdersCount = count;
@@ -248,19 +350,16 @@ export async function getDashboardInitialData(
     all: count,
     created: 0,
     advance_paid: 0,
-    paid_full: 0,
     completed: 0,
     cancelled_refunded: 0,
     replacement: replacementOrdersCount,
   };
   statusAgg.forEach((item: { _id: string; count: number }) => {
-    if (item._id && initialOrderStatusCounts[item._id] !== undefined) {
-      initialOrderStatusCounts[item._id] = item.count;
+    const key = item._id === "paid_full" ? "completed" : item._id;
+    if (key && initialOrderStatusCounts[key] !== undefined) {
+      initialOrderStatusCounts[key] += item.count;
     }
   });
-  // Combine paid_full into advance_paid for unified Advance Bookings count
-  initialOrderStatusCounts.advance_paid =
-    (initialOrderStatusCounts.advance_paid || 0) + (initialOrderStatusCounts.paid_full || 0);
 
   const initialOrders: DashboardOrder[] = rawOrders.map((o) => {
     const hasTodayPayment = Boolean(
@@ -273,30 +372,11 @@ export async function getDashboardInitialData(
     const hasLast24hRefund = Boolean(o.refundDetails?.refundedAt && checkIsLast24Hours(o.refundDetails.refundedAt));
     const hasTodayReturn = Boolean(o.returns && Array.isArray(o.returns) && o.returns.some((r: any) => r.returnedAt && checkIsToday(r.returnedAt)));
     const hasLast24hReturn = Boolean(o.returns && Array.isArray(o.returns) && o.returns.some((r: any) => r.returnedAt && checkIsLast24Hours(r.returnedAt)));
-    const isToday = checkIsToday(o.createdAt) || Boolean(o.completedAt && checkIsToday(o.completedAt)) || hasTodayPayment || hasTodayRefund || hasTodayReturn;
+    const effectiveOrderDate = o.orderDate || o.createdAt;
+    const isToday = checkIsToday(effectiveOrderDate) || Boolean(o.completedAt && checkIsToday(o.completedAt)) || hasTodayPayment || hasTodayRefund || hasTodayReturn;
     const isLast24Hours = checkIsLast24Hours(o.createdAt) || Boolean(o.completedAt && checkIsLast24Hours(o.completedAt)) || hasLast24hPayment || hasLast24hRefund || hasLast24hReturn;
 
-    const todayPaid = (() => {
-      let rawTodayPaid = 0;
-      if (o.payments && Array.isArray(o.payments) && o.payments.length > 0) {
-        rawTodayPaid = o.payments
-          .filter((p: any) => {
-            if (!p.recordedAt || !checkIsToday(p.recordedAt)) return false;
-            if (checkIsToday(o.createdAt)) return true;
-            return p.type !== "refund" && p.amount > 0;
-          })
-          .reduce((sum: number, p: any) => sum + (typeof p.amount === "number" && !isNaN(p.amount) ? p.amount : 0), 0);
-      } else {
-        rawTodayPaid = checkIsToday(o.createdAt) ? (typeof o.amountPaid === "number" && !isNaN(o.amountPaid) ? o.amountPaid : 0) : 0;
-      }
-
-      const totalCashRefunds = o.returns && Array.isArray(o.returns)
-        ? o.returns.reduce((sum: number, r: any) => sum + (r.cashRefund || (r.refundMode !== "reduce_due" && r.customerResolution === "refund" ? r.refundAmount || 0 : 0)), 0)
-        : (o.refundDetails?.refundAmount || 0);
-
-      const netRetained = Math.max(0, (o.amountPaid || 0) - (o.status === "cancelled_refunded" ? (o.refundDetails?.refundAmount || o.amountPaid || 0) : totalCashRefunds));
-      return Math.max(0, Math.min(rawTodayPaid, netRetained));
-    })();
+    const todayPaid = computeOrderTodayPaid(o);
 
     const latestPaymentDate = (o.payments && Array.isArray(o.payments) && o.payments.length > 0)
       ? o.payments[o.payments.length - 1]?.recordedAt
@@ -336,11 +416,14 @@ export async function getDashboardInitialData(
       amount: typeof o.totalAmount === "number" && !isNaN(o.totalAmount) ? o.totalAmount : 0,
       paid: typeof o.amountPaid === "number" && !isNaN(o.amountPaid) ? o.amountPaid : 0,
       todayPaid,
-      status: o.status as OrderStatus,
-      time: formatOrderTime(o.createdAt),
+      status: ((o.status as any) === "paid_full" ? "completed" : o.status) as OrderStatus,
+      time: formatOrderTime(effectiveOrderDate),
       lastUpdatedTime,
       isToday,
       isLast24Hours,
+      canEditOrDelete: canOrderBeModified24h(o).allowed,
+      isDeleted: Boolean(o.isDeleted),
+      clearedDues: serializeClearedDues(o.clearedDues),
       createdAt: o.createdAt ? new Date(o.createdAt).toISOString() : undefined,
       completedAt: o.completedAt ? new Date(o.completedAt).toISOString() : undefined,
       refundedAt: o.refundDetails?.refundedAt ? new Date(o.refundDetails.refundedAt).toISOString() : undefined,
@@ -348,6 +431,12 @@ export async function getDashboardInitialData(
       scheduledFor: o.scheduledFor ? new Date(o.scheduledFor).toISOString() : undefined,
       scheduledTime: o.scheduledTime || undefined,
       customerPhone: o.customerSnapshot?.phone || undefined,
+      customerAddress: o.customerSnapshot?.address || undefined,
+      orderDate: o.orderDate
+        ? new Date(o.orderDate).toISOString()
+        : o.createdAt
+        ? new Date(o.createdAt).toISOString()
+        : undefined,
       refundAmount: o.refundDetails?.refundAmount,
       refundReason: o.refundDetails?.refundReason,
       paymentMode: (o.paymentMode || o.payments?.[o.payments.length - 1]?.mode || o.payments?.[0]?.mode) as DashboardPaymentMode | undefined,
@@ -394,7 +483,7 @@ export async function getDashboardInitialData(
         type: p.type || undefined,
         notes: p.notes ? formatNoteDisplay(p.notes) : undefined,
       })) : undefined,
-      lineItems: resolveOrderLineItems(o.lineItems, o.returns),
+      lineItems: resolveOrderLineItems(o.lineItems, o.returns, rawPackages, rawProducts, rawServices),
       returns: o.returns && Array.isArray(o.returns) ? o.returns.map((r: any) => ({
         returnNumber: r.returnNumber,
         lineItemId: r.lineItemId ? r.lineItemId.toString() : undefined,
@@ -447,49 +536,108 @@ export async function getDashboardInitialData(
     return timeB - timeA;
   });
 
+  const openUnitsByProductId = new Map<string, DashboardOpenUnit[]>();
+  for (const u of (rawOpenUnits || [])) {
+    const pId = u.productId.toString();
+    if (!openUnitsByProductId.has(pId)) {
+      openUnitsByProductId.set(pId, []);
+    }
+    openUnitsByProductId.get(pId)!.push({
+      id: u._id.toString(),
+      unitNumber: u.unitNumber,
+      openedAt: u.openedAt ? new Date(u.openedAt).toISOString() : new Date().toISOString(),
+      purchaseCost: typeof u.purchaseCost === "number" ? u.purchaseCost : 0,
+      customerCount: typeof u.customerCount === "number" ? u.customerCount : 0,
+    });
+  }
+
   const initialProducts = rawProducts
-    .map((p) => ({
-      id: p._id.toString(),
-      name: p.name,
-      category: p.category || "General Supplies",
-      sell: p.sellStock,
-      use: p.useStock,
-      defectiveStock: p.defectiveStock || 0,
-      price: p.expectedSellPrice,
-      purchaseCost: p.purchaseCost,
-      lowStockThreshold: p.lowStockThreshold,
-      description: p.description,
-      barcode: p.barcode,
-      expiryDate: p.expiryDate ? new Date(p.expiryDate).toISOString() : undefined,
-      expiryNotifiedAt: p.expiryNotifiedAt ? new Date(p.expiryNotifiedAt).toISOString() : undefined,
-      isActive: p.isActive !== false,
-    }))
+    .map((p) => {
+      const pIdStr = p._id.toString();
+      const openUnits = openUnitsByProductId.get(pIdStr) || [];
+      const { stock: stockVal } = resolveProductStock(p);
+      const inUseVal = openUnits.length;
+
+      return {
+        id: pIdStr,
+        name: p.name,
+        category: p.category || "General Supplies",
+        stock: stockVal,
+        inUse: inUseVal,
+        sell: stockVal,
+        use: inUseVal,
+        openUnits,
+        defectiveStock: p.defectiveStock || 0,
+        price: p.expectedSellPrice,
+        purchaseCost: p.purchaseCost,
+        lowStockThreshold: p.lowStockThreshold,
+        description: p.description,
+        barcode: p.barcode,
+        hsnCode: p.hsnCode || undefined,
+        expiryDate: p.expiryDate ? new Date(p.expiryDate).toISOString() : undefined,
+        expiryNotifiedAt: p.expiryNotifiedAt ? new Date(p.expiryNotifiedAt).toISOString() : undefined,
+        isActive: p.isActive !== false,
+      };
+    })
     .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
 
-  const initialCustomers = rawCustomers.map((c) => ({
-    id: c._id.toString(),
-    phone: formatPhoneNumber(c.phone),
-    name: c.name,
-    email: c.email || undefined,
-    gender: c.gender || undefined,
-    notes: c.notes || undefined,
-    visits: c.stats?.totalVisits ?? 0,
-    lastVisit: formatCustomerVisit(c.stats?.lastVisitAt || c.updatedAt),
-    lastVisitRaw: c.stats?.lastVisitAt
-      ? new Date(c.stats.lastVisitAt).toISOString()
-      : c.updatedAt
-      ? new Date(c.updatedAt).toISOString()
-      : undefined,
-    totalSpent: typeof c.stats?.totalSpend === "number" ? c.stats.totalSpend : 0,
-    outstandingDue: typeof c.stats?.outstandingBalance === "number" ? c.stats.outstandingBalance : 0,
-    createdAt: c.createdAt ? new Date(c.createdAt).toISOString() : undefined,
-  }));
+  const orderAddressByCustomerId = new Map<string, string>();
+  const orderAddressByPhone = new Map<string, string>();
+
+  for (const o of (rawOrdersWithAddress || [])) {
+    const addr = o.customerSnapshot?.address?.trim();
+    if (!addr) continue;
+    if (o.customerId && !orderAddressByCustomerId.has(o.customerId.toString())) {
+      orderAddressByCustomerId.set(o.customerId.toString(), addr);
+    }
+    const rawPhoneDigits = o.customerSnapshot?.phone?.replace(/\D/g, "").slice(-10);
+    if (rawPhoneDigits && !orderAddressByPhone.has(rawPhoneDigits)) {
+      orderAddressByPhone.set(rawPhoneDigits, addr);
+    }
+  }
+
+  const initialCustomers = rawCustomers.map((c) => {
+    const rawDigits = c.phone?.replace(/\D/g, "").slice(-10);
+    const resolvedAddress =
+      (c.address && c.address.trim()) ||
+      orderAddressByCustomerId.get(c._id.toString()) ||
+      (rawDigits ? orderAddressByPhone.get(rawDigits) : undefined);
+
+    // If customer document was missing address, backfill in database asynchronously
+    if (!c.address && resolvedAddress) {
+      Customer.updateOne(
+        { _id: c._id, tenantId: tenantObjectId, $or: [{ address: { $exists: false } }, { address: "" }, { address: null }] },
+        { $set: { address: resolvedAddress } }
+      ).exec().catch(() => {});
+    }
+
+    return {
+      id: c._id.toString(),
+      phone: c.phone || "",
+      name: c.name,
+      email: c.email || undefined,
+      gender: c.gender || undefined,
+      address: resolvedAddress || undefined,
+      notes: c.notes || undefined,
+      visits: c.stats?.totalVisits ?? 0,
+      lastVisit: formatCustomerVisit(c.stats?.lastVisitAt || c.updatedAt),
+      lastVisitRaw: c.stats?.lastVisitAt
+        ? new Date(c.stats.lastVisitAt).toISOString()
+        : c.updatedAt
+        ? new Date(c.updatedAt).toISOString()
+        : undefined,
+      totalSpent: typeof c.stats?.totalSpend === "number" ? c.stats.totalSpend : 0,
+      outstandingDue: typeof c.stats?.outstandingBalance === "number" ? c.stats.outstandingBalance : 0,
+      isFavorite: Boolean(c.isFavorite),
+      createdAt: c.createdAt ? new Date(c.createdAt).toISOString() : undefined,
+    };
+  });
 
   const initialSuppliers = (rawSuppliers || []).map((s: any) => ({
     id: s._id.toString(),
     name: s.name,
     companyName: s.companyName,
-    phone: formatPhoneNumber(s.phone || ""),
+    phone: s.phone || "",
     email: s.email,
     address: s.address,
     gstin: s.gstin,
@@ -506,10 +654,12 @@ export async function getDashboardInitialData(
     purchaseOrderNumber: po.purchaseOrderNumber,
     supplierId: po.supplierId?.toString() || "",
     supplierName: po.supplierSnapshot?.name || "Supplier",
-    supplierPhone: po.supplierSnapshot?.phone ? formatPhoneNumber(po.supplierSnapshot.phone) : undefined,
+    supplierPhone: po.supplierSnapshot?.phone || undefined,
     supplierCompany: po.supplierSnapshot?.companyName,
+    supplierGstin: po.supplierSnapshot?.gstin || undefined,
     itemsCount: po.items?.length || 0,
     items: resolvePurchaseOrderItems(po.items, po.returns),
+    gstBreakdown: resolvePurchaseOrderGstBreakdown(po.gstBreakdown),
     payments: (po.payments || []).map((p: any) => ({
       amount: p.amount,
       paymentMode: p.paymentMode,
@@ -583,6 +733,7 @@ export async function getDashboardInitialData(
     category: mapExpenseCategory(e.category, e.title),
     time: formatOrderTime(e.expenseDate || e.createdAt),
     isToday: checkIsToday(e.expenseDate || e.createdAt),
+    isSameDay: Boolean(e.isSameDay),
     notes: e.notes ? formatNoteDisplay(e.notes) : undefined,
     createdAt: (e.expenseDate || e.createdAt)
       ? new Date(e.expenseDate || e.createdAt).toISOString()
@@ -623,6 +774,7 @@ export async function getDashboardInitialData(
       name: p.name,
       quantity: p.quantity,
       unitCost: p.unitCost,
+      usageType: p.usageType || "one_time",
     })),
   }));
 
@@ -646,20 +798,18 @@ export async function getDashboardInitialData(
     isActive: pkg.isActive ?? true,
   }));
 
-  const ownerUser = await User.findOne({
-    tenantId: tenantObjectId,
-  }).lean();
-
   const initialSalonProfile: DashboardSalonProfile = {
     id: tenant._id.toString(),
     tenantCode: tenant.tenantCode || "",
     name: tenant.name || "",
     slug: tenant.slug || "",
-    email: ownerUser?.ownerEmail || userEmail || "",
+    email: isStaff ? "" : (ownerUser?.ownerEmail || userEmail || ""),
     phone: tenant.phone || "",
     address: tenant.address || "",
+    gstin: tenant.gstin || "",
+    stateCode: tenant.stateCode || "",
     profileImageUrl: tenant.profileImageUrl || "",
-    profileImagePublicId: tenant.profileImagePublicId || "",
+    profileImagePublicId: isStaff ? "" : (tenant.profileImagePublicId || ""),
     status: tenant.status || "active",
     currency: tenant.settings?.currency || "INR",
     ownerName: tenant.name || userName || "Owner",

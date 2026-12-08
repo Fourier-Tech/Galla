@@ -2,12 +2,15 @@
 
 import React from "react";
 import { Home, Receipt, Package, Grid2X2 } from "lucide-react";
-import { TabId } from "@/types/dashboard";
+import { TabId, UserRole } from "@/types/dashboard";
+import { getVisibleSecondaryItems } from "./mobile-more-drawer";
 
 interface MobileBottomNavProps {
   activeTab: TabId;
   onSelectTab: (tab: TabId) => void;
   onOpenMore: () => void;
+  role: UserRole;
+  promotedCount?: number;
   urgentOrdersCount?: number;
 }
 
@@ -15,13 +18,14 @@ export function MobileBottomNav({
   activeTab,
   onSelectTab,
   onOpenMore,
+  role,
+  promotedCount = 0,
   urgentOrdersCount = 0,
 }: MobileBottomNavProps) {
-  // Tabs that are treated as "More" secondary tabs
-  const isMoreActive =
-    activeTab !== "overview" &&
-    activeTab !== "orders" &&
-    activeTab !== "inventory";
+  const secondaryItems = getVisibleSecondaryItems(role);
+  const promotedItems = secondaryItems.slice(0, promotedCount);
+  const overflowItems = secondaryItems.slice(promotedCount);
+  const isMoreActive = overflowItems.some((item) => item.id === activeTab);
 
   const navItems = [
     {
@@ -48,6 +52,14 @@ export function MobileBottomNav({
       badge: 0,
       onClick: () => onSelectTab("inventory"),
     },
+    ...promotedItems.map((item) => ({
+      id: item.id,
+      label: item.shortLabel,
+      icon: item.icon,
+      isActive: activeTab === item.id,
+      badge: 0,
+      onClick: () => onSelectTab(item.id),
+    })),
     {
       id: "more" as const,
       label: "More",
@@ -61,17 +73,20 @@ export function MobileBottomNav({
   return (
     <nav
       aria-label="Mobile Bottom Navigation"
-      className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-galla-surface/95 backdrop-blur-md border-t border-galla-line shadow-[0_-4px_16px_rgba(30,18,23,0.04)] px-3 pt-2 pb-[max(0.6rem,env(safe-area-inset-bottom))] select-none"
+      className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-galla-surface/95 backdrop-blur-md border-t border-galla-line shadow-[0_-4px_16px_rgba(30,18,23,0.04)] px-3 pt-2 pb-[max(0.6rem,env(safe-area-inset-bottom))] select-none"
     >
-      <div className="grid grid-cols-4 items-center justify-around max-w-md mx-auto">
+      <div
+        className="grid items-center w-full max-w-4xl mx-auto"
+        style={{ gridTemplateColumns: `repeat(${navItems.length}, minmax(0, 1fr))` }}
+      >
         {navItems.map((item) => {
           const Icon = item.icon;
           return (
             <button
-              key={item.label}
+              key={item.id}
               type="button"
               onClick={item.onClick}
-              className={`relative flex flex-col items-center justify-center py-1 rounded-[6px] transition-all cursor-pointer group active:scale-95 ${
+              className={`relative flex flex-col items-center justify-center py-1 rounded-[6px] transition-all cursor-pointer group active:scale-95 min-w-0 ${
                 item.isActive
                   ? "text-galla-teal font-semibold"
                   : "text-galla-ink-soft hover:text-galla-ink font-medium"
@@ -99,7 +114,7 @@ export function MobileBottomNav({
               </div>
 
               <span
-                className={`text-[11px] tracking-tight mt-0.5 ${
+                className={`text-[11px] tracking-tight mt-0.5 truncate max-w-full px-1 ${
                   item.isActive ? "font-semibold text-galla-teal" : "text-galla-ink-soft"
                 }`}
               >

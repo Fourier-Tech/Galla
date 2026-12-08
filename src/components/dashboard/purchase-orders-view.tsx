@@ -9,7 +9,6 @@ import {
   Building2,
   Phone,
   Search,
-  Loader2,
   PackagePlus,
   X,
   ChevronLeft,
@@ -23,7 +22,6 @@ import {
 import { DashboardPurchaseOrder, DashboardSupplier, DashboardExpense, DashboardProduct, DashboardPurchaseOrderReturn } from "@/types/dashboard";
 import {
   formatRupee,
-  formatPhoneNumber,
   formatBookingDate,
   formatAppointmentTime,
   formatOrderTime,
@@ -44,6 +42,8 @@ import { PurchaseBillDetailsModal } from "./modals/purchase-bill-details-modal";
 import { SettlePurchaseBillModal } from "./modals/settle-purchase-bill-modal";
 import { ReschedulePurchaseOrderModal } from "./modals/reschedule-purchase-order-modal";
 import { StatusPill } from "@/components/dashboard/status-pill";
+import { ThemedFilterDropdown } from "@/components/dashboard/themed-filter-dropdown";
+import { ListRowSkeleton, MobileCardSkeleton } from "@/components/ui/skeleton";
 
 
 
@@ -60,6 +60,7 @@ const BILL_FILTER_OPTIONS: { id: PurchaseBillFilterKey; label: string }[] = [
 interface PurchaseOrdersViewProps {
   onBack?: () => void;
   onOpenStockIn?: () => void;
+  onOpenCompleteAdvance?: (po: DashboardPurchaseOrder) => void;
   onPaymentRecorded?: (
     updatedPO: DashboardPurchaseOrder,
     supplier?: DashboardSupplier,
@@ -89,6 +90,7 @@ interface ReturnEntryItem {
 export function PurchaseOrdersView({
   onBack,
   onOpenStockIn,
+  onOpenCompleteAdvance,
   onPaymentRecorded,
   onStockDelivered: _onStockDelivered,
   onReschedulePurchaseOrder,
@@ -164,7 +166,7 @@ export function PurchaseOrdersView({
           return {
             ...o,
             supplierName: s.name || o.supplierName,
-            supplierPhone: s.phone ? formatPhoneNumber(s.phone) : o.supplierPhone,
+            supplierPhone: s.phone || o.supplierPhone,
             supplierCompany: s.companyName !== undefined ? s.companyName : o.supplierCompany,
           };
         }
@@ -200,33 +202,39 @@ export function PurchaseOrdersView({
     };
   }, [purchaseOrders]);
 
-  // Live status counts (matching Orders Tab)
-  const statusCounts = useMemo<Record<PurchaseBillFilterKey, number>>(() => {
-    return {
-      all: orders.length,
-      pending: orders.filter((o) => getBillStatus(o).statusKey === "pending").length,
-      advance: orders.filter((o) => getBillStatus(o).statusKey === "advance").length,
-      completed: orders.filter((o) => getBillStatus(o).statusKey === "completed").length,
-      returns: orders.reduce((sum, o) => sum + (o.returns?.length || 0), 0),
-    };
-  }, [orders]);
+  // Orders filtered by active date range & search query (before status pill filter)
+  const baseFilteredOrders = useMemo(() => {
+    return orders.filter((o) => {
+      if (startDate || endDate) {
+        const candidateDates: string[] = [
+          o.invoiceDate ? getLocalDateString(new Date(o.invoiceDate)) : "",
+          o.createdAt ? getLocalDateString(new Date(o.createdAt)) : "",
+          o.updatedAt ? getLocalDateString(new Date(o.updatedAt)) : "",
+          ...(o.payments || []).map((p) => (p.recordedAt ? getLocalDateString(new Date(p.recordedAt)) : "")),
+        ].filter((d): d is string => Boolean(d));
 
-  // Highlight advance tab strictly when advance order triggers Overview urgency (Today or Overdue)
-  const hasUrgentAdvance = useMemo(() => {
-    return orders.some((po) => {
-      // Must be an active advance bill awaiting delivery
-      if (getBillStatus(po).statusKey !== "advance") return false;
-      const targetDate = po.expectedDeliveryDate || po.dueDate || po.invoiceDate;
-      if (!targetDate) return false;
-      const urgency = getBookingUrgency(targetDate);
-      return urgency && (urgency.tone === "today" || urgency.tone === "overdue");
+        const matchesDateRange = candidateDates.some((d) => {
+          if (startDate && d < startDate) return false;
+          if (endDate && d > endDate) return false;
+          return true;
+        });
+
+        if (!matchesDateRange) return false;
+      }
+
+      const q = activeSearchQuery.trim().toLowerCase();
+      if (!q) return true;
+
+      const poNumMatch =
+        o.purchaseOrderNumber?.toLowerCase().includes(q) ||
+        formatDisplayNumber(o.purchaseOrderNumber)?.toLowerCase().includes(q);
+      const supMatch = o.supplierName?.toLowerCase().includes(q);
+      const invMatch = o.dealerInvoiceNumber?.toLowerCase().includes(q);
+      const noteMatch = o.notes?.toLowerCase().includes(q);
+      const itemMatch = o.items?.some((it) => it.productName.toLowerCase().includes(q));
+      return Boolean(poNumMatch || supMatch || invMatch || noteMatch || itemMatch);
     });
-  }, [orders]);
-
-  const stats = useMemo(() => {
-    const totalPending = orders.reduce((sum, o) => sum + (o.amountPending || 0), 0);
-    return { totalPending, pendingCount: statusCounts.pending };
-  }, [orders, statusCounts]);
+  }, [orders, startDate, endDate, activeSearchQuery]);
 
   // ponytail: In-memory flatten of PO returns for ledger filtering. Ceiling: client-side memory if PO returns exceed thousands. Upgrade path: dedicated indexed server endpoint /api/purchase-orders/returns.
   const filteredReturnEntries = useMemo(() => {
@@ -276,44 +284,45 @@ export function PurchaseOrdersView({
     });
   }, [orders, startDate, endDate, activeSearchQuery, sortOrder]);
 
+  // Live status counts scoped to active date range & search query (matching Orders Tab)
+  const statusCounts = useMemo<Record<PurchaseBillFilterKey, number>>(() => {
+    return {
+      all: baseFilteredOrders.length,
+      pending: baseFilteredOrders.filter((o) => getBillStatus(o).statusKey === "pending").length,
+      advance: baseFilteredOrders.filter((o) => getBillStatus(o).statusKey === "advance").length,
+      completed: baseFilteredOrders.filter((o) => getBillStatus(o).statusKey === "completed").length,
+      returns: filteredReturnEntries.length,
+    };
+  }, [baseFilteredOrders, filteredReturnEntries.length]);
+
+  // Highlight advance tab strictly when advance order triggers Overview urgency (Today or Overdue)
+  const hasUrgentAdvance = useMemo(() => {
+    return baseFilteredOrders.some((po) => {
+      // Must be an active advance bill awaiting delivery
+      if (getBillStatus(po).statusKey !== "advance") return false;
+      const targetDate = po.expectedDeliveryDate || po.dueDate || po.invoiceDate;
+      if (!targetDate) return false;
+      const urgency = getBookingUrgency(targetDate);
+      return urgency && (urgency.tone === "today" || urgency.tone === "overdue");
+    });
+  }, [baseFilteredOrders]);
+
+  const stats = useMemo(() => {
+    const totalPending = orders.reduce((sum, o) => sum + (o.amountPending || 0), 0);
+    const pendingCount = orders.filter((o) => getBillStatus(o).statusKey === "pending").length;
+    return { totalPending, pendingCount };
+  }, [orders]);
+
   // Filtered and sorted orders (for all, pending, advance, completed)
   const filteredOrders = useMemo(() => {
-    const result = orders.filter((o) => {
+    const result = baseFilteredOrders.filter((o) => {
       if (activeFilter === "returns") {
         if (!o.returns || o.returns.length === 0) return false;
       } else if (activeFilter !== "all") {
         const { statusKey } = getBillStatus(o);
         if (statusKey !== activeFilter) return false;
       }
-
-      if (startDate || endDate) {
-        const candidateDates: string[] = [
-          o.invoiceDate ? getLocalDateString(new Date(o.invoiceDate)) : "",
-          o.createdAt ? getLocalDateString(new Date(o.createdAt)) : "",
-          o.updatedAt ? getLocalDateString(new Date(o.updatedAt)) : "",
-          ...(o.payments || []).map((p) => (p.recordedAt ? getLocalDateString(new Date(p.recordedAt)) : "")),
-        ].filter((d): d is string => Boolean(d));
-
-        const matchesDateRange = candidateDates.some((d) => {
-          if (startDate && d < startDate) return false;
-          if (endDate && d > endDate) return false;
-          return true;
-        });
-
-        if (!matchesDateRange) return false;
-      }
-
-      const q = activeSearchQuery.trim().toLowerCase();
-      if (!q) return true;
-
-      const poNumMatch =
-        o.purchaseOrderNumber?.toLowerCase().includes(q) ||
-        formatDisplayNumber(o.purchaseOrderNumber)?.toLowerCase().includes(q);
-      const supMatch = o.supplierName?.toLowerCase().includes(q);
-      const invMatch = o.dealerInvoiceNumber?.toLowerCase().includes(q);
-      const noteMatch = o.notes?.toLowerCase().includes(q);
-      const itemMatch = o.items?.some((it) => it.productName.toLowerCase().includes(q));
-      return Boolean(poNumMatch || supMatch || invMatch || noteMatch || itemMatch);
+      return true;
     });
 
     return result.sort((a, b) => {
@@ -328,7 +337,7 @@ export function PurchaseOrdersView({
       const timeB = getEffectiveTime(b);
       return sortOrder === "newest" ? timeB - timeA : timeA - timeB;
     });
-  }, [orders, activeFilter, startDate, endDate, sortOrder, activeSearchQuery]);
+  }, [baseFilteredOrders, activeFilter, sortOrder]);
 
   const isReturnsFilter = activeFilter === "returns";
   const totalCount = isReturnsFilter ? filteredReturnEntries.length : filteredOrders.length;
@@ -346,6 +355,10 @@ export function PurchaseOrdersView({
   }, [filteredReturnEntries, currentPage, pageSize]);
 
   const handleOpenPayNow = (po: DashboardPurchaseOrder) => {
+    if (getBillStatus(po).statusKey === "advance" && onOpenCompleteAdvance) {
+      onOpenCompleteAdvance(po);
+      return;
+    }
     setSelectedPOForPayment(po);
   };
 
@@ -443,10 +456,10 @@ export function PurchaseOrdersView({
       )}
 
       {/* Top Search & Filter Bar (Matching Orders Tab) */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         {/* Search Input (Shown when not controlled externally) */}
         {externalSearchQuery === undefined ? (
-          <div className="flex items-center gap-2 px-3 py-1.5 rounded-[5px] bg-galla-surface border border-galla-line w-full md:w-72 focus-within:border-galla-teal focus-within:ring-1 focus-within:ring-galla-teal transition-all shadow-2xs">
+          <div className="flex items-center gap-2 px-3 py-1.5 rounded-[5px] bg-galla-surface border border-galla-line w-full lg:w-72 focus-within:border-galla-teal focus-within:ring-1 focus-within:ring-galla-teal transition-all shadow-2xs">
             <Search className="h-3.5 w-3.5 text-galla-ink-soft shrink-0" />
             <input
               type="text"
@@ -593,46 +606,64 @@ export function PurchaseOrdersView({
         </div>
       </div>
 
-      {/* Filter Pills & Reset Action (Matching Orders Tab) */}
+      {/* Filter Controls (Dropdown on Mobile & Tablet, Pills on Laptop) & Reset Action */}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-2">
-          {BILL_FILTER_OPTIONS.map((opt) => {
-            const isActive = activeFilter === opt.id;
-            const count = statusCounts[opt.id] ?? 0;
-            const isAdvanceTab = opt.id === "advance";
-            const showAdvanceNotification = isAdvanceTab && hasUrgentAdvance && count > 0;
+        <div className="w-full lg:w-auto flex flex-wrap items-center gap-2">
+          <ThemedFilterDropdown
+            value={activeFilter}
+            onChange={(val) => {
+              setActiveFilter(val as PurchaseBillFilterKey);
+              setPage(1);
+            }}
+            allLabel="All Bills"
+            totalCount={statusCounts.all ?? 0}
+            options={BILL_FILTER_OPTIONS.filter((opt) => opt.id !== "all").map((opt) => ({
+              value: opt.id,
+              label: opt.label,
+              count: statusCounts[opt.id] ?? 0,
+            }))}
+            className="lg:hidden"
+          />
 
-            return (
-              <button
-                key={opt.id}
-                type="button"
-                onClick={() => {
-                  setActiveFilter(opt.id);
-                  setPage(1);
-                }}
-                className={`relative inline-flex items-center gap-1.5 px-[13px] py-[6px] rounded-[5px] text-[13px] font-sans font-medium transition-all cursor-pointer border ${
-                  isActive
-                    ? "bg-galla-teal text-white border-galla-teal shadow-xs"
-                    : showAdvanceNotification
-                    ? "bg-rose-50/90 hover:bg-rose-100 text-rose-900 border-rose-300 ring-2 ring-rose-400/40 shadow-xs"
-                    : "bg-galla-surface text-galla-ink-soft border-galla-line hover:text-galla-ink hover:border-galla-ink-soft/40"
-                }`}
-                title={
-                  showAdvanceNotification
-                    ? `${count} advance order(s) scheduled for today or overdue`
-                    : undefined
-                }
-              >
-                <span>{opt.label} ({count})</span>
-                {showAdvanceNotification && (
-                  <span className="relative flex h-2 w-2 ml-0.5">
-                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-400 opacity-75"></span>
-                    <span className="relative inline-flex rounded-full h-2 w-2 bg-rose-600"></span>
-                  </span>
-                )}
-              </button>
-            );
-          })}
+          <div className="hidden lg:flex flex-wrap items-center gap-2">
+            {BILL_FILTER_OPTIONS.map((opt) => {
+              const isActive = activeFilter === opt.id;
+              const count = statusCounts[opt.id] ?? 0;
+              const isAdvanceTab = opt.id === "advance";
+              const showAdvanceNotification = isAdvanceTab && hasUrgentAdvance && count > 0;
+
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => {
+                    setActiveFilter(opt.id);
+                    setPage(1);
+                  }}
+                  className={`relative inline-flex items-center gap-1.5 px-[13px] py-[6px] rounded-[5px] text-[13px] font-sans font-medium transition-all cursor-pointer border ${
+                    isActive
+                      ? "bg-galla-teal text-white border-galla-teal shadow-xs"
+                      : showAdvanceNotification
+                      ? "bg-rose-50/90 hover:bg-rose-100 text-rose-900 border-rose-300 ring-2 ring-rose-400/40 shadow-xs"
+                      : "bg-galla-surface text-galla-ink-soft border-galla-line hover:text-galla-ink hover:border-galla-ink-soft/40"
+                  }`}
+                  title={
+                    showAdvanceNotification
+                      ? `${count} advance order(s) scheduled for today or overdue`
+                      : undefined
+                  }
+                >
+                  <span>{opt.label} ({count})</span>
+                  {showAdvanceNotification && (
+                    <span className="relative flex h-2 w-2 ml-0.5">
+                      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-400 opacity-75"></span>
+                      <span className="relative inline-flex rounded-full h-2 w-2 bg-rose-600"></span>
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
 
           {/* Small Pending / Credit Balance Badge */}
           {stats.totalPending > 0 ? (
@@ -664,15 +695,18 @@ export function PurchaseOrdersView({
       </div>
 
       {/* Bills / Returns Container */}
-      <div className="md:bg-galla-surface md:border md:border-galla-line md:rounded-[6px] md:overflow-hidden md:shadow-2xs bg-transparent border-0 rounded-none overflow-visible shadow-none">
+      <div
+        className={
+          isReturnsFilter
+            ? "bg-galla-surface border border-galla-line rounded-[6px] overflow-hidden shadow-2xs"
+            : "xl:bg-galla-surface xl:border xl:border-galla-line xl:rounded-[6px] xl:overflow-hidden xl:shadow-2xs bg-transparent border-0 rounded-none overflow-visible shadow-none"
+        }
+      >
         {isReturnsFilter ? (
           /* Returns List View - matching Expenses Tab style */
           <div className="divide-y divide-galla-line">
             {isLoading ? (
-              <div className="py-20 text-center text-galla-ink-soft font-sans text-[13px] flex items-center justify-center gap-2">
-                <Loader2 className="h-4 w-4 animate-spin text-galla-teal" />
-                <span>Loading returns...</span>
-              </div>
+              <ListRowSkeleton rows={6} />
             ) : paginatedReturnEntries.length === 0 ? (
               <div className="py-20 text-center text-galla-ink-soft font-sans text-[13px]">
                 No stock returns or replacements found matching your filter.
@@ -753,8 +787,8 @@ export function PurchaseOrdersView({
                       </div>
 
                       <div className="font-sans text-[12px] text-galla-ink-soft mt-1 flex items-center gap-1.5 flex-wrap">
-                        <span className="tabular-nums font-semibold text-galla-teal">
-                          #{formatDisplayNumber(po.purchaseOrderNumber)}
+                        <span className="tabular-nums text-[13px] font-normal text-galla-ink-soft">
+                          {formatDisplayNumber(po.purchaseOrderNumber)}
                         </span>
                         <span>&bull;</span>
                         <span className="text-galla-ink font-medium">
@@ -806,10 +840,10 @@ export function PurchaseOrdersView({
         ) : (
           /* Desktop Table View - All Bills */
           <div className="overflow-x-auto">
-            {/* Desktop Table View (Hidden on mobile) */}
-            <div className="hidden md:block min-w-[920px]">
+            {/* Desktop Table View (Visible on 1280px+) */}
+            <div className="hidden xl:block">
               {/* Desktop Table Header - Matching Orders Tab Layout */}
-              <div className="grid grid-cols-[115px_minmax(240px,1.5fr)_175px_140px_140px] gap-x-6 items-center px-[21px] py-[12px] bg-galla-paper/60 border-b border-galla-line text-[12px] font-medium text-galla-ink-soft">
+              <div className="grid grid-cols-[105px_minmax(210px,1.4fr)_165px_135px_135px] gap-x-4 items-center px-[21px] py-[12px] bg-galla-paper/60 border-b border-galla-line text-[12px] font-medium text-galla-ink-soft">
                 <span>Order / Bill</span>
                 <span>Supplier</span>
                 <span className="text-right">Settlement</span>
@@ -820,10 +854,7 @@ export function PurchaseOrdersView({
             {/* Table Rows */}
             <div className="divide-y divide-galla-line">
               {isLoading ? (
-                <div className="py-20 text-center text-galla-ink-soft font-sans text-[13px] flex items-center justify-center gap-2">
-                  <Loader2 className="h-4 w-4 animate-spin text-galla-teal" />
-                  <span>Loading purchase bills...</span>
-                </div>
+                <ListRowSkeleton rows={6} />
               ) : paginatedOrders.length === 0 ? (
                 <div className="py-20 text-center text-galla-ink-soft font-sans text-[13px]">
                   No purchase orders found matching your filter.
@@ -839,7 +870,6 @@ export function PurchaseOrdersView({
                   const isAdvancePurchase =
                     hasPendingDelivery &&
                     (po.settlementMode === "advance" ||
-                      po.settlementMode === "paid_full" ||
                       Boolean(po.expectedDeliveryDate) ||
                       Boolean(po.notes && /advance/i.test(po.notes)));
 
@@ -902,6 +932,16 @@ export function PurchaseOrdersView({
                           .join(", ")
                       : undefined;
 
+                  const isDeliveryContact = Boolean(isDeliveryToday || isDeliveryOverdue);
+                  const waMode: "delivery" | "payment_due" | "advance" = isDeliveryContact
+                    ? po.amountPending > 0
+                      ? "advance"
+                      : "delivery"
+                    : "payment_due";
+                  const waTitle = isDeliveryContact
+                    ? "Ask supplier for delivery / dispatch update via WhatsApp"
+                    : "Message supplier about pending bill payment via WhatsApp";
+
                   const waUrl = showContactOptions
                     ? getSupplierWhatsAppReminderUrl({
                         phone: po.supplierPhone,
@@ -917,8 +957,8 @@ export function PurchaseOrdersView({
                         amountPending: po.amountPending,
                         itemsSummary,
                         items: po.items,
-                        mode: isAdvancePurchase ? "advance" : isPendingPayment ? "payment_due" : "delivery",
-                        isAdvance: isAdvancePurchase,
+                        mode: waMode,
+                        isAdvance: isDeliveryContact,
                       })
                     : null;
 
@@ -928,11 +968,11 @@ export function PurchaseOrdersView({
                     <div
                       key={po.id}
                       onClick={() => setSelectedBillForDetails(po)}
-                      className="grid grid-cols-[115px_minmax(240px,1.5fr)_175px_140px_140px] gap-x-6 items-center px-[21px] py-[16px] hover:bg-galla-paper/50 transition-colors cursor-pointer group"
+                      className="grid grid-cols-[105px_minmax(210px,1.4fr)_165px_135px_135px] gap-x-4 items-center px-[21px] py-[16px] hover:bg-galla-paper/50 transition-colors cursor-pointer group"
                     >
                       {/* Column 1: Order / Bill */}
                       <div className="space-y-0.5">
-                        <span className="tabular-nums text-[13px] font-semibold text-galla-ink group-hover:text-galla-teal transition-colors block">
+                        <span className="tabular-nums text-[13px] font-normal text-galla-ink-soft block">
                           {formatDisplayNumber(po.purchaseOrderNumber)}
                         </span>
                         {po.dealerInvoiceNumber && (
@@ -981,14 +1021,14 @@ export function PurchaseOrdersView({
                               title={`Call ${po.supplierName}: ${po.supplierPhone}`}
                             >
                               <Phone className="h-3 w-3 shrink-0" />
-                              <span>{formatPhoneNumber(po.supplierPhone)}</span>
+                              <span>{po.supplierPhone}</span>
                             </a>
                           </div>
                         )}
 
                         {/* Order and Date & Time (Matching Orders Tab) */}
                         <div className="font-sans text-[12px] text-galla-ink-soft mt-0.5 truncate">
-                          Stock Purchase &bull; {formatOrderTime(po.createdAt || po.invoiceDate)}
+                          Stock Purchase &bull; {formatOrderTime(po.invoiceDate || po.createdAt)}
                         </div>
 
                         {/* Last Update */}
@@ -1111,7 +1151,7 @@ export function PurchaseOrdersView({
                                     target="_blank"
                                     rel="noopener noreferrer"
                                     className="inline-flex items-center gap-1 text-[11.5px] font-sans font-medium px-2 py-0.5 rounded-[4px] bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 transition-colors shadow-2xs cursor-pointer"
-                                    title="Send inquiry to supplier via WhatsApp"
+                                    title={waTitle}
                                   >
                                     <MessageSquare className="h-3 w-3 text-emerald-700 shrink-0" />
                                     <span>WhatsApp Msg</span>
@@ -1139,9 +1179,13 @@ export function PurchaseOrdersView({
 
                         return (
                           <div className="text-right">
-                            {/* Final Order Total - NEVER changes */}
+                            {/* Final Order Total */}
                             <div className="font-semibold text-[15px] text-galla-ink tabular-nums">
-                              {formatRupee(po.totalAmount)}
+                              {billStatus.statusKey === "advance" && po.totalAmount === 0 ? (
+                                <span className="text-galla-brass font-semibold">Price TBD</span>
+                              ) : (
+                                formatRupee(po.totalAmount)
+                              )}
                             </div>
                             {po.amountPending > 0 ? (
                               <div className="space-y-0.5 mt-0.5">
@@ -1178,9 +1222,23 @@ export function PurchaseOrdersView({
                                   )}
                                 </div>
                               </div>
+                            ) : billStatus.statusKey === "advance" ? (
+                              <div className="space-y-0.5 mt-0.5">
+                                <div className="font-sans text-[12px] text-galla-teal font-medium flex items-center justify-end gap-1 tabular-nums">
+                                  <span>{formatRupee(po.amountPaid)} adv.</span>
+                                  {(initialAdvanceMode || po.paymentMode) && (
+                                    <span className="capitalize text-[11px] font-normal px-1.5 py-0.5 rounded bg-galla-paper text-galla-ink-soft border border-galla-line/60">
+                                      {initialAdvanceMode || po.paymentMode}
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="font-sans text-[11px] text-amber-800 font-medium">
+                                  Delivery pending
+                                </div>
+                              </div>
                             ) : (
                               <div className="font-sans text-[12px] text-galla-ink-soft/80 mt-0.5 flex items-center justify-end gap-1">
-                                <span>{billStatus.pillStatus === "paid_full" ? "Paid in full" : "Settled"}</span>
+                                <span>Settled</span>
                                 {po.paymentMode && (
                                   <span className="capitalize text-[11px] font-normal px-1.5 py-0.5 rounded bg-galla-paper text-galla-ink-soft border border-galla-line/60">
                                     {po.paymentMode}
@@ -1211,12 +1269,14 @@ export function PurchaseOrdersView({
                             }}
                             className="px-3.5 py-1.5 rounded-[4px] bg-galla-teal hover:opacity-95 text-white font-sans text-[12px] font-medium shadow-xs transition-all cursor-pointer text-center shrink-0"
                             title={
-                              po.amountPending > 0
-                                ? `Settle ${formatRupee(po.amountPending)} remaining balance`
-                                : "Settle purchase order and receive stock"
+                              billStatus.statusKey === "advance"
+                                ? "Confirm delivery, update items/prices, and receive stock"
+                                : po.amountPending > 0
+                                  ? `Settle ${formatRupee(po.amountPending)} remaining balance`
+                                  : "Settle purchase order and receive stock"
                             }
                           >
-                            Settle
+                            {billStatus.statusKey === "advance" ? "Complete Order" : "Settle"}
                           </button>
                         ) : (
                           <span className="inline-flex items-center gap-1 font-sans text-[12px] text-emerald-700 font-medium px-2 py-1 shrink-0">
@@ -1232,13 +1292,16 @@ export function PurchaseOrdersView({
             </div>
           </div>
 
-          {/* Mobile Purchase Bill Cards (Visible on phones only) */}
-          <div className="block md:hidden space-y-3 p-1 pb-8">
+          {/* Mobile & Compact Laptop Purchase Bill Cards (Visible below 1280px) */}
+          <div
+            className={`xl:hidden p-1 pb-8 ${
+              !isLoading && paginatedOrders.length > 0
+                ? "grid grid-cols-1 md:grid-cols-2 gap-3"
+                : "space-y-3"
+            }`}
+          >
             {isLoading ? (
-              <div className="py-20 text-center text-galla-ink-soft font-sans text-[13px] flex items-center justify-center gap-2">
-                <Loader2 className="h-4 w-4 animate-spin text-galla-teal" />
-                <span>Loading purchase bills...</span>
-              </div>
+              <MobileCardSkeleton cards={4} />
             ) : paginatedOrders.length === 0 ? (
               <div className="p-12 text-center font-sans text-[13px] text-galla-ink-soft">
                 No purchase bills found matching current filter.
@@ -1253,6 +1316,25 @@ export function PurchaseOrdersView({
                 const targetDeliveryDate = hasPendingDelivery ? po.expectedDeliveryDate : undefined;
                 const targetDueDate = isPendingPayment ? po.dueDate : undefined;
 
+                const deliveryUrgency = targetDeliveryDate ? getBookingUrgency(targetDeliveryDate) : null;
+                const isDeliveryToday = hasPendingDelivery && deliveryUrgency?.tone === "today";
+                const isDeliveryOverdue = hasPendingDelivery && deliveryUrgency?.tone === "overdue";
+
+                const dueUrgency = isPendingPayment && targetDueDate ? getBookingUrgency(targetDueDate) : null;
+                const isPaymentDueToday = isPendingPayment && dueUrgency?.tone === "today";
+                const isPaymentOverdue = isPendingPayment && dueUrgency?.tone === "overdue";
+
+                const showContactOptions = Boolean(
+                  !isCompleted &&
+                    (isDeliveryToday || isDeliveryOverdue || isPaymentDueToday || isPaymentOverdue)
+                );
+
+                const isAdvancePurchase =
+                  hasPendingDelivery &&
+                  (po.settlementMode === "advance" ||
+                    Boolean(po.expectedDeliveryDate) ||
+                    Boolean(po.notes && /advance/i.test(po.notes)));
+
                 const itemsSummary =
                   po.items && po.items.length > 0
                     ? po.items
@@ -1263,19 +1345,35 @@ export function PurchaseOrdersView({
                         .join(", ")
                     : undefined;
 
-                const waUrl = getSupplierWhatsAppReminderUrl({
-                  phone: po.supplierPhone,
-                  supplierName: po.supplierName,
-                  salonName: salonName,
-                  poNumber: po.purchaseOrderNumber,
-                  dealerInvoiceNumber: po.dealerInvoiceNumber,
-                  deliveryDate: targetDeliveryDate,
-                  deliveryTime: po.deliveryTime,
-                  dueDate: targetDueDate,
-                  totalAmount: po.totalAmount,
-                  amountPaid: po.amountPaid,
-                  amountPending: po.amountPending,
-                });
+                const isDeliveryContact = Boolean(isDeliveryToday || isDeliveryOverdue);
+                const waMode: "delivery" | "payment_due" | "advance" = isDeliveryContact
+                  ? po.amountPending > 0
+                    ? "advance"
+                    : "delivery"
+                  : "payment_due";
+                const waTitle = isDeliveryContact
+                  ? "Ask supplier for delivery / dispatch update via WhatsApp"
+                  : "Message supplier about pending bill payment via WhatsApp";
+
+                const waUrl = showContactOptions
+                  ? getSupplierWhatsAppReminderUrl({
+                      phone: po.supplierPhone,
+                      supplierName: po.supplierName,
+                      salonName: salonName,
+                      poNumber: po.purchaseOrderNumber,
+                      dealerInvoiceNumber: po.dealerInvoiceNumber,
+                      deliveryDate: targetDeliveryDate,
+                      deliveryTime: po.deliveryTime,
+                      dueDate: targetDueDate,
+                      totalAmount: po.totalAmount,
+                      amountPaid: po.amountPaid,
+                      amountPending: po.amountPending,
+                      itemsSummary,
+                      items: po.items,
+                      mode: waMode,
+                      isAdvance: isDeliveryContact,
+                    })
+                  : null;
 
                 return (
                   <div
@@ -1290,19 +1388,113 @@ export function PurchaseOrdersView({
                           #{formatDisplayNumber(po.purchaseOrderNumber)}
                         </span>
                         <span className="text-[12px] text-galla-ink-soft truncate font-sans">
-                          {formatOrderTime(po.createdAt || po.invoiceDate)}
+                          {formatOrderTime(po.invoiceDate || po.createdAt)}
                         </span>
                       </div>
                       <StatusPill status={billStatus.pillStatus} customLabel={billStatus.label} />
                     </div>
 
-                    {/* Pending Delivery Highlight */}
-                    {hasPendingDelivery && (
-                      <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-[6px] bg-amber-50 border border-amber-200 text-amber-900 text-[11.5px] font-sans font-medium">
-                        <Truck className="h-3.5 w-3.5 text-amber-700 shrink-0" />
-                        <span>Delivery Expected: <strong>{targetDeliveryDate || "Pending from supplier"}</strong></span>
-                      </div>
-                    )}
+                    {/* Pending Delivery / Payment Due Date Interactive Badges */}
+                    {!isCompleted && (hasPendingDelivery || targetDeliveryDate || isPendingPayment || targetDueDate) && (() => {
+                      const isPendingBill = billStatus.statusKey === "pending";
+                      const deliveryDateStr = targetDeliveryDate ? formatBookingDate(targetDeliveryDate) : "";
+                      const deliveryTimeStr = po.deliveryTime ? formatAppointmentTime(po.deliveryTime) : null;
+                      const fullDeliverySlot = deliveryTimeStr ? `${deliveryDateStr}, ${deliveryTimeStr}` : deliveryDateStr;
+                      const deliveryBadgeStyle = isDeliveryToday
+                        ? "text-rose-800 bg-rose-50 border-rose-300 font-semibold shadow-xs"
+                        : isDeliveryOverdue
+                          ? "text-red-900 bg-red-100 border-red-300 font-semibold"
+                          : "text-galla-ink-soft bg-galla-paper border-galla-line/80 font-normal";
+                      const deliveryBadgeLabel = isDeliveryToday
+                        ? `Delivery Today (${fullDeliverySlot})`
+                        : isDeliveryOverdue
+                          ? `Delivery Overdue (${fullDeliverySlot})`
+                          : `Expected: ${fullDeliverySlot}`;
+
+                      const dueDateStr = targetDueDate ? formatBookingDate(targetDueDate) : "";
+                      const dueBadgeStyle = isPaymentDueToday
+                        ? "text-rose-800 bg-rose-50 border-rose-300 font-semibold"
+                        : isPaymentOverdue
+                          ? "text-red-900 bg-red-100 border-red-300 font-semibold"
+                          : "text-galla-ink-soft bg-galla-paper border-galla-line/80 font-normal";
+                      const dueBadgeLabel = isPaymentDueToday
+                        ? `Payment Due Today (${dueDateStr})`
+                        : isPaymentOverdue
+                          ? `Payment Overdue (${dueDateStr})`
+                          : `Due: ${dueDateStr}`;
+
+                      return (
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {targetDeliveryDate ? (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleOpenReschedule(po, "delivery");
+                              }}
+                              className={`inline-flex items-center gap-1 font-sans text-[11px] border px-2 py-0.5 rounded-[4px] shadow-2xs hover:opacity-85 transition-all cursor-pointer group ${deliveryBadgeStyle}`}
+                            >
+                              <Calendar className="h-3 w-3 shrink-0" />
+                              <span>{deliveryBadgeLabel}</span>
+                              <span className="text-[10px] opacity-75 underline ml-0.5 font-normal">
+                                Reschedule
+                              </span>
+                            </button>
+                          ) : hasPendingDelivery ? (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleOpenReschedule(po, "delivery");
+                              }}
+                              className="inline-flex items-center gap-1 font-sans text-[11px] text-amber-800 bg-amber-50/90 border border-amber-200/80 px-2 py-0.5 rounded-[4px] font-medium hover:bg-amber-100 transition-all cursor-pointer group"
+                            >
+                              <Calendar className="h-3 w-3 text-amber-700 shrink-0" />
+                              <span>Set Delivery Date</span>
+                              <span className="text-[10px] opacity-75 underline ml-0.5 font-normal">
+                                + Add
+                              </span>
+                            </button>
+                          ) : null}
+
+                          {isPendingPayment && (
+                            po.dueDate ? (
+                              targetDueDate !== targetDeliveryDate && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleOpenReschedule(po, "due_date");
+                                  }}
+                                  className={`inline-flex items-center gap-1 font-sans text-[11px] border px-2 py-0.5 rounded-[4px] shadow-2xs hover:opacity-85 transition-all cursor-pointer group ${dueBadgeStyle}`}
+                                >
+                                  <Clock className="h-3 w-3 shrink-0" />
+                                  <span>{dueBadgeLabel}</span>
+                                  <span className="text-[10px] opacity-75 underline ml-0.5 font-normal">
+                                    Reschedule
+                                  </span>
+                                </button>
+                              )
+                            ) : isPendingBill ? (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleOpenReschedule(po, "due_date");
+                                }}
+                                className="inline-flex items-center gap-1 font-sans text-[11px] text-amber-800 bg-amber-50/90 border border-amber-200/80 px-2 py-0.5 rounded-[4px] font-medium hover:bg-amber-100 transition-all cursor-pointer group"
+                              >
+                                <Clock className="h-3 w-3 text-amber-700 shrink-0" />
+                                <span>Set Due Date</span>
+                                <span className="text-[10px] opacity-75 underline ml-0.5 font-normal">
+                                  + Add
+                                </span>
+                              </button>
+                            ) : null
+                          )}
+                        </div>
+                      );
+                    })()}
 
                     {/* Supplier & Items */}
                     <div className="min-w-0">
@@ -1326,10 +1518,16 @@ export function PurchaseOrdersView({
                       <div className="flex items-center gap-3.5">
                         <div>
                           <span className="text-galla-ink-soft text-[10.5px] block font-medium">Total Bill</span>
-                          <span className="font-bold text-galla-ink tabular-nums text-[13px]">{formatRupee(po.totalAmount)}</span>
+                          <span className="font-bold text-galla-ink tabular-nums text-[13px]">
+                            {billStatus.statusKey === "advance" && po.totalAmount === 0
+                              ? "Price TBD"
+                              : formatRupee(po.totalAmount)}
+                          </span>
                         </div>
                         <div>
-                          <span className="text-galla-ink-soft text-[10.5px] block font-medium">Paid</span>
+                          <span className="text-galla-ink-soft text-[10.5px] block font-medium">
+                            {billStatus.statusKey === "advance" ? "Advance Paid" : "Paid"}
+                          </span>
                           <span className="font-semibold text-emerald-700 tabular-nums text-[13px]">{formatRupee(po.amountPaid)}</span>
                         </div>
                       </div>
@@ -1338,6 +1536,10 @@ export function PurchaseOrdersView({
                         <div className="text-right">
                           <span className="text-rose-700 font-semibold text-[10.5px] block">Pending Due</span>
                           <span className="font-bold text-rose-700 tabular-nums text-[13px]">{formatRupee(po.amountPending)}</span>
+                        </div>
+                      ) : billStatus.statusKey === "advance" ? (
+                        <div className="text-right">
+                          <span className="text-amber-800 font-semibold text-[11px] block">Awaiting Delivery</span>
                         </div>
                       ) : (
                         <div className="text-right">
@@ -1349,7 +1551,7 @@ export function PurchaseOrdersView({
                     {/* Actions Row */}
                     <div className="flex items-center justify-between gap-2 pt-2.5 border-t border-galla-line/50">
                       <div className="flex items-center gap-1.5">
-                        {po.supplierPhone && (
+                        {showContactOptions && po.supplierPhone && (
                           <a
                             href={`tel:${po.supplierPhone.replace(/\s+/g, "")}`}
                             onClick={(e) => e.stopPropagation()}
@@ -1360,17 +1562,17 @@ export function PurchaseOrdersView({
                             <span>Call</span>
                           </a>
                         )}
-                        {waUrl && po.supplierPhone && (
+                        {showContactOptions && waUrl && po.supplierPhone && (
                           <a
                             href={waUrl}
                             onClick={(e) => e.stopPropagation()}
                             target="_blank"
                             rel="noopener noreferrer"
                             className="inline-flex items-center gap-1 text-[11.5px] font-sans font-medium px-2.5 py-1.5 rounded-[5px] bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 text-emerald-800 transition-colors shadow-2xs active:scale-95"
-                            title="Send WhatsApp update to supplier"
+                            title={waTitle}
                           >
                             <MessageSquare className="h-3.5 w-3.5 text-emerald-700" />
-                            <span>WhatsApp</span>
+                            <span>WhatsApp Msg</span>
                           </a>
                         )}
                       </div>
@@ -1385,7 +1587,7 @@ export function PurchaseOrdersView({
                             }}
                             className="inline-flex items-center gap-1 text-[11.5px] font-sans font-semibold px-3 py-1.5 rounded-[5px] bg-galla-teal text-white hover:opacity-95 transition-opacity shadow-xs active:scale-95"
                           >
-                            Settle Bill
+                            {billStatus.statusKey === "advance" ? "Complete Order" : "Settle Bill"}
                           </button>
                         ) : (
                           <span className="inline-flex items-center gap-1 font-sans text-[12px] text-emerald-700 font-medium">
@@ -1455,7 +1657,7 @@ export function PurchaseOrdersView({
                   ? {
                       ...base,
                       supplierName: sup.name || base.supplierName,
-                      supplierPhone: sup.phone ? formatPhoneNumber(sup.phone) : base.supplierPhone,
+                      supplierPhone: sup.phone || base.supplierPhone,
                       supplierCompany: sup.companyName !== undefined ? sup.companyName : base.supplierCompany,
                     }
                   : base;
@@ -1480,7 +1682,7 @@ export function PurchaseOrdersView({
                   ? {
                       ...base,
                       supplierName: sup.name || base.supplierName,
-                      supplierPhone: sup.phone ? formatPhoneNumber(sup.phone) : base.supplierPhone,
+                      supplierPhone: sup.phone || base.supplierPhone,
                       supplierCompany: sup.companyName !== undefined ? sup.companyName : base.supplierCompany,
                     }
                   : base;
@@ -1503,6 +1705,7 @@ export function PurchaseOrdersView({
       <ReschedulePurchaseOrderModal
         po={reschedulingState?.po || null}
         mode={reschedulingState?.mode}
+        salonName={salonName}
         isOpen={Boolean(reschedulingState)}
         onClose={() => setReschedulingState(null)}
         onRescheduleSuccess={handleRescheduleSuccess}

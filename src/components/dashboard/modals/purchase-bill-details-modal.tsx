@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useMemo } from "react";
+import React, { useMemo, useState, useEffect } from "react";
+import { useRouter } from "next/navigation";
 import {
   X,
   ArrowLeft,
@@ -18,24 +19,34 @@ import {
   Clock,
   PackageCheck,
   RotateCcw,
+  Loader2,
 } from "lucide-react";
+import {
+  returnPurchaseOrderItemAction,
+  getPurchaseOrderByIdAction,
+} from "@/app/dashboard/actions";
 import {
   DashboardPurchaseOrder,
   DashboardPurchaseOrderPayment,
   DashboardPurchaseOrderReturn,
 } from "@/types/dashboard";
 import { StatusPill } from "@/components/dashboard/status-pill";
+import { GstBreakdownCard } from "@/components/dashboard/gst-breakdown-card";
 import {
   formatRupee,
-  formatPhoneNumber,
   formatBookingDate,
   formatAppointmentTime,
   getBookingUrgency,
   getSupplierWhatsAppReminderUrl,
+  getWhatsAppUrl,
   formatDisplayNumber,
   formatNoteDisplay,
   getBillStatus,
+  extractGstStateCode,
+  getGstStateInfo,
+  buildPurchaseBillBreakdown,
 } from "@/lib/utils";
+import { useUiLayer } from "@/lib/ui/layer-stack";
 
 function formatDateTime(dateStr?: string | Date | null): string | null {
   if (!dateStr) return null;
@@ -65,7 +76,7 @@ interface PurchaseBillDetailsModalProps {
 }
 
 export function PurchaseBillDetailsModal({
-  bill,
+  bill: billProp,
   isOpen,
   onClose,
   onOpenPayNow,
@@ -73,16 +84,34 @@ export function PurchaseBillDetailsModal({
   salonName,
   zIndex = "z-50",
 }: PurchaseBillDetailsModalProps) {
-  React.useEffect(() => {
-    if (!isOpen) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isOpen, onClose]);
+  const router = useRouter();
+  const [overrideBill, setOverrideBill] = useState<DashboardPurchaseOrder | null>(null);
+  const [returnTarget, setReturnTarget] = useState<{
+    productId: string;
+    productName: string;
+    maxQty: number;
+    unitCost: number;
+  } | null>(null);
+  const [returnQty, setReturnQty] = useState(1);
+  const [deductFromDue, setDeductFromDue] = useState(true);
+  const [returnPaymentMode, setReturnPaymentMode] = useState<"credit" | "cash" | "upi" | "bank_transfer" | "card">("credit");
+  const [returnNotes, setReturnNotes] = useState("");
+  const [returnSubmitting, setReturnSubmitting] = useState(false);
+  const [returnError, setReturnError] = useState<string | null>(null);
+  const [returnSuccessMsg, setReturnSuccessMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    setOverrideBill(null);
+    setReturnTarget(null);
+    setReturnError(null);
+    setReturnSuccessMsg(null);
+  }, [billProp?.id, isOpen]);
+
+  const bill = overrideBill && billProp && overrideBill.id === billProp.id ? overrideBill : billProp;
+  useUiLayer(isOpen, onClose, { disabled: returnSubmitting });
+  useUiLayer(Boolean(returnTarget), () => !returnSubmitting && setReturnTarget(null), {
+    disabled: returnSubmitting,
+  });
 
   React.useEffect(() => {
     if (!isOpen) return;
@@ -206,17 +235,13 @@ export function PurchaseBillDetailsModal({
       }
     });
 
-    return payments;
+    return payments.filter((p) => (Number(p.amount) || 0) !== 0);
   }, [bill, returnEvents]);
 
-  const waUrl = useMemo(() => {
-    if (!bill?.supplierPhone) return null;
-    const itemsSummary = (bill.items || [])
-      .map((item) => {
-        const qty = (item.quantityForSell || 0) + (item.quantityForUse || 0);
-        return `${item.productName} (${qty > 0 ? qty : 1} pcs @ ${formatRupee(item.purchaseCost)})`;
-      })
-      .join(", ");
+  const waInfo = useMemo(() => {
+    if (!bill?.supplierPhone) {
+      return { url: null, isPrefilled: false, title: "Open WhatsApp chat" };
+    }
 
     const billStatus = getBillStatus(bill);
     const isCompleted =
@@ -225,38 +250,53 @@ export function PurchaseBillDetailsModal({
       (bill.paymentStatus === "paid" && bill.stockAllocated !== false) ||
       (bill.amountPending <= 0 && bill.stockAllocated !== false);
     const hasPendingDelivery = !isCompleted && bill.stockAllocated === false;
-    const isAdvance =
-      !isCompleted &&
-      (bill.settlementMode === "advance" ||
-        bill.settlementMode === "paid_full" ||
-        bill.stockAllocated === false ||
-        Boolean(bill.expectedDeliveryDate) ||
-        Boolean(bill.notes && /advance/i.test(bill.notes)));
+    const hasPendingPayment = !isCompleted && bill.amountPending > 0;
 
-    let reminderMode: "delivery" | "advance" | "payment_due" | undefined = undefined;
-    if (hasPendingDelivery) {
-      reminderMode = "delivery";
-    } else if (bill.amountPending > 0) {
-      reminderMode = isAdvance ? "advance" : "payment_due";
+    // Completed / settled bills open a clean blank WhatsApp chat
+    if (isCompleted || (!hasPendingDelivery && !hasPendingPayment)) {
+      return {
+        url: getWhatsAppUrl(bill.supplierPhone),
+        isPrefilled: false,
+        title: "Open WhatsApp chat",
+      };
     }
 
-    return getSupplierWhatsAppReminderUrl({
-      phone: bill.supplierPhone,
-      supplierName: bill.supplierName,
-      salonName: salonName || "our salon",
-      poNumber: bill.purchaseOrderNumber,
-      dealerInvoiceNumber: bill.dealerInvoiceNumber,
-      deliveryDate: bill.expectedDeliveryDate,
-      deliveryTime: bill.deliveryTime,
-      dueDate: bill.dueDate,
-      totalAmount: bill.totalAmount,
-      amountPaid: bill.amountPaid,
-      amountPending: bill.amountPending,
-      itemsSummary,
-      items: bill.items,
-      mode: reminderMode,
-      isAdvance,
-    });
+    const itemsSummary = (bill.items || [])
+      .map((item) => {
+        const qty = (item.quantityForSell || 0) + (item.quantityForUse || 0);
+        return `${item.productName} (${qty > 0 ? qty : 1} pcs @ ${formatRupee(item.purchaseCost)})`;
+      })
+      .join(", ");
+
+    const reminderMode: "delivery" | "advance" | "payment_due" = hasPendingDelivery
+      ? bill.amountPending > 0
+        ? "advance"
+        : "delivery"
+      : "payment_due";
+
+    return {
+      url: getSupplierWhatsAppReminderUrl({
+        phone: bill.supplierPhone,
+        supplierName: bill.supplierName,
+        salonName: salonName || "our salon",
+        poNumber: bill.purchaseOrderNumber,
+        dealerInvoiceNumber: bill.dealerInvoiceNumber,
+        deliveryDate: hasPendingDelivery ? bill.expectedDeliveryDate : undefined,
+        deliveryTime: hasPendingDelivery ? bill.deliveryTime : undefined,
+        dueDate: hasPendingPayment ? bill.dueDate : undefined,
+        totalAmount: bill.totalAmount,
+        amountPaid: bill.amountPaid,
+        amountPending: bill.amountPending,
+        itemsSummary,
+        items: bill.items,
+        mode: reminderMode,
+        isAdvance: hasPendingDelivery,
+      }),
+      isPrefilled: true,
+      title: hasPendingDelivery
+        ? "Ask supplier for delivery / dispatch update via WhatsApp"
+        : "Message supplier about pending bill payment via WhatsApp",
+    };
   }, [bill, salonName]);
 
   if (!isOpen || !bill) return null;
@@ -280,25 +320,10 @@ export function PurchaseBillDetailsModal({
     return sum + Math.max(0, total - due);
   }, 0);
 
-  // Settlement payments (cash / upi / card / bank_transfer payments made after order creation)
-  const settlementPayments = (resolvedPayments || []).filter(
-    (p) =>
-      p.type === "settlement" &&
-      p.amount > 0 &&
-      p.paymentMode !== "credit" &&
-      p.paymentMode !== "reduce_due",
-  );
-
-  const totalSettlementPaid = settlementPayments.reduce(
-    (sum, p) => sum + p.amount,
-    0,
-  );
-
   // Initial payment made at order creation (FIXED to order placement)
   const initialPayment =
-    (resolvedPayments || []).find(
-      (p) => p.type === "initial" || p.type === "full_payment",
-    ) ||
+    (resolvedPayments || []).find((p) => p.type === "initial") ||
+    (resolvedPayments || []).find((p) => p.type === "full_payment") ||
     (resolvedPayments || []).find(
       (p) =>
         p.type !== "settlement" &&
@@ -310,6 +335,21 @@ export function PurchaseBillDetailsModal({
         p.paymentMode !== "credit" &&
         p.amount > 0,
     );
+
+  // Settlement payments (cash / upi / card / bank_transfer payments made after order creation)
+  const settlementPayments = (resolvedPayments || []).filter(
+    (p) =>
+      (p.type === "settlement" ||
+        (p !== initialPayment && p.type === "full_payment")) &&
+      p.amount > 0 &&
+      p.paymentMode !== "credit" &&
+      p.paymentMode !== "reduce_due",
+  );
+
+  const totalSettlementPaid = settlementPayments.reduce(
+    (sum, p) => sum + p.amount,
+    0,
+  );
 
   const initialAmountPaid =
     initialPayment && typeof initialPayment.amount === "number"
@@ -325,15 +365,6 @@ export function PurchaseBillDetailsModal({
         return sum + item.purchaseCost * (qty > 0 ? qty : 1);
       }, 0)
       : bill.totalAmount;
-
-  const priceDiff = bill.totalAmount - itemsTotalCost;
-  const hasDiscount = priceDiff < 0;
-  const hasExtraCharge = priceDiff > 0;
-  const discountAmount = Math.abs(priceDiff);
-  const extraChargeAmount = priceDiff;
-
-  // Initial Pending Due when order was placed (FIXED to order placement)
-  const initialPendingDue = Math.max(0, bill.totalAmount - initialAmountPaid);
 
   // Total Credit Applied (from supplier credit)
   const paymentsCreditApplied = (resolvedPayments || [])
@@ -354,12 +385,10 @@ export function PurchaseBillDetailsModal({
       : 0;
 
   const totalCreditApplied = Math.max(paymentsCreditApplied, ledgerCreditApplied);
-
-  // Current Payable Amount
-  const payableAmount = Math.max(
-    0,
-    initialPendingDue - totalDueDeductions - totalCreditApplied - totalSettlementPaid,
-  );
+  const oldDuesPaid =
+    bill.ledgerAdjustment && Number(bill.ledgerAdjustment) < 0
+      ? Math.abs(Number(bill.ledgerAdjustment))
+      : 0;
 
   const initials = bill.supplierName
     ? bill.supplierName
@@ -381,7 +410,6 @@ export function PurchaseBillDetailsModal({
   const isAdvance =
     !isCompleted &&
     (bill.settlementMode === "advance" ||
-      bill.settlementMode === "paid_full" ||
       bill.stockAllocated === false ||
       Boolean(bill.expectedDeliveryDate) ||
       Boolean(bill.notes && /advance/i.test(bill.notes)));
@@ -448,10 +476,10 @@ export function PurchaseBillDetailsModal({
         style: "bg-rose-50 text-rose-800 border-rose-200/90",
       };
     }
-    if (p.type === "initial") {
+    if (p.type === "full_payment") {
       return {
-        label: "Initial / Stock In",
-        style: "bg-amber-50 text-amber-800 border-amber-200/90",
+        label: "Full Payment",
+        style: "bg-galla-teal/10 text-galla-teal border-galla-teal/20",
       };
     }
     if (p.type === "settlement") {
@@ -461,9 +489,33 @@ export function PurchaseBillDetailsModal({
       };
     }
 
+    const isAdvanceOrder =
+      bill.settlementMode === "advance" ||
+      bill.stockAllocated === false ||
+      Boolean(bill.expectedDeliveryDate);
+
+    if (p.type === "initial") {
+      return {
+        label: isAdvanceOrder ? "Advance" : "Partial Paid",
+        style: "bg-amber-50 text-amber-800 border-amber-200/90",
+      };
+    }
+
+    if (
+      idx === 0 &&
+      total === 1 &&
+      isPaid &&
+      !isAdvanceOrder
+    ) {
+      return {
+        label: "Full Payment",
+        style: "bg-galla-teal/10 text-galla-teal border-galla-teal/20",
+      };
+    }
+
     if (idx === 0) {
       return {
-        label: "Advance / Initial",
+        label: isAdvanceOrder ? "Advance" : "Initial / Stock In",
         style: "bg-amber-50 text-amber-800 border-amber-200/90",
       };
     }
@@ -590,11 +642,20 @@ export function PurchaseBillDetailsModal({
                         <span>{bill.supplierCompany}</span>
                       </span>
                     )}
+                    {bill.supplierGstin && (
+                      <span className="inline-flex items-center text-[11px] font-mono px-2 py-0.5 rounded-[4px] bg-galla-teal-soft text-galla-teal border border-galla-teal/20">
+                        GSTIN: {bill.supplierGstin}
+                        {(() => {
+                          const st = getGstStateInfo(extractGstStateCode(bill.supplierGstin));
+                          return st ? ` (${st.name})` : "";
+                        })()}
+                      </span>
+                    )}
                   </div>
                   {bill.supplierPhone ? (
                     <div className="tabular-nums text-[13px] text-galla-ink-soft mt-0.5 flex items-center gap-1.5">
                       <Phone className="h-3.5 w-3.5 text-galla-teal" />
-                      <span>{formatPhoneNumber(bill.supplierPhone)}</span>
+                      <span>{bill.supplierPhone}</span>
                     </div>
                   ) : (
                     <div className="text-[12px] text-galla-ink-soft/70 italic mt-0.5">
@@ -614,16 +675,16 @@ export function PurchaseBillDetailsModal({
                     <Phone className="h-3.5 w-3.5 text-galla-teal" />
                     <span>Call</span>
                   </a>
-                  {waUrl && (
+                  {waInfo.url && (
                     <a
-                      href={waUrl}
+                      href={waInfo.url}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[5px] text-[12.5px] font-medium bg-emerald-50 text-emerald-800 border border-emerald-300 hover:bg-emerald-100 transition-all shadow-2xs"
-                      title="Send inquiry to supplier via WhatsApp"
+                      title={waInfo.title}
                     >
                       <MessageSquare className="h-3.5 w-3.5 text-emerald-700" />
-                      <span>WhatsApp Msg</span>
+                      <span>{waInfo.isPrefilled ? "WhatsApp Msg" : "WhatsApp"}</span>
                     </a>
                   )}
                 </div>
@@ -647,25 +708,29 @@ export function PurchaseBillDetailsModal({
                     ? "Pending / Payment Due"
                     : isAdvance
                       ? "Advance Order"
-                      : bill.settlementMode === "paid_full"
-                        ? "Paid in Full"
-                        : "Completed"}
+                      : "Completed"}
               </div>
             </div>
 
             {/* 3 Status/Timeline Blocks */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              {/* Block 1: Stock In Date */}
+              {/* Block 1: Bill Date & Recording Info */}
               <div className="p-3.5 bg-galla-paper/40 border border-galla-line/70 rounded-[6px] space-y-1">
                 <span className="text-[11.5px] font-medium text-galla-ink-soft flex items-center gap-1">
                   <Calendar className="h-3.5 w-3.5 text-galla-teal" />
-                  <span>Stock In Date &amp; Time</span>
+                  <span>Bill Date</span>
                 </span>
                 <div className="text-[13px] font-bold text-galla-ink">
-                  {formatDateTime(bill.createdAt || bill.invoiceDate) || "Recorded"}
+                  {formatDateTime(bill.invoiceDate || bill.createdAt) || "Recorded"}
                 </div>
                 <div className="text-[11px] text-galla-ink-soft">
-                  {bill.recordedBy ? `Recorded by ${bill.recordedBy}` : "Recorded in system"}
+                  {bill.createdAt &&
+                  bill.invoiceDate &&
+                  formatBookingDate(bill.invoiceDate) !== formatBookingDate(bill.createdAt)
+                    ? `Logged: ${formatBookingDate(bill.createdAt)}`
+                    : bill.recordedBy
+                      ? `Recorded by ${bill.recordedBy}`
+                      : "Recorded in system"}
                 </div>
               </div>
 
@@ -694,18 +759,24 @@ export function PurchaseBillDetailsModal({
               </div>
 
               {/* Block 3: Payment Status */}
-              <div className={`p-3.5 rounded-[6px] border space-y-1 ${isPaid
-                  ? "bg-emerald-50/50 border-emerald-200/80"
-                  : isPartial
-                    ? "bg-amber-50/50 border-amber-200/80"
-                    : "bg-rose-50/50 border-rose-200/80"
+              <div className={`p-3.5 rounded-[6px] border space-y-1 ${isAdvance && bill.totalAmount === 0
+                  ? "bg-amber-50/50 border-amber-200/80"
+                  : isPaid
+                    ? "bg-emerald-50/50 border-emerald-200/80"
+                    : isPartial
+                      ? "bg-amber-50/50 border-amber-200/80"
+                      : "bg-rose-50/50 border-rose-200/80"
                 }`}>
                 <span className="text-[11.5px] font-medium text-galla-ink-soft flex items-center gap-1">
                   <Wallet className="h-3.5 w-3.5 text-galla-teal" />
                   <span>Payment Status</span>
                 </span>
                 <div className="text-[13px] font-bold">
-                  {isPaid ? (
+                  {isAdvance && bill.totalAmount === 0 ? (
+                    <span className="text-amber-800">
+                      Advance Paid ({formatRupee(bill.amountPaid)}) &bull; Price TBD
+                    </span>
+                  ) : isPaid ? (
                     <span className="text-emerald-800">Fully Settled</span>
                   ) : isPartial ? (
                     <span className="text-amber-800">Partially Paid ({formatRupee(dueAmount)} due)</span>
@@ -838,6 +909,12 @@ export function PurchaseBillDetailsModal({
                     : (item.returnedQuantity || 0);
 
                   const isFullyReturned = returnedQty >= purchasedQty;
+                  const remainingReturnable = Math.max(0, purchasedQty - returnedQty - replacedQty);
+                  const canReturnGoodStock =
+                    bill.stockAllocated !== false &&
+                    !item.isReplacement &&
+                    remainingReturnable > 0 &&
+                    Boolean(item.productId);
 
                   return (
                     <div
@@ -869,7 +946,11 @@ export function PurchaseBillDetailsModal({
                         <div className="flex items-center gap-2 text-[12px] text-galla-ink-soft flex-wrap pl-9">
                           <span className="inline-flex items-center gap-1 bg-galla-paper px-2 py-0.5 rounded-[4px] border border-galla-line/70 text-galla-ink font-medium">
                             <span className="text-galla-ink-soft text-[11px]">Price:</span>
-                            <strong className="tabular-nums text-galla-ink">{formatRupee(item.purchaseCost)}</strong>
+                            <strong className="tabular-nums text-galla-ink">
+                              {isAdvance && item.purchaseCost === 0 && !item.isReplacement
+                                ? "TBD"
+                                : formatRupee(item.purchaseCost)}
+                            </strong>
                           </span>
 
                           <span className="inline-flex items-center gap-1 bg-galla-paper px-2 py-0.5 rounded-[4px] border border-galla-line/70 text-galla-ink font-medium">
@@ -877,22 +958,63 @@ export function PurchaseBillDetailsModal({
                             <strong className="tabular-nums text-galla-ink">{purchasedQty} pcs</strong>
                           </span>
 
+                          {item.hsnCode && (
+                            <span className="inline-flex items-center gap-1 bg-galla-paper px-2 py-0.5 rounded-[4px] border border-galla-line/70 text-galla-ink font-mono text-[11px]">
+                              HSN: {item.hsnCode}
+                            </span>
+                          )}
+
                           {item.quantityForSell > 0 && item.quantityForUse > 0 && (
                             <span className="text-[11.5px] text-galla-ink-soft">
                               ({item.quantityForSell} retail + {item.quantityForUse} salon)
                             </span>
                           )}
+
+                          {Boolean(item.gstPercent && item.gstPercent > 0 && (item.gstAmount ?? 0) > 0) && (
+                            <span className="inline-flex items-center gap-1 bg-amber-50/80 px-2 py-0.5 rounded-[4px] border border-amber-200/80 text-amber-900 text-[11px] font-medium tabular-nums">
+                              {item.gstTaxType === "igst"
+                                ? `IGST ${item.igstPercent ?? item.gstPercent}% (${formatRupee(item.igstAmount || item.gstAmount || 0)})`
+                                : item.gstTaxType === "cgst_sgst"
+                                  ? `CGST ${item.cgstPercent ?? item.gstPercent! / 2}% + ${bill.gstBreakdown?.usesUtgst ? "UTGST" : "SGST"} ${item.sgstPercent ?? item.gstPercent! / 2}% (${formatRupee(item.gstAmount || 0)})`
+                                  : `GST ${item.gstPercent}%${item.gstIncluded ? " (incl.)" : ""}`}
+                            </span>
+                          )}
                         </div>
                       </div>
 
-                      <div className="text-right shrink-0 pl-9 sm:pl-0">
-                        <div className="text-[11px] text-galla-ink-soft font-medium">Line Total</div>
-                        <div className="text-[16px] font-bold text-galla-ink tabular-nums">
-                          {formatRupee(purchasedQty * item.purchaseCost)}
+                      <div className="text-right shrink-0 pl-9 sm:pl-0 flex sm:flex-col items-center sm:items-end justify-between gap-2">
+                        <div>
+                          <div className="text-[11px] text-galla-ink-soft font-medium">Line Total</div>
+                          <div className="text-[16px] font-bold text-galla-ink tabular-nums">
+                            {formatRupee(purchasedQty * item.purchaseCost)}
+                          </div>
+                          <div className="text-[11.5px] text-galla-ink-soft tabular-nums">
+                            {purchasedQty} &times; {formatRupee(item.purchaseCost)}
+                          </div>
                         </div>
-                        <div className="text-[11.5px] text-galla-ink-soft tabular-nums">
-                          {purchasedQty} &times; {formatRupee(item.purchaseCost)}
-                        </div>
+                        {canReturnGoodStock && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setReturnError(null);
+                              setReturnSuccessMsg(null);
+                              setReturnTarget({
+                                productId: String(item.productId),
+                                productName: item.productName,
+                                maxQty: remainingReturnable,
+                                unitCost: item.purchaseCost,
+                              });
+                              setReturnQty(1);
+                              setDeductFromDue(dueAmount > 0);
+                              setReturnPaymentMode("credit");
+                              setReturnNotes("");
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[5px] border border-galla-line bg-galla-surface hover:border-galla-teal hover:text-galla-teal text-galla-ink text-[11.5px] font-medium transition-colors cursor-pointer"
+                          >
+                            <RotateCcw className="h-3 w-3" />
+                            <span>Return Stock</span>
+                          </button>
+                        )}
                       </div>
                     </div>
                   );
@@ -903,6 +1025,178 @@ export function PurchaseBillDetailsModal({
                   <span className="text-[15px] font-semibold text-galla-ink tabular-nums">
                     {formatRupee(itemsTotalCost)}
                   </span>
+                </div>
+              )}
+
+              {returnSuccessMsg && (
+                <div className="p-3 rounded-[6px] bg-emerald-50 border border-emerald-200 text-emerald-900 text-[12.5px] font-medium flex items-center gap-2">
+                  <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
+                  <span>{returnSuccessMsg}</span>
+                </div>
+              )}
+
+              {returnTarget && (
+                <div className="p-4 rounded-[6px] border border-galla-teal/40 bg-galla-paper/50 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <h4 className="text-[13px] font-bold text-galla-ink">
+                        Return Sealed Stock to Supplier — {returnTarget.productName}
+                      </h4>
+                      <p className="text-[11.5px] text-galla-ink-soft">
+                        Deducts undamaged retail pieces from shelf stock and updates supplier dues/credits ({returnTarget.maxQty} max on this bill).
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={returnSubmitting}
+                      onClick={() => {
+                        setReturnTarget(null);
+                        setReturnError(null);
+                      }}
+                      className="p-1 text-galla-ink-soft hover:text-galla-ink cursor-pointer"
+                      aria-label="Cancel stock return"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
+
+                  {returnError && (
+                    <div
+                      role="alert"
+                      className="p-2.5 rounded-[5px] bg-red-50 border border-red-200 text-red-900 text-[12px] font-medium"
+                    >
+                      {returnError}
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[11.5px] font-medium text-galla-ink mb-1">
+                        Quantity to Return (pcs)
+                      </label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={returnTarget.maxQty}
+                        step={1}
+                        disabled={returnSubmitting}
+                        value={returnQty}
+                        onChange={(e) => {
+                          const v = parseInt(e.target.value, 10);
+                          setReturnQty(Number.isNaN(v) ? 1 : Math.max(1, Math.min(returnTarget.maxQty, v)));
+                        }}
+                        className="w-full px-3 py-1.5 rounded-[5px] border border-galla-line bg-galla-surface text-[13px] text-galla-ink outline-none focus:border-galla-teal tabular-nums"
+                      />
+                      <p className="text-[11px] text-galla-ink-soft mt-1 tabular-nums">
+                        Return value: <strong className="text-galla-ink">{formatRupee(returnQty * returnTarget.unitCost)}</strong>
+                      </p>
+                    </div>
+
+                    <div>
+                      <label className="block text-[11.5px] font-medium text-galla-ink mb-1">
+                        Excess / Refund Mode
+                      </label>
+                      <select
+                        disabled={returnSubmitting}
+                        value={returnPaymentMode}
+                        onChange={(e) => setReturnPaymentMode(e.target.value as any)}
+                        className="w-full px-3 py-1.5 rounded-[5px] border border-galla-line bg-galla-surface text-[13px] text-galla-ink outline-none focus:border-galla-teal"
+                      >
+                        <option value="credit">Supplier Balance Credit</option>
+                        <option value="cash">Cash Refund Received</option>
+                        <option value="upi">UPI Refund Received</option>
+                        <option value="bank_transfer">Bank Transfer Received</option>
+                        <option value="card">Card Refund Received</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  {dueAmount > 0 && (
+                    <label className="flex items-center gap-2 text-[12.5px] text-galla-ink cursor-pointer">
+                      <input
+                        type="checkbox"
+                        disabled={returnSubmitting}
+                        checked={deductFromDue}
+                        onChange={(e) => setDeductFromDue(e.target.checked)}
+                        className="rounded border-galla-line accent-galla-teal"
+                      />
+                      <span>
+                        Deduct from pending bill due first ({formatRupee(Math.min(dueAmount, returnQty * returnTarget.unitCost))} of {formatRupee(dueAmount)} due)
+                      </span>
+                    </label>
+                  )}
+
+                  <div>
+                    <label className="block text-[11.5px] font-medium text-galla-ink mb-1">
+                      Reason / Notes (Optional)
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={250}
+                      disabled={returnSubmitting}
+                      value={returnNotes}
+                      onChange={(e) => setReturnNotes(e.target.value)}
+                      placeholder="e.g., Overstocked sealed pack returned"
+                      className="w-full px-3 py-1.5 rounded-[5px] border border-galla-line bg-galla-surface text-[13px] text-galla-ink outline-none focus:border-galla-teal"
+                    />
+                  </div>
+
+                  <div className="flex items-center justify-end gap-2 pt-1">
+                    <button
+                      type="button"
+                      disabled={returnSubmitting}
+                      onClick={() => {
+                        setReturnTarget(null);
+                        setReturnError(null);
+                      }}
+                      className="px-3 py-1.5 rounded-[5px] border border-galla-line bg-galla-surface text-[12px] font-medium text-galla-ink hover:bg-galla-paper cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      disabled={returnSubmitting}
+                      onClick={async () => {
+                        setReturnError(null);
+                        setReturnSubmitting(true);
+                        try {
+                          const res = await returnPurchaseOrderItemAction(
+                            bill.id || bill.purchaseOrderNumber,
+                            returnTarget.productId,
+                            returnQty,
+                            "sellStock",
+                            "reduce_due",
+                            returnNotes.trim() || undefined,
+                            {
+                              deductFromDue,
+                              paymentMode: returnPaymentMode,
+                            },
+                          );
+                          if (!res.success) {
+                            setReturnError(res.error || "Failed to return stock to supplier.");
+                            return;
+                          }
+                          const refreshed = await getPurchaseOrderByIdAction(bill.id || bill.purchaseOrderNumber);
+                          if (refreshed.success && refreshed.purchaseOrder) {
+                            setOverrideBill(refreshed.purchaseOrder);
+                          }
+                          setReturnSuccessMsg(
+                            `Returned ${returnQty}x ${returnTarget.productName} (${formatRupee(returnQty * returnTarget.unitCost)}) to supplier.`,
+                          );
+                          setReturnTarget(null);
+                          router.refresh();
+                        } catch {
+                          setReturnError("A network error occurred while processing the return.");
+                        } finally {
+                          setReturnSubmitting(false);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-[5px] bg-galla-teal hover:bg-galla-teal/90 text-white text-[12px] font-semibold cursor-pointer disabled:opacity-50"
+                    >
+                      {returnSubmitting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                      <span>Confirm Stock Return</span>
+                    </button>
+                  </div>
                 </div>
               )}
 
@@ -1103,134 +1397,128 @@ export function PurchaseBillDetailsModal({
               />
             </div>
 
-            <div className="space-y-2.5 text-[13px] pt-1">
-              {/* 1. Products Subtotal */}
-              <div className="flex justify-between text-galla-ink-soft">
-                <span>Products Subtotal:</span>
-                <span className="tabular-nums font-semibold text-galla-ink">
-                  {formatRupee(itemsTotalCost)}
-                </span>
-              </div>
-
-              {/* 2. Extra Charge or Discount */}
-              {hasDiscount && (
-                <div className="flex justify-between text-emerald-700 font-medium">
-                  <span>Discount:</span>
-                  <span className="tabular-nums font-semibold">
-                    -{formatRupee(discountAmount)}
-                  </span>
-                </div>
-              )}
-              {hasExtraCharge && (
-                <div className="flex justify-between text-amber-700 font-medium">
-                  <span>Extra Charge:</span>
-                  <span className="tabular-nums font-semibold">
-                    +{formatRupee(extraChargeAmount)}
-                  </span>
-                </div>
+            <div className="space-y-2 text-[13px] pt-1">
+              {/* GST Tax Breakdown (when GST applies) */}
+              {bill.gstBreakdown && bill.gstBreakdown.totalGstAmount > 0 && (
+                <GstBreakdownCard
+                  supplyType={bill.gstBreakdown.supplyType}
+                  usesUtgst={bill.gstBreakdown.usesUtgst}
+                  totalTaxableAmount={bill.gstBreakdown.totalTaxableAmount}
+                  totalCgstAmount={bill.gstBreakdown.totalCgstAmount}
+                  totalSgstAmount={bill.gstBreakdown.totalSgstAmount}
+                  totalIgstAmount={bill.gstBreakdown.totalIgstAmount}
+                  className="mb-2"
+                />
               )}
 
-              {Boolean(bill.ledgerAdjustment) && bill.ledgerAdjustment! < 0 && (
-                <div className="flex justify-between text-blue-700 font-medium">
-                  <span>Old Dues Paid:</span>
-                  <span className="tabular-nums font-semibold">
-                    +{formatRupee(Math.abs(bill.ledgerAdjustment!))}
-                  </span>
-                </div>
-              )}
+              {(() => {
+                const purchaseBreakdown = buildPurchaseBillBreakdown({
+                  itemsTotalCost,
+                  totalAmount: bill.totalAmount,
+                  initialAmountPaid,
+                  initialPaymentMode,
+                  settlementPayments,
+                  creditApplied: totalCreditApplied,
+                  oldDuesPaid,
+                  dueDeductions: totalDueDeductions,
+                  dueAmount,
+                  isAdvancePendingDelivery: bill.stockAllocated === false,
+                  amountPaidTotal: bill.amountPaid || 0,
+                });
 
-              {/* 3. Total Bill */}
-              <div className="pt-2 border-t border-galla-line flex justify-between items-center text-[15px] font-bold text-galla-ink">
-                <span>Total Bill:</span>
-                <span className="tabular-nums">
-                  {formatRupee(bill.totalAmount)}
-                </span>
-              </div>
+                const h = purchaseBreakdown.highlight;
+                const highlightToneClass =
+                  h.tone === "emerald"
+                    ? "text-emerald-800"
+                    : h.tone === "amber"
+                      ? "text-amber-900"
+                      : h.tone === "rose"
+                        ? "text-rose-700"
+                        : "text-galla-ink";
+                const boxClass = h.boxed
+                  ? h.tone === "emerald"
+                    ? "bg-emerald-50/70 px-3 py-2 rounded-[6px] border border-emerald-200/80"
+                    : h.tone === "amber"
+                      ? "bg-amber-50/70 px-3 py-2 rounded-[6px] border border-amber-200/80"
+                      : "bg-galla-paper/60 px-3 py-2 rounded-[6px] border border-galla-line"
+                  : purchaseBreakdown.rows.length > 0
+                    ? "pt-2.5 mt-1 border-t border-galla-line"
+                    : "pt-1";
 
-              {/* 4. Amount Paid (at Order Creation) */}
-              <div className="flex justify-between items-center text-emerald-700 font-medium pt-0.5">
-                <span className="inline-flex items-center gap-1.5">
-                  <Wallet className="h-3.5 w-3.5" />
-                  <span>Amount Paid:</span>
-                  {initialPaymentMode && (
-                    <span className="text-[11px] font-medium px-1.5 py-0.5 rounded-[4px] bg-galla-paper text-galla-ink-soft border border-galla-line/60 uppercase">
-                      {initialPaymentMode}
-                    </span>
-                  )}
-                </span>
-                <span className="tabular-nums font-semibold">
-                  {formatRupee(initialAmountPaid)}
-                </span>
-              </div>
+                return (
+                  <>
+                    {purchaseBreakdown.rows.map((row, idx) => {
+                      const labelToneClass =
+                        row.tone === "emerald"
+                          ? "text-emerald-700 font-medium"
+                          : row.tone === "amber"
+                            ? "text-amber-800 font-medium"
+                            : row.tone === "rose"
+                              ? "text-rose-700 font-medium"
+                              : row.tone === "muted"
+                                ? "text-galla-ink-soft"
+                                : "text-galla-ink";
+                      const valueToneClass =
+                        row.tone === "emerald"
+                          ? "text-emerald-700 font-semibold"
+                          : row.tone === "amber"
+                            ? "text-amber-800 font-semibold"
+                            : row.tone === "rose"
+                              ? "text-rose-700 font-semibold"
+                              : row.bold
+                                ? "text-galla-ink font-semibold"
+                                : "text-galla-ink font-medium";
 
-              {/* 5. Pending Due (at Order Creation) */}
-              <div className="flex justify-between items-center text-galla-ink-soft">
-                <span>Pending Due:</span>
-                <span className={`tabular-nums font-semibold ${initialPendingDue > 0 ? "text-galla-ink" : "text-emerald-700"}`}>
-                  {formatRupee(initialPendingDue)}
-                </span>
-              </div>
+                      return (
+                        <div
+                          key={`${row.label}-${idx}`}
+                          className={`flex justify-between items-baseline gap-3 text-[13px] ${
+                            row.dividerBefore ? "pt-2 mt-1 border-t border-galla-line/70" : ""
+                          }`}
+                        >
+                          <span className={`inline-flex items-center gap-1.5 ${labelToneClass} ${row.bold ? "font-semibold" : ""}`}>
+                            <span>{row.label}</span>
+                            {row.badge && (
+                              <span className="text-[10.5px] font-medium px-1.5 py-0.2 rounded-[4px] bg-galla-paper text-galla-ink-soft border border-galla-line/60 uppercase">
+                                {row.badge}
+                              </span>
+                            )}
+                          </span>
+                          <span className={`tabular-nums shrink-0 ${valueToneClass}`}>
+                            {row.value}
+                          </span>
+                        </div>
+                      );
+                    })}
 
-              {/* Credit Applied (from Supplier Credit Balance) */}
-              {totalCreditApplied > 0 && (
-                <div className="flex justify-between items-center text-blue-700 font-medium">
-                  <span>Credit Applied:</span>
-                  <span className="tabular-nums font-semibold">
-                    -{formatRupee(totalCreditApplied)}
-                  </span>
-                </div>
-              )}
+                    <div
+                      className={`flex justify-between items-baseline gap-3 text-[15px] font-bold ${highlightToneClass} ${boxClass}`}
+                    >
+                      <span>{h.label}</span>
+                      <span className="tabular-nums shrink-0">{h.value}</span>
+                    </div>
 
-              {/* 6. Returns (Due Deductions) */}
-              {totalDueDeductions > 0 && (
-                <div className="flex justify-between items-center text-purple-700 font-medium">
-                  <span>Returns (Due Deductions):</span>
-                  <span className="tabular-nums font-semibold">
-                    -{formatRupee(totalDueDeductions)}
-                  </span>
-                </div>
-              )}
-
-              {/* Settlement Paid */}
-              {settlementPayments.length > 0 ? (
-                settlementPayments.map((sp, idx) => (
-                  <div key={idx} className="flex justify-between items-center text-emerald-700 font-medium">
-                    <span className="inline-flex items-center gap-1.5">
-                      <span>Settlement Paid:</span>
-                      {sp.paymentMode && (
-                        <span className="text-[11px] font-medium px-1.5 py-0.5 rounded-[4px] bg-galla-paper text-galla-ink-soft border border-galla-line/60 uppercase">
-                          {sp.paymentMode}
-                        </span>
-                      )}
-                    </span>
-                    <span className="tabular-nums font-semibold">
-                      -{formatRupee(sp.amount)}
-                    </span>
-                  </div>
-                ))
-              ) : totalSettlementPaid > 0 ? (
-                <div className="flex justify-between items-center text-emerald-700 font-medium">
-                  <span className="inline-flex items-center gap-1.5">
-                    <span>Settlement Paid:</span>
-                    {bill.paymentMode && (
-                      <span className="text-[11px] font-medium px-1.5 py-0.5 rounded-[4px] bg-galla-paper text-galla-ink-soft border border-galla-line/60 uppercase">
-                        {bill.paymentMode}
-                      </span>
+                    {purchaseBreakdown.statusNote && (
+                      <div
+                        className={`flex items-center gap-1.5 text-[13px] pt-0.5 ${
+                          purchaseBreakdown.statusNote.tone === "emerald"
+                            ? "text-emerald-700 font-medium"
+                            : purchaseBreakdown.statusNote.tone === "amber"
+                              ? "text-amber-800 font-medium"
+                              : purchaseBreakdown.statusNote.tone === "rose"
+                                ? "text-rose-700 font-medium"
+                                : "text-galla-ink-soft"
+                        }`}
+                      >
+                        {purchaseBreakdown.statusNote.tone === "emerald" && (
+                          <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                        )}
+                        <span>{purchaseBreakdown.statusNote.text}</span>
+                      </div>
                     )}
-                  </span>
-                  <span className="tabular-nums font-semibold">
-                    -{formatRupee(totalSettlementPaid)}
-                  </span>
-                </div>
-              ) : null}
-
-              {/* 7. Payable */}
-              <div className={`pt-2 border-t border-galla-line flex justify-between items-center text-[15px] font-bold ${payableAmount > 0 ? "text-rose-700" : "text-emerald-800"}`}>
-                <span>Payable:</span>
-                <span className="tabular-nums">
-                  {payableAmount > 0 ? formatRupee(payableAmount) : "₹0 (Fully Cleared)"}
-                </span>
-              </div>
+                  </>
+                );
+              })()}
             </div>
           </section>
 
@@ -1331,13 +1619,13 @@ export function PurchaseBillDetailsModal({
           {/* Card 3: Action Buttons */}
           <section className="bg-galla-surface border border-galla-line rounded-[8px] p-5 shadow-xs space-y-3">
             <div className="text-[12px] text-galla-ink-soft pb-1">
-              {isDue ? (
+              {bill.stockAllocated === false ? (
+                <span className="text-amber-800 font-medium">
+                  Advance paid ({formatRupee(bill.amountPaid)}) &bull; Delivery awaiting completion
+                </span>
+              ) : isDue ? (
                 <span className="text-amber-800 font-medium">
                   Supplier has {formatRupee(dueAmount)} remaining due
-                </span>
-              ) : bill.stockAllocated === false ? (
-                <span className="text-amber-800 font-medium">
-                  Paid in full &bull; Delivery awaiting settlement
                 </span>
               ) : (
                 <span className="text-emerald-700 font-medium">
@@ -1358,7 +1646,11 @@ export function PurchaseBillDetailsModal({
               >
                 <CheckCircle2 className="h-4 w-4" />
                 <span>
-                  {isDue ? `Settle Bill (${formatRupee(dueAmount)})` : "Settle Bill"}
+                  {bill.stockAllocated === false
+                    ? "Complete Order & Receive Stock"
+                    : isDue
+                      ? `Settle Bill (${formatRupee(dueAmount)})`
+                      : "Settle Bill"}
                 </span>
               </button>
             )}

@@ -4,52 +4,146 @@ import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import bcrypt from "bcryptjs";
 import crypto from "crypto";
-import { SignJWT } from "jose";
+import { SignJWT, jwtVerify } from "jose";
 import { connectToDatabase } from "@/lib/db/mongodb";
 import SuperAdmin from "@/lib/db/models/super-admin.model";
 import Tenant from "@/lib/db/models/tenant.model";
 import User from "@/lib/db/models/user.model";
+import Order from "@/lib/db/models/order.model";
+import Product from "@/lib/db/models/product.model";
+import Service from "@/lib/db/models/service.model";
 import { Counter } from "@/lib/db/models/counter.model";
-import { signHqSession, HQ_COOKIE_NAME, getHqSession, ADMIN_SECRET, verifyHqSession } from "@/lib/auth/admin-auth";
+import { SubscriptionEvent } from "@/lib/db/models/subscription-event.model";
+import { AdminAuditLog } from "@/lib/db/models/admin-audit-log.model";
+import { ImpersonationNonce } from "@/lib/db/models/impersonation-nonce.model";
+import { PlanCatalog } from "@/lib/db/models/plan-catalog.model";
+import { FeatureCatalog } from "@/lib/db/models/feature-catalog.model";
+import { ensureCatalogSeeded } from "@/lib/features/feature-registry";
 import {
-  checkHqLoginRateLimit,
-  recordFailedHqLogin,
-  resetHqLoginRateLimit,
+  isEntitlementActive,
+  resolveEffectivePlanKey,
+  resolveTenantFeatures,
+} from "@/lib/features/feature-gate";
+import {
+  calculateRechargeExpiry,
+  calculateRefundExpiryRollback,
+  getSignedEventRevenueInr,
+} from "@/lib/subscriptions/recharge-calc";
+import {
+  signHqSession,
+  signHqImpersonationToken,
+  HQ_COOKIE_NAME,
+  getHqSession,
+  getHqCookieName,
+  isHqSecureRequest,
+  setHqSessionCookie,
+  clearHqSessionCookie,
+  recordAdminAuditLog,
+  ADMIN_SECRET,
+  verifyHqSession,
+} from "@/lib/auth/admin-auth";
+import { hqExternalPath, resolveSalonOriginFromHost } from "@/lib/auth/hq-host";
+import {
+  checkHqLoginRateLimitAsync,
+  recordFailedHqLoginAsync,
+  resetHqLoginRateLimitAsync,
+  resetEmailLoginRateLimitAsync,
+  checkProvisionOtpRateLimitAsync,
+  recordFailedProvisionOtpAsync,
+  resetProvisionOtpRateLimitAsync,
+  checkPasswordResetRateLimitAsync,
+  recordFailedPasswordResetAsync,
+  resetPasswordResetRateLimitAsync,
+  checkPasswordResetSendRateLimitAsync,
+  recordPasswordResetSendAsync,
+  unlockTenantRateLimitsAsync,
 } from "@/lib/auth/rate-limiter";
+import {
+  provisionTenantSchema,
+  verifyProvisionOtpSchema,
+  hqRequestResetOtpSchema,
+  hqVerifyResetOtpSchema,
+  hqCompleteResetSchema,
+  hqUpdateTenantSchema,
+  hqToggleStatusSchema,
+  hqImpersonateSchema,
+  hqRechargeTenantSchema,
+  hqToggleTenantFeatureSchema,
+  hqUpsertPlanSchema,
+  hqUpsertFeatureSchema,
+  hqRefundEventSchema,
+  type ProvisionTenantValidatedInput,
+} from "@/lib/validations/auth";
+import {
+  sendBillingEmail,
+  sendEmail,
+  sendNotificationEmail,
+  sendProvisionOtpEmail,
+  sendWelcomeEmail,
+} from "@/lib/email/email-service";
+import { renderNotificationEmail } from "@/lib/email/templates/notification-template";
+import { renderOtpEmail } from "@/lib/email/templates/otp-template";
 import { revalidatePath } from "next/cache";
+import { formatPhoneNumber } from "@/lib/utils";
 
 async function getClientIp(): Promise<string> {
   const headerList = await headers();
-  return (
-    headerList.get("x-forwarded-for")?.split(",")[0]?.trim() || "127.0.0.1"
-  );
+  const realIp = headerList.get("x-real-ip")?.trim();
+  if (realIp) return realIp;
+  const vercelIp = headerList.get("x-vercel-forwarded-for")?.split(",")[0]?.trim();
+  if (vercelIp) return vercelIp;
+  const forwarded = headerList.get("x-forwarded-for")
+    ?.split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return (forwarded && forwarded.length > 0 ? forwarded[0] : null) || "127.0.0.1";
 }
 
 // ─── Auth ────────────────────────────────────────────────────────────────────
 
+export async function getHqLoginLockStatusAction(): Promise<{
+  locked: boolean;
+  retryAfterSeconds: number;
+}> {
+  try {
+    const ip = await getClientIp();
+    const status = await checkHqLoginRateLimitAsync(ip);
+    return {
+      locked: !status.allowed,
+      retryAfterSeconds: status.allowed ? 0 : status.retryAfterSeconds,
+    };
+  } catch {
+    return { locked: false, retryAfterSeconds: 0 };
+  }
+}
+
 export async function hqLoginAction(email: string, password: string) {
   try {
     const ip = await getClientIp();
-    const rateCheck = checkHqLoginRateLimit(ip);
+    const rateCheck = await checkHqLoginRateLimitAsync(ip);
     if (!rateCheck.allowed) {
       const mins = Math.ceil(rateCheck.retryAfterSeconds / 60);
       return {
         success: false,
         error: `Too many failed attempts. Admin portal is locked for ${mins} minute(s).`,
+        retryAfterSeconds: rateCheck.retryAfterSeconds,
       };
     }
 
     await connectToDatabase();
     const cleanEmail = email.toLowerCase().trim();
-    const admin = await SuperAdmin.findOne({ email: cleanEmail });
+    const admin = await SuperAdmin.findOne({ email: cleanEmail })
+      .select("email passwordHash role isActive")
+      .lean();
 
     if (!admin || !admin.isActive) {
-      const fail = recordFailedHqLogin(ip);
+      const fail = await recordFailedHqLoginAsync(ip);
       if (!fail.allowed) {
         const mins = Math.ceil(fail.retryAfterSeconds / 60);
         return {
           success: false,
           error: `Too many failed attempts. Admin portal is locked for ${mins} minute(s).`,
+          retryAfterSeconds: fail.retryAfterSeconds,
         };
       }
       return {
@@ -60,12 +154,13 @@ export async function hqLoginAction(email: string, password: string) {
 
     const isValid = await bcrypt.compare(password, admin.passwordHash);
     if (!isValid) {
-      const fail = recordFailedHqLogin(ip);
+      const fail = await recordFailedHqLoginAsync(ip);
       if (!fail.allowed) {
         const mins = Math.ceil(fail.retryAfterSeconds / 60);
         return {
           success: false,
           error: `Too many failed attempts. Admin portal is locked for ${mins} minute(s).`,
+          retryAfterSeconds: fail.retryAfterSeconds,
         };
       }
       return {
@@ -74,14 +169,15 @@ export async function hqLoginAction(email: string, password: string) {
       };
     }
 
-    // Successful login — reset failed attempts
-    resetHqLoginRateLimit(ip);
-
-    // Single-device concurrency: assign a new unique session ID to displace any other active session
+    // Single-device concurrency: assign a new unique session ID and reset rate limit in parallel
     const activeSessionId = crypto.randomUUID();
-    admin.activeSessionId = activeSessionId;
-    admin.lastLoginAt = new Date();
-    await admin.save();
+    await Promise.all([
+      resetHqLoginRateLimitAsync(ip),
+      SuperAdmin.updateOne(
+        { _id: admin._id },
+        { $set: { activeSessionId, lastLoginAt: new Date() } },
+      ),
+    ]);
 
     const token = await signHqSession({
       adminId: admin._id.toString(),
@@ -90,13 +186,7 @@ export async function hqLoginAction(email: string, password: string) {
       activeSessionId,
     });
 
-    (await cookies()).set(HQ_COOKIE_NAME, token, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
-      sameSite: "lax",
-      path: "/",
-      maxAge: 60 * 60 * 24, // 24 hours
-    });
+    await setHqSessionCookie(token);
 
     return { success: true };
   } catch (err) {
@@ -107,7 +197,10 @@ export async function hqLoginAction(email: string, password: string) {
 
 export async function hqLogoutAction() {
   const cookieStore = await cookies();
-  const token = cookieStore.get(HQ_COOKIE_NAME)?.value;
+  const isSecure = await isHqSecureRequest();
+  const token =
+    cookieStore.get(getHqCookieName(isSecure))?.value ??
+    cookieStore.get(HQ_COOKIE_NAME)?.value;
   if (token) {
     try {
       const payload = await verifyHqSession(token);
@@ -119,8 +212,9 @@ export async function hqLogoutAction() {
       console.error("[hqLogoutAction] Error clearing activeSessionId:", e);
     }
   }
-  cookieStore.delete(HQ_COOKIE_NAME);
-  redirect("/hq/login");
+  await clearHqSessionCookie();
+  const hdrs = await headers();
+  redirect(hqExternalPath("/login", hdrs.get("host")));
 }
 
 export async function checkHqSessionAction(): Promise<{ valid: boolean }> {
@@ -129,6 +223,183 @@ export async function checkHqSessionAction(): Promise<{ valid: boolean }> {
     return { valid: Boolean(session) };
   } catch {
     return { valid: true };
+  }
+}
+
+// ─── HQ SuperAdmin Forgot Password OTP Flow ──────────────────────────────────
+
+export async function sendHqResetOtpAction(rawEmail: string): Promise<{
+  success: boolean;
+  error?: string;
+  retryAfterSeconds?: number;
+}> {
+  const parsed = hqRequestResetOtpSchema.safeParse({ email: rawEmail });
+  if (!parsed.success) {
+    return {
+      success: false,
+      error: parsed.error.issues[0]?.message || "Please enter a valid admin email.",
+    };
+  }
+
+  const email = parsed.data.email;
+  const rateKey = `hq_reset:${email}`;
+  const rateCheck = await checkPasswordResetSendRateLimitAsync(rateKey);
+  if (!rateCheck.allowed) {
+    return {
+      success: false,
+      error: `Too many OTP requests. Please wait ${Math.ceil(rateCheck.retryAfterSeconds / 60)} minute(s).`,
+      retryAfterSeconds: rateCheck.retryAfterSeconds,
+    };
+  }
+
+  await recordPasswordResetSendAsync(rateKey);
+
+  try {
+    await connectToDatabase();
+    const admin = await SuperAdmin.findOne({ email, isActive: true });
+    if (admin) {
+      const otp = crypto.randomInt(100000, 1000000).toString();
+      admin.resetOtpHash = await bcrypt.hash(otp, 10);
+      admin.resetOtpExpiresAt = new Date(Date.now() + 15 * 60 * 1000);
+      await admin.save();
+
+      const { html, text } = renderOtpEmail({
+        salonName: "Galla HQ Admin",
+        otp,
+        expiresInMinutes: 15,
+        purpose: "HQ Admin Password Reset",
+      });
+
+      const emailRes = await sendEmail({
+        to: email,
+        subject: `HQ Password Reset OTP: ${otp} — Galla`,
+        html,
+        text,
+        tags: ["hq", "password-reset-otp"],
+      });
+
+      if (!emailRes.success) {
+        console.error("[sendHqResetOtpAction] Email dispatch failed:", emailRes.error);
+      }
+    }
+
+    return { success: true };
+  } catch (err) {
+    console.error("[sendHqResetOtpAction] Error:", err);
+    return { success: false, error: "Failed to initiate password reset. Please try again." };
+  }
+}
+
+export async function verifyHqResetOtpAction(input: {
+  email: string;
+  otp: string;
+}): Promise<{
+  success: boolean;
+  verifiedResetToken?: string;
+  error?: string;
+  retryAfterSeconds?: number;
+}> {
+  const parsed = hqVerifyResetOtpSchema.safeParse(input);
+  if (!parsed.success) {
+    return {
+      success: false,
+      error: parsed.error.issues[0]?.message || "Invalid email or 6-digit code.",
+    };
+  }
+
+  const { email, otp } = parsed.data;
+  const rateKey = `hq_reset:${email}`;
+  const rateCheck = await checkPasswordResetRateLimitAsync(rateKey);
+  if (!rateCheck.allowed) {
+    return {
+      success: false,
+      error: `Too many incorrect codes. Try again in ${Math.ceil(rateCheck.retryAfterSeconds / 60)} minute(s).`,
+      retryAfterSeconds: rateCheck.retryAfterSeconds,
+    };
+  }
+
+  try {
+    await connectToDatabase();
+    const admin = await SuperAdmin.findOne({ email, isActive: true });
+    if (
+      !admin ||
+      !admin.resetOtpHash ||
+      !admin.resetOtpExpiresAt ||
+      admin.resetOtpExpiresAt.getTime() < Date.now()
+    ) {
+      await recordFailedPasswordResetAsync(rateKey);
+      return { success: false, error: "Invalid or expired verification code." };
+    }
+
+    const valid = await bcrypt.compare(otp, admin.resetOtpHash);
+    if (!valid) {
+      await recordFailedPasswordResetAsync(rateKey);
+      return { success: false, error: "Invalid verification code." };
+    }
+
+    admin.resetOtpHash = null;
+    admin.resetOtpExpiresAt = null;
+    await admin.save();
+    await resetPasswordResetRateLimitAsync(rateKey);
+
+    const verifiedResetToken = await new SignJWT({
+      purpose: "hq_password_reset",
+      adminId: admin._id.toString(),
+      email: admin.email,
+    })
+      .setProtectedHeader({ alg: "HS256" })
+      .setIssuedAt()
+      .setExpirationTime("10m")
+      .sign(ADMIN_SECRET);
+
+    return { success: true, verifiedResetToken };
+  } catch (err) {
+    console.error("[verifyHqResetOtpAction] Error:", err);
+    return { success: false, error: "Verification failed. Please request a new code." };
+  }
+}
+
+export async function completeHqResetPasswordAction(input: {
+  verifiedResetToken: string;
+  newPassword: string;
+  confirmPassword: string;
+}): Promise<{ success: boolean; error?: string }> {
+  const parsed = hqCompleteResetSchema.safeParse(input);
+  if (!parsed.success) {
+    return {
+      success: false,
+      error: parsed.error.issues[0]?.message || "Invalid password input.",
+    };
+  }
+
+  try {
+    const { payload } = await jwtVerify(parsed.data.verifiedResetToken, ADMIN_SECRET);
+    if (payload.purpose !== "hq_password_reset" || typeof payload.adminId !== "string") {
+      return { success: false, error: "Reset session expired. Please verify your email again." };
+    }
+
+    await connectToDatabase();
+    const admin = await SuperAdmin.findById(payload.adminId);
+    if (!admin || !admin.isActive) {
+      return { success: false, error: "Admin account not found or disabled." };
+    }
+
+    admin.passwordHash = await bcrypt.hash(parsed.data.newPassword, 12);
+    admin.passwordChangedAt = new Date();
+    admin.activeSessionId = null;
+    admin.resetOtpHash = null;
+    admin.resetOtpExpiresAt = null;
+    await admin.save();
+
+    await recordAdminAuditLog({
+      adminId: admin._id.toString(),
+      adminEmail: admin.email,
+      action: "reset_hq_password",
+    });
+
+    return { success: true };
+  } catch {
+    return { success: false, error: "Reset session expired or invalid. Please request a new OTP." };
   }
 }
 
@@ -151,19 +422,242 @@ export interface ProvisionTenantInput {
   expiresAt?: string; // YYYY-MM-DD or ISO string
 }
 
-export async function provisionTenantAction(data: ProvisionTenantInput) {
+interface ProvisionOtpTokenPayload {
+  purpose: "provision_email_otp";
+  adminId: string;
+  ownerEmail: string;
+  salonName: string;
+  otpHash: string;
+  payloadHash: string;
+}
+
+function buildProvisionPayloadHash(data: ProvisionTenantValidatedInput): string {
+  const normalized = {
+    name: data.name.trim(),
+    ownerEmail: data.ownerEmail.toLowerCase().trim(),
+    phone: data.phone?.trim() ? formatPhoneNumber(data.phone) || data.phone.trim() : "",
+    address: data.address?.trim() || "",
+    currency: data.currency?.trim() || "INR",
+    password: data.password?.trim() || "password123",
+    ownerPin: data.ownerPin?.trim() || "888888",
+    staffPin: data.staffPin?.trim() || "567890",
+    planType: data.planType,
+    trialDays: data.planType !== "lifetime" ? (data.trialDays ?? 0) : 0,
+    expiresAt: data.planType !== "lifetime" ? (data.expiresAt?.trim() || "") : "",
+    amountPaid: typeof data.amountPaid === "number" ? data.amountPaid : null,
+    paymentMode: data.paymentMode || null,
+    paymentNote: data.paymentNote?.trim() || null,
+  };
+  return crypto.createHash("sha256").update(JSON.stringify(normalized)).digest("hex");
+}
+
+/**
+ * Step 1 of Salon Provisioning:
+ * Validates inputs, checks duplicate email, sends a 6-digit OTP to ownerEmail,
+ * and returns a short-lived signed verificationToken WITHOUT creating DB records yet.
+ */
+export async function sendProvisionOtpAction(rawInput: unknown): Promise<{
+  success: boolean;
+  verificationToken?: string;
+  ownerEmail?: string;
+  expiresInMinutes?: number;
+  provider?: "brevo" | "smtp" | "mock";
+  error?: string;
+  retryAfterSeconds?: number;
+}> {
   try {
     const session = await getHqSession();
     if (!session || session.role !== "superadmin") {
       return { success: false, error: "Unauthorized." };
     }
 
-    await connectToDatabase();
+    const parsed = provisionTenantSchema.safeParse(rawInput);
+    if (!parsed.success) {
+      return {
+        success: false,
+        error: parsed.error.issues[0]?.message || "Invalid provisioning details.",
+      };
+    }
 
+    const data = parsed.data;
     const cleanEmail = data.ownerEmail.toLowerCase().trim();
+    const rateKey = `${session.adminId}:${cleanEmail}`;
+    const rateCheck = await checkProvisionOtpRateLimitAsync(rateKey);
+    if (!rateCheck.allowed) {
+      const mins = Math.ceil(rateCheck.retryAfterSeconds / 60);
+      return {
+        success: false,
+        error: `Too many failed OTP attempts for this email. Try again in ${mins} minute(s).`,
+        retryAfterSeconds: rateCheck.retryAfterSeconds,
+      };
+    }
+
+    await connectToDatabase();
     const existingEmail = await User.findOne({ ownerEmail: cleanEmail });
     if (existingEmail) {
-      return { success: false, error: "Owner email is already registered to another salon." };
+      return {
+        success: false,
+        error: "Owner email is already registered to another salon.",
+      };
+    }
+
+    const otp = crypto.randomInt(100000, 1000000).toString();
+    const otpHash = await bcrypt.hash(otp, 10);
+    const payloadHash = buildProvisionPayloadHash(data);
+
+    const tokenPayload: ProvisionOtpTokenPayload = {
+      purpose: "provision_email_otp",
+      adminId: session.adminId,
+      ownerEmail: cleanEmail,
+      salonName: data.name.trim(),
+      otpHash,
+      payloadHash,
+    };
+
+    const verificationToken = await new SignJWT(
+      tokenPayload as unknown as Record<string, unknown>,
+    )
+      .setProtectedHeader({ alg: "HS256" })
+      .setIssuedAt()
+      .setExpirationTime("15m")
+      .sign(ADMIN_SECRET);
+
+    const emailRes = await sendProvisionOtpEmail({
+      to: cleanEmail,
+      salonName: data.name.trim(),
+      otp,
+      expiresInMinutes: 15,
+    });
+
+    if (!emailRes.success) {
+      return {
+        success: false,
+        error:
+          emailRes.error ||
+          "Failed to send verification OTP email. Please verify email configuration and try again.",
+      };
+    }
+
+    return {
+      success: true,
+      verificationToken,
+      ownerEmail: cleanEmail,
+      expiresInMinutes: 15,
+      provider: emailRes.provider,
+    };
+  } catch (err) {
+    console.error("[sendProvisionOtpAction] Error:", err);
+    return {
+      success: false,
+      error: "Failed to initiate email verification. Please try again.",
+    };
+  }
+}
+
+/**
+ * Step 2 of Salon Provisioning:
+ * Verifies the 6-digit OTP against the signed verificationToken and provisions
+ * the Tenant + User ONLY upon verified email confirmation, then dispatches Welcome email.
+ */
+export async function verifyProvisionOtpAndCreateAction(rawInput: unknown): Promise<{
+  success: boolean;
+  salonName?: string;
+  tenantCode?: string;
+  welcomeEmailSent?: boolean;
+  error?: string;
+  retryAfterSeconds?: number;
+}> {
+  try {
+    const session = await getHqSession();
+    if (!session || session.role !== "superadmin") {
+      return { success: false, error: "Unauthorized." };
+    }
+
+    const parsed = verifyProvisionOtpSchema.safeParse(rawInput);
+    if (!parsed.success) {
+      return {
+        success: false,
+        error: parsed.error.issues[0]?.message || "Invalid verification request.",
+      };
+    }
+
+    const { verificationToken, otp, data } = parsed.data;
+
+    let tokenPayload: ProvisionOtpTokenPayload;
+    try {
+      const verified = await jwtVerify(verificationToken, ADMIN_SECRET);
+      tokenPayload = verified.payload as unknown as ProvisionOtpTokenPayload;
+    } catch {
+      return {
+        success: false,
+        error: "Verification session expired. Please resend a fresh OTP.",
+      };
+    }
+
+    if (
+      tokenPayload.purpose !== "provision_email_otp" ||
+      tokenPayload.adminId !== session.adminId
+    ) {
+      return { success: false, error: "Invalid verification session." };
+    }
+
+    const cleanEmail = data.ownerEmail.toLowerCase().trim();
+    if (tokenPayload.ownerEmail !== cleanEmail) {
+      return {
+        success: false,
+        error: "Email address does not match the verification code recipient.",
+      };
+    }
+
+    const rateKey = `${session.adminId}:${cleanEmail}`;
+    const rateCheck = await checkProvisionOtpRateLimitAsync(rateKey);
+    if (!rateCheck.allowed) {
+      const mins = Math.ceil(rateCheck.retryAfterSeconds / 60);
+      return {
+        success: false,
+        error: `Too many invalid OTP attempts. Locked for ${mins} minute(s).`,
+        retryAfterSeconds: rateCheck.retryAfterSeconds,
+      };
+    }
+
+    const submittedHash = buildProvisionPayloadHash(data);
+    const expectedBuf = Buffer.from(tokenPayload.payloadHash, "utf8");
+    const submittedBuf = Buffer.from(submittedHash, "utf8");
+    if (
+      expectedBuf.length !== submittedBuf.length ||
+      !crypto.timingSafeEqual(expectedBuf, submittedBuf)
+    ) {
+      return {
+        success: false,
+        error: "Salon details changed after OTP was sent. Please go back and request a new OTP.",
+      };
+    }
+
+    const isOtpValid = await bcrypt.compare(otp, tokenPayload.otpHash);
+    if (!isOtpValid) {
+      const fail = await recordFailedProvisionOtpAsync(rateKey);
+      if (!fail.allowed) {
+        const mins = Math.ceil(fail.retryAfterSeconds / 60);
+        return {
+          success: false,
+          error: `Incorrect OTP. Maximum attempts reached; locked for ${mins} minute(s).`,
+          retryAfterSeconds: fail.retryAfterSeconds,
+        };
+      }
+      return {
+        success: false,
+        error: `Incorrect 6-digit verification code. (${fail.remainingAttempts} attempt(s) remaining)`,
+      };
+    }
+
+    await connectToDatabase();
+
+    const existingEmail = await User.findOne({ ownerEmail: cleanEmail });
+    if (existingEmail) {
+      return {
+        success: false,
+        error: "Owner email is already registered to another salon.",
+      };
     }
 
     // Auto-generate slug: sanitize name + random 6-char hex
@@ -175,18 +669,12 @@ export async function provisionTenantAction(data: ProvisionTenantInput) {
     const slug = `${baseSlug || "salon"}-${crypto.randomBytes(3).toString("hex")}`;
 
     // Sequential tenant code
-    let tenantCode = "TEN-0001";
-    try {
-      tenantCode = await Counter.getNextTenantCode();
-    } catch (e) {
-      console.warn("Could not generate sequential tenant code, falling back:", e);
-    }
+    const tenantCode = await Counter.getNextTenantCode();
 
     // Calculate plan expiry
     let planExpiresAt: Date | null = null;
     if (data.planType !== "lifetime") {
       if (data.expiresAt) {
-        // End of the selected day
         const d = new Date(data.expiresAt);
         d.setHours(23, 59, 59, 999);
         planExpiresAt = d;
@@ -207,14 +695,30 @@ export async function provisionTenantAction(data: ProvisionTenantInput) {
     const ownerPinHash = await bcrypt.hash(rawOwnerPin, 10);
     const staffPinHash = await bcrypt.hash(rawStaffPin, 10);
 
+    await ensureCatalogSeeded();
+    const paidPlanExists =
+      data.planType === "active"
+        ? await PlanCatalog.findOne({ key: { $in: ["yearly", "active"] } })
+            .select("key")
+            .sort({ key: -1 })
+            .lean()
+        : null;
+    const resolvedPlanKey =
+      data.planType === "active"
+        ? paidPlanExists?.key || "active"
+        : data.planType;
+
     const tenant: any = await Tenant.create({
       name: data.name.trim(),
       slug,
       tenantCode,
-      phone: data.phone?.trim() || null,
+      phone: data.phone?.trim()
+        ? formatPhoneNumber(data.phone) || data.phone.trim()
+        : null,
       address: data.address?.trim() || null,
       status: data.planType === "trial" ? "trial" : "active",
       planType: data.planType,
+      planKey: resolvedPlanKey,
       planExpiresAt,
       ownerPinHash,
       staffPinHash,
@@ -225,57 +729,699 @@ export async function provisionTenantAction(data: ProvisionTenantInput) {
       },
     });
 
-    await User.create({
+    try {
+      await User.create({
+        tenantId: tenant._id,
+        ownerEmail: cleanEmail,
+        passwordHash,
+        ownerPinHash,
+        staffPinHash,
+      });
+    } catch (userErr) {
+      // Clean up orphan tenant if user creation fails
+      await Tenant.deleteOne({ _id: tenant._id }).catch(() => {});
+      throw userErr;
+    }
+
+    await resetProvisionOtpRateLimitAsync(rateKey);
+    await resetEmailLoginRateLimitAsync(cleanEmail);
+
+    const periodStart = new Date();
+    const computedDurationDays =
+      data.planType === "lifetime"
+        ? null
+        : planExpiresAt
+          ? Math.max(
+              1,
+              Math.ceil(
+                (planExpiresAt.getTime() - periodStart.getTime()) /
+                  (1000 * 60 * 60 * 24),
+              ),
+            )
+          : data.trialDays ?? null;
+
+    await SubscriptionEvent.create({
       tenantId: tenant._id,
-      ownerEmail: cleanEmail,
-      passwordHash,
-      ownerPinHash,
-      staffPinHash,
+      action: "provisioned",
+      planType: data.planType,
+      planKey: tenant.planKey || data.planType,
+      previousPlanType: null,
+      periodStart,
+      periodEnd: planExpiresAt || null,
+      durationDays: computedDurationDays,
+      amountPaid: typeof data.amountPaid === "number" ? data.amountPaid : null,
+      paymentMode: data.paymentMode || null,
+      paymentNote: data.paymentNote?.trim() || null,
+      recordedBy: session.email,
     });
+
+    await recordAdminAuditLog({
+      adminId: session.adminId,
+      adminEmail: session.email,
+      action: "provision_salon",
+      tenantId: tenant._id.toString(),
+      tenantName: tenant.name,
+      tenantCode,
+      metadata: {
+        planType: data.planType,
+        expiresAt: planExpiresAt ? planExpiresAt.toISOString() : null,
+      },
+    });
+
+    let welcomeEmailSent = false;
+    try {
+      const hdrs = await headers();
+      const salonOrigin = resolveSalonOriginFromHost(
+        hdrs.get("host"),
+        hdrs.get("x-forwarded-proto"),
+      );
+      const welcomeRes = await sendWelcomeEmail({
+        to: cleanEmail,
+        salonName: tenant.name,
+        loginUrl: `${salonOrigin}/login`,
+        tempPassword: rawPassword,
+      });
+      welcomeEmailSent = welcomeRes.success;
+    } catch (welcomeErr) {
+      console.error("[verifyProvisionOtpAndCreateAction] Welcome email failed (non-fatal):", welcomeErr);
+    }
 
     revalidatePath("/hq/salons");
     revalidatePath("/hq");
-    return { success: true };
+    return {
+      success: true,
+      salonName: tenant.name,
+      tenantCode,
+      welcomeEmailSent,
+    };
   } catch (err: unknown) {
-    console.error("Provision Tenant Error:", err);
-    return { success: false, error: "Failed to provision salon. Please try again." };
+    console.error("Verify & Provision Tenant Error:", err);
+    const mongoErr = err as { code?: number; message?: string };
+    if (mongoErr?.code === 11000) {
+      return {
+        success: false,
+        error: "A salon record conflict occurred (duplicate code/slug). Please retry verification.",
+      };
+    }
+    return {
+      success: false,
+      error: "Failed to provision salon. Please try again.",
+    };
   }
 }
 
 // ─── Tenant Management ───────────────────────────────────────────────────────
 
-export async function getSalonsAction() {
+export interface GetSalonsFilterParams {
+  search?: string;
+  status?: "all" | "active" | "trial" | "suspended" | "near_expiry";
+  sort?: "newest" | "oldest" | "expiring" | "name";
+}
+
+export async function getSalonsAction(params?: GetSalonsFilterParams) {
   try {
     const session = await getHqSession();
     if (!session) return { success: false, error: "Unauthorized." };
 
     await connectToDatabase();
-    const salons = await Tenant.find().sort({ createdAt: -1 }).lean();
+    await ensureCatalogSeeded();
+    const [salons, plansCatalog, featuresCatalog] = await Promise.all([
+      Tenant.find()
+        .select(
+          "name slug tenantCode phone address gstin status suspendedReason planType planKey planExpiresAt settings.currency features createdAt updatedAt",
+        )
+        .sort({ createdAt: -1 })
+        .lean(),
+      PlanCatalog.find().sort({ sortOrder: 1 }).lean(),
+      FeatureCatalog.find().sort({ sortOrder: 1 }).lean(),
+    ]);
     const tenantIds = salons.map((s) => s._id);
-    const users = await User.find({ tenantId: { $in: tenantIds } }, "tenantId ownerEmail").lean();
-    const userMap = new Map(users.map((u) => [u.tenantId.toString(), u.ownerEmail]));
+    const users = await User.find(
+      { tenantId: { $in: tenantIds } },
+      "tenantId ownerEmail lastRoleLoginAt",
+    ).lean();
+    const userMap = new Map(users.map((u) => [u.tenantId.toString(), u]));
+    const planMap = new Map(plansCatalog.map((p) => [p.key, p]));
 
-    const formattedSalons = salons.map((salon) => ({
-      _id: salon._id.toString(),
-      name: salon.name,
-      slug: salon.slug,
-      tenantCode: salon.tenantCode || "",
-      phone: salon.phone || "",
-      address: salon.address || "",
-      ownerEmail: userMap.get(salon._id.toString()) || "",
-      status: salon.status,
-      suspendedReason: salon.suspendedReason || null,
-      planType: salon.planType || "trial",
-      planExpiresAt: salon.planExpiresAt ? salon.planExpiresAt.toISOString() : null,
-      currency: salon.settings?.currency || "INR",
-      createdAt: salon.createdAt ? salon.createdAt.toISOString() : "",
-      updatedAt: salon.updatedAt ? salon.updatedAt.toISOString() : "",
-    }));
+    let formattedSalons = salons.map((salon) => {
+      const userDoc = userMap.get(salon._id.toString());
+      const effectivePlanKey = resolveEffectivePlanKey({
+        planType: salon.planType,
+        planKey: salon.planKey,
+        availablePlanKeys: Array.from(planMap.keys()),
+      });
+      const planDoc = planMap.get(effectivePlanKey);
+      const resolved = resolveTenantFeatures({
+        tenant: salon,
+        catalogFeatures: featuresCatalog,
+        planBundledKeys: planDoc?.bundledFeatures ?? [],
+      });
+      const enabledAddonKeys = Object.values(resolved)
+        .filter((f) => f.enabled && (f.source === "addon" || f.source === "promo" || f.source === "manual"))
+        .map((f) => f.key);
 
-    return { success: true, salons: formattedSalons };
+      return {
+        _id: salon._id.toString(),
+        name: salon.name,
+        slug: salon.slug,
+        tenantCode: salon.tenantCode || "",
+        phone: salon.phone || "",
+        address: salon.address || "",
+        gstin: salon.gstin || "",
+        hasGstin: Boolean(salon.gstin),
+        ownerEmail: userDoc?.ownerEmail || "",
+        lastRoleLoginAt: userDoc?.lastRoleLoginAt
+          ? new Date(userDoc.lastRoleLoginAt).toISOString()
+          : null,
+        status: salon.status,
+        suspendedReason: salon.suspendedReason || null,
+        planType: salon.planType || "trial",
+        planKey: effectivePlanKey,
+        planExpiresAt: salon.planExpiresAt ? salon.planExpiresAt.toISOString() : null,
+        currency: salon.settings?.currency || "INR",
+        activeAddonsCount: enabledAddonKeys.length,
+        enabledAddonKeys,
+        createdAt: salon.createdAt ? salon.createdAt.toISOString() : "",
+        updatedAt: salon.updatedAt ? salon.updatedAt.toISOString() : "",
+      };
+    });
+
+    if (params?.search?.trim()) {
+      const q = params.search.trim().toLowerCase();
+      formattedSalons = formattedSalons.filter(
+        (s) =>
+          s.name.toLowerCase().includes(q) ||
+          s.tenantCode.toLowerCase().includes(q) ||
+          s.ownerEmail.toLowerCase().includes(q) ||
+          s.phone.toLowerCase().includes(q) ||
+          s.gstin.toLowerCase().includes(q),
+      );
+    }
+
+    if (params?.status && params.status !== "all") {
+      if (params.status === "near_expiry") {
+        const now = Date.now();
+        const tenDaysFromNow = now + 10 * 24 * 60 * 60 * 1000;
+        formattedSalons = formattedSalons.filter((s) => {
+          if (s.planType === "lifetime" || !s.planExpiresAt) return false;
+          const expMs = new Date(s.planExpiresAt).getTime();
+          return expMs > now && expMs <= tenDaysFromNow;
+        });
+      } else {
+        formattedSalons = formattedSalons.filter((s) => s.status === params.status);
+      }
+    }
+
+    if (params?.sort === "oldest") {
+      formattedSalons.sort(
+        (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime(),
+      );
+    } else if (params?.sort === "name") {
+      formattedSalons.sort((a, b) => a.name.localeCompare(b.name));
+    } else if (params?.sort === "expiring") {
+      formattedSalons.sort((a, b) => {
+        const aTime = a.planExpiresAt ? new Date(a.planExpiresAt).getTime() : Number.MAX_SAFE_INTEGER;
+        const bTime = b.planExpiresAt ? new Date(b.planExpiresAt).getTime() : Number.MAX_SAFE_INTEGER;
+        return aTime - bTime;
+      });
+    }
+
+    return {
+      success: true,
+      salons: formattedSalons,
+      plansCatalog: plansCatalog.map((p) => ({
+        key: p.key,
+        name: p.name,
+        tenantPlanType: p.tenantPlanType,
+        durationDays: p.durationDays,
+        defaultPriceInr: p.defaultPriceInr,
+        bundledFeatures: p.bundledFeatures || [],
+        isActive: p.isActive,
+      })),
+      featuresCatalog: featuresCatalog.map((f) => ({
+        key: f.key,
+        name: f.name,
+        description: f.description,
+        category: f.category,
+        accessType: f.accessType,
+        defaultAddonPriceInr: f.defaultAddonPriceInr,
+        billingCycle: f.billingCycle,
+        rolloutStage: f.rolloutStage,
+      })),
+    };
   } catch (err) {
     console.error("Failed to fetch salons:", err);
     return { success: false, error: "Failed to fetch salons." };
+  }
+}
+
+export async function getSalonDetailsAction(tenantId: string) {
+  try {
+    const session = await getHqSession();
+    if (!session) return { success: false, error: "Unauthorized." };
+
+    await connectToDatabase();
+    await ensureCatalogSeeded();
+    const [tenant, plansCatalog] = await Promise.all([
+      Tenant.findById(tenantId).lean(),
+      PlanCatalog.find().select("key bundledFeatures").lean(),
+    ]);
+    if (!tenant) return { success: false, error: "Salon not found." };
+
+    const planMap = new Map(plansCatalog.map((p) => [p.key, p]));
+    const effectivePlanKey = resolveEffectivePlanKey({
+      planType: tenant.planType,
+      planKey: tenant.planKey,
+      availablePlanKeys: Array.from(planMap.keys()),
+    });
+    const planDoc = planMap.get(effectivePlanKey) || null;
+
+    // Strict zero-PII boundary: read only tenant/subscription metadata & aggregate counts
+    const [
+      user,
+      ordersCount,
+      productsCount,
+      servicesCount,
+      subscriptionEvents,
+      auditLogs,
+      featuresCatalog,
+    ] = await Promise.all([
+      User.findOne(
+        { tenantId: tenant._id },
+        "ownerEmail lastRoleLoginAt passwordChangedAt createdAt",
+      ).lean(),
+      Order.countDocuments({ tenantId: tenant._id }),
+      Product.countDocuments({ tenantId: tenant._id }),
+      Service.countDocuments({ tenantId: tenant._id }),
+      SubscriptionEvent.find({ tenantId: tenant._id })
+        .sort({ createdAt: -1 })
+        .limit(50)
+        .lean(),
+      AdminAuditLog.find({ tenantId: tenant._id })
+        .sort({ createdAt: -1 })
+        .limit(30)
+        .lean(),
+      FeatureCatalog.find().sort({ sortOrder: 1 }).lean(),
+    ]);
+
+    const resolvedFeatures = resolveTenantFeatures({
+      tenant,
+      catalogFeatures: featuresCatalog,
+      planBundledKeys: planDoc?.bundledFeatures ?? [],
+    });
+
+    return {
+      success: true,
+      details: {
+        salon: {
+          _id: tenant._id.toString(),
+          name: tenant.name,
+          slug: tenant.slug,
+          tenantCode: tenant.tenantCode || "",
+          phone: tenant.phone || "",
+          address: tenant.address || "",
+          gstin: tenant.gstin || "",
+          hasGstin: Boolean(tenant.gstin),
+          status: tenant.status,
+          suspendedReason: tenant.suspendedReason || null,
+          planType: tenant.planType || "trial",
+          planKey: effectivePlanKey,
+          planExpiresAt: tenant.planExpiresAt
+            ? new Date(tenant.planExpiresAt).toISOString()
+            : null,
+          currency: tenant.settings?.currency || "INR",
+          createdAt: tenant.createdAt ? new Date(tenant.createdAt).toISOString() : "",
+          ownerEmail: user?.ownerEmail || "",
+          lastRoleLoginAt: user?.lastRoleLoginAt
+            ? new Date(user.lastRoleLoginAt).toISOString()
+            : null,
+          passwordChangedAt: user?.passwordChangedAt
+            ? new Date(user.passwordChangedAt).toISOString()
+            : null,
+        },
+        usageCounts: {
+          ordersCount,
+          productsCount,
+          servicesCount,
+        },
+        featuresCatalog: featuresCatalog.map((f) => ({
+          key: f.key,
+          name: f.name,
+          description: f.description,
+          category: f.category,
+          accessType: f.accessType,
+          defaultAddonPriceInr: f.defaultAddonPriceInr,
+          billingCycle: f.billingCycle,
+          rolloutStage: f.rolloutStage,
+        })),
+        resolvedFeatures,
+        subscriptionEvents: subscriptionEvents.map((ev) => ({
+          _id: ev._id.toString(),
+          action: ev.action,
+          planType: ev.planType,
+          planKey: ev.planKey || null,
+          previousPlanType: ev.previousPlanType || null,
+          featureKey: ev.featureKey || null,
+          relatedEventId: ev.relatedEventId ? ev.relatedEventId.toString() : null,
+          refundedAmountInr: ev.refundedAmountInr ?? 0,
+          periodStart: ev.periodStart ? new Date(ev.periodStart).toISOString() : "",
+          periodEnd: ev.periodEnd ? new Date(ev.periodEnd).toISOString() : null,
+          durationDays: ev.durationDays ?? null,
+          amountPaid: ev.amountPaid ?? null,
+          paymentMode: ev.paymentMode || null,
+          paymentNote: ev.paymentNote || null,
+          recordedBy: ev.recordedBy,
+          createdAt: ev.createdAt ? new Date(ev.createdAt).toISOString() : "",
+        })),
+        auditLogs: auditLogs.map((log) => ({
+          _id: log._id.toString(),
+          adminEmail: log.adminEmail,
+          action: log.action,
+          reason: log.reason || null,
+          ipAddress: log.ipAddress || null,
+          createdAt: log.createdAt ? new Date(log.createdAt).toISOString() : "",
+        })),
+      },
+    };
+  } catch (err) {
+    console.error("[getSalonDetailsAction] Error:", err);
+    return { success: false, error: "Failed to load salon details." };
+  }
+}
+
+export async function getHqDashboardDataAction() {
+  try {
+    const session = await getHqSession();
+    if (!session) return { success: false, error: "Unauthorized." };
+
+    await connectToDatabase();
+    await ensureCatalogSeeded();
+
+    const now = new Date();
+    const tenDaysFromNow = new Date(now.getTime() + 10 * 24 * 60 * 60 * 1000);
+    const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
+    const startOfLastMonth = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+    const sixMonthsAgo = new Date(now.getFullYear(), now.getMonth() - 5, 1);
+
+    const [
+      allTenants,
+      allUsers,
+      plansCatalog,
+      featuresCatalog,
+      recentSubscriptionEvents,
+      recentBillingEvents6m,
+    ] = await Promise.all([
+      Tenant.find()
+        .select(
+          "name tenantCode status suspendedReason planType planKey planExpiresAt createdAt features",
+        )
+        .sort({ createdAt: -1 })
+        .lean(),
+      User.find({}, "tenantId ownerEmail").lean(),
+      PlanCatalog.find().sort({ sortOrder: 1 }).lean(),
+      FeatureCatalog.find().sort({ sortOrder: 1 }).lean(),
+      SubscriptionEvent.find()
+        .populate("tenantId", "name tenantCode")
+        .sort({ createdAt: -1 })
+        .limit(8)
+        .lean(),
+      SubscriptionEvent.find({
+        createdAt: { $gte: sixMonthsAgo },
+        amountPaid: { $gt: 0 },
+      })
+        .select("action amountPaid createdAt")
+        .lean(),
+    ]);
+
+    const userEmailMap = new Map(allUsers.map((u) => [u.tenantId.toString(), u.ownerEmail]));
+
+    let activeSalons = 0;
+    let trialSalons = 0;
+    let suspendedSalons = 0;
+    let expiredSuspendedCount = 0;
+    let nearExpiryCount = 0;
+    let activePaidAddonsCount = 0;
+
+    const tierCountMap = new Map<string, number>();
+    const salonsForQuickSelect: Array<{
+      _id: string;
+      name: string;
+      tenantCode: string;
+      planType: "trial" | "active" | "lifetime";
+      planKey: string;
+      planExpiresAt: string | null;
+      status: "trial" | "active" | "suspended";
+      enabledAddonKeys: string[];
+    }> = [];
+
+    const renewalsQueue: Array<{
+      _id: string;
+      name: string;
+      tenantCode: string;
+      ownerEmail: string;
+      status: string;
+      suspendedReason: string | null;
+      planType: string;
+      planKey: string;
+      planExpiresAt: string | null;
+      daysLeft: number | null;
+      enabledAddonKeys: string[];
+    }> = [];
+
+    const planMap = new Map(plansCatalog.map((p) => [p.key, p]));
+    const planKeySet = new Set(planMap.keys());
+    for (const s of allTenants) {
+      if (s.status === "active") activeSalons++;
+      else if (s.status === "trial") trialSalons++;
+      else if (s.status === "suspended") {
+        suspendedSalons++;
+        if (s.suspendedReason === "plan_expired") expiredSuspendedCount++;
+      }
+
+      const effectiveKey = resolveEffectivePlanKey({
+        planType: s.planType,
+        planKey: s.planKey,
+        availablePlanKeys: planKeySet,
+      });
+      tierCountMap.set(effectiveKey, (tierCountMap.get(effectiveKey) || 0) + 1);
+
+      const resolved = resolveTenantFeatures({
+        tenant: s,
+        catalogFeatures: featuresCatalog,
+        planBundledKeys: planMap.get(effectiveKey)?.bundledFeatures ?? [],
+      });
+      const quickSelectAddonKeys = Object.values(resolved)
+        .filter((f) => f.enabled && (f.source === "addon" || f.source === "promo" || f.source === "manual"))
+        .map((f) => f.key);
+
+      salonsForQuickSelect.push({
+        _id: s._id.toString(),
+        name: s.name,
+        tenantCode: s.tenantCode || "",
+        planType: (s.planType || "trial") as "trial" | "active" | "lifetime",
+        planKey: effectiveKey,
+        planExpiresAt: s.planExpiresAt ? new Date(s.planExpiresAt).toISOString() : null,
+        status: s.status as "trial" | "active" | "suspended",
+        enabledAddonKeys: quickSelectAddonKeys,
+      });
+
+      const enabledAddonKeys: string[] = [];
+      if (s.features) {
+        const entries =
+          s.features instanceof Map
+            ? Array.from(s.features.entries())
+            : Object.entries(s.features);
+        for (const [k, v] of entries) {
+          if (isEntitlementActive(v, now.getTime())) {
+            enabledAddonKeys.push(k);
+            if (v.source === "addon") activePaidAddonsCount++;
+          }
+        }
+      }
+
+      if (s.planType !== "lifetime") {
+        const expDate = s.planExpiresAt ? new Date(s.planExpiresAt) : null;
+        const daysLeft = expDate
+          ? Math.ceil((expDate.getTime() - now.getTime()) / (1000 * 60 * 60 * 24))
+          : null;
+
+        const isNearExpiry =
+          s.status !== "suspended" &&
+          expDate !== null &&
+          expDate.getTime() <= tenDaysFromNow.getTime();
+        if (isNearExpiry && expDate && expDate.getTime() > now.getTime()) {
+          nearExpiryCount++;
+        }
+
+        const isExpiredSuspended =
+          s.status === "suspended" && s.suspendedReason === "plan_expired";
+
+        if (isNearExpiry || isExpiredSuspended) {
+          renewalsQueue.push({
+            _id: s._id.toString(),
+            name: s.name,
+            tenantCode: s.tenantCode || "",
+            ownerEmail: userEmailMap.get(s._id.toString()) || "",
+            status: s.status,
+            suspendedReason: s.suspendedReason || null,
+            planType: s.planType,
+            planKey: effectiveKey,
+            planExpiresAt: expDate ? expDate.toISOString() : null,
+            daysLeft,
+            enabledAddonKeys,
+          });
+        }
+      }
+    }
+
+    renewalsQueue.sort((a, b) => {
+      const aTime = a.planExpiresAt ? new Date(a.planExpiresAt).getTime() : 0;
+      const bTime = b.planExpiresAt ? new Date(b.planExpiresAt).getTime() : 0;
+      return aTime - bTime;
+    });
+
+    // Monthly net collections & refunds for last 6 months
+    const monthBuckets = new Map<
+      string,
+      {
+        monthKey: string;
+        label: string;
+        baseInr: number;
+        addonInr: number;
+        refundInr: number;
+        totalInr: number;
+        count: number;
+      }
+    >();
+    for (let i = 5; i >= 0; i--) {
+      const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+      const monthKey = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+      const label = d.toLocaleDateString("en-IN", { month: "short" });
+      monthBuckets.set(monthKey, {
+        monthKey,
+        label,
+        baseInr: 0,
+        addonInr: 0,
+        refundInr: 0,
+        totalInr: 0,
+        count: 0,
+      });
+    }
+
+    let collectedThisMonthInr = 0;
+    let collectedLastMonthInr = 0;
+    let refundedThisMonthInr = 0;
+
+    for (const ev of recentBillingEvents6m) {
+      const signedAmt = getSignedEventRevenueInr(ev);
+      if (!signedAmt) continue;
+      const created = new Date(ev.createdAt);
+
+      if (created >= startOfMonth) {
+        collectedThisMonthInr += signedAmt;
+        if (ev.action === "refunded") refundedThisMonthInr += Math.abs(signedAmt);
+      } else if (created >= startOfLastMonth && created < startOfMonth) {
+        collectedLastMonthInr += signedAmt;
+      }
+
+      const key = `${created.getFullYear()}-${String(created.getMonth() + 1).padStart(2, "0")}`;
+      const bucket = monthBuckets.get(key);
+      if (bucket) {
+        if (ev.action === "refunded") {
+          bucket.refundInr += Math.abs(signedAmt);
+        } else if (ev.action === "addon_enabled") {
+          bucket.addonInr += signedAmt;
+        } else {
+          bucket.baseInr += signedAmt;
+        }
+        bucket.totalInr += signedAmt;
+        bucket.count++;
+      }
+    }
+
+    const palette = ["#B83A5D", "#107B53", "#B86A28", "#7A666E", "#1E1217"];
+    const seenTierKeys = new Set<string>();
+    const planMixChart: Array<{ name: string; value: number; fill: string }> = [];
+
+    plansCatalog.forEach((p, idx) => {
+      seenTierKeys.add(p.key);
+      planMixChart.push({
+        name: p.name,
+        value: tierCountMap.get(p.key) || 0,
+        fill: palette[idx % palette.length],
+      });
+    });
+
+    for (const [k, count] of tierCountMap.entries()) {
+      if (!seenTierKeys.has(k) && count > 0) {
+        planMixChart.push({
+          name: k === "active" ? "Paid Plan" : k,
+          value: count,
+          fill: palette[planMixChart.length % palette.length],
+        });
+      }
+    }
+
+    return {
+      success: true,
+      kpis: {
+        totalSalons: allTenants.length,
+        activeSalons,
+        trialSalons,
+        suspendedSalons,
+        expiredSuspendedCount,
+        nearExpiryCount,
+        collectedThisMonthInr,
+        collectedLastMonthInr,
+        refundedThisMonthInr,
+        activePaidAddonsCount,
+      },
+      renewalsQueue: renewalsQueue.slice(0, 12),
+      monthlyCollectionsChart: Array.from(monthBuckets.values()),
+      planMixChart,
+      recentSubscriptionEvents: recentSubscriptionEvents.map((ev) => {
+        const tenantObj = ev.tenantId as unknown as
+          | { _id?: { toString(): string }; name?: string; tenantCode?: string }
+          | null;
+        return {
+          _id: ev._id.toString(),
+          tenantId: tenantObj?._id?.toString() || "",
+          tenantName: tenantObj?.name || "Salon",
+          tenantCode: tenantObj?.tenantCode || "",
+          action: ev.action,
+          planType: ev.planType,
+          planKey: ev.planKey || null,
+          featureKey: ev.featureKey || null,
+          amountPaid: ev.amountPaid ?? null,
+          paymentMode: ev.paymentMode || null,
+          recordedBy: ev.recordedBy,
+          createdAt: ev.createdAt ? new Date(ev.createdAt).toISOString() : "",
+        };
+      }),
+      plansCatalog: plansCatalog.map((p) => ({
+        key: p.key,
+        name: p.name,
+        tenantPlanType: p.tenantPlanType,
+        durationDays: p.durationDays,
+        defaultPriceInr: p.defaultPriceInr,
+        bundledFeatures: p.bundledFeatures || [],
+        isActive: p.isActive,
+      })),
+      featuresCatalog: featuresCatalog.map((f) => ({
+        key: f.key,
+        name: f.name,
+        description: f.description,
+        category: f.category,
+        accessType: f.accessType,
+        defaultAddonPriceInr: f.defaultAddonPriceInr,
+        billingCycle: f.billingCycle,
+        rolloutStage: f.rolloutStage,
+      })),
+      salonsForQuickSelect,
+    };
+  } catch (err) {
+    console.error("[getHqDashboardDataAction] Error:", err);
+    return { success: false, error: "Failed to load HQ overview." };
   }
 }
 
@@ -290,70 +1436,161 @@ export async function updateTenantAction(
     status: "active" | "suspended" | "trial";
     trialDays?: number;
     expiresAt?: string;
+    amountPaid?: number | null;
+    paymentMode?: "upi" | "bank_transfer" | "cash" | "card" | "complimentary" | null;
+    paymentNote?: string | null;
     resetOwnerPin?: string;
     resetStaffPin?: string;
     resetPassword?: string;
-  }
+  },
 ) {
   try {
     const session = await getHqSession();
-    if (!session || session.role !== "superadmin") return { success: false, error: "Unauthorized." };
+    if (!session || session.role !== "superadmin") {
+      return { success: false, error: "Unauthorized." };
+    }
 
+    const parsed = hqUpdateTenantSchema.safeParse({
+      tenantId,
+      ...data,
+      durationDays: data.trialDays,
+    });
+    if (!parsed.success) {
+      return {
+        success: false,
+        error: parsed.error.issues[0]?.message || "Invalid salon update details.",
+      };
+    }
+
+    const validated = parsed.data;
     await connectToDatabase();
 
+    const existingTenant = await Tenant.findById(tenantId).select("+ownerPinHash +staffPinHash");
+    if (!existingTenant) {
+      return { success: false, error: "Salon not found." };
+    }
+
+    if (validated.ownerEmail?.trim()) {
+      const cleanNextEmail = validated.ownerEmail.trim().toLowerCase();
+      const duplicateOwner = await User.findOne({
+        ownerEmail: cleanNextEmail,
+        tenantId: { $ne: tenantId },
+      })
+        .select("_id")
+        .lean();
+      if (duplicateOwner) {
+        return {
+          success: false,
+          error: "Owner email is already registered to another salon.",
+        };
+      }
+    }
+
+    if (
+      validated.resetOwnerPin &&
+      validated.resetOwnerPin.trim().length === 6 &&
+      !validated.resetStaffPin &&
+      existingTenant.staffPinHash
+    ) {
+      const matchesStaffPin = await bcrypt.compare(
+        validated.resetOwnerPin.trim(),
+        existingTenant.staffPinHash,
+      );
+      if (matchesStaffPin) {
+        return {
+          success: false,
+          error: "Owner PIN cannot be the same as the current Staff PIN.",
+        };
+      }
+    }
+
+    if (
+      validated.resetStaffPin &&
+      validated.resetStaffPin.trim().length === 6 &&
+      !validated.resetOwnerPin &&
+      existingTenant.ownerPinHash
+    ) {
+      const matchesOwnerPin = await bcrypt.compare(
+        validated.resetStaffPin.trim(),
+        existingTenant.ownerPinHash,
+      );
+      if (matchesOwnerPin) {
+        return {
+          success: false,
+          error: "Staff PIN cannot be the same as the current Owner PIN.",
+        };
+      }
+    }
+
+    const previousPlanType = existingTenant.planType;
+    const previousExpiresAt = existingTenant.planExpiresAt
+      ? new Date(existingTenant.planExpiresAt).getTime()
+      : null;
+
     let planExpiresAt: Date | null | undefined;
-    if (data.planType === "lifetime") {
+    if (validated.planType === "lifetime") {
       planExpiresAt = null;
-    } else if (data.expiresAt) {
-      const d = new Date(data.expiresAt);
+    } else if (validated.expiresAt) {
+      const d = new Date(validated.expiresAt);
       d.setHours(23, 59, 59, 999);
       planExpiresAt = d;
-    } else if (data.trialDays && data.trialDays > 0) {
+    } else if (validated.durationDays && validated.durationDays > 0) {
       const d = new Date();
-      d.setDate(d.getDate() + data.trialDays);
+      d.setDate(d.getDate() + validated.durationDays);
       d.setHours(23, 59, 59, 999);
       planExpiresAt = d;
     }
 
     const setFields: Record<string, unknown> = {
-      planType: data.planType,
-      status: data.status,
+      planType: validated.planType,
+      planKey:
+        validated.planType === "active"
+          ? existingTenant.planType === "active" && existingTenant.planKey
+            ? existingTenant.planKey
+            : "active"
+          : validated.planType,
+      status: validated.status,
     };
 
-    if (data.name?.trim()) setFields.name = data.name.trim();
-    if (typeof data.phone !== "undefined") setFields.phone = data.phone.trim() || null;
-    if (typeof data.address !== "undefined") setFields.address = data.address.trim() || null;
+    if (validated.name?.trim()) setFields.name = validated.name.trim();
+    if (typeof validated.phone !== "undefined") {
+      setFields.phone = validated.phone.trim()
+        ? formatPhoneNumber(validated.phone) || validated.phone.trim()
+        : null;
+    }
+    if (typeof validated.address !== "undefined") {
+      setFields.address = validated.address.trim() || null;
+    }
 
     if (planExpiresAt !== undefined) {
       setFields.planExpiresAt = planExpiresAt;
-      // Reset notification stages so reminders are dispatched for the new expiration date
       setFields.expiryNotificationStages = [];
     }
 
-    if (data.status === "suspended") {
+    if (validated.status === "suspended") {
       setFields.suspendedReason = "admin_manual";
-    } else if (data.status) {
+    } else {
       setFields.suspendedReason = null;
     }
 
-    // Optional PIN reset
-    if (data.resetOwnerPin && data.resetOwnerPin.trim().length === 6) {
-      setFields.ownerPinHash = await bcrypt.hash(data.resetOwnerPin.trim(), 10);
+    if (validated.resetOwnerPin && validated.resetOwnerPin.trim().length === 6) {
+      setFields.ownerPinHash = await bcrypt.hash(validated.resetOwnerPin.trim(), 10);
     }
-    if (data.resetStaffPin && data.resetStaffPin.trim().length === 6) {
-      setFields.staffPinHash = await bcrypt.hash(data.resetStaffPin.trim(), 10);
+    if (validated.resetStaffPin && validated.resetStaffPin.trim().length === 6) {
+      setFields.staffPinHash = await bcrypt.hash(validated.resetStaffPin.trim(), 10);
     }
 
     await Tenant.updateOne({ _id: tenantId }, { $set: setFields });
 
-    // Update User model if email, PINs, or master password changed
     const userUpdates: Record<string, unknown> = {};
-    if (data.ownerEmail?.trim()) {
-      userUpdates.ownerEmail = data.ownerEmail.trim().toLowerCase();
+    if (validated.ownerEmail?.trim()) {
+      userUpdates.ownerEmail = validated.ownerEmail.trim().toLowerCase();
     }
-    const passwordChanged = Boolean(data.resetPassword && data.resetPassword.trim().length >= 6);
+    const passwordChanged = Boolean(
+      validated.resetPassword && validated.resetPassword.trim().length >= 6,
+    );
     if (passwordChanged) {
-      userUpdates.passwordHash = await bcrypt.hash(data.resetPassword!.trim(), 10);
+      userUpdates.passwordHash = await bcrypt.hash(validated.resetPassword!.trim(), 10);
       userUpdates.passwordChangedAt = new Date();
       userUpdates.ownerActiveSessionId = null;
       userUpdates.staffActiveSessionId = null;
@@ -365,18 +1602,92 @@ export async function updateTenantAction(
       userUpdates.staffPinHash = setFields.staffPinHash;
     }
 
-    // If tenant suspended, wipe active session tokens on User
-    if (data.status === "suspended") {
+    if (validated.status === "suspended") {
       userUpdates.ownerActiveSessionId = null;
       userUpdates.staffActiveSessionId = null;
     }
 
     if (Object.keys(userUpdates).length > 0) {
       await User.updateOne({ tenantId }, { $set: userUpdates });
+      if (passwordChanged || validated.ownerEmail?.trim()) {
+        const targetUser = await User.findOne({ tenantId }, "ownerEmail").lean();
+        if (targetUser?.ownerEmail) {
+          await resetEmailLoginRateLimitAsync(targetUser.ownerEmail);
+        }
+      }
     }
 
-    // If salon was suspended, broadcast realtime event to kick out any active counter sessions
-    if (data.status === "suspended") {
+    const nextExpiresAt =
+      planExpiresAt !== undefined ? planExpiresAt : existingTenant.planExpiresAt ?? null;
+    const planOrBillingChanged =
+      previousPlanType !== validated.planType ||
+      (nextExpiresAt ? nextExpiresAt.getTime() : null) !== previousExpiresAt ||
+      typeof validated.amountPaid === "number" ||
+      Boolean(validated.paymentMode) ||
+      Boolean(validated.paymentNote);
+
+    if (planOrBillingChanged) {
+      const action =
+        previousPlanType === "trial" && validated.planType !== "trial"
+          ? "upgraded"
+          : previousPlanType === validated.planType &&
+              nextExpiresAt &&
+              previousExpiresAt &&
+              nextExpiresAt.getTime() > previousExpiresAt
+            ? "renewed"
+            : "modified";
+
+      const durationDays =
+        validated.planType === "lifetime" || !nextExpiresAt
+          ? null
+          : Math.max(
+              1,
+              Math.ceil((nextExpiresAt.getTime() - Date.now()) / (1000 * 60 * 60 * 24)),
+            );
+
+      await SubscriptionEvent.create({
+        tenantId: existingTenant._id,
+        action,
+        planType: validated.planType,
+        previousPlanType,
+        periodStart: new Date(),
+        periodEnd: nextExpiresAt,
+        durationDays,
+        amountPaid:
+          typeof validated.amountPaid === "number" ? validated.amountPaid : null,
+        paymentMode: validated.paymentMode || null,
+        paymentNote: validated.paymentNote?.trim() || null,
+        recordedBy: session.email,
+      });
+    }
+
+    await recordAdminAuditLog({
+      adminId: session.adminId,
+      adminEmail: session.email,
+      action: "update_plan",
+      tenantId: existingTenant._id.toString(),
+      tenantName: (setFields.name as string) || existingTenant.name,
+      tenantCode: existingTenant.tenantCode || null,
+      reason: validated.paymentNote?.trim() || null,
+      metadata: {
+        previousPlanType,
+        planType: validated.planType,
+        status: validated.status,
+      },
+    });
+
+    if (passwordChanged || setFields.ownerPinHash || setFields.staffPinHash) {
+      await recordAdminAuditLog({
+        adminId: session.adminId,
+        adminEmail: session.email,
+        action: "reset_tenant_credentials",
+        tenantId: existingTenant._id.toString(),
+        tenantName: (setFields.name as string) || existingTenant.name,
+        tenantCode: existingTenant.tenantCode || null,
+      });
+    }
+
+    if (validated.status === "suspended") {
       try {
         const { triggerTenantEvent } = await import("@/lib/realtime/pusher-server");
         await triggerTenantEvent({
@@ -399,7 +1710,8 @@ export async function updateTenantAction(
           tenantId: tenantId.toString(),
           event: "shop_password_changed",
           data: {
-            message: "Master shop password has been changed by SuperAdmin. All sessions signed out.",
+            message:
+              "Master shop password has been changed by SuperAdmin. All sessions signed out.",
           },
         });
       } catch (err) {
@@ -419,27 +1731,45 @@ export async function updateTenantAction(
 // Backward-compatible alias
 export const updateTenantPlanAction = updateTenantAction;
 
-export async function toggleTenantStatusAction(tenantId: string, suspend: boolean) {
+export async function toggleTenantStatusAction(
+  tenantId: string,
+  suspend: boolean,
+  reason?: string,
+) {
   try {
     const session = await getHqSession();
-    if (!session || session.role !== "superadmin") return { success: false, error: "Unauthorized." };
+    if (!session || session.role !== "superadmin") {
+      return { success: false, error: "Unauthorized." };
+    }
+
+    const parsed = hqToggleStatusSchema.safeParse({
+      tenantId,
+      targetStatus: suspend ? "suspended" : "active",
+      reason,
+    });
+    if (!parsed.success) {
+      return {
+        success: false,
+        error: parsed.error.issues[0]?.message || "Invalid status request.",
+      };
+    }
 
     await connectToDatabase();
     const tenant = await Tenant.findById(tenantId);
     if (!tenant) return { success: false, error: "Salon not found." };
 
-    tenant.status = suspend ? "suspended" : (tenant.planType === "trial" ? "trial" : "active");
-    tenant.suspendedReason = suspend ? "admin_manual" : null;
+    tenant.status = suspend ? "suspended" : tenant.planType === "trial" ? "trial" : "active";
+    tenant.suspendedReason = suspend
+      ? parsed.data.reason || "admin_manual"
+      : null;
     await tenant.save();
 
     if (suspend) {
-      // Invalidate active session tokens on User
       await User.updateOne(
         { tenantId: tenant._id },
-        { $set: { ownerActiveSessionId: null, staffActiveSessionId: null } }
+        { $set: { ownerActiveSessionId: null, staffActiveSessionId: null } },
       );
 
-      // Broadcast instant eviction to all connected client devices
       try {
         const { triggerTenantEvent } = await import("@/lib/realtime/pusher-server");
         await triggerTenantEvent({
@@ -454,6 +1784,28 @@ export async function toggleTenantStatusAction(tenantId: string, suspend: boolea
         console.error("Failed to broadcast tenant_suspended event:", err);
       }
     }
+
+    await SubscriptionEvent.create({
+      tenantId: tenant._id,
+      action: suspend ? "suspended" : "reactivated",
+      planType: tenant.planType,
+      previousPlanType: tenant.planType,
+      periodStart: new Date(),
+      periodEnd: tenant.planExpiresAt || null,
+      durationDays: null,
+      paymentNote: parsed.data.reason || (suspend ? "Manual HQ suspension" : "Manual HQ reactivation"),
+      recordedBy: session.email,
+    });
+
+    await recordAdminAuditLog({
+      adminId: session.adminId,
+      adminEmail: session.email,
+      action: suspend ? "suspend_salon" : "reactivate_salon",
+      tenantId: tenant._id.toString(),
+      tenantName: tenant.name,
+      tenantCode: tenant.tenantCode || null,
+      reason: parsed.data.reason || null,
+    });
 
     revalidatePath("/hq/salons");
     revalidatePath("/hq");
@@ -476,37 +1828,909 @@ export async function runPlanExpiryCheckAction() {
     revalidatePath("/hq/salons");
     revalidatePath("/hq");
     return { success: true, result };
-  } catch (err: any) {
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : "Failed to run check.";
     console.error("Failed to run plan expiry check:", err);
-    return { success: false, error: err.message || "Failed to run check." };
+    return { success: false, error: message };
   }
 }
 
-export async function createSalonImpersonationUrlAction(tenantId: string) {
+export async function createSalonImpersonationUrlAction(
+  tenantId: string,
+  reason: string,
+) {
   try {
     const session = await getHqSession();
     if (!session || session.role !== "superadmin") {
       return { success: false, error: "Unauthorized." };
     }
 
+    const parsed = hqImpersonateSchema.safeParse({ tenantId, reason });
+    if (!parsed.success) {
+      return {
+        success: false,
+        error: parsed.error.issues[0]?.message || "Please provide a valid support reason.",
+      };
+    }
 
-    const token = await new SignJWT({
+    await connectToDatabase();
+    const tenant = await Tenant.findById(tenantId).select("name tenantCode");
+    if (!tenant) {
+      return { success: false, error: "Salon not found." };
+    }
+
+    const ownerUser = await User.findOne({ tenantId: tenant._id }).select("ownerEmail").lean();
+
+    const jti = crypto.randomUUID();
+    await ImpersonationNonce.create({
+      jti,
+      tenantId: tenant._id,
       adminId: session.adminId,
-      email: session.email,
-      role: "superadmin",
-      targetTenantId: tenantId,
-    } as any)
-      .setProtectedHeader({ alg: "HS256" })
-      .setIssuedAt()
-      .setExpirationTime("5m")
-      .sign(ADMIN_SECRET);
+      adminEmail: session.email,
+      reason: parsed.data.reason,
+      expiresAt: new Date(Date.now() + 60 * 1000),
+    });
+
+    const token = await signHqImpersonationToken({
+      jti,
+      tenantId: tenant._id.toString(),
+      adminId: session.adminId,
+      adminEmail: session.email,
+    });
+
+    await recordAdminAuditLog({
+      adminId: session.adminId,
+      adminEmail: session.email,
+      action: "impersonate_salon",
+      tenantId: tenant._id.toString(),
+      tenantName: tenant.name,
+      tenantCode: tenant.tenantCode || null,
+      reason: parsed.data.reason,
+    });
+
+    // Notify salon owner of support access for transparency & privacy compliance
+    if (ownerUser?.ownerEmail) {
+      sendNotificationEmail({
+        to: ownerUser.ownerEmail,
+        salonName: tenant.name,
+        title: "Security Notice: FourierTech Support Session Opened",
+        message: `An authorized Galla support administrator (${session.email}) opened a temporary support session for ${tenant.name} at ${new Date().toISOString()}.\n\nStated Support Reason: "${parsed.data.reason}"\n\nThis session expires automatically within 1 hour. If you did not request support assistance, please reply to galla.support@fouriertech.in immediately.`,
+      }).catch((err) => {
+        console.warn("[createSalonImpersonationUrlAction] Notice email failed:", err);
+      });
+    }
+
+    const hdrs = await headers();
+    const salonOrigin = resolveSalonOriginFromHost(
+      hdrs.get("host"),
+      hdrs.get("x-forwarded-proto"),
+    );
 
     return {
       success: true,
-      url: `/api/hq/impersonate?token=${token}`,
+      url: `${salonOrigin}/api/hq/impersonate?token=${encodeURIComponent(token)}`,
     };
   } catch (err) {
     console.error("Failed to create impersonation URL:", err);
     return { success: false, error: "Failed to generate impersonation session." };
+  }
+}
+
+export async function unlockTenantLoginRateLimitAction(tenantId: string) {
+  try {
+    const session = await getHqSession();
+    if (!session || session.role !== "superadmin") {
+      return { success: false, error: "Unauthorized." };
+    }
+
+    await connectToDatabase();
+    const tenant = await Tenant.findById(tenantId).select("name tenantCode").lean();
+    if (!tenant) {
+      return { success: false, error: "Salon not found." };
+    }
+
+    const user = await User.findOne({ tenantId }, "ownerEmail").lean();
+    await unlockTenantRateLimitsAsync(tenantId, user?.ownerEmail);
+
+    await recordAdminAuditLog({
+      adminId: session.adminId,
+      adminEmail: session.email,
+      action: "unlock_rate_limit",
+      tenantId: tenant._id.toString(),
+      tenantName: tenant.name,
+      tenantCode: tenant.tenantCode || null,
+    });
+
+    revalidatePath("/hq/salons");
+    revalidatePath("/hq/subscriptions");
+    revalidatePath("/hq");
+    return { success: true };
+  } catch (err) {
+    console.error("[unlockTenantLoginRateLimitAction] Error:", err);
+    return { success: false, error: "Failed to clear login rate limits." };
+  }
+}
+
+// ─── Recharge, Feature Toggles & Catalog Management ──────────────────────────
+
+export async function rechargeTenantPlanAction(rawInput: unknown) {
+  try {
+    const session = await getHqSession();
+    if (!session || session.role !== "superadmin") {
+      return { success: false, error: "Unauthorized." };
+    }
+
+    const parsed = hqRechargeTenantSchema.safeParse(rawInput);
+    if (!parsed.success) {
+      return {
+        success: false,
+        error: parsed.error.issues[0]?.message || "Invalid recharge details.",
+      };
+    }
+
+    const data = parsed.data;
+    await connectToDatabase();
+    await ensureCatalogSeeded();
+
+    const [tenant, planDoc, user] = await Promise.all([
+      Tenant.findById(data.tenantId),
+      PlanCatalog.findOne({ key: data.planKey }).lean(),
+      User.findOne({ tenantId: data.tenantId }).select("ownerEmail").lean(),
+    ]);
+
+    if (!tenant) return { success: false, error: "Salon not found." };
+    if (!planDoc) return { success: false, error: "Selected plan tier was not found." };
+
+    const previousPlanType = tenant.planType;
+    const isLifetime = planDoc.tenantPlanType === "lifetime";
+    const resolvedDays = isLifetime ? null : data.durationDays ?? planDoc.durationDays ?? 30;
+
+    let nextExpiresAt: Date | null = null;
+    if (!isLifetime) {
+      if (data.customExpiresAt) {
+        const parsedDate = new Date(data.customExpiresAt);
+        if (!Number.isNaN(parsedDate.getTime())) {
+          parsedDate.setHours(23, 59, 59, 999);
+          nextExpiresAt = parsedDate;
+        }
+      } else {
+        nextExpiresAt = calculateRechargeExpiry({
+          currentExpiresAt: tenant.planExpiresAt,
+          durationDays: resolvedDays,
+          isLifetime: false,
+        });
+      }
+    }
+
+    tenant.planType = planDoc.tenantPlanType;
+    tenant.planKey = planDoc.key;
+    tenant.planExpiresAt = nextExpiresAt;
+    tenant.expiryNotificationStages = [];
+    // Automatically reactivate trial/expired-suspended salons when recharged
+    if (planDoc.tenantPlanType === "trial") {
+      tenant.status = "trial";
+    } else {
+      tenant.status = "active";
+    }
+    tenant.suspendedReason = null;
+    await tenant.save();
+
+    await SubscriptionEvent.create({
+      tenantId: tenant._id,
+      action: "recharged",
+      planType: tenant.planType,
+      planKey: planDoc.key,
+      previousPlanType,
+      periodStart: new Date(),
+      periodEnd: nextExpiresAt,
+      durationDays: resolvedDays,
+      amountPaid: data.amountPaid,
+      paymentMode: data.paymentMode,
+      paymentNote: data.paymentNote?.trim() || null,
+      recordedBy: session.email,
+    });
+
+    await recordAdminAuditLog({
+      adminId: session.adminId,
+      adminEmail: session.email,
+      action: "recharge_salon",
+      tenantId: tenant._id.toString(),
+      tenantName: tenant.name,
+      tenantCode: tenant.tenantCode || null,
+      reason: data.paymentNote?.trim() || null,
+      metadata: {
+        planKey: planDoc.key,
+        amountPaid: data.amountPaid,
+        paymentMode: data.paymentMode,
+        expiresAt: nextExpiresAt ? nextExpiresAt.toISOString() : "lifetime",
+      },
+    });
+
+    if (data.sendEmailNotice && user?.ownerEmail) {
+      const expiryLabel = nextExpiresAt
+        ? nextExpiresAt.toLocaleDateString("en-IN", {
+            day: "2-digit",
+            month: "short",
+            year: "numeric",
+          })
+        : "Lifetime";
+      const { html, text } = renderNotificationEmail({
+        salonName: tenant.name,
+        title: `Subscription Recharged — ${planDoc.name}`,
+        message: `Your Galla subscription for ${tenant.name} has been recharged.\n\nPlan: ${planDoc.name}\nValid Until: ${expiryLabel}\nAmount Recorded: ₹${data.amountPaid.toLocaleString("en-IN")} (${data.paymentMode.replace("_", " ").toUpperCase()})${data.paymentNote ? `\nNote: ${data.paymentNote}` : ""}`,
+      });
+      sendBillingEmail({
+        to: user.ownerEmail,
+        subject: `Subscription Recharged (${planDoc.name}) — Galla`,
+        html,
+        text,
+        tags: ["billing", "recharge"],
+      }).catch((err) => console.warn("[rechargeTenantPlanAction] Email failed:", err));
+    }
+
+    revalidatePath("/hq");
+    revalidatePath("/hq/salons");
+    revalidatePath("/hq/subscriptions");
+
+    return {
+      success: true,
+      expiresAt: nextExpiresAt ? nextExpiresAt.toISOString() : null,
+    };
+  } catch (err) {
+    console.error("[rechargeTenantPlanAction] Error:", err);
+    return { success: false, error: "Failed to record subscription recharge." };
+  }
+}
+
+export async function toggleTenantFeatureAction(rawInput: unknown) {
+  try {
+    const session = await getHqSession();
+    if (!session || session.role !== "superadmin") {
+      return { success: false, error: "Unauthorized." };
+    }
+
+    const parsed = hqToggleTenantFeatureSchema.safeParse(rawInput);
+    if (!parsed.success) {
+      return {
+        success: false,
+        error: parsed.error.issues[0]?.message || "Invalid feature toggle input.",
+      };
+    }
+
+    const data = parsed.data;
+    await connectToDatabase();
+    await ensureCatalogSeeded();
+
+    const [tenant, featureDoc] = await Promise.all([
+      Tenant.findById(data.tenantId),
+      FeatureCatalog.findOne({ key: data.featureKey }).lean(),
+    ]);
+
+    if (!tenant) return { success: false, error: "Salon not found." };
+    if (!featureDoc) return { success: false, error: "Feature not registered in catalog." };
+
+    let parsedExpiresAt: Date | null = null;
+    if (data.expiresAt) {
+      const d = new Date(data.expiresAt);
+      if (!Number.isNaN(d.getTime())) {
+        d.setHours(23, 59, 59, 999);
+        parsedExpiresAt = d;
+      }
+    }
+
+    if (!tenant.features) {
+      tenant.features = new Map();
+    }
+
+    const entitlement = {
+      enabled: data.enabled,
+      source: data.source,
+      priceOverrideInr:
+        typeof data.priceOverrideInr === "number" ? data.priceOverrideInr : null,
+      expiresAt: parsedExpiresAt,
+      note: data.note?.trim() || null,
+      updatedBy: session.email,
+      updatedAt: new Date(),
+    };
+
+    const maybeMap = tenant.features as unknown as {
+      set?: (k: string, v: unknown) => void;
+    };
+    if (typeof maybeMap.set === "function") {
+      maybeMap.set(data.featureKey, entitlement);
+    } else {
+      (tenant.features as Record<string, unknown>)[data.featureKey] = entitlement;
+    }
+    tenant.markModified("features");
+    await tenant.save();
+
+    await SubscriptionEvent.create({
+      tenantId: tenant._id,
+      action: data.enabled ? "addon_enabled" : "addon_disabled",
+      planType: tenant.planType,
+      planKey: tenant.planKey || null,
+      featureKey: data.featureKey,
+      periodStart: new Date(),
+      periodEnd: parsedExpiresAt || tenant.planExpiresAt || null,
+      amountPaid:
+        data.enabled && typeof data.recordBillingAmount === "number"
+          ? data.recordBillingAmount
+          : null,
+      paymentMode: data.enabled ? data.paymentMode || null : null,
+      paymentNote: data.note?.trim() || `${featureDoc.name} toggled ${data.enabled ? "ON" : "OFF"}`,
+      recordedBy: session.email,
+    });
+
+    await recordAdminAuditLog({
+      adminId: session.adminId,
+      adminEmail: session.email,
+      action: "toggle_feature",
+      tenantId: tenant._id.toString(),
+      tenantName: tenant.name,
+      tenantCode: tenant.tenantCode || null,
+      reason: data.note?.trim() || null,
+      metadata: {
+        featureKey: data.featureKey,
+        enabled: data.enabled,
+        priceOverrideInr: data.priceOverrideInr ?? null,
+      },
+    });
+
+    try {
+      const { triggerTenantEvent } = await import("@/lib/realtime/pusher-server");
+      await triggerTenantEvent({
+        tenantId: tenant._id.toString(),
+        event: "features_updated",
+        data: { featureKey: data.featureKey, enabled: data.enabled },
+      });
+    } catch (pusherErr) {
+      console.warn("[toggleTenantFeatureAction] Pusher notify skipped:", pusherErr);
+    }
+
+    revalidatePath("/hq/salons");
+    revalidatePath("/hq/subscriptions");
+    revalidatePath("/hq");
+    return { success: true };
+  } catch (err) {
+    console.error("[toggleTenantFeatureAction] Error:", err);
+    return { success: false, error: "Failed to toggle feature." };
+  }
+}
+
+export async function getSubscriptionsHubDataAction() {
+  try {
+    const session = await getHqSession();
+    if (!session) return { success: false, error: "Unauthorized." };
+
+    await connectToDatabase();
+    await ensureCatalogSeeded();
+
+    const [events, plansCatalog, featuresCatalog, tenants] = await Promise.all([
+      SubscriptionEvent.find()
+        .populate("tenantId", "name tenantCode")
+        .sort({ createdAt: -1 })
+        .limit(200)
+        .lean(),
+      PlanCatalog.find().sort({ sortOrder: 1 }).lean(),
+      FeatureCatalog.find().sort({ sortOrder: 1 }).lean(),
+      Tenant.find()
+        .select("name tenantCode status planType planKey planExpiresAt features")
+        .sort({ createdAt: -1 })
+        .lean(),
+    ]);
+
+    // Count active salons per feature across catalog & build quick-select targets in single pass
+    const activeFeatureCounts = new Map<string, number>();
+    for (const feat of featuresCatalog) {
+      activeFeatureCounts.set(feat.key, 0);
+    }
+    const planMap = new Map(plansCatalog.map((p) => [p.key, p]));
+    const planKeySet = new Set(planMap.keys());
+    const salonsForQuickSelect: Array<{
+      _id: string;
+      name: string;
+      tenantCode: string;
+      planType: "trial" | "active" | "lifetime";
+      planKey: string;
+      planExpiresAt: string | null;
+      status: "trial" | "active" | "suspended";
+      enabledAddonKeys: string[];
+    }> = [];
+
+    for (const t of tenants) {
+      const pKey = resolveEffectivePlanKey({
+        planType: t.planType,
+        planKey: t.planKey,
+        availablePlanKeys: planKeySet,
+      });
+      const resolved = resolveTenantFeatures({
+        tenant: t,
+        catalogFeatures: featuresCatalog,
+        planBundledKeys: planMap.get(pKey)?.bundledFeatures ?? [],
+      });
+      const enabledAddonKeys: string[] = [];
+      for (const [k, v] of Object.entries(resolved)) {
+        if (v.enabled) {
+          activeFeatureCounts.set(k, (activeFeatureCounts.get(k) || 0) + 1);
+          if (v.source === "addon" || v.source === "promo" || v.source === "manual") {
+            enabledAddonKeys.push(k);
+          }
+        }
+      }
+      salonsForQuickSelect.push({
+        _id: t._id.toString(),
+        name: t.name,
+        tenantCode: t.tenantCode || "",
+        planType: (t.planType || "trial") as "trial" | "active" | "lifetime",
+        planKey: pKey,
+        planExpiresAt: t.planExpiresAt ? new Date(t.planExpiresAt).toISOString() : null,
+        status: t.status as "trial" | "active" | "suspended",
+        enabledAddonKeys,
+      });
+    }
+
+    return {
+      success: true,
+      events: events.map((ev) => {
+        const tenantObj = ev.tenantId as unknown as
+          | { _id?: { toString(): string }; name?: string; tenantCode?: string }
+          | null;
+        return {
+          _id: ev._id.toString(),
+          tenantId: tenantObj?._id?.toString() || "",
+          tenantName: tenantObj?.name || "Salon",
+          tenantCode: tenantObj?.tenantCode || "",
+          action: ev.action,
+          planType: ev.planType,
+          planKey: ev.planKey || null,
+          featureKey: ev.featureKey || null,
+          relatedEventId: ev.relatedEventId ? ev.relatedEventId.toString() : null,
+          refundedAmountInr: ev.refundedAmountInr ?? 0,
+          periodStart: ev.periodStart ? new Date(ev.periodStart).toISOString() : "",
+          periodEnd: ev.periodEnd ? new Date(ev.periodEnd).toISOString() : null,
+          durationDays: ev.durationDays ?? null,
+          amountPaid: ev.amountPaid ?? null,
+          paymentMode: ev.paymentMode || null,
+          paymentNote: ev.paymentNote || null,
+          recordedBy: ev.recordedBy,
+          createdAt: ev.createdAt ? new Date(ev.createdAt).toISOString() : "",
+        };
+      }),
+      plansCatalog: plansCatalog.map((p) => ({
+        _id: p._id.toString(),
+        key: p.key,
+        name: p.name,
+        description: p.description,
+        tenantPlanType: p.tenantPlanType,
+        durationDays: p.durationDays,
+        defaultPriceInr: p.defaultPriceInr,
+        bundledFeatures: p.bundledFeatures || [],
+        isActive: p.isActive,
+      })),
+      featuresCatalog: featuresCatalog.map((f) => ({
+        _id: f._id.toString(),
+        key: f.key,
+        name: f.name,
+        description: f.description,
+        category: f.category,
+        accessType: f.accessType,
+        defaultAddonPriceInr: f.defaultAddonPriceInr,
+        billingCycle: f.billingCycle,
+        rolloutStage: f.rolloutStage,
+        enabledSalonsCount: activeFeatureCounts.get(f.key) || 0,
+      })),
+      salonsForQuickSelect,
+    };
+  } catch (err) {
+    console.error("[getSubscriptionsHubDataAction] Error:", err);
+    return { success: false, error: "Failed to load subscriptions data." };
+  }
+}
+
+export async function upsertPlanCatalogAction(rawInput: unknown) {
+  try {
+    const session = await getHqSession();
+    if (!session || session.role !== "superadmin") {
+      return { success: false, error: "Unauthorized." };
+    }
+
+    const parsed = hqUpsertPlanSchema.safeParse(rawInput);
+    if (!parsed.success) {
+      return {
+        success: false,
+        error: parsed.error.issues[0]?.message || "Invalid plan details.",
+      };
+    }
+
+    const data = parsed.data;
+    await connectToDatabase();
+    await PlanCatalog.findOneAndUpdate(
+      { key: data.key },
+      {
+        $set: {
+          name: data.name,
+          description: data.description,
+          tenantPlanType: data.tenantPlanType,
+          durationDays: data.tenantPlanType === "lifetime" ? null : data.durationDays,
+          defaultPriceInr: data.defaultPriceInr,
+          bundledFeatures: data.bundledFeatures,
+          isActive: data.isActive,
+        },
+        $setOnInsert: { sortOrder: 99 },
+      },
+      { upsert: true, returnDocument: "after" },
+    );
+
+    await recordAdminAuditLog({
+      adminId: session.adminId,
+      adminEmail: session.email,
+      action: "update_catalog",
+      metadata: { type: "plan", key: data.key, defaultPriceInr: data.defaultPriceInr },
+    });
+
+    revalidatePath("/hq/subscriptions");
+    revalidatePath("/hq/salons");
+    revalidatePath("/hq");
+    return { success: true };
+  } catch (err) {
+    console.error("[upsertPlanCatalogAction] Error:", err);
+    return { success: false, error: "Failed to save plan tier." };
+  }
+}
+
+export async function upsertFeatureCatalogAction(rawInput: unknown) {
+  try {
+    const session = await getHqSession();
+    if (!session || session.role !== "superadmin") {
+      return { success: false, error: "Unauthorized." };
+    }
+
+    const parsed = hqUpsertFeatureSchema.safeParse(rawInput);
+    if (!parsed.success) {
+      return {
+        success: false,
+        error: parsed.error.issues[0]?.message || "Invalid feature definition.",
+      };
+    }
+
+    const data = parsed.data;
+    await connectToDatabase();
+    await FeatureCatalog.findOneAndUpdate(
+      { key: data.key },
+      {
+        $set: {
+          name: data.name,
+          description: data.description,
+          category: data.category,
+          accessType: data.accessType,
+          defaultAddonPriceInr: data.defaultAddonPriceInr,
+          billingCycle: data.billingCycle,
+          rolloutStage: data.rolloutStage,
+        },
+        $setOnInsert: { sortOrder: 99 },
+      },
+      { upsert: true, returnDocument: "after" },
+    );
+
+    await recordAdminAuditLog({
+      adminId: session.adminId,
+      adminEmail: session.email,
+      action: "update_catalog",
+      metadata: {
+        type: "feature",
+        key: data.key,
+        accessType: data.accessType,
+        defaultAddonPriceInr: data.defaultAddonPriceInr,
+      },
+    });
+
+    revalidatePath("/hq/subscriptions");
+    revalidatePath("/hq/salons");
+    revalidatePath("/hq");
+    return { success: true };
+  } catch (err) {
+    console.error("[upsertFeatureCatalogAction] Error:", err);
+    return { success: false, error: "Failed to save feature module." };
+  }
+}
+
+export async function deletePlanCatalogAction(rawKey: string) {
+  try {
+    const session = await getHqSession();
+    if (!session || session.role !== "superadmin") {
+      return { success: false, error: "Unauthorized." };
+    }
+
+    const key = rawKey.trim().toLowerCase();
+    if (["trial", "active", "lifetime"].includes(key)) {
+      return {
+        success: false,
+        error: "Core base plans (trial, active, lifetime) cannot be deleted, only edited.",
+      };
+    }
+
+    await connectToDatabase();
+    const inUseCount = await Tenant.countDocuments({ planKey: key });
+    if (inUseCount > 0) {
+      return {
+        success: false,
+        error: `Cannot delete "${key}": ${inUseCount} salon(s) are currently assigned to this plan.`,
+      };
+    }
+
+    await PlanCatalog.deleteOne({ key });
+    await recordAdminAuditLog({
+      adminId: session.adminId,
+      adminEmail: session.email,
+      action: "update_catalog",
+      metadata: { type: "plan_deleted", key },
+    });
+
+    revalidatePath("/hq/subscriptions");
+    revalidatePath("/hq/salons");
+    revalidatePath("/hq");
+    return { success: true };
+  } catch (err) {
+    console.error("[deletePlanCatalogAction] Error:", err);
+    return { success: false, error: "Failed to delete plan." };
+  }
+}
+
+export async function deleteFeatureCatalogAction(rawKey: string) {
+  try {
+    const session = await getHqSession();
+    if (!session || session.role !== "superadmin") {
+      return { success: false, error: "Unauthorized." };
+    }
+
+    const key = rawKey.trim().toLowerCase();
+    await connectToDatabase();
+
+    await Promise.all([
+      FeatureCatalog.deleteOne({ key }),
+      PlanCatalog.updateMany({}, { $pull: { bundledFeatures: key } }),
+      Tenant.updateMany({}, { $unset: { [`features.${key}`]: "" } }),
+    ]);
+
+    await recordAdminAuditLog({
+      adminId: session.adminId,
+      adminEmail: session.email,
+      action: "update_catalog",
+      metadata: { type: "feature_deleted", key },
+    });
+
+    revalidatePath("/hq/subscriptions");
+    revalidatePath("/hq/salons");
+    revalidatePath("/hq");
+    return { success: true };
+  } catch (err) {
+    console.error("[deleteFeatureCatalogAction] Error:", err);
+    return { success: false, error: "Failed to delete feature module." };
+  }
+}
+
+export async function refundSubscriptionEventAction(rawInput: unknown) {
+  try {
+    const session = await getHqSession();
+    if (!session || session.role !== "superadmin") {
+      return { success: false, error: "Unauthorized." };
+    }
+
+    const parsed = hqRefundEventSchema.safeParse(rawInput);
+    if (!parsed.success) {
+      return {
+        success: false,
+        error: parsed.error.issues[0]?.message || "Invalid refund request.",
+      };
+    }
+
+    const data = parsed.data;
+    await connectToDatabase();
+
+    const original = await SubscriptionEvent.findById(data.eventId);
+    if (!original) {
+      return { success: false, error: "Original transaction not found." };
+    }
+    if (original.action === "refunded") {
+      return { success: false, error: "Cannot refund an already-refunded entry." };
+    }
+
+    const originalPaid = Number(original.amountPaid || 0);
+    if (originalPaid <= 0) {
+      return { success: false, error: "Only paid transactions (> ₹0) can be refunded." };
+    }
+
+    // Atomically claim refundable balance to prevent concurrent double-refunds
+    const updatedOriginal = await SubscriptionEvent.findOneAndUpdate(
+      {
+        _id: original._id,
+        $expr: {
+          $lte: [
+            { $add: [{ $ifNull: ["$refundedAmountInr", 0] }, data.refundAmount] },
+            originalPaid,
+          ],
+        },
+      },
+      { $inc: { refundedAmountInr: data.refundAmount } },
+      { returnDocument: "after" },
+    );
+
+    if (!updatedOriginal) {
+      const remaining = Math.max(0, originalPaid - Number(original.refundedAmountInr || 0));
+      return {
+        success: false,
+        error: `Refund exceeds remaining refundable balance (₹${remaining.toLocaleString("en-IN")}).`,
+      };
+    }
+
+    const [tenant, user] = await Promise.all([
+      Tenant.findById(original.tenantId),
+      User.findOne({ tenantId: original.tenantId }).select("ownerEmail").lean(),
+    ]);
+
+    if (!tenant) {
+      return { success: false, error: "Associated salon not found." };
+    }
+
+    let rolledBackExpiry: Date | null = tenant.planExpiresAt || null;
+    let suspendedNow = false;
+
+    if (data.planAction === "suspend_salon") {
+      tenant.status = "suspended";
+      tenant.suspendedReason = "refunded";
+      suspendedNow = true;
+    } else if (data.planAction === "rollback_days") {
+      if (original.durationDays && original.durationDays > 0) {
+        const rollback = calculateRefundExpiryRollback({
+          currentExpiresAt: tenant.planExpiresAt,
+          rollbackDays: original.durationDays,
+        });
+        tenant.planExpiresAt = rollback.nextExpiresAt;
+        rolledBackExpiry = rollback.nextExpiresAt;
+        if (rollback.shouldSuspend) {
+          tenant.status = "suspended";
+          tenant.suspendedReason = "refunded";
+          suspendedNow = true;
+        }
+      } else if (original.planType === "lifetime") {
+        tenant.status = "suspended";
+        tenant.suspendedReason = "refunded";
+        suspendedNow = true;
+      }
+    } else if (data.planAction === "disable_addon" && original.featureKey) {
+      if (!tenant.features) tenant.features = new Map();
+      const entitlement = {
+        enabled: false,
+        source: "manual" as const,
+        note: `Disabled on refund: ${data.reason}`,
+        updatedBy: session.email,
+        updatedAt: new Date(),
+      };
+      const maybeMap = tenant.features as unknown as {
+        set?: (k: string, v: unknown) => void;
+      };
+      if (typeof maybeMap.set === "function") {
+        maybeMap.set(original.featureKey, entitlement);
+      } else {
+        (tenant.features as Record<string, unknown>)[original.featureKey] = entitlement;
+      }
+      tenant.markModified("features");
+    }
+
+    await tenant.save();
+
+    if (suspendedNow) {
+      await User.updateOne(
+        { tenantId: tenant._id },
+        { $set: { ownerActiveSessionId: null, staffActiveSessionId: null } },
+      );
+      try {
+        const { triggerTenantEvent } = await import("@/lib/realtime/pusher-server");
+        await triggerTenantEvent({
+          tenantId: tenant._id.toString(),
+          event: "tenant_suspended",
+          data: {
+            reason: "refunded",
+            message: "Subscription was refunded and counter access has been paused.",
+          },
+        });
+      } catch (pusherErr) {
+        console.warn("[refundSubscriptionEventAction] Suspend Pusher failed:", pusherErr);
+      }
+    } else if (data.planAction === "disable_addon" && original.featureKey) {
+      try {
+        const { triggerTenantEvent } = await import("@/lib/realtime/pusher-server");
+        await triggerTenantEvent({
+          tenantId: tenant._id.toString(),
+          event: "features_updated",
+          data: { featureKey: original.featureKey, enabled: false },
+        });
+      } catch {}
+    }
+
+    await SubscriptionEvent.create({
+      tenantId: tenant._id,
+      action: "refunded",
+      planType: tenant.planType,
+      planKey: original.planKey || tenant.planKey || null,
+      previousPlanType: original.planType,
+      featureKey: original.featureKey || null,
+      relatedEventId: original._id,
+      periodStart: new Date(),
+      periodEnd: rolledBackExpiry,
+      durationDays: original.durationDays ?? null,
+      amountPaid: data.refundAmount,
+      paymentMode: data.paymentMode,
+      paymentNote: data.reason,
+      recordedBy: session.email,
+    });
+
+    await recordAdminAuditLog({
+      adminId: session.adminId,
+      adminEmail: session.email,
+      action: "refund_salon",
+      tenantId: tenant._id.toString(),
+      tenantName: tenant.name,
+      tenantCode: tenant.tenantCode || null,
+      reason: data.reason,
+      metadata: {
+        originalEventId: original._id.toString(),
+        refundAmount: data.refundAmount,
+        planAction: data.planAction,
+      },
+    });
+
+    if (data.sendEmailNotice && user?.ownerEmail) {
+      const { html, text } = renderNotificationEmail({
+        salonName: tenant.name,
+        title: "Subscription Refund Processed",
+        message: `A refund of ₹${data.refundAmount.toLocaleString("en-IN")} (${data.paymentMode.replace("_", " ").toUpperCase()}) has been recorded for ${tenant.name}.\n\nReason: ${data.reason}${suspendedNow ? "\nAccount access has been paused accordingly." : ""}`,
+      });
+      sendBillingEmail({
+        to: user.ownerEmail,
+        subject: `Subscription Refund Processed — Galla`,
+        html,
+        text,
+        tags: ["billing", "refund"],
+      }).catch((err) => console.warn("[refundSubscriptionEventAction] Email failed:", err));
+    }
+
+    revalidatePath("/hq");
+    revalidatePath("/hq/salons");
+    revalidatePath("/hq/subscriptions");
+    return { success: true };
+  } catch (err) {
+    console.error("[refundSubscriptionEventAction] Error:", err);
+    return { success: false, error: "Failed to process subscription refund." };
+  }
+}
+
+export async function getHqAuditLogsAction() {
+  try {
+    const session = await getHqSession();
+    if (!session) return { success: false, error: "Unauthorized." };
+
+    await connectToDatabase();
+    const logs = await AdminAuditLog.find()
+      .sort({ createdAt: -1 })
+      .limit(100)
+      .lean();
+
+    return {
+      success: true,
+      logs: logs.map((l) => ({
+        _id: l._id.toString(),
+        adminEmail: l.adminEmail,
+        action: l.action,
+        tenantName: l.tenantName || null,
+        tenantCode: l.tenantCode || null,
+        reason: l.reason || null,
+        ipAddress: l.ipAddress || null,
+        createdAt: l.createdAt ? new Date(l.createdAt).toISOString() : "",
+      })),
+    };
+  } catch (err) {
+    console.error("[getHqAuditLogsAction] Error:", err);
+    return { success: false, error: "Failed to load admin audit trail." };
   }
 }

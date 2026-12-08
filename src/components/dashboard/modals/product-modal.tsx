@@ -6,6 +6,7 @@ import { DashboardProduct } from "@/types/dashboard";
 import { createProductAction, updateProductAction } from "@/app/dashboard/actions";
 import { formatRupee } from "@/lib/utils";
 import { ConfirmModal } from "./confirm-modal";
+import { useUiLayer } from "@/lib/ui/layer-stack";
 
 interface ProductModalProps {
   isOpen: boolean;
@@ -13,6 +14,7 @@ interface ProductModalProps {
   onSaveProduct: (product: DashboardProduct) => void;
   productToEdit?: DashboardProduct | null;
   existingProducts?: DashboardProduct[];
+  zIndex?: string;
 }
 
 export function ProductModal({
@@ -21,6 +23,7 @@ export function ProductModal({
   onSaveProduct,
   productToEdit,
   existingProducts = [],
+  zIndex = "z-[70]",
 }: ProductModalProps) {
   const isEditMode = Boolean(productToEdit);
 
@@ -38,9 +41,9 @@ export function ProductModal({
   const [customCategory, setCustomCategory] = useState("");
   const [sellPrice, setSellPrice] = useState("");
   const [purchaseCost, setPurchaseCost] = useState("");
-  const [sellStock, setSellStock] = useState("0");
-  const [useStock, setUseStock] = useState("0");
+  const [stock, setStock] = useState("0");
   const [lowStockThreshold, setLowStockThreshold] = useState("0");
+  const [hsnCode, setHsnCode] = useState("");
   const [description, setDescription] = useState("");
 
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -65,13 +68,13 @@ export function ProductModal({
           ? String(productToEdit.purchaseCost)
           : ""
       );
-      setSellStock(String(productToEdit.sell ?? 0));
-      setUseStock(String(productToEdit.use ?? 0));
+      setStock(String(productToEdit.stock ?? productToEdit.sell ?? 0));
       setLowStockThreshold(
         productToEdit.lowStockThreshold !== undefined && productToEdit.lowStockThreshold !== null
           ? String(productToEdit.lowStockThreshold)
           : "0"
       );
+      setHsnCode(productToEdit.hsnCode || "");
       setDescription(productToEdit.description || "");
     } else {
       setName("");
@@ -84,9 +87,9 @@ export function ProductModal({
       }
       setSellPrice("");
       setPurchaseCost("");
-      setSellStock("0");
-      setUseStock("0");
+      setStock("0");
       setLowStockThreshold("0");
+      setHsnCode("");
       setDescription("");
     }
     setErrorMsg(null);
@@ -104,6 +107,8 @@ export function ProductModal({
     );
     return match ? "A product with this name already exists." : null;
   }, [name, existingProducts, productToEdit]);
+
+  useUiLayer(isOpen, onClose, { disabled: isSubmitting });
 
   if (!isOpen) return null;
 
@@ -144,15 +149,9 @@ export function ProductModal({
     }
 
     if (!isEditMode) {
-      const parsedSellStock = sellStock === "" ? 0 : Number(sellStock);
-      if (isNaN(parsedSellStock) || parsedSellStock < 0 || !Number.isInteger(parsedSellStock)) {
-        setErrorMsg("Retail sell stock must be a non-negative whole integer");
-        return;
-      }
-
-      const parsedUseStock = useStock === "" ? 0 : Number(useStock);
-      if (isNaN(parsedUseStock) || parsedUseStock < 0 || !Number.isInteger(parsedUseStock)) {
-        setErrorMsg("Internal use stock must be a non-negative whole integer");
+      const parsedStock = stock === "" ? 0 : Number(stock);
+      if (isNaN(parsedStock) || parsedStock < 0 || !Number.isInteger(parsedStock)) {
+        setErrorMsg("Initial stock must be a non-negative whole integer");
         return;
       }
     }
@@ -181,6 +180,7 @@ export function ProductModal({
           price: parsedPrice,
           purchaseCost: parsedCost,
           lowStockThreshold: parsedThreshold,
+          hsnCode: hsnCode.trim().toUpperCase(),
           description: description.trim(),
         });
 
@@ -191,17 +191,16 @@ export function ProductModal({
           setErrorMsg(res.error || "Failed to update product");
         }
       } else {
-        const parsedSellStock = sellStock === "" ? 0 : Number(sellStock);
-        const parsedUseStock = useStock === "" ? 0 : Number(useStock);
+        const parsedStock = stock === "" ? 0 : Number(stock);
 
         const res = await createProductAction({
           name: trimmedName,
           category: finalCategory,
           price: parsedPrice,
           purchaseCost: parsedCost,
-          sellStock: parsedSellStock,
-          useStock: parsedUseStock,
+          stock: parsedStock,
           lowStockThreshold: parsedThreshold,
+          hsnCode: hsnCode.trim().toUpperCase() || undefined,
           description: description.trim() || undefined,
         });
 
@@ -223,9 +222,9 @@ export function ProductModal({
     <div
       role="dialog"
       aria-modal="true"
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-xs overflow-y-auto"
+      className={`fixed inset-0 ${zIndex} flex items-center justify-center p-4 bg-black/40 backdrop-blur-xs`}
     >
-      <div className="w-full max-w-2xl bg-galla-surface border border-galla-line rounded-[8px] shadow-xl my-8 overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+      <div className="w-full max-w-2xl max-h-[90dvh] flex flex-col bg-galla-surface border border-galla-line rounded-[8px] shadow-xl overflow-hidden animate-in fade-in zoom-in-95 duration-150">
         {/* Header */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-galla-line bg-galla-paper/30 shrink-0">
           <div className="flex items-center gap-2.5">
@@ -247,14 +246,14 @@ export function ProductModal({
             type="button"
             onClick={onClose}
             disabled={isSubmitting}
-            className="text-galla-ink-soft hover:text-galla-ink p-1 rounded-md transition-colors cursor-pointer"
+            className="h-9 w-9 rounded-[6px] bg-galla-surface border border-galla-line hover:bg-galla-paper flex items-center justify-center text-galla-ink shadow-2xs transition-all cursor-pointer shrink-0 disabled:opacity-50"
           >
-            <X className="h-5 w-5" />
+            <X className="h-4 w-4" />
           </button>
         </div>
 
         {/* Scrollable Form Body */}
-        <form onSubmit={handleFormSubmit} className="p-6 space-y-5 max-h-[80vh] overflow-y-auto overflow-x-hidden">
+        <form onSubmit={handleFormSubmit} className="p-6 space-y-5 flex-1 min-h-0 overflow-y-auto overflow-x-hidden">
           {errorMsg && (
             <div className="flex items-center gap-2 p-3 bg-red-50 border border-red-200 text-red-700 text-[12.5px] rounded-[5px]">
               <AlertCircle className="h-4 w-4 shrink-0" />
@@ -396,15 +395,15 @@ export function ProductModal({
               <div className="space-y-3">
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div className="p-3 rounded-[6px] bg-galla-paper/40 border border-galla-line">
-                    <div className="text-[11.5px] font-sans text-galla-ink-soft">Retail Sell Stock</div>
+                    <div className="text-[11.5px] font-sans text-galla-ink-soft">Stock (Sealed)</div>
                     <div className="text-[16px] font-bold text-galla-ink mt-0.5 tabular-nums">
-                      {productToEdit?.sell ?? 0} <span className="text-[12px] font-normal text-galla-ink-soft">pcs</span>
+                      {productToEdit?.stock ?? productToEdit?.sell ?? 0} <span className="text-[12px] font-normal text-galla-ink-soft">pcs</span>
                     </div>
                   </div>
                   <div className="p-3 rounded-[6px] bg-galla-paper/40 border border-galla-line">
-                    <div className="text-[11.5px] font-sans text-galla-ink-soft">Internal Use Stock</div>
+                    <div className="text-[11.5px] font-sans text-galla-ink-soft">In-Use (Open Units)</div>
                     <div className="text-[16px] font-bold text-galla-ink mt-0.5 tabular-nums">
-                      {productToEdit?.use ?? 0} <span className="text-[12px] font-normal text-galla-ink-soft">pcs</span>
+                      {productToEdit?.openUnits?.length ?? productToEdit?.inUse ?? 0} <span className="text-[12px] font-normal text-galla-ink-soft">open</span>
                     </div>
                   </div>
                   <div className="p-3 rounded-[6px] bg-galla-paper/40 border border-galla-line flex flex-col justify-between">
@@ -427,49 +426,29 @@ export function ProductModal({
                   </div>
                 </div>
                 <p className="text-[11px] font-sans text-galla-ink-soft italic leading-tight">
-                  Stock counts are protected and cannot be directly typed. Use <strong>Stock In (PO)</strong>, <strong>Counter Sale</strong>, or <strong>Move to use</strong> to update quantities.
+                  Stock counts are protected and cannot be directly typed. Use <strong>Stock In (PO)</strong> to add sealed stock or <strong>Open Unit</strong> in inventory to consume for treatments.
                 </p>
               </div>
             ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-[12px] font-medium text-galla-ink mb-1.5">
-                    Retail Sell Stock
+                    Initial Stock
                   </label>
                   <div className="relative flex items-center">
                     <input
                       type="number"
                       min="0"
                       step="1"
-                      value={sellStock}
-                      onChange={(e) => setSellStock(e.target.value)}
+                      value={stock}
+                      onChange={(e) => setStock(e.target.value)}
                       className="w-full bg-galla-paper/50 border border-galla-line rounded-[5px] pl-3 pr-8 py-[8px] font-sans text-[13px] text-galla-ink focus:outline-none focus:border-galla-teal focus:ring-1 focus:ring-galla-teal transition-all tabular-nums"
                     />
                     <span className="absolute right-2.5 text-[11.5px] font-sans text-galla-ink-soft pointer-events-none">
                       pcs
                     </span>
                   </div>
-                  <p className="font-sans text-[11px] text-galla-ink-soft mt-1">Available for counter sale</p>
-                </div>
-
-                <div>
-                  <label className="block text-[12px] font-medium text-galla-ink mb-1.5">
-                    Internal Use Stock
-                  </label>
-                  <div className="relative flex items-center">
-                    <input
-                      type="number"
-                      min="0"
-                      step="1"
-                      value={useStock}
-                      onChange={(e) => setUseStock(e.target.value)}
-                      className="w-full bg-galla-paper/50 border border-galla-line rounded-[5px] pl-3 pr-8 py-[8px] font-sans text-[13px] text-galla-ink focus:outline-none focus:border-galla-teal focus:ring-1 focus:ring-galla-teal transition-all tabular-nums"
-                    />
-                    <span className="absolute right-2.5 text-[11.5px] font-sans text-galla-ink-soft pointer-events-none">
-                      pcs
-                    </span>
-                  </div>
-                  <p className="font-sans text-[11px] text-galla-ink-soft mt-1">For in-salon treatments</p>
+                  <p className="font-sans text-[11px] text-galla-ink-soft mt-1">Sealed units available in stock</p>
                 </div>
 
                 <div>
@@ -495,20 +474,36 @@ export function ProductModal({
             )}
           </div>
 
-          {/* Description (Optional) */}
-          <div className="pt-2">
-            <label className="block text-[12px] font-medium text-galla-ink mb-1.5">
-              Description / Notes (Optional)
-            </label>
-            <div className="relative">
-              <AlignLeft className="h-4 w-4 text-galla-ink-soft/60 absolute left-3 top-2.5 pointer-events-none" />
-              <textarea
-                rows={2}
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                placeholder="Add product specifications, volume, or treatment notes..."
-                className="w-full bg-galla-paper/50 border border-galla-line rounded-[5px] pl-9 pr-3 py-[8px] text-[13px] text-galla-ink focus:outline-none focus:border-galla-teal focus:ring-1 focus:ring-galla-teal transition-all resize-none"
+          {/* HSN Code & Description (Optional) */}
+          <div className="pt-2 space-y-3">
+            <div>
+              <label className="block text-[12px] font-medium text-galla-ink mb-1.5">
+                HSN Code (Optional)
+              </label>
+              <input
+                type="text"
+                maxLength={12}
+                value={hsnCode}
+                onChange={(e) => setHsnCode(e.target.value.toUpperCase())}
+                placeholder="e.g. 3305"
+                className="w-full sm:w-56 bg-galla-paper/50 border border-galla-line rounded-[5px] px-3 py-[8px] text-[13px] font-mono uppercase text-galla-ink placeholder:text-galla-ink-soft/50 focus:outline-none focus:border-galla-teal focus:ring-1 focus:ring-galla-teal transition-all"
               />
+            </div>
+
+            <div>
+              <label className="block text-[12px] font-medium text-galla-ink mb-1.5">
+                Description / Notes (Optional)
+              </label>
+              <div className="relative">
+                <AlignLeft className="h-4 w-4 text-galla-ink-soft/60 absolute left-3 top-2.5 pointer-events-none" />
+                <textarea
+                  rows={2}
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                  placeholder="Add product specifications, volume, or treatment notes..."
+                  className="w-full bg-galla-paper/50 border border-galla-line rounded-[5px] pl-9 pr-3 py-[8px] text-[13px] text-galla-ink focus:outline-none focus:border-galla-teal focus:ring-1 focus:ring-galla-teal transition-all resize-none"
+                />
+              </div>
             </div>
           </div>
 

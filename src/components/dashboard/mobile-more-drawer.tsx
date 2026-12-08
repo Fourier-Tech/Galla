@@ -14,9 +14,95 @@ import {
   LogOut,
   X,
   ChevronRight,
+  Loader2,
   LucideIcon,
 } from "lucide-react";
 import { TabId, UserRole } from "@/types/dashboard";
+import { useUiLayer } from "@/lib/ui/layer-stack";
+
+export interface MoreItem {
+  id: TabId;
+  label: string;
+  shortLabel: string;
+  subtext: string;
+  icon: LucideIcon;
+  ownerOnly: boolean;
+}
+
+export const SECONDARY_ITEMS: MoreItem[] = [
+  {
+    id: "customers",
+    label: "Customers",
+    shortLabel: "Customers",
+    subtext: "Client profiles, visits & dues",
+    icon: Users,
+    ownerOnly: false,
+  },
+  {
+    id: "expenses",
+    label: "Expenses",
+    shortLabel: "Expenses",
+    subtext: "Petty cash, rent & salon supplies",
+    icon: Wallet,
+    ownerOnly: false,
+  },
+  {
+    id: "services",
+    label: "Services & Packages",
+    shortLabel: "Services",
+    subtext: "Menu rates & bundled packages",
+    icon: Sparkles,
+    ownerOnly: false,
+  },
+  {
+    id: "suppliers",
+    label: "Suppliers & Bills",
+    shortLabel: "Suppliers",
+    subtext: "Vendor ledgers & purchase orders",
+    icon: Truck,
+    ownerOnly: false,
+  },
+  {
+    id: "analytics",
+    label: "Analytics",
+    shortLabel: "Analytics",
+    subtext: "Cashflow, peak hours & retention",
+    icon: BarChart3,
+    ownerOnly: true,
+  },
+  {
+    id: "profile",
+    label: "Salon Profile",
+    shortLabel: "Profile",
+    subtext: "Shop identity, address & settings",
+    icon: Store,
+    ownerOnly: true,
+  },
+];
+
+const PRIMARY_NAV_COUNT = 3; // Overview, Orders, Inventory
+const MORE_BUTTON_COUNT = 1;
+const MIN_BOTTOM_NAV_SLOT_PX = 88;
+const BOTTOM_NAV_HORIZONTAL_PADDING_PX = 24; // px-3 on both sides
+
+export function getVisibleSecondaryItems(role: UserRole): MoreItem[] {
+  return SECONDARY_ITEMS.filter(
+    (item) => !item.ownerOnly || role === "owner" || role === "admin"
+  );
+}
+
+export function getPromotedMoreCount(
+  viewportWidth: number,
+  availableSecondaryCount: number
+): number {
+  // ponytail: Heuristic assumes uniform 88px slot width per bottom nav item. Upgrade path: measure rendered tab widths via ResizeObserver if longer custom labels are added.
+  if (viewportWidth <= 0 || availableSecondaryCount <= 0) return 0;
+  const maxSlots = Math.floor(
+    (viewportWidth - BOTTOM_NAV_HORIZONTAL_PADDING_PX) / MIN_BOTTOM_NAV_SLOT_PX
+  );
+  const extraSlots = Math.max(0, maxSlots - (PRIMARY_NAV_COUNT + MORE_BUTTON_COUNT));
+  return Math.min(availableSecondaryCount, extraSlots);
+}
 
 interface MobileMoreDrawerProps {
   isOpen: boolean;
@@ -26,63 +112,12 @@ interface MobileMoreDrawerProps {
   role: UserRole;
   salonName?: string;
   profileImageUrl?: string | null;
+  promotedTabIds?: TabId[];
   onLockCounter?: () => void;
   onOpenChangePins?: () => void;
   onSignOut: () => void;
+  isSigningOut?: boolean;
 }
-
-interface MoreItem {
-  id: TabId;
-  label: string;
-  subtext: string;
-  icon: LucideIcon;
-  ownerOnly: boolean;
-}
-
-const SECONDARY_ITEMS: MoreItem[] = [
-  {
-    id: "customers",
-    label: "Customers",
-    subtext: "Client profiles, visits & dues",
-    icon: Users,
-    ownerOnly: false,
-  },
-  {
-    id: "expenses",
-    label: "Expenses",
-    subtext: "Petty cash, rent & salon supplies",
-    icon: Wallet,
-    ownerOnly: false,
-  },
-  {
-    id: "services",
-    label: "Services & Packages",
-    subtext: "Menu rates & bundled packages",
-    icon: Sparkles,
-    ownerOnly: false,
-  },
-  {
-    id: "suppliers",
-    label: "Suppliers & Bills",
-    subtext: "Vendor ledgers & purchase orders",
-    icon: Truck,
-    ownerOnly: false,
-  },
-  {
-    id: "analytics",
-    label: "Analytics",
-    subtext: "Cashflow, peak hours & retention",
-    icon: BarChart3,
-    ownerOnly: true,
-  },
-  {
-    id: "profile",
-    label: "Salon Profile",
-    subtext: "Shop identity, address & settings",
-    icon: Store,
-    ownerOnly: true,
-  },
-];
 
 export function MobileMoreDrawer({
   isOpen,
@@ -92,9 +127,11 @@ export function MobileMoreDrawer({
   role,
   salonName = "Salon",
   profileImageUrl,
+  promotedTabIds = [],
   onLockCounter,
   onOpenChangePins,
   onSignOut,
+  isSigningOut = false,
 }: MobileMoreDrawerProps) {
   // Lock body scroll when drawer is open
   useEffect(() => {
@@ -108,25 +145,18 @@ export function MobileMoreDrawer({
     };
   }, [isOpen]);
 
-  // Close on Escape key
-  useEffect(() => {
-    if (!isOpen) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isOpen, onClose]);
+  // Close on Escape / mobile Back press
+  useUiLayer(isOpen, onClose);
 
-  const visibleItems = SECONDARY_ITEMS.filter(
-    (item) => !item.ownerOnly || role === "owner" || role === "admin"
+  const visibleItems = getVisibleSecondaryItems(role).filter(
+    (item) => !promotedTabIds.includes(item.id)
   );
 
   return (
     <>
       {/* Backdrop */}
       <div
-        className={`fixed inset-0 z-40 bg-black/45 backdrop-blur-xs transition-opacity duration-200 md:hidden ${
+        className={`fixed inset-0 z-40 bg-black/45 backdrop-blur-xs transition-opacity duration-200 lg:hidden ${
           isOpen ? "opacity-100 pointer-events-auto" : "opacity-0 pointer-events-none"
         }`}
         onClick={onClose}
@@ -137,7 +167,7 @@ export function MobileMoreDrawer({
       <div
         role="dialog"
         aria-label="More Navigation Menu"
-        className={`fixed inset-x-0 bottom-0 z-50 max-h-[88vh] bg-galla-surface rounded-t-[18px] border-t border-galla-line shadow-2xl flex flex-col transition-transform duration-250 ease-out md:hidden ${
+        className={`fixed inset-x-0 bottom-0 z-50 max-h-[88vh] bg-galla-surface rounded-t-[18px] border-t border-galla-line shadow-2xl flex flex-col transition-transform duration-250 ease-out lg:hidden ${
           isOpen ? "translate-y-0" : "translate-y-full"
         }`}
       >
@@ -190,63 +220,65 @@ export function MobileMoreDrawer({
             type="button"
             onClick={onClose}
             aria-label="Close menu"
-            className="p-1.5 -mr-1.5 text-galla-ink-soft hover:text-galla-ink hover:bg-galla-paper rounded-[6px] transition-colors cursor-pointer"
+            className="h-9 w-9 rounded-[6px] bg-galla-surface border border-galla-line hover:bg-galla-paper flex items-center justify-center text-galla-ink shadow-2xs transition-all cursor-pointer shrink-0"
           >
-            <X className="h-5 w-5" />
+            <X className="h-4 w-4" />
           </button>
         </div>
 
         {/* Scrollable Nav Grid */}
-        <div className="flex-1 overflow-y-auto px-4 py-3 divide-y divide-galla-line/50">
-          <div className="grid grid-cols-1 gap-1 pb-3">
-            {visibleItems.map((item) => {
-              const Icon = item.icon;
-              const isActive = activeTab === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => {
-                    onSelectTab(item.id);
-                    onClose();
-                  }}
-                  className={`w-full flex items-center justify-between p-3 rounded-[8px] text-left transition-colors cursor-pointer active:scale-[0.99] ${
-                    isActive
-                      ? "bg-galla-teal-soft/90 text-galla-teal border border-galla-teal/30"
-                      : "hover:bg-galla-paper/70 text-galla-ink"
-                  }`}
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <div
-                      className={`h-9 w-9 rounded-[8px] flex items-center justify-center shrink-0 ${
-                        isActive
-                          ? "bg-galla-teal text-white"
-                          : "bg-galla-paper border border-galla-line text-galla-ink-soft"
-                      }`}
-                    >
-                      <Icon className="h-4 w-4" />
-                    </div>
-                    <div className="min-w-0">
-                      <div className="text-[14px] font-semibold tracking-tight truncate">
-                        {item.label}
-                      </div>
-                      <div className="text-[11.5px] text-galla-ink-soft truncate">
-                        {item.subtext}
-                      </div>
-                    </div>
-                  </div>
-                  <ChevronRight
-                    className={`h-4 w-4 shrink-0 transition-transform ${
-                      isActive ? "text-galla-teal translate-x-0.5" : "text-galla-ink-soft/40"
+        <div className="flex-1 overflow-y-auto px-4 py-3">
+          {visibleItems.length > 0 && (
+            <div className="grid grid-cols-1 gap-1 pb-3 border-b border-galla-line/50">
+              {visibleItems.map((item) => {
+                const Icon = item.icon;
+                const isActive = activeTab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      onSelectTab(item.id);
+                      onClose();
+                    }}
+                    className={`w-full flex items-center justify-between p-3 rounded-[8px] text-left transition-colors cursor-pointer active:scale-[0.99] ${
+                      isActive
+                        ? "bg-galla-teal-soft/90 text-galla-teal border border-galla-teal/30"
+                        : "hover:bg-galla-paper/70 text-galla-ink"
                     }`}
-                  />
-                </button>
-              );
-            })}
-          </div>
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div
+                        className={`h-9 w-9 rounded-[8px] flex items-center justify-center shrink-0 ${
+                          isActive
+                            ? "bg-galla-teal text-white"
+                            : "bg-galla-paper border border-galla-line text-galla-ink-soft"
+                        }`}
+                      >
+                        <Icon className="h-4 w-4" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-[14px] font-semibold tracking-tight truncate">
+                          {item.label}
+                        </div>
+                        <div className="text-[11.5px] text-galla-ink-soft truncate">
+                          {item.subtext}
+                        </div>
+                      </div>
+                    </div>
+                    <ChevronRight
+                      className={`h-4 w-4 shrink-0 transition-transform ${
+                        isActive ? "text-galla-teal translate-x-0.5" : "text-galla-ink-soft/40"
+                      }`}
+                    />
+                  </button>
+                );
+              })}
+            </div>
+          )}
 
           {/* Quick Counter Management Buttons */}
-          <div className="pt-3 pb-2 space-y-1.5">
+          <div className={`${visibleItems.length > 0 ? "pt-3" : "pt-0.5"} pb-2 space-y-1.5`}>
             {onLockCounter && (
               <button
                 type="button"
@@ -277,14 +309,19 @@ export function MobileMoreDrawer({
 
             <button
               type="button"
+              disabled={isSigningOut}
               onClick={() => {
-                onClose();
+                if (isSigningOut) return;
                 onSignOut();
               }}
-              className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-[7px] text-[13px] font-medium text-red-600 hover:bg-red-50/70 transition-colors cursor-pointer"
+              className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-[7px] text-[13px] font-medium text-red-600 hover:bg-red-50/70 transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
             >
-              <LogOut className="h-4 w-4 text-red-500" />
-              <span>Sign Out of Salon Account</span>
+              {isSigningOut ? (
+                <Loader2 className="h-4 w-4 text-red-500 animate-spin" />
+              ) : (
+                <LogOut className="h-4 w-4 text-red-500" />
+              )}
+              <span>{isSigningOut ? "Signing Out..." : "Sign Out of Salon Account"}</span>
             </button>
           </div>
         </div>

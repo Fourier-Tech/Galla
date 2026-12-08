@@ -18,14 +18,18 @@ import {
   CreditCard,
   Pencil,
   RotateCcw,
+  MapPin,
+  Star,
 } from "lucide-react";
-import { DashboardCustomer, DashboardOrder } from "@/types/dashboard";
+import { DashboardCustomer, DashboardOrder, DashboardProduct } from "@/types/dashboard";
 import { getCustomerOrdersAction } from "@/app/dashboard/actions";
-import { formatRupee, formatDisplayNumber, formatNoteDisplay, calculatePendingAmount, getBookingUrgency, canOrderBeRefunded } from "@/lib/utils";
+import { formatRupee, formatDisplayNumber, formatNoteDisplay, calculatePendingAmount, getOrderEffectiveBilling, getOrderPendingDue, getBookingUrgency, canOrderBeRefunded, getWhatsAppUrl } from "@/lib/utils";
 import { StatusPill } from "@/components/dashboard/status-pill";
+import { ListRowSkeleton } from "@/components/ui/skeleton";
 import { OrderDetailsModal } from "@/components/dashboard/modals/order-details-modal";
 import { RescheduleOrderModal } from "@/components/dashboard/modals/reschedule-order-modal";
 import { formatOrderTime } from "@/lib/utils";
+import { useUiLayer } from "@/lib/ui/layer-stack";
 
 function getOrderLastUpdatedTime(order: DashboardOrder): string | undefined {
   if (order.lastUpdatedTime) return order.lastUpdatedTime;
@@ -62,10 +66,13 @@ interface CustomerDetailsViewProps {
   onBack: () => void;
   salonName?: string;
   globalOrders?: DashboardOrder[];
+  products?: DashboardProduct[];
   onOpenSettle?: (order: DashboardOrder) => void;
   onOpenRefund?: (order: DashboardOrder) => void;
   onOpenReschedule?: (order: DashboardOrder) => void;
   onOpenEditCustomer?: (customer: DashboardCustomer) => void;
+  onToggleFavorite?: () => void;
+  isTogglingFavorite?: boolean;
 }
 
 export function CustomerDetailsView({
@@ -73,10 +80,13 @@ export function CustomerDetailsView({
   onBack,
   salonName,
   globalOrders,
+  products,
   onOpenSettle,
   onOpenRefund,
   onOpenReschedule,
   onOpenEditCustomer,
+  onToggleFavorite,
+  isTogglingFavorite = false,
 }: CustomerDetailsViewProps) {
   const [orders, setOrders] = useState<DashboardOrder[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -84,6 +94,11 @@ export function CustomerDetailsView({
   const [typeFilter, setTypeFilter] = useState<"all" | "service" | "product" | "package">("all");
   const [selectedOrder, setSelectedOrder] = useState<DashboardOrder | null>(null);
   const [rescheduleOrder, setRescheduleOrder] = useState<DashboardOrder | null>(null);
+
+  useUiLayer(true, onBack);
+  useEffect(() => {
+    if (typeof window !== "undefined") window.scrollTo({ top: 0 });
+  }, [customer.id]);
 
   // Sync local customer orders when global orders update (settlement, refund, reschedule)
   useEffect(() => {
@@ -272,17 +287,14 @@ export function CustomerDetailsView({
 
   // Direct WhatsApp Link (Blank chat)
   const directWaUrl = useMemo(() => {
-    const cleaned = customer.phone.replace(/\D/g, "");
-    if (!cleaned) return null;
-    // ponytail: Assumes Indian 10-digit mobile numbers (+91). Upgrade path: Add country code support to tenant profile if expanding internationally.
-    const standardNumber =
-      cleaned.length === 10
-        ? `91${cleaned}`
-        : cleaned.startsWith("0") && cleaned.length === 11
-        ? `91${cleaned.slice(1)}`
-        : cleaned;
-    return `https://api.whatsapp.com/send/?phone=${standardNumber}`;
+    return getWhatsAppUrl(customer.phone);
   }, [customer.phone]);
+
+  const effectiveAddress = useMemo(() => {
+    if (customer.address?.trim()) return customer.address.trim();
+    const orderWithAddr = orders.find((o) => o.customerAddress?.trim());
+    return orderWithAddr?.customerAddress?.trim() || undefined;
+  }, [customer.address, orders]);
 
   return (
     <div className="space-y-6 w-full animate-in fade-in duration-200">
@@ -302,10 +314,22 @@ export function CustomerDetailsView({
               <h2 className="text-[24px] font-bold tracking-[-0.01em] text-galla-ink">
                 {customer.name}
               </h2>
+              {customer.isFavorite && (
+                <span className="inline-flex items-center gap-1 text-[11.5px] font-medium px-2 py-0.5 rounded-full bg-amber-50 border border-amber-300 text-amber-800">
+                  <Star className="h-3 w-3 fill-amber-400 text-amber-500" />
+                  Favourite
+                </span>
+              )}
               <span className="text-[13px] tabular-nums font-normal px-2 py-0.5 rounded-[4px] bg-galla-paper border border-galla-line text-galla-ink-soft">
                 {customer.phone}
               </span>
             </div>
+            {effectiveAddress && (
+              <div className="flex items-center gap-1.5 text-[12.5px] text-galla-ink-soft mt-1">
+                <MapPin className="h-3.5 w-3.5 text-galla-teal shrink-0" />
+                <span className="text-galla-ink font-medium">{effectiveAddress}</span>
+              </div>
+            )}
             <p className="font-sans text-[12.5px] text-galla-ink-soft mt-0.5">
               Client profile{salonName ? ` at ${salonName}` : ""} &bull; Last visit: <span className="text-galla-ink font-medium">{customer.lastVisit}</span>
               {customer.createdAt && (
@@ -316,7 +340,27 @@ export function CustomerDetailsView({
         </div>
 
         {/* Action Shortcuts */}
-        <div className="flex items-center gap-2 self-start sm:self-auto shrink-0">
+        <div className="flex items-center gap-2 self-start sm:self-auto shrink-0 flex-wrap">
+          {onToggleFavorite && (
+            <button
+              type="button"
+              disabled={isTogglingFavorite}
+              onClick={onToggleFavorite}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[5px] border font-sans text-[12.5px] font-medium shadow-2xs transition-all cursor-pointer disabled:opacity-50 ${
+                customer.isFavorite
+                  ? "bg-amber-50 border-amber-300 text-amber-800 hover:bg-amber-100"
+                  : "bg-galla-surface border-galla-line hover:bg-galla-paper text-galla-ink"
+              }`}
+              title={customer.isFavorite ? "Remove from favourites" : "Add to favourites"}
+            >
+              <Star
+                className={`h-3.5 w-3.5 ${
+                  customer.isFavorite ? "fill-amber-400 text-amber-500" : "text-amber-500"
+                }`}
+              />
+              <span>{customer.isFavorite ? "Favourited" : "Favourite"}</span>
+            </button>
+          )}
           {customer.phone && (
             <a
               href={`tel:${customer.phone.replace(/\s+/g, "")}`}
@@ -342,7 +386,7 @@ export function CustomerDetailsView({
           {onOpenEditCustomer && (
             <button
               type="button"
-              onClick={() => onOpenEditCustomer(customer)}
+              onClick={() => onOpenEditCustomer({ ...customer, address: effectiveAddress })}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[5px] bg-galla-surface border border-galla-line hover:bg-galla-paper text-galla-ink font-sans text-[12.5px] font-medium shadow-2xs transition-all cursor-pointer"
               title={`Edit ${customer.name}'s details`}
             >
@@ -588,32 +632,21 @@ export function CustomerDetailsView({
         </div>
 
         {/* Orders Table */}
-        <div className="md:bg-galla-surface md:border md:border-galla-line md:rounded-[8px] md:overflow-hidden md:shadow-2xs bg-transparent border-0 rounded-none shadow-none">
+        <div className="lg:bg-galla-surface lg:border lg:border-galla-line lg:rounded-[8px] lg:overflow-hidden lg:shadow-2xs bg-transparent border-0 rounded-none shadow-none">
           {isLoading ? (
-            <div className="p-12 text-center font-sans text-[13px] text-galla-ink-soft">
-              Loading order history...
-            </div>
+            <ListRowSkeleton rows={5} />
           ) : filteredOrders.length > 0 ? (
-            <div className="md:divide-y md:divide-galla-line space-y-3 md:space-y-0">
+            <div className="lg:divide-y lg:divide-galla-line space-y-3 lg:space-y-0">
               {filteredOrders.map((order) => {
-                const returnEvents = Array.isArray(order.returns) ? order.returns : [];
-                const returnRefundTotal = returnEvents
-                  .filter((r) => r.customerResolution === "refund")
-                  .reduce((sum, r) => sum + (r.refundAmount || 0), 0);
-                const cashRefundTotal = returnEvents.reduce((sum, r) => {
-                  if (typeof r.cashRefund === "number") return sum + r.cashRefund;
-                  return sum + (r.refundMode !== "reduce_due" && r.customerResolution === "refund" ? r.refundAmount || 0 : 0);
-                }, 0);
-                const effectiveOrderAmount = Math.max(0, order.amount - returnRefundTotal);
-                const effectivePaid = Math.max(0, order.paid - cashRefundTotal);
-                const pendingBalance = Math.max(0, effectiveOrderAmount - effectivePaid);
+                const { effectiveOrderAmount, effectivePaid } = getOrderEffectiveBilling(order);
+                const pendingBalance = getOrderPendingDue(order);
                 const isPaidFull = pendingBalance === 0 || effectivePaid >= effectiveOrderAmount;
 
                 return (
                   <div
                     key={order.id}
                     onClick={() => setSelectedOrder(order)}
-                    className="p-3.5 sm:p-4 hover:bg-galla-paper/40 transition-colors cursor-pointer flex flex-col sm:flex-row sm:items-center justify-between gap-3 group bg-galla-surface md:bg-transparent border border-galla-line/80 md:border-0 rounded-[10px] md:rounded-none shadow-xs md:shadow-none"
+                    className="p-3.5 sm:p-4 hover:bg-galla-paper/40 transition-colors cursor-pointer flex flex-col sm:flex-row sm:items-center justify-between gap-3 group bg-galla-surface lg:bg-transparent border border-galla-line/80 lg:border-0 rounded-[10px] lg:rounded-none shadow-xs lg:shadow-none"
                   >
                     <div className="flex items-start gap-3 min-w-0">
                       <div className="h-8 w-8 rounded-[6px] bg-galla-paper border border-galla-line flex items-center justify-center shrink-0 mt-0.5 group-hover:border-galla-teal/40 transition-colors">
@@ -627,7 +660,7 @@ export function CustomerDetailsView({
                       </div>
                       <div className="min-w-0">
                         <div className="flex items-center gap-2 flex-wrap">
-                          <span className="tabular-nums text-[13px] font-semibold text-galla-ink">
+                          <span className="tabular-nums text-[13px] font-normal text-galla-ink-soft">
                             {formatDisplayNumber(order.id)}
                           </span>
                           <span className="text-[11px] font-sans px-1.5 py-0.2 rounded bg-galla-paper text-galla-ink-soft border border-galla-line">
@@ -741,10 +774,26 @@ export function CustomerDetailsView({
               })}
             </div>
           ) : (
-            <div className="p-12 text-center font-sans text-[13px] text-galla-ink-soft">
-              {search || typeFilter !== "all"
-                ? "No customer orders match your search criteria."
-                : "No orders found for this customer."}
+            <div className="p-12 text-center font-sans text-[13px] text-galla-ink-soft space-y-2">
+              <p>
+                {search.trim()
+                  ? `No orders matching "${search}" for this customer.`
+                  : typeFilter !== "all"
+                  ? `No ${typeFilter} orders found for this customer.`
+                  : "No orders found for this customer."}
+              </p>
+              {(search || typeFilter !== "all") && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearch("");
+                    setTypeFilter("all");
+                  }}
+                  className="text-galla-teal hover:underline text-[12.5px] font-medium cursor-pointer"
+                >
+                  Reset filters
+                </button>
+              )}
             </div>
           )}
         </div>
@@ -756,6 +805,7 @@ export function CustomerDetailsView({
         isOpen={Boolean(selectedOrder)}
         onClose={() => setSelectedOrder(null)}
         salonName={salonName}
+        products={products}
         onOpenSettle={onOpenSettle}
         onOpenRefund={onOpenRefund}
         onOpenReschedule={(ord) => {
@@ -769,6 +819,7 @@ export function CustomerDetailsView({
         isOpen={Boolean(rescheduleOrder)}
         onClose={() => setRescheduleOrder(null)}
         salonName={salonName}
+        products={products}
         onRescheduleSuccess={(updated) => {
           setOrders((prev) =>
             prev.map((o) => (o.id === updated.id ? { ...o, ...updated } : o))

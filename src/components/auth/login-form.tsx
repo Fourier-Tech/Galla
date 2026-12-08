@@ -4,7 +4,12 @@ import React, { useState, useEffect, Suspense } from "react";
 import Image from "next/image";
 import { useSearchParams } from "next/navigation";
 import { signIn } from "next-auth/react";
-import { lockRoleSessionAction } from "@/app/actions/auth-actions";
+import {
+  getEmailLoginLockStatusAction,
+  lockRoleSessionAction,
+} from "@/app/actions/auth-actions";
+import { formatCooldownTimer } from "@/lib/utils";
+import { ResetMainPasswordModal } from "./reset-main-password-modal";
 import {
   AlertTriangle,
   Mail,
@@ -36,12 +41,58 @@ function LoginFormContent() {
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [lockCooldown, setLockCooldown] = useState(0);
+  const [isResetModalOpen, setIsResetModalOpen] = useState(false);
+
+  const isLockedOut = lockCooldown > 0;
+
+  // Hydrate any active per-account lockout across page refreshes
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const lockedEmail = sessionStorage.getItem("galla_locked_login_email");
+    if (!lockedEmail) return;
+
+    let cancelled = false;
+    getEmailLoginLockStatusAction(lockedEmail)
+      .then((res) => {
+        if (cancelled) return;
+        if (res.locked && res.retryAfterSeconds > 0) {
+          setEmail((prev) => prev || lockedEmail);
+          setLockCooldown(res.retryAfterSeconds);
+        } else {
+          sessionStorage.removeItem("galla_locked_login_email");
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Tick down active login lockout timer
+  useEffect(() => {
+    if (lockCooldown <= 0) return;
+    const timer = setTimeout(() => {
+      setLockCooldown((prev) => {
+        if (prev <= 1) {
+          if (typeof window !== "undefined") {
+            sessionStorage.removeItem("galla_locked_login_email");
+          }
+          setError(null);
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => clearTimeout(timer);
+  }, [lockCooldown]);
 
   // Map error query codes to human-readable error messages
   const getErrorMessage = () => {
     if (error) return error;
     if (urlCode === "rate_limited" || urlError === "rate_limited") {
-      return "Too many failed attempts. For your salon's security, login is temporarily locked for 15 minutes.";
+      return "Too many failed attempts for this shop account. Sign in for this email is temporarily locked for 15 minutes.";
     }
     if (searchParams.get("suspended") === "1" || urlCode === "account_suspended" || urlError === "account_suspended") {
       return "This shop account has been suspended. Please contact Galla Support or your administrator to reactivate your services.";
@@ -73,7 +124,7 @@ function LoginFormContent() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (isSubmittingRef.current) return;
+    if (isSubmittingRef.current || lockCooldown > 0) return;
     
     isSubmittingRef.current = true;
     setError(null);
@@ -97,19 +148,31 @@ function LoginFormContent() {
       if (typeof window !== "undefined") {
         sessionStorage.removeItem("galla_role_session");
       }
-      await lockRoleSessionAction();
+
+      const safeCallbackUrl =
+        callbackUrl.startsWith("/") && !callbackUrl.startsWith("//")
+          ? callbackUrl
+          : "/dashboard";
 
       const res = await signIn("credentials", {
         email: cleanEmail,
         password,
-        callbackUrl: callbackUrl.startsWith("/") ? callbackUrl : "/dashboard",
+        callbackUrl: safeCallbackUrl,
         redirect: false,
       });
 
       if (res?.error) {
         if (res.code === "rate_limited" || res.error === "rate_limited") {
+          const lockStatus = await getEmailLoginLockStatusAction(cleanEmail).catch(
+            () => ({ locked: true, retryAfterSeconds: 900 }),
+          );
+          const remaining = lockStatus.retryAfterSeconds > 0 ? lockStatus.retryAfterSeconds : 900;
+          if (typeof window !== "undefined") {
+            sessionStorage.setItem("galla_locked_login_email", cleanEmail.toLowerCase());
+          }
+          setLockCooldown(remaining);
           setError(
-            "Too many failed attempts. For your salon's security, login is temporarily locked for 15 minutes."
+            `Too many failed attempts for this shop account. Sign in is locked for ${formatCooldownTimer(remaining)}.`
           );
         } else if (res.code === "account_suspended" || res.error === "account_suspended") {
           setError(
@@ -206,26 +269,36 @@ function LoginFormContent() {
               autoComplete="email"
               autoFocus
               required
-              disabled={loading}
+              disabled={loading || isLockedOut}
               value={email}
               onChange={(e) => {
                 setEmail(e.target.value);
                 if (error) setError(null);
               }}
               placeholder="owner@example.com"
-              className="w-full bg-galla-paper/60 border border-galla-line rounded-[6px] pl-9 pr-4 py-2.5 text-[14px] text-galla-ink placeholder:text-galla-ink-soft/40 focus:outline-none focus:border-galla-teal focus:ring-1 focus:ring-galla-teal transition-colors"
+              className="w-full bg-galla-paper/60 border border-galla-line rounded-[6px] pl-9 pr-4 py-2.5 text-[14px] text-galla-ink placeholder:text-galla-ink-soft/40 focus:outline-none focus:border-galla-teal focus:ring-1 focus:ring-galla-teal transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
             />
           </div>
         </div>
 
         {/* Password Field */}
         <div>
-          <label
-            htmlFor="password"
-            className="block text-[13px] font-medium text-galla-ink mb-1.5"
-          >
-            Shop Password
-          </label>
+          <div className="flex items-center justify-between mb-1.5">
+            <label
+              htmlFor="password"
+              className="block text-[13px] font-medium text-galla-ink"
+            >
+              Shop Password
+            </label>
+            <button
+              type="button"
+              disabled={loading}
+              onClick={() => setIsResetModalOpen(true)}
+              className="text-[12px] font-medium text-galla-teal hover:underline transition-colors cursor-pointer disabled:opacity-50"
+            >
+              Reset password via email OTP?
+            </button>
+          </div>
           <div className="relative">
             <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-galla-ink-soft">
               <Lock className="h-4 w-4" />
@@ -236,20 +309,21 @@ function LoginFormContent() {
               type={showPassword ? "text" : "password"}
               autoComplete="current-password"
               required
-              disabled={loading}
+              disabled={loading || isLockedOut}
               value={password}
               onChange={(e) => {
                 setPassword(e.target.value);
                 if (error) setError(null);
               }}
               placeholder="••••••••••••"
-              className="w-full bg-galla-paper/60 border border-galla-line rounded-[6px] pl-9 pr-10 py-2.5 text-[14px] text-galla-ink placeholder:text-galla-ink-soft/40 focus:outline-none focus:border-galla-teal focus:ring-1 focus:ring-galla-teal transition-colors"
+              className="w-full bg-galla-paper/60 border border-galla-line rounded-[6px] pl-9 pr-10 py-2.5 text-[14px] text-galla-ink placeholder:text-galla-ink-soft/40 focus:outline-none focus:border-galla-teal focus:ring-1 focus:ring-galla-teal transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
             />
             <button
               type="button"
               tabIndex={-1}
+              disabled={loading || isLockedOut}
               onClick={() => setShowPassword(!showPassword)}
-              className="absolute inset-y-0 right-0 pr-3 flex items-center text-galla-ink-soft hover:text-galla-ink transition-colors cursor-pointer"
+              className="absolute inset-y-0 right-0 pr-3 flex items-center text-galla-ink-soft hover:text-galla-ink transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
             >
               {showPassword ? (
                 <EyeOff className="h-4 w-4" />
@@ -260,16 +334,28 @@ function LoginFormContent() {
           </div>
         </div>
 
+        {isLockedOut && (
+          <div className="p-2.5 rounded-[6px] bg-amber-50 border border-amber-200 text-amber-900 text-[12.5px] flex items-center justify-center gap-2 font-medium">
+            <Clock className="h-4 w-4 text-amber-600 shrink-0" />
+            <span>Inputs locked. Retry in {formatCooldownTimer(lockCooldown)}</span>
+          </div>
+        )}
+
         {/* Submit Button */}
         <button
           type="submit"
-          disabled={loading || !email.trim() || !password}
+          disabled={loading || isLockedOut || !email.trim() || !password}
           className="w-full mt-2 inline-flex items-center justify-center gap-2 bg-galla-teal hover:opacity-95 text-white text-[14px] font-medium px-[13px] py-[10px] rounded-[6px] shadow-sm transition-all disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed"
         >
           {loading ? (
             <>
               <Loader2 className="h-4 w-4 animate-spin" />
               <span>Verifying Credentials...</span>
+            </>
+          ) : isLockedOut ? (
+            <>
+              <Clock className="h-4 w-4" />
+              <span>Locked ({formatCooldownTimer(lockCooldown)})</span>
             </>
           ) : (
             <>
@@ -291,6 +377,18 @@ function LoginFormContent() {
           <span>Two-tier authentication &amp; single-device counter security</span>
         </div>
       </div>
+
+      <ResetMainPasswordModal
+        isOpen={isResetModalOpen}
+        onClose={() => setIsResetModalOpen(false)}
+        mode="login"
+        loginEmailHint={email}
+        onResetSuccess={(resetEmail) => {
+          setEmail(resetEmail);
+          setPassword("");
+          setError(null);
+        }}
+      />
     </div>
   );
 }

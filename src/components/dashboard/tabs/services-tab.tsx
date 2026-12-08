@@ -87,6 +87,7 @@ export function ServicesTab({
     id: string;
     name: string;
   } | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
 
   // Extract unique categories
@@ -98,60 +99,70 @@ export function ServicesTab({
     return Array.from(set).sort();
   }, [services]);
 
+  // Services & Packages matched by search query (before category / package filter dropdown)
+  const searchMatchedServices = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return services;
+    return services.filter(
+      (s) =>
+        s.name.toLowerCase().includes(q) ||
+        s.category.toLowerCase().includes(q) ||
+        (s.description && s.description.toLowerCase().includes(q))
+    );
+  }, [services, searchQuery]);
+
   // Filter services
   const filteredServices = useMemo(() => {
-    return services.filter((s) => {
-      const matchesCategory =
-        selectedCategory === "all" || s.category.toLowerCase() === selectedCategory.toLowerCase();
-      const matchesSearch =
-        !searchQuery.trim() ||
-        s.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        s.category.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        (s.description && s.description.toLowerCase().includes(searchQuery.toLowerCase()));
-      return matchesCategory && matchesSearch;
-    });
-  }, [services, selectedCategory, searchQuery]);
+    return searchMatchedServices.filter(
+      (s) => selectedCategory === "all" || s.category.toLowerCase() === selectedCategory.toLowerCase()
+    );
+  }, [searchMatchedServices, selectedCategory]);
+
+  const searchMatchedPackages = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return packages;
+    return packages.filter(
+      (pkg) =>
+        pkg.name.toLowerCase().includes(q) ||
+        (pkg.description && pkg.description.toLowerCase().includes(q)) ||
+        pkg.services.some((s) => s.name.toLowerCase().includes(q)) ||
+        pkg.products.some((p) => p.name.toLowerCase().includes(q))
+    );
+  }, [packages, searchQuery]);
 
   // Filter packages
   const filteredPackages = useMemo(() => {
-    return packages.filter((pkg) => {
-      const matchesFilter =
+    return searchMatchedPackages.filter(
+      (pkg) =>
         packageFilter === "all" ||
         (packageFilter === "active" && pkg.isActive) ||
-        (packageFilter === "fixed" && pkg.pricingType === "fixed");
+        (packageFilter === "fixed" && pkg.pricingType === "fixed")
+    );
+  }, [searchMatchedPackages, packageFilter]);
 
-      const matchesSearch =
-        !searchQuery.trim() ||
-        pkg.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        (pkg.description && pkg.description.toLowerCase().includes(searchQuery.toLowerCase())) ||
-        pkg.services.some((s) => s.name.toLowerCase().includes(searchQuery.toLowerCase())) ||
-        pkg.products.some((p) => p.name.toLowerCase().includes(searchQuery.toLowerCase()));
-      return matchesFilter && matchesSearch;
-    });
-  }, [packages, packageFilter, searchQuery]);
-
-  // Quick stats
-  const activePackagesCount = packages.filter((p) => p.isActive).length;
-
-  // Category dropdown options
+  // Category dropdown options (scoped to active search query)
   const serviceCategoryOptions = useMemo(() => {
     return existingCategories.map((cat) => ({
       value: cat,
       label: cat,
-      count: services.filter((s) => s.category === cat).length,
+      count: searchMatchedServices.filter((s) => s.category === cat).length,
     }));
-  }, [existingCategories, services]);
+  }, [existingCategories, searchMatchedServices]);
 
   const packageFilterOptions = useMemo(
     () => [
-      { value: "active", label: "Active Deals", count: activePackagesCount },
+      {
+        value: "active",
+        label: "Active Deals",
+        count: searchMatchedPackages.filter((p) => p.isActive).length,
+      },
       {
         value: "fixed",
         label: "Fixed Deals",
-        count: packages.filter((p) => p.pricingType === "fixed").length,
+        count: searchMatchedPackages.filter((p) => p.pricingType === "fixed").length,
       },
     ],
-    [activePackagesCount, packages]
+    [searchMatchedPackages]
   );
 
   // Handlers for Services
@@ -201,6 +212,7 @@ export function ServicesTab({
   // Delete handler
   const handleConfirmDelete = async () => {
     if (isReadOnly || !deleteConfirm) return;
+    setDeleteError(null);
     setIsDeleting(true);
     try {
       if (deleteConfirm.type === "service") {
@@ -208,16 +220,23 @@ export function ServicesTab({
         if (res.success) {
           onDeleteService?.(deleteConfirm.id);
           setDeleteConfirm(null);
+          setDeleteError(null);
+        } else {
+          setDeleteError(res.error || "Failed to delete service");
         }
       } else {
         const res = await deletePackageAction(deleteConfirm.id);
         if (res.success) {
           onDeletePackage?.(deleteConfirm.id);
           setDeleteConfirm(null);
+          setDeleteError(null);
+        } else {
+          setDeleteError(res.error || "Failed to delete package");
         }
       }
     } catch (err) {
       console.error("Deletion failed:", err);
+      setDeleteError("A network error occurred while deleting.");
     } finally {
       setIsDeleting(false);
     }
@@ -268,7 +287,7 @@ export function ServicesTab({
       </div>
 
       {/* Search Bar, Category Filter & View Switcher Controls */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         {/* Left: Search Bar + Filter Dropdown */}
         <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 flex-1">
           {/* Search Bar */}
@@ -304,7 +323,7 @@ export function ServicesTab({
               onChange={setSelectedCategory}
               options={serviceCategoryOptions}
               allLabel="All Categories"
-              totalCount={services.length}
+              totalCount={searchMatchedServices.length}
               className="sm:w-56 lg:w-64 shrink-0"
             />
           ) : (
@@ -313,7 +332,7 @@ export function ServicesTab({
               onChange={(val) => setPackageFilter(val as "all" | "active" | "fixed")}
               options={packageFilterOptions}
               allLabel="All Packages"
-              totalCount={packages.length}
+              totalCount={searchMatchedPackages.length}
               className="sm:w-52 lg:w-60 shrink-0"
             />
           )}
@@ -335,7 +354,7 @@ export function ServicesTab({
         </div>
 
         {/* View Switcher Tabs */}
-        <div className="flex items-center gap-1.5 p-1 bg-galla-surface border border-galla-line rounded-[5px] shadow-xs self-start md:self-auto shrink-0">
+        <div className="flex items-center gap-1.5 p-1 bg-galla-surface border border-galla-line rounded-[5px] shadow-xs self-start lg:self-auto shrink-0">
           <button
             type="button"
             onClick={() => {
@@ -375,20 +394,20 @@ export function ServicesTab({
       {/* MAIN CONTENT AREA */}
       {subView === "services" ? (
         /* SERVICES VIEW */
-        <div className="md:bg-galla-surface md:border md:border-galla-line md:rounded-[6px] md:overflow-hidden md:shadow-2xs bg-transparent border-0 rounded-none overflow-visible shadow-none">
+        <div className="xl:bg-galla-surface xl:border xl:border-galla-line xl:rounded-[6px] xl:overflow-hidden xl:shadow-2xs bg-transparent border-0 rounded-none overflow-visible shadow-none">
           {filteredServices.length > 0 ? (
             <>
-              {/* Desktop Table View (Hidden on mobile) */}
-              <div className="hidden md:block overflow-x-auto">
-                <table className="w-full text-left border-collapse min-w-[760px] table-fixed">
+              {/* Desktop Table View (Visible on 1280px+) */}
+              <div className="hidden xl:block overflow-x-auto">
+                <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="border-b border-galla-line bg-galla-paper/70 text-[12px] font-medium text-galla-ink-soft">
-                    <th className={`${isReadOnly ? "w-[48%]" : "w-[42%]"} py-3.5 pl-6 pr-4 text-left font-medium`}>Service &amp; Notes</th>
-                    <th className={`${isReadOnly ? "w-[28%]" : "w-[24%]"} py-3.5 px-4 text-left font-medium`}>Category</th>
-                    <th className="w-[12%] py-3.5 px-4 text-right font-medium whitespace-nowrap">Price</th>
-                    <th className="w-[12%] py-3.5 px-4 text-center font-medium whitespace-nowrap">Status</th>
+                    <th className="py-3.5 pl-6 pr-4 text-left font-medium">Service &amp; Notes</th>
+                    <th className="py-3.5 px-4 text-left font-medium whitespace-nowrap">Category</th>
+                    <th className="py-3.5 px-4 text-right font-medium whitespace-nowrap">Price</th>
+                    <th className="py-3.5 px-4 text-center font-medium whitespace-nowrap">Status</th>
                     {!isReadOnly && (
-                      <th className="w-[10%] py-3.5 pl-4 pr-6 text-right font-medium whitespace-nowrap">Actions</th>
+                      <th className="py-3.5 pl-4 pr-6 text-right font-medium whitespace-nowrap">Actions</th>
                     )}
                   </tr>
                 </thead>
@@ -451,9 +470,12 @@ export function ServicesTab({
 
                         {/* Category */}
                         <td className="py-3.5 px-4 align-top">
-                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[4px] bg-galla-paper border border-galla-line text-[12px] font-sans text-galla-ink whitespace-nowrap">
+                          <span
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[4px] bg-galla-paper border border-galla-line text-[12px] font-sans text-galla-ink max-w-[190px] overflow-hidden"
+                            title={service.category}
+                          >
                             <Tag className="h-3.5 w-3.5 text-galla-ink-soft shrink-0" />
-                            <span>{service.category}</span>
+                            <span className="truncate">{service.category}</span>
                           </span>
                         </td>
 
@@ -555,8 +577,8 @@ export function ServicesTab({
               </table>
             </div>
 
-            {/* Mobile Service Cards (Visible on phones only) */}
-            <div className="block md:hidden space-y-3 p-1 pb-8">
+            {/* Mobile & Compact Laptop Service Cards (Visible below 1280px) */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 xl:hidden p-1 pb-8">
               {filteredServices.map((service) => {
                 const isExpanded = expandedServiceId === service.id;
                 const hasDesc = Boolean(service.description?.trim());
@@ -923,11 +945,14 @@ export function ServicesTab({
       )}
 
       {/* SERVICE MODAL */}
-      {!isReadOnly && (
+      {!isReadOnly && isServiceModalOpen && (
         <ServiceModal
-          key={serviceToEdit?.id || (isServiceModalOpen ? "service-open" : "service-closed")}
+          key={serviceToEdit ? `edit-${serviceToEdit.id}` : "create-service"}
           isOpen={isServiceModalOpen}
-          onClose={() => setIsServiceModalOpen(false)}
+          onClose={() => {
+            setIsServiceModalOpen(false);
+            setServiceToEdit(null);
+          }}
           serviceToEdit={serviceToEdit}
           existingCategories={existingCategories}
           availableProducts={products}
@@ -942,11 +967,14 @@ export function ServicesTab({
       )}
 
       {/* PACKAGE MODAL */}
-      {!isReadOnly && (
+      {!isReadOnly && isPackageModalOpen && (
         <PackageModal
-          key={packageToEdit?.id || (isPackageModalOpen ? "pkg-open" : "pkg-closed")}
+          key={packageToEdit ? `edit-${packageToEdit.id}` : "create-package"}
           isOpen={isPackageModalOpen}
-          onClose={() => setIsPackageModalOpen(false)}
+          onClose={() => {
+            setIsPackageModalOpen(false);
+            setPackageToEdit(null);
+          }}
           packageToEdit={packageToEdit}
           availableServices={services}
           availableProducts={products}
@@ -963,7 +991,7 @@ export function ServicesTab({
       {/* DELETE CONFIRMATION MODAL */}
       {!isReadOnly && deleteConfirm && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-xs p-4">
-          <div className="w-full max-w-md bg-galla-surface border border-galla-line rounded-[8px] p-6 shadow-xl space-y-4 animate-in fade-in zoom-in-95 duration-150">
+          <div className="w-full max-w-md max-h-[90dvh] overflow-y-auto bg-galla-surface border border-galla-line rounded-[8px] p-6 shadow-xl space-y-4 animate-in fade-in zoom-in-95 duration-150">
             <div className="flex items-center gap-3 text-red-600">
               <div className="p-2 rounded-full bg-red-50 border border-red-200">
                 <AlertTriangle className="h-5 w-5" />
@@ -979,11 +1007,23 @@ export function ServicesTab({
               catalog? This action cannot be undone.
             </p>
 
+            {deleteError && (
+              <div
+                role="alert"
+                className="p-2.5 rounded-[5px] bg-red-50 border border-red-200 text-red-900 text-[12.5px] font-medium leading-relaxed"
+              >
+                {deleteError}
+              </div>
+            )}
+
             <div className="flex items-center justify-end gap-3 pt-2">
               <button
                 type="button"
                 disabled={isDeleting}
-                onClick={() => setDeleteConfirm(null)}
+                onClick={() => {
+                  setDeleteConfirm(null);
+                  setDeleteError(null);
+                }}
                 className="px-4 py-2 rounded-[5px] border border-galla-line text-galla-ink font-sans text-[13px] font-medium hover:bg-galla-paper transition-colors cursor-pointer"
               >
                 Cancel

@@ -1,17 +1,22 @@
 import { NextResponse } from "next/server";
 import { Types } from "mongoose";
-import { auth } from "@/auth";
-import { getRoleSession } from "@/lib/auth/role-session";
+import { z } from "zod";
+import { requireRoleSession } from "@/lib/auth/role-session";
 import { connectToDatabase } from "@/lib/db/mongodb";
-import { Tenant } from "@/lib/db/models/tenant.model";
-import { User } from "@/lib/db/models/user.model";
 import { Order } from "@/lib/db/models/order.model";
 import { Product } from "@/lib/db/models/product.model";
 import { Customer } from "@/lib/db/models/customer.model";
 import { Supplier } from "@/lib/db/models/supplier.model";
 import { PurchaseOrder } from "@/lib/db/models/purchase-order.model";
 import { Expense } from "@/lib/db/models/expense.model";
-import { ensureDailyRollupsForRange } from "@/lib/analytics/rollup-service";
+import {
+  ensureDailyRollupsForRange,
+  ensurePeriodRollup,
+  buildEffectiveOrderDateMatch,
+  NON_REVENUE_ORDER_STATUSES,
+  buildPeriodOrderIncomeStages,
+} from "@/lib/analytics/rollup-service";
+import { resolveProductStock } from "@/lib/utils";
 import {
   AnalyticsRangePreset,
   AnalyticsResponseData,
@@ -73,10 +78,17 @@ function calculateMetricDelta(current: number, previous: number): MetricDelta {
 function resolveDateWindows(
   range: AnalyticsRangePreset,
   customStart?: string | null,
-  customEnd?: string | null
+  customEnd?: string | null,
+  customYear?: number | null,
+  customMonth?: number | null
 ) {
   const now = new Date();
   const istNow = new Date(now.getTime() + IST_OFFSET_MS);
+  const currentYear = istNow.getUTCFullYear();
+  const currentMonth = istNow.getUTCMonth(); // 0-indexed
+  const currentDate = istNow.getUTCDate();
+  const startOfTodayUtc = Date.UTC(currentYear, currentMonth, currentDate) - IST_OFFSET_MS;
+  const endOfTodayUtc = startOfTodayUtc + 24 * 60 * 60 * 1000 - 1;
 
   let startDate: Date;
   let endDate: Date = now;
@@ -84,21 +96,12 @@ function resolveDateWindows(
   let previousEndDate: Date;
 
   if (range === "today") {
-    const year = istNow.getUTCFullYear();
-    const month = istNow.getUTCMonth();
-    const date = istNow.getUTCDate();
-
-    startDate = new Date(Date.UTC(year, month, date) - IST_OFFSET_MS);
+    startDate = new Date(startOfTodayUtc);
     endDate = now;
 
     previousStartDate = new Date(startDate.getTime() - 24 * 60 * 60 * 1000);
     previousEndDate = new Date(startDate.getTime() - 1);
   } else if (range === "7d") {
-    const year = istNow.getUTCFullYear();
-    const month = istNow.getUTCMonth();
-    const date = istNow.getUTCDate();
-
-    const startOfTodayUtc = Date.UTC(year, month, date) - IST_OFFSET_MS;
     startDate = new Date(startOfTodayUtc - 6 * 24 * 60 * 60 * 1000);
     endDate = now;
 
@@ -106,28 +109,75 @@ function resolveDateWindows(
     previousStartDate = new Date(startDate.getTime() - windowDurationMs);
     previousEndDate = new Date(startDate.getTime() - 1);
   } else if (range === "this_month") {
-    const year = istNow.getUTCFullYear();
-    const month = istNow.getUTCMonth();
-
-    startDate = new Date(Date.UTC(year, month, 1) - IST_OFFSET_MS);
+    startDate = new Date(Date.UTC(currentYear, currentMonth, 1) - IST_OFFSET_MS);
     endDate = now;
 
-    const prevMonthYear = month === 0 ? year - 1 : year;
-    const prevMonth = month === 0 ? 11 : month - 1;
+    const prevMonthYear = currentMonth === 0 ? currentYear - 1 : currentYear;
+    const prevMonth = currentMonth === 0 ? 11 : currentMonth - 1;
     previousStartDate = new Date(Date.UTC(prevMonthYear, prevMonth, 1) - IST_OFFSET_MS);
     const windowDurationMs = endDate.getTime() - startDate.getTime();
     previousEndDate = new Date(previousStartDate.getTime() + windowDurationMs);
+  } else if (range === "select_month") {
+    // Allow any month within the past 2 years (up to current month/year)
+    const minTotalMonths = (currentYear - 2) * 12 + currentMonth;
+    const maxTotalMonths = currentYear * 12 + currentMonth;
+    const requestedY = customYear || currentYear;
+    const requestedM = (customMonth || currentMonth + 1) - 1;
+    const clampedTotalMonths = Math.max(
+      minTotalMonths,
+      Math.min(maxTotalMonths, requestedY * 12 + requestedM)
+    );
+    const y = Math.floor(clampedTotalMonths / 12);
+    const m = clampedTotalMonths % 12;
+
+    startDate = new Date(Date.UTC(y, m, 1) - IST_OFFSET_MS);
+    const nextMonthUtc =
+      Date.UTC(m === 11 ? y + 1 : y, (m + 1) % 12, 1) - IST_OFFSET_MS;
+    endDate =
+      y === currentYear && m === currentMonth ? now : new Date(nextMonthUtc - 1);
+
+    const prevTotalMonths = clampedTotalMonths - 1;
+    const prevY = Math.floor(prevTotalMonths / 12);
+    const prevM = prevTotalMonths % 12;
+    previousStartDate = new Date(Date.UTC(prevY, prevM, 1) - IST_OFFSET_MS);
+    previousEndDate =
+      y === currentYear && m === currentMonth
+        ? new Date(previousStartDate.getTime() + (endDate.getTime() - startDate.getTime()))
+        : new Date(startDate.getTime() - 1);
+  } else if (range === "yearly") {
+    const y = Math.min(currentYear, customYear || currentYear);
+    startDate = new Date(Date.UTC(y, 0, 1) - IST_OFFSET_MS);
+    endDate =
+      y === currentYear
+        ? now
+        : new Date(Date.UTC(y, 11, 31, 23, 59, 59, 999) - IST_OFFSET_MS);
+
+    previousStartDate = new Date(Date.UTC(y - 1, 0, 1) - IST_OFFSET_MS);
+    previousEndDate =
+      y === currentYear
+        ? new Date(previousStartDate.getTime() + (endDate.getTime() - startDate.getTime()))
+        : new Date(Date.UTC(y - 1, 11, 31, 23, 59, 59, 999) - IST_OFFSET_MS);
   } else if (range === "custom" && customStart && customEnd) {
+    // Custom range is strictly capped to the last 60 days (matching 60-day daily rollup retention)
+    const min60DaysStartUtc = startOfTodayUtc - 59 * 24 * 60 * 60 * 1000;
     const [sYear, sMonth, sDate] = customStart.split("-").map(Number);
     const [eYear, eMonth, eDate] = customEnd.split("-").map(Number);
 
     if (sYear && sMonth && sDate && eYear && eMonth && eDate) {
-      startDate = new Date(Date.UTC(sYear, sMonth - 1, sDate) - IST_OFFSET_MS);
-      endDate = new Date(
-        Date.UTC(eYear, eMonth - 1, eDate, 23, 59, 59, 999) - IST_OFFSET_MS
+      const parsedStartUtc = Date.UTC(sYear, sMonth - 1, sDate) - IST_OFFSET_MS;
+      const parsedEndUtc = Date.UTC(eYear, eMonth - 1, eDate, 23, 59, 59, 999) - IST_OFFSET_MS;
+      const clampedEndUtc = Math.max(
+        min60DaysStartUtc + 24 * 60 * 60 * 1000 - 1,
+        Math.min(endOfTodayUtc, parsedEndUtc)
       );
+      const clampedStartUtc = Math.max(
+        min60DaysStartUtc,
+        Math.min(clampedEndUtc, parsedStartUtc)
+      );
+      startDate = new Date(clampedStartUtc);
+      endDate = new Date(clampedEndUtc);
     } else {
-      startDate = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
+      startDate = new Date(startOfTodayUtc - 29 * 24 * 60 * 60 * 1000);
       endDate = now;
     }
 
@@ -139,11 +189,6 @@ function resolveDateWindows(
     previousEndDate = new Date(startDate.getTime() - 1);
   } else {
     // Default: "30d"
-    const year = istNow.getUTCFullYear();
-    const month = istNow.getUTCMonth();
-    const date = istNow.getUTCDate();
-
-    const startOfTodayUtc = Date.UTC(year, month, date) - IST_OFFSET_MS;
     startDate = new Date(startOfTodayUtc - 29 * 24 * 60 * 60 * 1000);
     endDate = now;
 
@@ -279,67 +324,39 @@ function resolveTrafficWindows(preset: TrafficRangePreset): {
   };
 }
 
-const EXCLUDED_ORDER_STATUSES = [
-  "cancelled_refunded",
-  "cancelled_converted",
-  "replacement_pending",
-  "replacement",
-  "replacement_completed",
-];
+const EXCLUDED_ORDER_STATUSES = NON_REVENUE_ORDER_STATUSES;
+
+const analyticsSectionSchema = z.enum([
+  "main",
+  "traffic",
+  "weekday",
+  "consumption_details",
+  "performance",
+  "all",
+]).default("main");
 
 export async function GET(request: Request) {
   try {
-    const session = await auth();
-    if (!session?.user) {
+    const guard = await requireRoleSession({ allowedRoles: ["owner", "admin"] });
+    if (!guard.ok) {
       return NextResponse.json(
-        { success: false, error: "Unauthorized session" },
-        { status: 401 }
-      );
-    }
-
-    const roleSession = await getRoleSession();
-    if (!roleSession) {
-      return NextResponse.json(
-        { success: false, error: "Unauthorized role session" },
-        { status: 401 }
-      );
-    }
-
-    const { role } = roleSession;
-    if (role !== "owner" && role !== "admin") {
-      return NextResponse.json(
-        {
-          success: false,
-          error: "Forbidden: Executive business analytics are restricted to owners only",
-        },
-        { status: 403 }
+        { success: false, error: guard.error },
+        { status: guard.status }
       );
     }
 
     await connectToDatabase();
-
-    let tenantId: Types.ObjectId | null = null;
-    if (session.user.tenantId) {
-      tenantId = new Types.ObjectId(session.user.tenantId);
-    } else {
-      const user = await User.findById(session.user.id).select("tenantId").lean();
-      if (user?.tenantId) {
-        tenantId = user.tenantId as Types.ObjectId;
-      } else {
-        const tenant = await Tenant.findOne().select("_id").lean();
-        if (tenant) tenantId = tenant._id as Types.ObjectId;
-      }
-    }
-
-    if (!tenantId) {
-      return NextResponse.json(
-        { success: false, error: "Tenant context not found" },
-        { status: 404 }
-      );
-    }
+    const tenantId = guard.tenantObjectId;
 
     const { searchParams } = new URL(request.url);
-    const section = searchParams.get("section") || "main";
+    const parsedSection = analyticsSectionSchema.safeParse(searchParams.get("section") || "main");
+    if (!parsedSection.success) {
+      return NextResponse.json(
+        { success: false, error: "Invalid analytics section parameter" },
+        { status: 400 }
+      );
+    }
+    const section = parsedSection.data;
 
     // ==========================================
     // SECTION: TRAFFIC (Hourly Booking Density)
@@ -352,21 +369,28 @@ export async function GET(request: Request) {
         {
           $match: {
             tenantId,
-            createdAt: { $gte: startDate, $lte: endDate },
+            isDeleted: { $ne: true },
+            ...buildEffectiveOrderDateMatch(startDate, endDate),
             status: { $nin: EXCLUDED_ORDER_STATUSES },
+          },
+        },
+        ...buildPeriodOrderIncomeStages(startDate, endDate),
+        {
+          $match: {
+            isSameDayFullyRefunded: { $ne: true },
           },
         },
         {
           $project: {
-            amountPaid: 1,
-            hour: { $hour: { date: "$createdAt", timezone: "+05:30" } },
+            effectivePaid: "$netPaid",
+            hour: { $hour: { date: "$effectiveDate", timezone: "+05:30" } },
           },
         },
         {
           $group: {
             _id: "$hour",
             count: { $sum: 1 },
-            revenue: { $sum: "$amountPaid" },
+            revenue: { $sum: "$effectivePaid" },
           },
         },
       ]);
@@ -409,21 +433,28 @@ export async function GET(request: Request) {
         {
           $match: {
             tenantId,
-            createdAt: { $gte: startDate, $lte: endDate },
+            isDeleted: { $ne: true },
+            ...buildEffectiveOrderDateMatch(startDate, endDate),
             status: { $nin: EXCLUDED_ORDER_STATUSES },
+          },
+        },
+        ...buildPeriodOrderIncomeStages(startDate, endDate),
+        {
+          $match: {
+            isSameDayFullyRefunded: { $ne: true },
           },
         },
         {
           $project: {
-            amountPaid: 1,
-            dayOfWeek: { $dayOfWeek: { date: "$createdAt", timezone: "+05:30" } }, // 1=Sun, 2=Mon... 7=Sat
+            effectivePaid: "$netPaid",
+            dayOfWeek: { $dayOfWeek: { date: "$effectiveDate", timezone: "+05:30" } }, // 1=Sun, 2=Mon... 7=Sat
           },
         },
         {
           $group: {
             _id: "$dayOfWeek",
             count: { $sum: 1 },
-            revenue: { $sum: "$amountPaid" },
+            revenue: { $sum: "$effectivePaid" },
           },
         },
       ]);
@@ -464,11 +495,15 @@ export async function GET(request: Request) {
       const customStart = searchParams.get("startDate") || searchParams.get("customStart");
       const customEnd = searchParams.get("endDate") || searchParams.get("customEnd");
       const rangeParam = (searchParams.get("range") as AnalyticsRangePreset) || "30d";
+      const yearParam = searchParams.get("year") ? Number(searchParams.get("year")) : null;
+      const monthParam = searchParams.get("month") ? Number(searchParams.get("month")) : null;
 
       const { startDate, endDate } = resolveDateWindows(
         rangeParam,
         customStart,
-        customEnd
+        customEnd,
+        yearParam,
+        monthParam
       );
 
       const expenses = await Expense.find({
@@ -551,13 +586,16 @@ export async function GET(request: Request) {
 
       const matchOrders = {
         tenantId,
-        createdAt: { $gte: startDate, $lte: endDate },
+        isDeleted: { $ne: true },
+        ...buildEffectiveOrderDateMatch(startDate, endDate),
         status: { $nin: EXCLUDED_ORDER_STATUSES },
       };
 
       const [lineItemsFacetAgg, allActiveProducts] = await Promise.all([
         Order.aggregate([
           { $match: matchOrders },
+          ...buildPeriodOrderIncomeStages(startDate, endDate),
+          { $match: { isSameDayFullyRefunded: { $ne: true } } },
           { $unwind: "$lineItems" },
           {
             $facet: {
@@ -614,8 +652,20 @@ export async function GET(request: Request) {
                 {
                   $lookup: {
                     from: "services",
-                    localField: "lineItems.itemId",
-                    foreignField: "_id",
+                    let: { svcId: "$lineItems.itemId" },
+                    pipeline: [
+                      {
+                        $match: {
+                          $expr: {
+                            $and: [
+                              { $eq: ["$_id", "$$svcId"] },
+                              { $eq: ["$tenantId", tenantId] },
+                            ],
+                          },
+                        },
+                      },
+                      { $project: { category: 1 } },
+                    ],
                     as: "serviceDoc",
                   },
                 },
@@ -647,7 +697,14 @@ export async function GET(request: Request) {
         ]),
         Product.find(
           { tenantId, isActive: true },
-          { name: 1, category: 1, sellStock: 1, purchaseCost: 1 }
+          {
+            name: 1,
+            category: 1,
+            stock: 1,
+            purchaseCost: 1,
+            expectedSellPrice: 1,
+            isActive: 1,
+          }
         ).lean(),
       ]);
 
@@ -684,7 +741,7 @@ export async function GET(request: Request) {
             category: matchingProduct?.category || "Retail",
             unitsSold: p.unitsSold || 0,
             grossRevenue: p.grossRevenue || 0,
-            currentStock: matchingProduct?.sellStock || 0,
+            currentStock: resolveProductStock(matchingProduct).stock,
           };
         }
       );
@@ -699,22 +756,25 @@ export async function GET(request: Request) {
         bookingsCount: c.bookingsCount || 0,
       }));
 
-      // Slow Moving & Dead Stock Warning (products with sellStock > 0 and 0 retail sales in this window)
+      // Slow Moving & Dead Stock Warning (products with stock > 0 and 0 retail sales in this window)
       const slowMovingStock = (allActiveProducts || [])
         .filter(
           (p: any) =>
-            p.sellStock > 0 &&
+            resolveProductStock(p).stock > 0 &&
             !soldProductIds.has(p._id.toString()) &&
             p.purchaseCost > 0
         )
-        .map((p: any) => ({
-          id: p._id.toString(),
-          name: p.name,
-          category: p.category || "General",
-          sellStock: p.sellStock || 0,
-          purchaseCost: p.purchaseCost || 0,
-          lockedCapital: (p.sellStock || 0) * (p.purchaseCost || 0),
-        }))
+        .map((p: any) => {
+          const curStock = resolveProductStock(p).stock;
+          return {
+            id: p._id.toString(),
+            name: p.name,
+            category: p.category || "General",
+            sellStock: curStock,
+            purchaseCost: p.purchaseCost || 0,
+            lockedCapital: curStock * (p.purchaseCost || 0),
+          };
+        })
         .sort((a: any, b: any) => b.lockedCapital - a.lockedCapital)
         .slice(0, 5);
 
@@ -742,30 +802,76 @@ export async function GET(request: Request) {
     const rangeParam = (searchParams.get("range") as AnalyticsRangePreset) || "30d";
     const customStart = searchParams.get("startDate") || searchParams.get("customStart");
     const customEnd = searchParams.get("endDate") || searchParams.get("customEnd");
+    const yearParam = searchParams.get("year") ? Number(searchParams.get("year")) : null;
+    const monthParam = searchParams.get("month") ? Number(searchParams.get("month")) : null;
 
     const { startDate, endDate, previousStartDate, previousEndDate } =
-      resolveDateWindows(rangeParam, customStart, customEnd);
+      resolveDateWindows(rangeParam, customStart, customEnd, yearParam, monthParam);
 
-    // 1. Ensure daily rollups exist for current range & comparison window
+    const isSingleDay =
+      rangeParam === "today" ||
+      (rangeParam === "custom" && Boolean(customStart && customEnd && customStart === customEnd));
+    const timelineMode = isSingleDay
+      ? "hourly"
+      : rangeParam === "yearly"
+        ? "yearly"
+        : rangeParam === "select_month"
+          ? "daily"
+          : null;
+
+    const timelineRevGroupId =
+      timelineMode === "hourly"
+        ? { $hour: { date: "$effectiveDate", timezone: "+05:30" } }
+        : timelineMode === "yearly"
+          ? { $month: { date: "$effectiveDate", timezone: "+05:30" } }
+          : { $dateToString: { format: "%Y-%m-%d", date: "$effectiveDate", timezone: "+05:30" } };
+
+    const timelineExpGroupId =
+      timelineMode === "hourly"
+        ? { $hour: { date: "$expenseDate", timezone: "+05:30" } }
+        : timelineMode === "yearly"
+          ? { $month: { date: "$expenseDate", timezone: "+05:30" } }
+          : { $dateToString: { format: "%Y-%m-%d", date: "$expenseDate", timezone: "+05:30" } };
+
+    const rollupPromise =
+      rangeParam === "select_month"
+        ? Promise.all([
+            ensurePeriodRollup(tenantId, "monthly", startDate),
+            ensurePeriodRollup(tenantId, "monthly", previousStartDate),
+          ])
+        : rangeParam === "yearly"
+          ? Promise.all([
+              ensurePeriodRollup(tenantId, "yearly", startDate),
+              ensurePeriodRollup(tenantId, "yearly", previousStartDate),
+            ])
+          : Promise.all([
+              ensureDailyRollupsForRange(tenantId, startDate, endDate),
+              ensureDailyRollupsForRange(tenantId, previousStartDate, previousEndDate),
+            ]);
+
+    // 1. Ensure rollups exist and fetch all supplementary analytics & timeline in ONE parallel wave
     const [
-      currentRollups,
-      previousRollups,
+      [currentRollups, previousRollups],
+      earliestOrderDoc,
       uncollectedDuesAgg,
       procurementAgg,
       supplierBalancesAgg,
       vipClientsAgg,
       dormantClientsCount,
       internalConsumptionAgg,
-      clientsServedAgg,
-      lineItemsUnitsAgg,
-      tenderCountsAgg,
+      clientsAndUnitsAgg,
+      tenderAndTimelineAgg,
+      timelineExpAgg,
     ] = await Promise.all([
-      ensureDailyRollupsForRange(tenantId, startDate, endDate),
-      ensureDailyRollupsForRange(tenantId, previousStartDate, previousEndDate),
+      rollupPromise,
+      Order.findOne({ tenantId, isDeleted: { $ne: true } })
+        .sort({ orderDate: 1, createdAt: 1 })
+        .select("orderDate createdAt")
+        .lean(),
 
       Customer.aggregate([
-        { $match: { tenantId, totalDue: { $gt: 0 } } },
-        { $group: { _id: null, totalDue: { $sum: "$totalDue" } } },
+        { $match: { tenantId, isActive: true, "stats.outstandingBalance": { $gt: 0 } } },
+        { $group: { _id: null, totalDue: { $sum: "$stats.outstandingBalance" } } },
       ]),
 
       PurchaseOrder.aggregate([
@@ -776,7 +882,6 @@ export async function GET(request: Request) {
               { createdAt: { $gte: startDate, $lte: endDate } },
               { invoiceDate: { $gte: startDate, $lte: endDate } },
             ],
-            status: { $ne: "cancelled" },
           },
         },
         {
@@ -844,8 +949,15 @@ export async function GET(request: Request) {
         {
           $match: {
             tenantId,
-            createdAt: { $gte: startDate, $lte: endDate },
+            isDeleted: { $ne: true },
+            ...buildEffectiveOrderDateMatch(startDate, endDate),
             status: { $nin: EXCLUDED_ORDER_STATUSES },
+          },
+        },
+        ...buildPeriodOrderIncomeStages(startDate, endDate),
+        {
+          $match: {
+            isSameDayFullyRefunded: { $ne: true },
           },
         },
         {
@@ -855,7 +967,7 @@ export async function GET(request: Request) {
               {
                 $group: {
                   _id: "$customerId",
-                  firstOrderInWindow: { $min: "$createdAt" },
+                  firstOrderInWindow: { $min: { $ifNull: ["$orderDate", "$createdAt"] } },
                 },
               },
               {
@@ -867,8 +979,10 @@ export async function GET(request: Request) {
                       $match: {
                         $expr: {
                           $and: [
+                            { $eq: ["$tenantId", tenantId] },
                             { $eq: ["$customerId", "$$custId"] },
-                            { $lt: ["$createdAt", "$$firstWinDate"] },
+                            { $ne: ["$isDeleted", true] },
+                            { $lt: [{ $ifNull: ["$orderDate", "$createdAt"] }, "$$firstWinDate"] },
                             { $not: { $in: ["$status", EXCLUDED_ORDER_STATUSES] } },
                           ],
                         },
@@ -890,40 +1004,27 @@ export async function GET(request: Request) {
               { $match: { customerId: null } },
               { $group: { _id: null, count: { $sum: 1 } } },
             ],
-          },
-        },
-      ]),
-
-      Order.aggregate([
-        {
-          $match: {
-            tenantId,
-            createdAt: { $gte: startDate, $lte: endDate },
-            status: { $nin: EXCLUDED_ORDER_STATUSES },
-          },
-        },
-        { $unwind: "$lineItems" },
-        {
-          $group: {
-            _id: "$lineItems.itemType",
-            totalUnits: {
-              $sum: {
-                $max: [
-                  0,
-                  {
-                    $subtract: [
-                      { $ifNull: ["$lineItems.quantity", 1] },
-                      {
-                        $add: [
-                          { $ifNull: ["$lineItems.returnedQuantity", 0] },
-                          { $ifNull: ["$lineItems.replacedQuantity", 0] },
-                        ],
-                      },
-                    ],
+            lineItemsUnits: [
+              { $unwind: "$lineItems" },
+              {
+                $group: {
+                  _id: "$lineItems.itemType",
+                  totalUnits: {
+                    $sum: {
+                      $max: [
+                        0,
+                        {
+                          $subtract: [
+                            { $ifNull: ["$lineItems.quantity", 1] },
+                            { $ifNull: ["$lineItems.replacedQuantity", 0] },
+                          ],
+                        },
+                      ],
+                    },
                   },
-                ],
+                },
               },
-            },
+            ],
           },
         },
       ]),
@@ -932,66 +1033,122 @@ export async function GET(request: Request) {
         {
           $match: {
             tenantId,
+            isDeleted: { $ne: true },
             $or: [
-              { createdAt: { $gte: startDate, $lte: endDate } },
+              { orderDate: { $gte: startDate, $lte: endDate } },
+              { orderDate: null, createdAt: { $gte: startDate, $lte: endDate } },
               { "payments.recordedAt": { $gte: startDate, $lte: endDate } },
             ],
             status: { $nin: EXCLUDED_ORDER_STATUSES },
           },
         },
+        ...buildPeriodOrderIncomeStages(startDate, endDate),
         {
-          $project: {
-            paymentMode: 1,
-            amountPaid: 1,
-            createdAt: 1,
-            payments: {
-              $filter: {
-                input: { $ifNull: ["$payments", []] },
-                as: "p",
-                cond: {
-                  $and: [
-                    { $gte: ["$$p.recordedAt", startDate] },
-                    { $lte: ["$$p.recordedAt", endDate] },
-                    { $gt: ["$$p.amount", 0] },
-                    { $ne: ["$$p.type", "refund"] },
-                  ],
+          $facet: {
+            tenderCounts: [
+              { $match: { isSameDayFullyRefunded: { $ne: true } } },
+              {
+                $project: {
+                  paymentMode: 1,
+                  amountPaid: 1,
+                  createdAt: { $ifNull: ["$orderDate", "$createdAt"] },
+                  hasPaymentHistory: { $gt: [{ $size: { $ifNull: ["$payments", []] } }, 0] },
+                  payments: {
+                    $filter: {
+                      input: { $ifNull: ["$payments", []] },
+                      as: "p",
+                      cond: {
+                        $and: [
+                          { $gte: ["$$p.recordedAt", startDate] },
+                          { $lte: ["$$p.recordedAt", endDate] },
+                          { $gt: ["$$p.amount", 0] },
+                          { $ne: ["$$p.type", "refund"] },
+                          {
+                            $not: [
+                              {
+                                $regexMatch: {
+                                  input: { $ifNull: ["$$p.notes", ""] },
+                                  regex: "^Cleared via Order\\b",
+                                  options: "i",
+                                },
+                              },
+                            ],
+                          },
+                        ],
+                      },
+                    },
+                  },
                 },
               },
-            },
-          },
-        },
-        {
-          $project: {
-            effectivePayments: {
-              $cond: [
-                { $gt: [{ $size: "$payments" }, 0] },
-                "$payments",
-                {
-                  $cond: [
-                    {
-                      $and: [
-                        { $gte: ["$createdAt", startDate] },
-                        { $lte: ["$createdAt", endDate] },
-                        { $gt: ["$amountPaid", 0] },
-                      ],
-                    },
-                    [{ mode: { $ifNull: ["$paymentMode", "cash"] }, amount: "$amountPaid" }],
-                    [],
-                  ],
+              {
+                $project: {
+                  effectivePayments: {
+                    $cond: [
+                      "$hasPaymentHistory",
+                      "$payments",
+                      {
+                        $cond: [
+                          {
+                            $and: [
+                              { $gte: ["$createdAt", startDate] },
+                              { $lte: ["$createdAt", endDate] },
+                              { $gt: ["$amountPaid", 0] },
+                            ],
+                          },
+                          [{ mode: { $ifNull: ["$paymentMode", "cash"] }, amount: "$amountPaid" }],
+                          [],
+                        ],
+                      },
+                    ],
+                  },
                 },
-              ],
-            },
-          },
-        },
-        { $unwind: "$effectivePayments" },
-        {
-          $group: {
-            _id: { $toLower: "$effectivePayments.mode" },
-            count: { $sum: 1 },
+              },
+              { $unwind: "$effectivePayments" },
+              {
+                $group: {
+                  _id: { $toLower: "$effectivePayments.mode" },
+                  count: { $sum: 1 },
+                },
+              },
+            ],
+            ...(timelineMode
+              ? {
+                  timelineRev: [
+                    {
+                      $group: {
+                        _id: timelineRevGroupId,
+                        revenue: { $sum: "$netPaid" },
+                      },
+                    },
+                  ],
+                }
+              : {}),
           },
         },
       ]),
+
+      timelineMode
+        ? Expense.aggregate([
+            {
+              $match: {
+                tenantId,
+                expenseDate: { $gte: startDate, $lte: endDate },
+                isSameDay: { $ne: true },
+              },
+            },
+            {
+              $group: {
+                _id: timelineExpGroupId,
+                expense: { $sum: "$amount" },
+              },
+            },
+          ])
+        : Promise.resolve([]),
     ]);
+
+    const lineItemsUnitsAgg = (clientsAndUnitsAgg as any)?.[0]?.lineItemsUnits || [];
+    const tenderCountsAgg = (tenderAndTimelineAgg as any)?.[0]?.tenderCounts || [];
+    const timelineRevAgg = (tenderAndTimelineAgg as any)?.[0]?.timelineRev || [];
 
     // Aggregate Executive Totals
     const currentRev = currentRollups.reduce(
@@ -1037,49 +1194,13 @@ export async function GET(request: Request) {
 
     const uncollectedDues = uncollectedDuesAgg[0]?.totalDue || 0;
 
-    // Cashflow Timeline
-    const isSingleDay =
-      rangeParam === "today" ||
-      (rangeParam === "custom" && Boolean(customStart && customEnd && customStart === customEnd));
-
+    // Cashflow Timeline (resolved in main Promise.all wave above)
     const timeline = [];
     if (isSingleDay) {
-      const [todayHourlyRev, todayHourlyExp] = await Promise.all([
-        Order.aggregate([
-          {
-            $match: {
-              tenantId,
-              createdAt: { $gte: startDate, $lte: endDate },
-              status: { $nin: EXCLUDED_ORDER_STATUSES },
-            },
-          },
-          {
-            $group: {
-              _id: { $hour: { date: "$createdAt", timezone: "+05:30" } },
-              revenue: { $sum: "$amountPaid" },
-            },
-          },
-        ]),
-        Expense.aggregate([
-          {
-            $match: {
-              tenantId,
-              expenseDate: { $gte: startDate, $lte: endDate },
-            },
-          },
-          {
-            $group: {
-              _id: { $hour: { date: "$expenseDate", timezone: "+05:30" } },
-              expense: { $sum: "$amount" },
-            },
-          },
-        ]),
-      ]);
-
       const revByHour = new Map<number, number>();
-      todayHourlyRev.forEach((item: any) => revByHour.set(item._id, item.revenue));
+      timelineRevAgg.forEach((item: any) => revByHour.set(item._id, item.revenue));
       const expByHour = new Map<number, number>();
-      todayHourlyExp.forEach((item: any) => expByHour.set(item._id, item.expense));
+      (timelineExpAgg || []).forEach((item: any) => expByHour.set(item._id, item.expense));
 
       const minHour = Math.min(10, ...Array.from(revByHour.keys()), ...Array.from(expByHour.keys()));
       const maxHour = Math.max(21, ...Array.from(revByHour.keys()), ...Array.from(expByHour.keys()));
@@ -1096,6 +1217,45 @@ export async function GET(request: Request) {
           expense: exp,
           net: rev - exp,
         });
+      }
+    } else if (rangeParam === "yearly") {
+      const revByMonth = new Map<number, number>();
+      timelineRevAgg.forEach((item: any) => revByMonth.set(item._id, item.revenue));
+      const expByMonth = new Map<number, number>();
+      (timelineExpAgg || []).forEach((item: any) => expByMonth.set(item._id, item.expense));
+
+      const targetYear = new Date(startDate.getTime() + IST_OFFSET_MS).getUTCFullYear();
+      for (let m = 1; m <= 12; m++) {
+        const rev = revByMonth.get(m) || 0;
+        const exp = expByMonth.get(m) || 0;
+        timeline.push({
+          date: `${targetYear}-${String(m).padStart(2, "0")}`,
+          label: MONTH_NAMES[m - 1],
+          revenue: rev,
+          expense: exp,
+          net: rev - exp,
+        });
+      }
+    } else if (rangeParam === "select_month") {
+      const revByDay = new Map<string, number>();
+      timelineRevAgg.forEach((item: any) => revByDay.set(item._id, item.revenue));
+      const expByDay = new Map<string, number>();
+      (timelineExpAgg || []).forEach((item: any) => expByDay.set(item._id, item.expense));
+
+      const cursor = new Date(startDate.getTime());
+      while (cursor.getTime() <= endDate.getTime()) {
+        const istDay = new Date(cursor.getTime() + IST_OFFSET_MS);
+        const key = `${istDay.getUTCFullYear()}-${String(istDay.getUTCMonth() + 1).padStart(2, "0")}-${String(istDay.getUTCDate()).padStart(2, "0")}`;
+        const rev = revByDay.get(key) || 0;
+        const exp = expByDay.get(key) || 0;
+        timeline.push({
+          date: key,
+          label: formatISTDateLabel(cursor),
+          revenue: rev,
+          expense: exp,
+          net: rev - exp,
+        });
+        cursor.setTime(cursor.getTime() + 24 * 60 * 60 * 1000);
       }
     } else {
       currentRollups.forEach((r: any) => {
@@ -1221,7 +1381,7 @@ export async function GET(request: Request) {
     }
 
     // Client Retention
-    const clientRetentionFacet = (clientsServedAgg as any)?.[0] || {};
+    const clientRetentionFacet = (clientsAndUnitsAgg as any)?.[0] || {};
     const registeredList = clientRetentionFacet.registeredClients || [];
     const guestCount = clientRetentionFacet.guestOrders?.[0]?.count || 0;
 
@@ -1287,12 +1447,19 @@ export async function GET(request: Request) {
     };
 
     if (section === "main") {
+      const istCurrentYear = new Date(Date.now() + IST_OFFSET_MS).getUTCFullYear();
+      const earliestRawDate = earliestOrderDoc?.orderDate || earliestOrderDoc?.createdAt;
+      const earliestYear = earliestRawDate
+        ? new Date(new Date(earliestRawDate).getTime() + IST_OFFSET_MS).getUTCFullYear()
+        : istCurrentYear;
+
       const mainData: MainAnalyticsData = {
         range: rangeParam,
         startDate: startDate.toISOString(),
         endDate: endDate.toISOString(),
         previousStartDate: previousStartDate.toISOString(),
         previousEndDate: previousEndDate.toISOString(),
+        earliestYear: Math.min(earliestYear, istCurrentYear),
         executive,
         procurement,
         cashflow: {

@@ -14,10 +14,15 @@ import {
   Phone,
   MessageSquare,
 } from "lucide-react";
-import { DashboardOrder, OrderStatus } from "@/types/dashboard";
+import { DashboardOrder, DashboardProduct, DashboardService, DashboardPackage, DashboardCustomer, OrderStatus } from "@/types/dashboard";
 import { StatusPill } from "@/components/dashboard/status-pill";
+import { ThemedFilterDropdown } from "@/components/dashboard/themed-filter-dropdown";
+import { OrderScheduleBadge } from "@/components/dashboard/order-schedule-badge";
+import { ListRowSkeleton, MobileCardSkeleton } from "@/components/ui/skeleton";
 import { RescheduleOrderModal } from "@/components/dashboard/modals/reschedule-order-modal";
 import { OrderDetailsModal } from "@/components/dashboard/modals/order-details-modal";
+import { DeleteOrderModal } from "@/components/dashboard/modals/delete-order-modal";
+import { NewOrderModal } from "@/components/dashboard/modals/new-order-modal";
 import {
   formatRupee,
   getLocalDateString,
@@ -27,7 +32,6 @@ import {
   formatAppointmentTime,
   getBookingUrgency,
   getWhatsAppReminderUrl,
-  formatPhoneNumber,
   formatDisplayNumber,
   formatNoteDisplay,
   canOrderBeRefunded,
@@ -35,10 +39,17 @@ import {
   getOrderPendingDue,
   getOrderEffectiveStatus,
   getOrderEffectiveBilling,
+  checkOrderProductStockAvailability,
+  applyClearedDueOrderUpdate,
+  handleUnauthorizedResponse,
 } from "@/lib/utils";
 
 interface OrdersTabProps {
   orders: DashboardOrder[];
+  services?: DashboardService[];
+  packages?: DashboardPackage[];
+  customers?: DashboardCustomer[];
+  products?: DashboardProduct[];
   initialTotalCount?: number;
   initialStatusCounts?: Record<string, number>;
   initialFilter?: OrderStatus | "all" | "replacement";
@@ -48,6 +59,19 @@ interface OrdersTabProps {
   onOpenRefund?: (order: DashboardOrder) => void;
   onRescheduleOrder?: (updatedOrder: DashboardOrder) => void;
   onOpenSettle?: (order: DashboardOrder) => void;
+  onDeleteOrder?: (
+    orderId: string,
+    updatedProducts?: DashboardProduct[],
+    revertedClearedOrderIds?: string[],
+    deletedExpenseIds?: string[],
+  ) => void;
+  onEditOrder?: (
+    updatedOrder: DashboardOrder,
+    clearedDueOrderIds?: string[],
+    revertedClearedOrderIds?: string[],
+    updatedProducts?: DashboardProduct[],
+  ) => void;
+  isRefreshing?: boolean;
 }
 
 const FILTER_OPTIONS: { id: "all" | OrderStatus | "replacement"; label: string }[] = [
@@ -59,9 +83,33 @@ const FILTER_OPTIONS: { id: "all" | OrderStatus | "replacement"; label: string }
   { id: "cancelled_refunded", label: "Refunded" },
 ];
 
+function filterOrdersInMemory(
+  list: DashboardOrder[],
+  targetFilter: "all" | OrderStatus | "replacement"
+): DashboardOrder[] {
+  if (targetFilter === "all") return list;
+  if (targetFilter === "advance_paid") {
+    return list.filter((o) => o.status === "advance_paid");
+  }
+  if (targetFilter === "replacement") {
+    return list.filter(
+      (o) =>
+        o.status === "replacement" ||
+        o.status === "replacement_pending" ||
+        o.status === "replacement_completed" ||
+        Boolean(o.returns?.some((r) => r.customerResolution === "replacement"))
+    );
+  }
+  return list.filter((o) => o.status === targetFilter);
+}
+
 
 export function OrdersTab({
   orders,
+  services = [],
+  packages = [],
+  customers = [],
+  products = [],
   initialTotalCount,
   initialStatusCounts,
   initialFilter,
@@ -71,11 +119,17 @@ export function OrdersTab({
   onOpenRefund,
   onRescheduleOrder,
   onOpenSettle,
+  onDeleteOrder,
+  onEditOrder,
+  isRefreshing = false,
 }: OrdersTabProps) {
-  const [filter, setFilter] = useState<"all" | OrderStatus | "replacement">(initialFilter || "all");
+  const effectiveInitialFilter = initialFilter || "all";
+  const [filter, setFilter] = useState<"all" | OrderStatus | "replacement">(effectiveInitialFilter);
   const [prevInitialFilter, setPrevInitialFilter] = useState(initialFilter);
   const [reschedulingOrder, setReschedulingOrder] = useState<DashboardOrder | null>(null);
   const [selectedOrderDetails, setSelectedOrderDetails] = useState<DashboardOrder | null>(null);
+  const [orderToEdit, setOrderToEdit] = useState<DashboardOrder | null>(null);
+  const [orderToDelete, setOrderToDelete] = useState<DashboardOrder | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
   const [startDate, setStartDate] = useState("");
@@ -86,15 +140,23 @@ export function OrdersTab({
   // Pagination state (20 per page)
   const pageSize = 20;
   const [page, setPage] = useState(1);
-  const [displayedOrders, setDisplayedOrders] = useState<DashboardOrder[]>(orders);
-  const [totalCount, setTotalCount] = useState<number>(
-    initialTotalCount !== undefined ? initialTotalCount : orders.length
+  const [displayedOrders, setDisplayedOrders] = useState<DashboardOrder[]>(() =>
+    filterOrdersInMemory(orders, effectiveInitialFilter)
   );
+  const [totalCount, setTotalCount] = useState<number>(() => {
+    if (effectiveInitialFilter !== "all") {
+      return (
+        initialStatusCounts?.[effectiveInitialFilter] ??
+        filterOrdersInMemory(orders, effectiveInitialFilter).length
+      );
+    }
+    return initialTotalCount !== undefined ? initialTotalCount : orders.length;
+  });
   const [statusCounts, setStatusCounts] = useState<Record<string, number>>(
     initialStatusCounts || {
       all: initialTotalCount !== undefined ? initialTotalCount : orders.length,
       created: orders.filter((o) => o.status === "created").length,
-      advance_paid: orders.filter((o) => o.status === "advance_paid" || o.status === "paid_full").length,
+      advance_paid: orders.filter((o) => o.status === "advance_paid").length,
       completed: orders.filter((o) => o.status === "completed").length,
       cancelled_refunded: orders.filter((o) => o.status === "cancelled_refunded").length,
     }
@@ -113,24 +175,7 @@ export function OrdersTab({
     setPrevInitialFilter(initialFilter);
     setFilter(initialFilter);
     if (!searchQuery && !startDate && !endDate) {
-      if (initialFilter === "all") {
-        setDisplayedOrders(orders);
-      } else if (initialFilter === "advance_paid") {
-        const inMemory = orders.filter((o) => o.status === "advance_paid" || o.status === "paid_full");
-        setDisplayedOrders(inMemory);
-      } else if (initialFilter === "replacement") {
-        const inMemory = orders.filter(
-          (o) =>
-            o.status === "replacement" ||
-            o.status === "replacement_pending" ||
-            o.status === "replacement_completed" ||
-            o.returns?.some((r) => r.customerResolution === "replacement")
-        );
-        setDisplayedOrders(inMemory);
-      } else {
-        const inMemory = orders.filter((o) => o.status === initialFilter);
-        setDisplayedOrders(inMemory);
-      }
+      setDisplayedOrders(filterOrdersInMemory(orders, initialFilter));
     }
   }
 
@@ -143,38 +188,27 @@ export function OrdersTab({
     setPrevOrders(orders);
 
     if (newOrders.length > 0) {
-      // Find new orders that match current view filter
-      const matchingNew = newOrders.filter((no) => {
-        if (filter === "all") return true;
-        if (filter === "advance_paid") return no.status === "advance_paid" || no.status === "paid_full";
-        if (filter === "replacement") {
-          return (
-            no.status === "replacement" ||
-            no.status === "replacement_pending" ||
-            no.status === "replacement_completed" ||
-            Boolean(no.returns?.some((r) => r.customerResolution === "replacement"))
-          );
-        }
-        return no.status === filter;
-      });
+      const matchingNew = filterOrdersInMemory(newOrders, filter);
 
       if (matchingNew.length > 0) {
         setTotalCount((prev) => prev + matchingNew.length);
       }
 
-      // Increment status counts instead of wiping them out with orders.length
-      setStatusCounts((prevCounts) => {
-        const next = { ...prevCounts };
-        for (const no of newOrders) {
-          next.all = (next.all || 0) + 1;
-          if (no.status === "advance_paid" || no.status === "paid_full") {
-            next.advance_paid = (next.advance_paid || 0) + 1;
-          } else if (no.status in next) {
-            next[no.status] = (next[no.status] || 0) + 1;
+      // Only increment unfiltered statusCounts directly when no date/search filters are active
+      if (!searchQuery && !startDate && !endDate) {
+        setStatusCounts((prevCounts) => {
+          const next = { ...prevCounts };
+          for (const no of newOrders) {
+            next.all = (next.all || 0) + 1;
+            if (no.status === "advance_paid") {
+              next.advance_paid = (next.advance_paid || 0) + 1;
+            } else if (no.status in next) {
+              next[no.status] = (next[no.status] || 0) + 1;
+            }
           }
-        }
-        return next;
-      });
+          return next;
+        });
+      }
 
       if (isDefaultView) {
         setDisplayedOrders(orders);
@@ -203,12 +237,14 @@ export function OrdersTab({
 
   if (initialTotalCount !== undefined && initialTotalCount !== prevInitialTotalCount) {
     setPrevInitialTotalCount(initialTotalCount);
-    setTotalCount(initialTotalCount);
+    if (isDefaultView) setTotalCount(initialTotalCount);
   }
 
   if (initialStatusCounts !== undefined && initialStatusCounts !== prevInitialStatusCounts) {
     setPrevInitialStatusCounts(initialStatusCounts);
-    setStatusCounts(initialStatusCounts);
+    if (!searchQuery && !startDate && !endDate) {
+      setStatusCounts(initialStatusCounts);
+    }
   }
 
   const handleComplete = async (id: string) => {
@@ -216,15 +252,17 @@ export function OrdersTab({
     setLoadingId(id);
     try {
       await onCompleteOrder(id);
-      setDisplayedOrders((prev) =>
-        prev.map((o) =>
-          o.id === id ? { ...o, status: "completed", paid: o.amount } : o
-        )
-      );
+      if (!orders.some((o) => o.id === id)) {
+        setDisplayedOrders((prev) =>
+          prev.map((o) =>
+            o.id === id ? { ...o, status: "completed", paid: o.amount } : o
+          )
+        );
+      }
       setStatusCounts((prev) => {
         const order = displayedOrders.find((o) => o.id === id);
         const prevStatus = order?.status;
-        const isAdvance = prevStatus === "advance_paid" || prevStatus === "paid_full";
+        const isAdvance = prevStatus === "advance_paid";
         return {
           ...prev,
           ...(isAdvance
@@ -292,6 +330,9 @@ export function OrdersTab({
           signal: controller.signal,
         });
 
+        if (await handleUnauthorizedResponse(res)) {
+          return;
+        }
         if (!res.ok) {
           throw new Error(`HTTP error ${res.status}`);
         }
@@ -311,7 +352,9 @@ export function OrdersTab({
         }
         console.error("Failed to load page of orders:", err);
       } finally {
-        setIsFetching(false);
+        if (abortControllerRef.current === controller) {
+          setIsFetching(false);
+        }
       }
     },
     [pageSize]
@@ -329,7 +372,15 @@ export function OrdersTab({
   useEffect(() => {
     if (isInitialMount.current) {
       isInitialMount.current = false;
-      return;
+      if (
+        filter === "all" &&
+        !debouncedSearch &&
+        !startDate &&
+        !endDate &&
+        sortOrder === "newest"
+      ) {
+        return;
+      }
     }
 
     fetchPage(1, filter, debouncedSearch, startDate, endDate, sortOrder);
@@ -339,23 +390,7 @@ export function OrdersTab({
   const handleFilterClick = (newFilter: "all" | OrderStatus | "replacement") => {
     setFilter(newFilter);
     if (!searchQuery && !startDate && !endDate) {
-      if (newFilter === "all") {
-        setDisplayedOrders(orders);
-      } else if (newFilter === "advance_paid") {
-        const inMemory = orders.filter((o) => o.status === "advance_paid" || o.status === "paid_full");
-        setDisplayedOrders(inMemory);
-      } else if (newFilter === "replacement") {
-        const inMemory = orders.filter(
-          (o) =>
-            o.status === "replacement" ||
-            o.status === "replacement_pending" ||
-            o.status === "replacement_completed"
-        );
-        setDisplayedOrders(inMemory);
-      } else {
-        const inMemory = orders.filter((o) => o.status === newFilter);
-        setDisplayedOrders(inMemory);
-      }
+      setDisplayedOrders(filterOrdersInMemory(orders, newFilter));
     }
   };
 
@@ -380,12 +415,12 @@ export function OrdersTab({
     }
 
     return [...uniqueOrders].sort((a, b) => {
-      const isDueA = a.status === "created" || (a.paid < a.amount && a.status !== "advance_paid" && a.status !== "paid_full" && a.status !== "cancelled_refunded" && a.status !== "cancelled_converted");
-      const isDueB = b.status === "created" || (b.paid < b.amount && b.status !== "advance_paid" && b.status !== "paid_full" && b.status !== "cancelled_refunded" && b.status !== "cancelled_converted");
+      const isDueA = a.status === "created" || (a.paid < a.amount && a.status !== "advance_paid" && a.status !== "cancelled_refunded" && a.status !== "cancelled_converted");
+      const isDueB = b.status === "created" || (b.paid < b.amount && b.status !== "advance_paid" && b.status !== "cancelled_refunded" && b.status !== "cancelled_converted");
       const isReplacementA = a.status === "replacement_pending" || a.status === "replacement";
       const isReplacementB = b.status === "replacement_pending" || b.status === "replacement";
-      const isPendingA = a.status === "advance_paid" || a.status === "paid_full" || isDueA || isReplacementA;
-      const isPendingB = b.status === "advance_paid" || b.status === "paid_full" || isDueB || isReplacementB;
+      const isPendingA = a.status === "advance_paid" || isDueA || isReplacementA;
+      const isPendingB = b.status === "advance_paid" || isDueB || isReplacementB;
       const urgencyA = isPendingA && a.scheduledFor ? getBookingUrgency(a.scheduledFor) : null;
       const urgencyB = isPendingB && b.scheduledFor ? getBookingUrgency(b.scheduledFor) : null;
 
@@ -457,9 +492,9 @@ export function OrdersTab({
       </div>
 
       {/* Search, Date Picker & Sort Controls */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         {/* Search Bar */}
-        <div className="flex items-center gap-2 px-3 py-2 rounded-[5px] bg-galla-surface border border-galla-line w-full md:w-72 focus-within:border-galla-teal focus-within:ring-1 focus-within:ring-galla-teal transition-all shadow-xs">
+        <div className="flex items-center gap-2 px-3 py-2 rounded-[5px] bg-galla-surface border border-galla-line w-full lg:w-72 focus-within:border-galla-teal focus-within:ring-1 focus-within:ring-galla-teal transition-all shadow-xs">
           <Search className="h-4 w-4 text-galla-ink-soft shrink-0" />
           <input
             type="text"
@@ -580,9 +615,25 @@ export function OrdersTab({
         </div>
       </div>
 
-      {/* Filter Pills & Reset Action */}
+      {/* Order Status Filter (Dropdown on Mobile, Pills on Tablet/Laptop) & Reset Action */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-        <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar w-full sm:w-auto">
+        <ThemedFilterDropdown
+          value={filter}
+          onChange={(val) => handleFilterClick(val as "all" | OrderStatus | "replacement")}
+          allLabel="All Orders"
+          totalCount={statusCounts.all ?? totalCount}
+          options={FILTER_OPTIONS.filter((opt) => opt.id !== "all").map((opt) => ({
+            value: opt.id,
+            label: opt.label,
+            count:
+              opt.id === "replacement"
+                ? (statusCounts.replacement ?? 0)
+                : (statusCounts[opt.id] ?? 0),
+          }))}
+          className="lg:hidden"
+        />
+
+        <div className="hidden lg:flex items-center gap-2 flex-wrap">
           {FILTER_OPTIONS.map((opt) => {
             const isActive = filter === opt.id;
             const count =
@@ -617,6 +668,12 @@ export function OrdersTab({
               setEndDate("");
               setFilter("all");
               setDisplayedOrders(orders);
+              if (initialStatusCounts) {
+                setStatusCounts(initialStatusCounts);
+              }
+              if (initialTotalCount !== undefined) {
+                setTotalCount(initialTotalCount);
+              }
             }}
             className="ml-auto text-[12.5px] font-sans text-galla-teal hover:underline font-medium cursor-pointer"
           >
@@ -626,12 +683,12 @@ export function OrdersTab({
       </div>
 
       {/* Order List */}
-      <div className="md:bg-galla-surface md:border md:border-galla-line md:rounded-[6px] md:overflow-hidden md:shadow-2xs bg-transparent border-0 rounded-none overflow-visible shadow-none">
+      <div className="xl:bg-galla-surface xl:border xl:border-galla-line xl:rounded-[6px] xl:overflow-hidden xl:shadow-2xs bg-transparent border-0 rounded-none overflow-visible shadow-none">
         <div className="overflow-x-auto">
-          {/* Desktop Table View (Hidden on mobile) */}
-          <div className="hidden md:block min-w-[920px]">
+          {/* Desktop Table View (Visible on 1280px+) */}
+          <div className="hidden xl:block">
             {/* Table Header */}
-            <div className="grid grid-cols-[115px_minmax(200px,1.5fr)_165px_140px_185px] gap-x-6 items-center px-[21px] py-[12px] bg-galla-paper/60 border-b border-galla-line text-[12px] font-medium text-galla-ink-soft">
+            <div className="grid grid-cols-[95px_minmax(175px,1fr)_185px_125px_210px] gap-x-4 items-center px-[21px] py-[12px] bg-galla-paper/60 border-b border-galla-line text-[12px] font-medium text-galla-ink-soft">
               <span>Order</span>
               <span>Customer &amp; Service</span>
               <span className="text-right">Settlement</span>
@@ -639,28 +696,31 @@ export function OrdersTab({
               <span className="text-right">Action</span>
             </div>
 
-            <div className={`divide-y divide-galla-line ${isFetching ? "opacity-60 transition-opacity" : "transition-opacity"}`}>
-              {sortedOrders.map((order) => {
+            {isFetching || isRefreshing ? (
+              <ListRowSkeleton rows={6} />
+            ) : (
+              <div className="divide-y divide-galla-line">
+                {sortedOrders.map((order) => {
                 const refundBreakdown = getOrderRefundBreakdown(order);
                 const isPartialRefund = refundBreakdown.isPartialRefund;
                 const { effectiveOrderAmount, effectivePaid, effectiveDue } = getOrderEffectiveBilling(order);
                 const effectiveStatus = getOrderEffectiveStatus(order) as OrderStatus;
                 const isReplacementOrder = effectiveStatus === "replacement_pending" || effectiveStatus === "replacement";
-                const isDueOrder = getOrderPendingDue(order) > 0;
+                const isAdvanceOrder = effectiveStatus === "advance_paid";
+                const isDueOrder = getOrderPendingDue(order) > 0 && !isAdvanceOrder;
                 const isPendingOrder =
-                  effectiveStatus === "advance_paid" ||
-                  effectiveStatus === "paid_full" ||
+                  isAdvanceOrder ||
                   isReplacementOrder ||
                   (effectiveStatus === "created" && isDueOrder);
                 const urgency = (isPendingOrder || isDueOrder) && order.scheduledFor ? getBookingUrgency(order.scheduledFor) : null;
-                // ponytail: Settle/Done actions only show once appointment date has arrived (today or overdue). Upgrade path: tenant config for strictly today if past-date locks are requested.
-                const isAppointmentDue = !isPendingOrder || !order.scheduledFor || (urgency !== null && urgency.daysAway <= 0);
+                // ponytail: Settle/Done actions only show once appointment date has arrived (today or overdue), except Pay Later ("created") dues which can always be settled early.
+                const isAppointmentDue = effectiveStatus === "created" || !isPendingOrder || !order.scheduledFor || (urgency !== null && urgency.daysAway <= 0);
 
                 return (
                   <div
                     key={order.id}
                     onClick={() => setSelectedOrderDetails(order)}
-                    className="grid grid-cols-[115px_minmax(200px,1.5fr)_165px_140px_185px] gap-x-6 items-center px-[21px] py-[16px] hover:bg-galla-paper/50 transition-colors cursor-pointer"
+                    className="grid grid-cols-[95px_minmax(175px,1fr)_185px_125px_210px] gap-x-4 items-center px-[21px] py-[16px] hover:bg-galla-paper/50 transition-colors cursor-pointer"
                   >
                     <span className="tabular-nums text-[13px] font-normal text-galla-ink-soft">
                       {formatDisplayNumber(order.id)}
@@ -670,18 +730,6 @@ export function OrdersTab({
                       <div className="font-semibold text-[15px] text-galla-ink leading-snug truncate">
                         {order.customer}
                       </div>
-                      {order.customerPhone && (
-                        <div className="tabular-nums text-[13px] text-galla-ink-soft mt-0.5 truncate">
-                          <a
-                            href={`tel:${order.customerPhone.replace(/\s+/g, "")}`}
-                            onClick={(e) => e.stopPropagation()}
-                            className="hover:text-galla-teal hover:underline transition-colors"
-                            title={`Call ${order.customer}: ${order.customerPhone}`}
-                          >
-                            {formatPhoneNumber(order.customerPhone)}
-                          </a>
-                        </div>
-                      )}
                       <div className="font-sans text-[12px] text-galla-ink-soft mt-0.5 truncate">
                         {order.type} &bull; {order.time}
                       </div>
@@ -774,8 +822,10 @@ export function OrdersTab({
                                 orderType: order.type,
                                 productName: order.itemsSummary,
                                 orderId: order.id,
-                                pendingAmount: Math.max(0, order.amount - order.paid),
+                                pendingAmount: effectiveDue,
                                 isPaymentDue: true,
+                                isToday,
+                                isOverdue,
                               })
                             : null;
 
@@ -925,12 +975,17 @@ export function OrdersTab({
                         // Show Call & Msg on:
                         // - Replacement order: on delivery day (isToday) or overdue
                         // - Product sale: on scheduled pickup day (isToday) or overdue
-                        // - Service booking: 1 day before (isTomorrow)
+                        // - Service or Package advance booking: on appointment day (isToday) or 1 day before (isTomorrow)
                         const showContactOptions = isReplacementOrder
                           ? (isToday || isOverdue)
                           : isProductSale
                           ? (isToday || isOverdue)
-                          : isTomorrow;
+                          : (isToday || isTomorrow || isOverdue);
+
+                        const isProductInStock =
+                          isProductSale && showContactOptions && !isReplacementOrder && !isDueOrder
+                            ? checkOrderProductStockAvailability(order, products).isInStock
+                            : undefined;
 
                         const waUrl = showContactOptions
                           ? getWhatsAppReminderUrl({
@@ -942,10 +997,12 @@ export function OrdersTab({
                             orderType: order.type,
                             productName: order.itemsSummary,
                             orderId: order.id,
-                            pendingAmount: Math.max(0, order.amount - order.paid),
+                            pendingAmount: effectiveDue,
                             isReplacement: isReplacementOrder,
+                            isProductInStock,
                             isTomorrow: isTomorrow,
                             isToday: isToday,
+                            isOverdue: isOverdue,
                           })
                           : null;
 
@@ -991,10 +1048,20 @@ export function OrdersTab({
                                     target="_blank"
                                     rel="noopener noreferrer"
                                     className="inline-flex items-center gap-1 text-[11.5px] font-sans font-medium px-2 py-0.5 rounded-[4px] bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 transition-colors shadow-2xs cursor-pointer"
-                                    title={isReplacementOrder ? "Notify customer that replacement product has arrived via WhatsApp" : isProductSale ? "Send pickup ready notification via WhatsApp" : "Send reminder via WhatsApp"}
+                                    title={
+                                      isReplacementOrder
+                                        ? "Notify customer that replacement product has arrived via WhatsApp"
+                                        : isProductSale
+                                          ? isProductInStock === false
+                                            ? "Product out of stock — send delay apology asking customer not to arrive yet via WhatsApp"
+                                            : "Send pickup ready notification via WhatsApp"
+                                          : isOverdue
+                                            ? "Send overdue booking follow-up via WhatsApp"
+                                            : "Send appointment reminder via WhatsApp"
+                                    }
                                   >
                                     <MessageSquare className="h-3 w-3 text-emerald-700 shrink-0" />
-                                    <span>{isReplacementOrder ? "WhatsApp Msg" : isProductSale ? "WhatsApp (Msg)" : "WhatsApp Reminder"}</span>
+                                    <span>WhatsApp Msg</span>
                                   </a>
                                 ) : null}
 
@@ -1028,7 +1095,7 @@ export function OrdersTab({
                           </div>
                           {effectiveStatus === "cancelled_refunded" || order.status === "cancelled_refunded" ? (
                             <div className="space-y-0.5 mt-0.5">
-                              {order.advanceAmount && order.advanceAmount > 0 && (
+                              {typeof order.advanceAmount === "number" && order.advanceAmount > 0 && (
                                 <div className="font-sans text-[12px] text-galla-ink-soft font-medium flex items-center justify-end gap-1 tabular-nums">
                                   <span>{formatRupee(order.advanceAmount)} adv. paid</span>
                                   {(order.advancePaymentMode || order.paymentMode) && (
@@ -1068,7 +1135,7 @@ export function OrdersTab({
                                 <div className="font-sans text-[12px] text-galla-teal font-medium flex items-center justify-end gap-1 tabular-nums">
                                   <span>
                                     {formatRupee(effectivePaid)}{" "}
-                                    {order.status === "advance_paid" || order.status === "paid_full" || order.scheduledFor
+                                    {order.status === "advance_paid" || order.scheduledFor
                                       ? "adv."
                                       : "paid"}
                                   </span>
@@ -1142,7 +1209,7 @@ export function OrdersTab({
                         ) : (
                           <span className="text-[12px] font-sans text-galla-ink-soft/40">—</span>
                         )
-                      ) : effectiveStatus === "paid_full" || effectiveStatus === "replacement_pending" || effectiveStatus === "replacement" ? (
+                      ) : effectiveStatus === "replacement_pending" || effectiveStatus === "replacement" ? (
                         <>
                           {isAppointmentDue && (
                             <button
@@ -1243,45 +1310,76 @@ export function OrdersTab({
                   </div>
                 );
               })}
-            </div>
+              </div>
+            )}
           </div>
         </div>
 
-        {/* Mobile Order Cards (Visible on phones only) */}
-        <div className={`block md:hidden space-y-3 p-1 pb-8 ${isFetching ? "opacity-60 transition-opacity" : "transition-opacity"}`}>
-          {sortedOrders.map((order) => {
+        {/* Mobile & Compact Laptop Order Cards (Visible below 1280px) */}
+        <div
+          className={`xl:hidden p-1 pb-8 ${
+            !(isFetching || isRefreshing) && sortedOrders.length > 0
+              ? "grid grid-cols-1 md:grid-cols-2 gap-3"
+              : "space-y-3"
+          }`}
+        >
+          {isFetching || isRefreshing ? (
+            <MobileCardSkeleton cards={4} className="grid grid-cols-1 md:grid-cols-2 gap-3 space-y-0" />
+          ) : (
+            sortedOrders.map((order) => {
             const refundBreakdown = getOrderRefundBreakdown(order);
             const isPartialRefund = refundBreakdown.isPartialRefund;
             const { effectiveOrderAmount, effectivePaid, effectiveDue } = getOrderEffectiveBilling(order);
             const effectiveStatus = getOrderEffectiveStatus(order) as OrderStatus;
             const isReplacementOrder = effectiveStatus === "replacement_pending" || effectiveStatus === "replacement";
-            const isDueOrder = getOrderPendingDue(order) > 0;
+            const isAdvanceOrder = effectiveStatus === "advance_paid";
+            const isDueOrder = getOrderPendingDue(order) > 0 && !isAdvanceOrder;
             const isPendingOrder =
-              effectiveStatus === "advance_paid" ||
-              effectiveStatus === "paid_full" ||
+              isAdvanceOrder ||
               isReplacementOrder ||
               (effectiveStatus === "created" && isDueOrder);
             const urgency = (isPendingOrder || isDueOrder) && order.scheduledFor ? getBookingUrgency(order.scheduledFor) : null;
-            const isAppointmentDue = !isPendingOrder || !order.scheduledFor || (urgency !== null && urgency.daysAway <= 0);
+            const isAppointmentDue = effectiveStatus === "created" || !isPendingOrder || !order.scheduledFor || (urgency !== null && urgency.daysAway <= 0);
 
             const isToday = urgency?.tone === "today";
             const isTomorrow = urgency?.tone === "tomorrow";
+            const isOverdue = urgency?.tone === "overdue";
+            const isProductSale = order.type === "Product sale";
 
-            const waUrl = getWhatsAppReminderUrl({
-              phone: order.customerPhone,
-              customerName: order.customer,
-              salonName: salonName || "our salon",
-              bookingDate: order.scheduledFor,
-              bookingTime: order.scheduledTime,
-              orderType: order.type,
-              productName: order.itemsSummary,
-              orderId: order.id,
-              pendingAmount: effectiveDue,
-              isPaymentDue: isDueOrder,
-              isReplacement: isReplacementOrder,
-              isTomorrow: isTomorrow,
-              isToday: isToday,
-            });
+            const showContactOptions = Boolean(
+              (isPendingOrder || isDueOrder) &&
+                order.scheduledFor &&
+                (isDueOrder
+                  ? isToday || isOverdue
+                  : isReplacementOrder || isProductSale
+                    ? isToday || isOverdue
+                    : isToday || isTomorrow || isOverdue)
+            );
+
+            const isProductInStock =
+              isProductSale && showContactOptions && !isReplacementOrder && !isDueOrder
+                ? checkOrderProductStockAvailability(order, products).isInStock
+                : undefined;
+
+            const waUrl = showContactOptions
+              ? getWhatsAppReminderUrl({
+                  phone: order.customerPhone,
+                  customerName: order.customer,
+                  salonName: salonName || "our salon",
+                  bookingDate: order.scheduledFor,
+                  bookingTime: order.scheduledTime,
+                  orderType: order.type,
+                  productName: order.itemsSummary,
+                  orderId: order.id,
+                  pendingAmount: effectiveDue,
+                  isPaymentDue: isDueOrder,
+                  isReplacement: isReplacementOrder,
+                  isProductInStock,
+                  isTomorrow: isTomorrow,
+                  isToday: isToday,
+                  isOverdue: isOverdue,
+                })
+              : null;
 
             return (
               <div
@@ -1324,6 +1422,14 @@ export function OrdersTab({
                       <span className="truncate">{formatNoteDisplay(order.notes)}</span>
                     </div>
                   )}
+                  <OrderScheduleBadge
+                    order={order}
+                    isPendingOrder={isPendingOrder}
+                    isDueOrder={isDueOrder}
+                    isReplacementOrder={isReplacementOrder}
+                    urgency={urgency}
+                    onReschedule={setReschedulingOrder}
+                  />
                 </div>
 
                 {/* Financial Figures Bar */}
@@ -1353,38 +1459,59 @@ export function OrdersTab({
                 </div>
 
                 {/* Quick Action Buttons Row */}
-                <div className="flex items-center justify-between gap-2 pt-2.5 border-t border-galla-line/50">
-                  {/* Contact Actions */}
-                  <div className="flex items-center gap-1.5">
-                    {order.customerPhone && (
-                      <a
-                        href={`tel:${order.customerPhone.replace(/\s+/g, "")}`}
-                        onClick={(e) => e.stopPropagation()}
-                        className="inline-flex items-center gap-1 text-[11.5px] font-sans font-medium px-2.5 py-1.5 rounded-[5px] bg-galla-surface hover:bg-galla-paper border border-galla-line text-galla-ink transition-colors shadow-2xs active:scale-95"
-                        title={`Call ${order.customer}`}
-                      >
-                        <Phone className="h-3.5 w-3.5 text-galla-teal" />
-                        <span>Call</span>
-                      </a>
-                    )}
-                    {waUrl && order.customerPhone && (
-                      <a
-                        href={waUrl}
-                        onClick={(e) => e.stopPropagation()}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 text-[11.5px] font-sans font-medium px-2.5 py-1.5 rounded-[5px] bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 text-emerald-800 transition-colors shadow-2xs active:scale-95"
-                        title="Send WhatsApp update"
-                      >
-                        <MessageSquare className="h-3.5 w-3.5 text-emerald-700" />
-                        <span>WhatsApp</span>
-                      </a>
-                    )}
-                  </div>
+                {(() => {
+                  const canShowComplete = isAppointmentDue && (effectiveStatus === "advance_paid" || isReplacementOrder);
+                  const canShowSettle = effectiveDue > 0 && Boolean(onOpenSettle);
+                  const canShowRefund = canOrderBeRefunded(order) && Boolean(onOpenRefund) && (effectiveStatus === "completed" || effectiveStatus === "replacement_completed");
+                  const hasContactBtns = Boolean(showContactOptions && order.customerPhone);
+                  if (!hasContactBtns && !canShowComplete && !canShowSettle && !canShowRefund) {
+                    return null;
+                  }
+                  return (
+                    <div className="flex items-center justify-between gap-2 pt-2.5 border-t border-galla-line/50">
+                      {/* Contact Actions */}
+                      <div className="flex items-center gap-1.5">
+                        {showContactOptions && order.customerPhone && (
+                          <a
+                            href={`tel:${order.customerPhone.replace(/\s+/g, "")}`}
+                            onClick={(e) => e.stopPropagation()}
+                            className="inline-flex items-center gap-1 text-[11.5px] font-sans font-medium px-2.5 py-1.5 rounded-[5px] bg-galla-surface hover:bg-galla-paper border border-galla-line text-galla-ink transition-colors shadow-2xs active:scale-95"
+                            title={`Call ${order.customer}`}
+                          >
+                            <Phone className="h-3.5 w-3.5 text-galla-teal" />
+                            <span>Call</span>
+                          </a>
+                        )}
+                        {showContactOptions && waUrl && order.customerPhone && (
+                          <a
+                            href={waUrl}
+                            onClick={(e) => e.stopPropagation()}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 text-[11.5px] font-sans font-medium px-2.5 py-1.5 rounded-[5px] bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 text-emerald-800 transition-colors shadow-2xs active:scale-95"
+                            title={
+                              isDueOrder
+                                ? "Send pending balance reminder via WhatsApp"
+                                : isReplacementOrder
+                                  ? "Notify customer replacement product arrived via WhatsApp"
+                                  : isProductSale
+                                    ? isProductInStock === false
+                                      ? "Product out of stock — send delay apology asking customer not to arrive yet via WhatsApp"
+                                      : "Send pickup ready notification via WhatsApp"
+                                    : isOverdue
+                                      ? "Send overdue booking follow-up via WhatsApp"
+                                      : "Send appointment reminder via WhatsApp"
+                            }
+                          >
+                            <MessageSquare className="h-3.5 w-3.5 text-emerald-700" />
+                            <span>WhatsApp Msg</span>
+                          </a>
+                        )}
+                      </div>
 
                   {/* Settlement / Complete Actions */}
                   <div className="flex items-center gap-1.5">
-                    {isAppointmentDue && (effectiveStatus === "paid_full" || effectiveStatus === "advance_paid" || isReplacementOrder) && (
+                    {isAppointmentDue && (effectiveStatus === "advance_paid" || isReplacementOrder) && (
                       <button
                         type="button"
                         onClick={(e) => {
@@ -1438,12 +1565,15 @@ export function OrdersTab({
                     )}
                   </div>
                 </div>
+                  );
+                })()}
               </div>
             );
-          })}
+          })
+          )}
         </div>
 
-        {displayedOrders.length === 0 && (
+        {!(isFetching || isRefreshing) && displayedOrders.length === 0 && (
           <div className="p-12 text-center font-sans text-[13px] text-galla-ink-soft space-y-2">
             <p>
               {startDate && endDate
@@ -1532,12 +1662,15 @@ export function OrdersTab({
         onClose={() => setReschedulingOrder(null)}
         onRescheduleSuccess={handleRescheduleSuccess}
         salonName={salonName}
+        products={products}
       />
 
       {/* Order Details Modal */}
       <OrderDetailsModal
         order={selectedOrderDetails}
         isOpen={Boolean(selectedOrderDetails)}
+        orders={orders}
+        products={products}
         onClose={() => setSelectedOrderDetails(null)}
         salonName={salonName}
         onOpenSettle={onOpenSettle}
@@ -1545,7 +1678,74 @@ export function OrdersTab({
           setReschedulingOrder(ord);
         }}
         onOpenRefund={onOpenRefund}
+        onOpenEdit={(ord) => setOrderToEdit(ord)}
+        onOpenDelete={(ord) => setOrderToDelete(ord)}
       />
+
+      {/* Delete / Void Order Modal (24h) */}
+      {orderToDelete && (
+        <DeleteOrderModal
+          order={orderToDelete}
+          onClose={() => setOrderToDelete(null)}
+          onDeleteSuccess={(deletedId, updatedProducts, revertedClearedOrderIds, deletedExpenseIds) => {
+            const revertedSet = new Set(revertedClearedOrderIds || []);
+            setDisplayedOrders((prev) =>
+              prev
+                .filter((o) => o.id !== deletedId)
+                .map((o) => {
+                  if (!revertedSet.has(o.id)) return o;
+                  const clearedAmt =
+                    orderToDelete.clearedDues?.find((cd) => cd.id === o.id)?.amount || 0;
+                  return applyClearedDueOrderUpdate(o, { revertAmount: clearedAmt });
+                })
+            );
+            setTotalCount((prev) => Math.max(0, prev - 1));
+            onDeleteOrder?.(deletedId, updatedProducts, revertedClearedOrderIds, deletedExpenseIds);
+            setOrderToDelete(null);
+            if (selectedOrderDetails?.id === deletedId) {
+              setSelectedOrderDetails(null);
+            }
+          }}
+        />
+      )}
+
+      {/* Edit Order Modal (24h) */}
+      {orderToEdit && (
+        <NewOrderModal
+          isOpen={true}
+          editingOrder={orderToEdit}
+          services={services}
+          packages={packages}
+          initialProducts={products}
+          orders={orders}
+          customers={customers}
+          onClose={() => setOrderToEdit(null)}
+          onEditOrder={(updated, clearedDueOrderIds, revertedClearedOrderIds, updatedProducts) => {
+            const oldClearedMap = new Map((orderToEdit.clearedDues || []).map((cd) => [cd.id, cd.amount]));
+            const newClearedMap = new Map((updated.clearedDues || []).map((cd) => [cd.id, cd.amount]));
+            const clearedSet = new Set(clearedDueOrderIds || []);
+            const revertedSet = new Set(revertedClearedOrderIds || []);
+            setDisplayedOrders((prev) =>
+              prev.map((o) => {
+                if (o.id === updated.id) return updated;
+                if (clearedSet.has(o.id)) {
+                  const settledAmt =
+                    (newClearedMap.get(o.id) ?? Math.max(0, (o.amount || 0) - (o.paid || 0))) -
+                    (oldClearedMap.get(o.id) || 0);
+                  return settledAmt > 0 ? applyClearedDueOrderUpdate(o, { settleAmount: settledAmt }) : o;
+                }
+                if (revertedSet.has(o.id)) {
+                  return applyClearedDueOrderUpdate(o, { revertAmount: oldClearedMap.get(o.id) || 0 });
+                }
+                return o;
+              })
+            );
+            onEditOrder?.(updated, clearedDueOrderIds, revertedClearedOrderIds, updatedProducts);
+            setSelectedOrderDetails((prev) => (prev?.id === updated.id ? updated : prev));
+            setOrderToEdit(null);
+          }}
+        />
+      )}
     </div>
   );
 }

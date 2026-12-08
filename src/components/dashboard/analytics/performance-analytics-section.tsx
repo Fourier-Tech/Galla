@@ -7,14 +7,22 @@ import {
 } from "@/types/analytics";
 import { ServiceIntelligenceCard } from "./service-intelligence-card";
 import { InventoryIntelligenceCard } from "./inventory-intelligence-card";
+import { RangePresetDropdown, RangePresetOption } from "./analytics-header";
+import { handleUnauthorizedResponse } from "@/lib/utils";
 import {
-  Calendar,
   Sparkles,
   Loader2,
   AlertCircle,
   RefreshCw,
-  ChevronDown,
 } from "lucide-react";
+
+const PERFORMANCE_PRESETS: RangePresetOption<MonthlyRangePreset>[] = [
+  { key: "this_month", label: "This Month" },
+  { key: "30d", label: "Last 30 Days" },
+  { key: "custom_month", label: "Select Month" },
+  { key: "yearly", label: "Yearly" },
+  { key: "all_time", label: "All Time" },
+];
 
 export function PerformanceAnalyticsSection() {
   const now = new Date();
@@ -58,6 +66,10 @@ export function PerformanceAnalyticsSection() {
         signal: controller.signal,
       });
 
+      if (await handleUnauthorizedResponse(res)) {
+        return;
+      }
+
       if (!res.ok) {
         const errJson = await res.json().catch(() => ({}));
         throw new Error(errJson.error || `HTTP ${res.status}: Failed to fetch performance`);
@@ -74,7 +86,9 @@ export function PerformanceAnalyticsSection() {
       console.error("[PerformanceAnalytics] Fetch error:", err);
       setError(err.message || "Failed to load performance metrics");
     } finally {
-      setIsLoading(false);
+      if (abortControllerRef.current === controller) {
+        setIsLoading(false);
+      }
     }
   }, [monthlyRange, selectedYear, selectedMonth]);
 
@@ -103,13 +117,13 @@ export function PerformanceAnalyticsSection() {
   const availableYears = [currentYear, currentYear - 1, currentYear - 2];
 
   return (
-    <div className="space-y-4">
+    <div className="bg-galla-surface/40 border border-galla-line rounded-[8px] p-4 sm:p-5 space-y-5">
       {/* Section Header & Monthly Controls Bar */}
-      <div className="bg-galla-surface border border-galla-line rounded-[5px] p-4 flex flex-col md:flex-row md:items-center justify-between gap-3 shadow-xs">
+      <div className="pb-4 border-b border-galla-line flex flex-col md:flex-row md:items-center justify-between gap-3">
         <div>
           <div className="flex items-center gap-2">
             <Sparkles className="w-4 h-4 text-galla-teal" />
-            <h3 className="text-[15px] font-bold text-galla-ink">
+            <h3 className="text-[16px] font-bold text-galla-ink">
               Products &amp; Services Performance
             </h3>
             {data?.label && (
@@ -118,71 +132,18 @@ export function PerformanceAnalyticsSection() {
               </span>
             )}
           </div>
-          <p className="font-sans text-[12px] text-galla-ink-soft mt-0.5">
-            Turnover ranking, retail movement, and department contribution on monthly &amp; yearly cycles
+          <p className="font-sans text-[12.5px] text-galla-ink-soft mt-0.5">
+            Top performing services, retail sellers &amp; slow-moving stock for this filter
           </p>
         </div>
 
         {/* Filter Controls */}
         <div className="flex flex-wrap items-center gap-2">
-          {/* Preset Buttons */}
-          <div className="inline-flex rounded-[4px] bg-galla-paper p-0.5 border border-galla-line">
-            <button
-              type="button"
-              onClick={() => setMonthlyRange("this_month")}
-              className={`px-2.5 py-1 text-[11.5px] font-sans font-medium rounded-[3px] transition-all cursor-pointer ${
-                monthlyRange === "this_month"
-                  ? "bg-galla-surface text-galla-ink font-semibold shadow-2xs"
-                  : "text-galla-ink-soft hover:text-galla-ink"
-              }`}
-            >
-              This Month
-            </button>
-            <button
-              type="button"
-              onClick={() => setMonthlyRange("30d")}
-              className={`px-2.5 py-1 text-[11.5px] font-sans font-medium rounded-[3px] transition-all cursor-pointer ${
-                monthlyRange === "30d"
-                  ? "bg-galla-surface text-galla-ink font-semibold shadow-2xs"
-                  : "text-galla-ink-soft hover:text-galla-ink"
-              }`}
-            >
-              Last 30 Days
-            </button>
-            <button
-              type="button"
-              onClick={() => setMonthlyRange("custom_month")}
-              className={`px-2.5 py-1 text-[11.5px] font-sans font-medium rounded-[3px] transition-all cursor-pointer ${
-                monthlyRange === "custom_month"
-                  ? "bg-galla-surface text-galla-ink font-semibold shadow-2xs"
-                  : "text-galla-ink-soft hover:text-galla-ink"
-              }`}
-            >
-              Select Month
-            </button>
-            <button
-              type="button"
-              onClick={() => setMonthlyRange("yearly")}
-              className={`px-2.5 py-1 text-[11.5px] font-sans font-medium rounded-[3px] transition-all cursor-pointer ${
-                monthlyRange === "yearly"
-                  ? "bg-galla-surface text-galla-ink font-semibold shadow-2xs"
-                  : "text-galla-ink-soft hover:text-galla-ink"
-              }`}
-            >
-              Yearly
-            </button>
-            <button
-              type="button"
-              onClick={() => setMonthlyRange("all_time")}
-              className={`px-2.5 py-1 text-[11.5px] font-sans font-medium rounded-[3px] transition-all cursor-pointer ${
-                monthlyRange === "all_time"
-                  ? "bg-galla-surface text-galla-ink font-semibold shadow-2xs"
-                  : "text-galla-ink-soft hover:text-galla-ink"
-              }`}
-            >
-              All Time
-            </button>
-          </div>
+          <RangePresetDropdown
+            value={monthlyRange}
+            options={PERFORMANCE_PRESETS}
+            onChange={setMonthlyRange}
+          />
 
           {/* Month & Year Selectors for custom_month */}
           {monthlyRange === "custom_month" && (
@@ -253,26 +214,45 @@ export function PerformanceAnalyticsSection() {
         </div>
       )}
 
-      {/* Loading Skeleton */}
-      {isLoading && !data && (
-        <div className="space-y-6 animate-pulse">
+      {/* Loading Skeleton (Initial Load & Filter Switch) */}
+      {isLoading && (
+        <div className="space-y-6 animate-pulse" aria-hidden="true">
+          <div className="bg-galla-surface border border-galla-line rounded-[5px] p-[21px] space-y-4">
+            <div className="h-4 w-48 bg-galla-line/65 rounded" />
+            <div className="h-3 w-64 bg-galla-line/50 rounded" />
+            <div className="space-y-2.5 pt-2">
+              {[...Array(5)].map((_, i) => (
+                <div key={i} className="h-12 bg-galla-paper border border-galla-line/60 rounded-[5px]" />
+              ))}
+            </div>
+          </div>
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-[21px]">
-            <div className="h-64 bg-galla-surface border border-galla-line rounded-[5px]" />
-            <div className="h-64 bg-galla-surface border border-galla-line rounded-[5px]" />
+            {[...Array(2)].map((_, col) => (
+              <div key={col} className="bg-galla-surface border border-galla-line rounded-[5px] p-[21px] space-y-4">
+                <div className="h-4 w-48 bg-galla-line/65 rounded" />
+                <div className="h-3 w-60 bg-galla-line/50 rounded" />
+                <div className="space-y-2.5 pt-2">
+                  {[...Array(4)].map((_, i) => (
+                    <div key={i} className="h-12 bg-galla-paper border border-galla-line/60 rounded-[5px]" />
+                  ))}
+                </div>
+              </div>
+            ))}
           </div>
         </div>
       )}
 
       {/* Render Cards with Monthly-Scoped Data */}
-      {data && (
+      {!isLoading && data && (
         <div className="space-y-6">
           <ServiceIntelligenceCard
             topServices={data.services.topServices}
-            categoryContribution={data.services.categoryContribution}
+            rangeLabel={data.label}
           />
           <InventoryIntelligenceCard
             topRetail={data.inventory.topRetailProducts}
             slowMoving={data.inventory.slowMovingStock}
+            rangeLabel={data.label}
           />
         </div>
       )}

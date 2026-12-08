@@ -1,0 +1,107 @@
+import type { ReactNode } from "react";
+import { headers } from "next/headers";
+import { redirect } from "next/navigation";
+import { getCachedAuth } from "@/auth";
+import { getRoleSession } from "@/lib/auth/role-session";
+import { getDashboardInitialData } from "@/lib/dashboard/get-dashboard-data";
+import { DashboardClient } from "@/components/dashboard/dashboard-client";
+import { TabId, UserRole } from "@/types/dashboard";
+
+const VALID_TABS: Record<string, TabId> = {
+  overview: "overview",
+  orders: "orders",
+  services: "services",
+  inventory: "inventory",
+  suppliers: "suppliers",
+  customers: "customers",
+  expenses: "expenses",
+  analytics: "analytics",
+  profile: "profile",
+};
+
+export default async function DashboardLayout({
+  children,
+}: {
+  children: ReactNode;
+}) {
+  const session = await getCachedAuth();
+
+  if (!session?.user) {
+    redirect("/login?error=session_expired");
+  }
+
+  const headerList = await headers();
+  const pathname = headerList.get("x-galla-pathname") || "/dashboard";
+  const rawSection = pathname.replace(/^\/dashboard\/?/, "").split("/")[0] || "overview";
+  const initialTab = VALID_TABS[rawSection] || "overview";
+  const initialFilter = headerList.get("x-galla-filter") || undefined;
+
+  // Check ephemeral role session (window / tab state) passing verified shop session to avoid duplicate auth() call
+  const roleSessionResult = await getRoleSession(session);
+  const isAdmin = roleSessionResult?.role === "admin";
+  const isRoleLocked = !isAdmin && (!roleSessionResult || !roleSessionResult.role);
+  const isEvicted = !isAdmin && roleSessionResult?.evicted === true;
+  const initialRole: UserRole = isAdmin ? "admin" : (roleSessionResult?.role || "staff");
+
+  // Role gating: staff and locked sessions cannot view owner-only tabs
+  if (initialRole !== "owner" && initialRole !== "admin" && (initialTab === "analytics" || initialTab === "profile")) {
+    redirect("/dashboard/orders");
+  }
+
+  const data = await getDashboardInitialData(
+    session.user.id || "",
+    session.user.tenantId,
+    session.user.email || undefined,
+    session.user.name || undefined,
+    isRoleLocked || isEvicted ? null : initialRole
+  );
+
+  if (!data) {
+    redirect("/login?error=AccessDenied");
+  }
+
+  // Non-admin users are strictly blocked if salon account is suspended
+  if (data.tenantStatus === "suspended" && initialRole !== "admin") {
+    redirect("/login?suspended=1");
+  }
+
+  return (
+    <>
+      <DashboardClient
+        tenantId={data.resolvedTenantId}
+        salonName={data.salonName}
+        initialRole={initialRole}
+        initialActiveSessionId={roleSessionResult?.activeSessionId}
+        isRoleLocked={isRoleLocked}
+        isEvicted={isEvicted}
+        initialTab={initialTab}
+        initialUrlFilter={initialFilter}
+        initialOrders={data.initialOrders}
+        initialTotalOrdersCount={data.initialTotalOrdersCount}
+        initialProducts={data.initialProducts}
+        initialSuppliers={data.initialSuppliers}
+        initialPurchaseOrders={data.initialPurchaseOrders}
+        initialCustomers={data.initialCustomers}
+        initialExpenses={data.initialExpenses}
+        initialTotalExpensesCount={data.initialTotalExpensesCount}
+        initialExpenseCategoryCounts={data.initialExpenseCategoryCounts}
+        initialExpensesTotalAmount={data.initialExpensesTotalAmount}
+        initialSalonProfile={data.initialSalonProfile}
+        initialServices={data.initialServices}
+        initialPackages={data.initialPackages}
+        initialCustomerReplacements={data.initialCustomerReplacements}
+        initialOrderStatusCounts={data.initialOrderStatusCounts}
+        initialTodayIncome={data.initialTodayIncome}
+        initialTodayExpense={data.initialTodayExpense}
+        initialTodayAdvance={data.initialTodayAdvance}
+        initialTodayNetProfit={data.initialTodayNetProfit}
+        initialCustomerDues={data.initialCustomerDues}
+        planType={data.planType}
+        planExpiresAt={data.planExpiresAt}
+        isGracePeriodActive={data.isGracePeriodActive}
+        gracePeriodRemainingMs={data.gracePeriodRemainingMs}
+      />
+      {children}
+    </>
+  );
+}

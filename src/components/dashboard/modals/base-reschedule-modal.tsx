@@ -10,8 +10,11 @@ import {
   getLocalDateString,
   getWhatsAppRescheduleUrl,
   getWhatsAppReminderUrl,
+  getSupplierWhatsAppReminderUrl,
+  getSupplierWhatsAppRescheduleUrl,
 } from "@/lib/utils";
 import { ConfirmModal } from "./confirm-modal";
+import { useUiLayer } from "@/lib/ui/layer-stack";
 
 export interface BaseRescheduleModalProps {
   isOpen: boolean;
@@ -23,9 +26,15 @@ export interface BaseRescheduleModalProps {
   salonName?: string;
   orderType?: string;
   isReplacement?: boolean;
+  isPaymentDue?: boolean;
+  isProductInStock?: boolean;
+  isSupplier?: boolean;
+  dealerInvoiceNumber?: string;
   productName?: string;
   orderNumber?: string;
   dueAmount?: number;
+  totalAmount?: number;
+  amountPaid?: number;
   dueAmountLabel?: string;
   currentSlotLabel: string;
   currentDate?: Date | string | null;
@@ -38,6 +47,7 @@ export interface BaseRescheduleModalProps {
   confirmDialogTitle?: string;
   extraHeaderControl?: React.ReactNode;
   onSave: (payload: { newDate: string; newTime?: string }) => Promise<{ success: boolean; error?: string }>;
+  zIndex?: string;
 }
 
 export function BaseRescheduleModal(props: BaseRescheduleModalProps) {
@@ -60,9 +70,15 @@ function BaseRescheduleModalContent({
   salonName,
   orderType,
   isReplacement,
+  isPaymentDue,
+  isProductInStock,
+  isSupplier,
+  dealerInvoiceNumber,
   productName,
   orderNumber,
   dueAmount,
+  totalAmount,
+  amountPaid,
   dueAmountLabel = "Due",
   currentSlotLabel,
   currentDate,
@@ -75,6 +91,7 @@ function BaseRescheduleModalContent({
   confirmDialogTitle,
   extraHeaderControl,
   onSave,
+  zIndex = "z-[60]",
 }: BaseRescheduleModalProps) {
   const todayStr = getLocalDateString();
   const resolvedInitialDate = initialDate ? getLocalDateString(initialDate) : todayStr;
@@ -85,29 +102,84 @@ function BaseRescheduleModalContent({
   const isSubmittingRef = React.useRef(false);
   const [showConfirm, setShowConfirm] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  useUiLayer(true, onClose, { disabled: isSubmitting });
   const [rescheduledSuccess, setRescheduledSuccess] = useState(false);
   const [savedDate, setSavedDate] = useState("");
   const [savedTime, setSavedTime] = useState<string | undefined>("");
 
   const currentUrgency = currentDate ? getBookingUrgency(currentDate) : null;
-  const isCurrentDeliveryDay = currentUrgency
+  const isUrgentTodayOrOverdue = currentUrgency
     ? currentUrgency.tone === "today" || currentUrgency.tone === "overdue"
     : false;
+  const isAppointmentTomorrow =
+    !isPaymentDue &&
+    !isReplacement &&
+    orderType !== "Product sale" &&
+    currentUrgency?.tone === "tomorrow";
+  const showSlotContact = isUrgentTodayOrOverdue || isAppointmentTomorrow;
+
+  const slotContactLabel = isSupplier
+    ? isPaymentDue
+      ? "Supplier Payment Contact:"
+      : "Supplier Delivery Contact:"
+    : isPaymentDue
+      ? "Payment Due Contact:"
+      : isReplacement || orderType === "Product sale"
+        ? "Pickup / Delivery Contact:"
+        : "Appointment Contact:";
+
+  const slotWaTitle = isSupplier
+    ? isPaymentDue
+      ? "Message supplier about pending bill payment via WhatsApp"
+      : "Ask supplier for delivery / dispatch update via WhatsApp"
+    : isPaymentDue
+      ? "Send pending balance reminder via WhatsApp"
+      : isReplacement
+        ? "Notify customer about replacement via WhatsApp"
+        : orderType === "Product sale"
+          ? isProductInStock === false
+            ? "Product out of stock — send delay apology asking customer not to arrive yet via WhatsApp"
+            : "Send pickup ready notification via WhatsApp"
+          : currentUrgency?.tone === "overdue"
+            ? "Send overdue booking follow-up via WhatsApp"
+            : "Send appointment reminder via WhatsApp";
 
   const todayWaUrl =
-    customerPhone && isCurrentDeliveryDay
-      ? getWhatsAppReminderUrl({
-        phone: customerPhone,
-        customerName: entityName,
-        salonName: salonName || "our salon",
-        bookingDate: currentDate || undefined,
-        bookingTime: currentTime || undefined,
-        orderType: orderType as any,
-        productName: productName,
-        orderId: orderNumber,
-        isReplacement: isReplacement,
-        isToday: true,
-      })
+    customerPhone && showSlotContact
+      ? isSupplier
+        ? getSupplierWhatsAppReminderUrl({
+            phone: customerPhone,
+            supplierName: entityName,
+            salonName: salonName || "our salon",
+            poNumber: orderNumber || referenceText,
+            dealerInvoiceNumber,
+            deliveryDate: !isPaymentDue ? currentDate || undefined : undefined,
+            deliveryTime: !isPaymentDue ? currentTime || undefined : undefined,
+            dueDate: isPaymentDue ? currentDate || undefined : undefined,
+            totalAmount: totalAmount ?? dueAmount ?? 0,
+            amountPaid: amountPaid ?? 0,
+            amountPending: dueAmount || 0,
+            mode: isPaymentDue ? "payment_due" : "delivery",
+            isAdvance: !isPaymentDue,
+          })
+        : getWhatsAppReminderUrl({
+            phone: customerPhone,
+            customerName: entityName,
+            salonName: salonName || "our salon",
+            bookingDate: currentDate || undefined,
+            bookingTime: currentTime || undefined,
+            orderType: orderType as any,
+            productName: productName,
+            orderId: orderNumber,
+            pendingAmount: dueAmount,
+            isPaymentDue: isPaymentDue,
+            isReplacement: isReplacement,
+            isProductInStock,
+            isToday: currentUrgency?.tone === "today",
+            isTomorrow: currentUrgency?.tone === "tomorrow",
+            isOverdue: currentUrgency?.tone === "overdue",
+          })
       : null;
 
   const handleFormSubmit = (e: React.FormEvent) => {
@@ -157,24 +229,43 @@ function BaseRescheduleModalContent({
 
   const whatsappUrl =
     customerPhone && savedDate
-      ? getWhatsAppRescheduleUrl({
-        phone: customerPhone,
-        customerName: entityName,
-        salonName: salonName || "our salon",
-        orderNumber: orderNumber || referenceText,
-        newDate: savedDate,
-        newTime: savedTime,
-        orderType: orderType,
-        isReplacement: isReplacement,
-        productName: productName,
-      })
+      ? isSupplier
+        ? getSupplierWhatsAppRescheduleUrl({
+            phone: customerPhone,
+            supplierName: entityName,
+            salonName: salonName || "our salon",
+            dealerInvoiceNumber,
+            newDate: savedDate,
+            newTime: savedTime,
+            isDueMode: isPaymentDue,
+            amountPending: dueAmount,
+          })
+        : getWhatsAppRescheduleUrl({
+            phone: customerPhone,
+            customerName: entityName,
+            salonName: salonName || "our salon",
+            orderNumber: orderNumber || referenceText,
+            newDate: savedDate,
+            newTime: savedTime,
+            orderType: orderType,
+            isReplacement: isReplacement,
+            isPaymentDue: isPaymentDue,
+            isProductInStock,
+            pendingAmount: dueAmount,
+            productName: productName,
+          })
       : null;
 
+  const computedZIndex = zIndex?.includes("[") ? parseInt(zIndex.replace(/\D/g, ""), 10) || 80 : 70;
+
   return (
-    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/40 backdrop-blur-xs p-4 animate-in fade-in duration-150">
-      <div className="bg-galla-surface border border-galla-line rounded-[8px] shadow-xl w-full max-w-md overflow-hidden animate-in zoom-in-95 duration-150">
+    <div
+      style={{ zIndex: computedZIndex }}
+      className={`fixed inset-0 ${zIndex} flex items-center justify-center bg-black/40 backdrop-blur-xs p-4 animate-in fade-in duration-150`}
+    >
+      <div className="bg-galla-surface border border-galla-line rounded-[8px] shadow-xl w-full max-w-md max-h-[90dvh] overflow-y-auto animate-in zoom-in-95 duration-150">
         {/* Header */}
-        <div className="flex items-center justify-between px-5 py-4 border-b border-galla-line bg-galla-paper/40">
+        <div className="flex items-center justify-between gap-3 px-5 py-4 border-b border-galla-line bg-galla-paper/40">
           <div>
             <h3 className="text-[15px] font-bold text-galla-ink">{title}</h3>
             <p className="font-sans text-[12px] text-galla-ink-soft mt-0.5">
@@ -190,7 +281,7 @@ function BaseRescheduleModalContent({
             type="button"
             onClick={onClose}
             disabled={isSubmitting}
-            className="text-galla-ink-soft hover:text-galla-ink p-1 rounded hover:bg-galla-line/50 transition-colors cursor-pointer"
+            className="h-9 w-9 rounded-[6px] bg-galla-surface border border-galla-line hover:bg-galla-paper flex items-center justify-center text-galla-ink shadow-2xs transition-all cursor-pointer shrink-0 disabled:opacity-50"
           >
             <X className="h-4 w-4" />
           </button>
@@ -219,10 +310,27 @@ function BaseRescheduleModalContent({
               <div className="p-3.5 bg-emerald-50/70 border border-emerald-200 rounded-[6px] space-y-2 text-left">
                 <div className="text-[12px] font-semibold text-emerald-950 flex items-center gap-1.5">
                   <MessageSquare className="h-4 w-4 text-emerald-700 shrink-0" />
-                  <span>Send Update to Customer on WhatsApp</span>
+                  <span>
+                    {isSupplier
+                      ? "Send Update to Supplier on WhatsApp"
+                      : "Send Update to Customer on WhatsApp"}
+                  </span>
                 </div>
                 <p className="text-[11.5px] text-emerald-900/80 leading-snug">
-                  Notify {entityName} {customerPhone ? `(${customerPhone})` : ""} about the new scheduled pickup date.
+                  Notify {entityName} {customerPhone ? `(${customerPhone})` : ""}{" "}
+                  {isSupplier
+                    ? isPaymentDue
+                      ? "about the updated payment due date."
+                      : "about the updated delivery schedule."
+                    : isPaymentDue
+                      ? "about the updated payment due date."
+                      : isReplacement
+                        ? "about the new scheduled replacement delivery date."
+                        : orderType === "Product sale"
+                          ? isProductInStock === false
+                            ? "that the product is out of stock with the new expected pickup date (and to wait for confirmation)."
+                            : "about the new scheduled pickup date."
+                          : "about the new scheduled appointment date."}
                 </p>
                 <a
                   href={whatsappUrl}
@@ -269,10 +377,10 @@ function BaseRescheduleModalContent({
                 </strong>
               </div>
 
-              {/* Delivery Day Contact (shown on the day of delivery) */}
-              {customerPhone && isCurrentDeliveryDay && (
+              {/* Actionable Date / Due Contact */}
+              {customerPhone && showSlotContact && (
                 <div className="flex items-center justify-between p-2.5 bg-emerald-50/70 border border-emerald-200/90 rounded-[5px] text-[12px]">
-                  <span className="text-emerald-950 font-medium">Delivery Day Contact:</span>
+                  <span className="text-emerald-950 font-medium">{slotContactLabel}</span>
                   <div className="flex items-center gap-1.5">
                     <a
                       href={`tel:${customerPhone.replace(/\s+/g, "")}`}
@@ -288,10 +396,10 @@ function BaseRescheduleModalContent({
                         target="_blank"
                         rel="noopener noreferrer"
                         className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[4px] bg-emerald-100/80 hover:bg-emerald-100 text-emerald-900 border border-emerald-300 font-medium transition-colors shadow-2xs"
-                        title="Send message via WhatsApp"
+                        title={slotWaTitle}
                       >
                         <MessageSquare className="h-3 w-3 text-emerald-700" />
-                        <span>WhatsApp</span>
+                        <span>WhatsApp Msg</span>
                       </a>
                     )}
                   </div>

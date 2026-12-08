@@ -1,16 +1,18 @@
 import NextAuth, { CredentialsSignin } from "next-auth";
 import Credentials from "next-auth/providers/credentials";
 import bcrypt from "bcryptjs";
+import { cache } from "react";
 import { Types } from "mongoose";
 import { connectToDatabase } from "@/lib/db/mongodb";
 import { User } from "@/lib/db/models/user.model";
 import { Tenant } from "@/lib/db/models/tenant.model";
 import { loginCredentialsSchema } from "@/lib/validations/auth";
 import {
-  checkEmailLoginRateLimit,
-  recordFailedEmailLogin,
-  resetEmailLoginRateLimit,
+  checkEmailLoginRateLimitAsync,
+  recordFailedEmailLoginAsync,
+  resetEmailLoginRateLimitAsync,
 } from "@/lib/auth/rate-limiter";
+import { getCanonicalAppOrigin } from "@/lib/auth/hq-host";
 
 export class RateLimitedError extends CredentialsSignin {
   code = "rate_limited";
@@ -20,21 +22,44 @@ export class SuspendedAccountError extends CredentialsSignin {
   code = "account_suspended";
 }
 
-// In production / Vercel, ensure NEXTAUTH_URL and AUTH_URL do not point to localhost
-if (process.env.NODE_ENV === "production" || process.env.VERCEL) {
-  const isLocal = (u?: string) => Boolean(u && (u.includes("localhost") || u.includes("127.0.0.1")));
-  if (isLocal(process.env.NEXTAUTH_URL) || isLocal(process.env.AUTH_URL)) {
-    const liveHost =
-      process.env.VERCEL_PROJECT_PRODUCTION_URL ||
-      process.env.VERCEL_URL ||
-      "galla-five.vercel.app";
-    process.env.NEXTAUTH_URL = `https://${liveHost}`;
-    process.env.AUTH_URL = `https://${liveHost}`;
+const isProdDeployment = Boolean(
+  process.env.VERCEL || process.env.NODE_ENV === "production"
+);
+const localDevOrigin = `http://localhost:${process.env.PORT || 3000}`;
+
+const isLocalHostUrl = (u?: string) =>
+  Boolean(u && (u.includes("localhost") || u.includes("127.0.0.1")));
+
+// Ensure local dev does not redirect or set __Secure- cookies for the production domain
+if (!isProdDeployment) {
+  if (process.env.NEXTAUTH_URL && !isLocalHostUrl(process.env.NEXTAUTH_URL)) {
+    process.env.NEXTAUTH_URL = localDevOrigin;
+  }
+  if (process.env.AUTH_URL && !isLocalHostUrl(process.env.AUTH_URL)) {
+    process.env.AUTH_URL = localDevOrigin;
+  }
+} else {
+  // In production / Vercel, ensure NEXTAUTH_URL and AUTH_URL do not point to localhost or legacy domains
+  const isInvalidProdUrl = (u?: string) =>
+    Boolean(u && (isLocalHostUrl(u) || u.includes("vercel.app")));
+  if (
+    isInvalidProdUrl(process.env.NEXTAUTH_URL) ||
+    isInvalidProdUrl(process.env.AUTH_URL) ||
+    !process.env.NEXTAUTH_URL
+  ) {
+    const canonicalHost = getCanonicalAppOrigin().replace(/^https?:\/\//, "");
+    process.env.NEXTAUTH_URL = `https://${canonicalHost}`;
+    process.env.AUTH_URL = `https://${canonicalHost}`;
   }
 }
 
+const configuredAuthSecret = process.env.AUTH_SECRET || process.env.NEXTAUTH_SECRET;
+if (isProdDeployment && !configuredAuthSecret) {
+  throw new Error("AUTH_SECRET must be configured in production.");
+}
+
 export const { handlers, signIn, signOut, auth } = NextAuth({
-  secret: process.env.AUTH_SECRET || process.env.NEXTAUTH_SECRET,
+  secret: configuredAuthSecret || "galla-dev-nextauth-secret-only",
   trustHost: true,
   session: {
     strategy: "jwt",
@@ -51,7 +76,7 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
         email: { label: "Shop Email Address", type: "email" },
         password: { label: "Shop Password", type: "password" },
       },
-      async authorize(credentials, req) {
+      async authorize(credentials) {
         try {
           const parsed = loginCredentialsSchema.safeParse(credentials);
           if (!parsed.success) {
@@ -59,60 +84,64 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
             return null;
           }
 
-          const rawIp =
-            req?.headers?.get("x-forwarded-for")?.split(",")[0]?.trim() ||
-            "127.0.0.1";
+          const { email, password } = parsed.data;
+          const accountKey = email.toLowerCase().trim();
 
-          const rateCheck = checkEmailLoginRateLimit(rawIp);
+          const [rateCheck] = await Promise.all([
+            checkEmailLoginRateLimitAsync(accountKey),
+            connectToDatabase(),
+          ]);
           if (!rateCheck.allowed) {
-            console.warn(`[Auth] Email login rate limit exceeded for IP: ${rawIp}`);
+            console.warn(`[Auth] Email login rate limit exceeded for account: ${accountKey}`);
             throw new RateLimitedError();
           }
 
-          const { email, password } = parsed.data;
-
-          await connectToDatabase();
-
           const rawUser = await User.collection.findOne(
-            { ownerEmail: email.toLowerCase().trim() },
+            { ownerEmail: accountKey },
             { projection: { ownerEmail: 1, passwordHash: 1, tenantId: 1 } }
           );
 
           if (!rawUser) {
-            recordFailedEmailLogin(rawIp);
-            console.warn(`[Auth] No salon user found for email: ${email}`);
+            await recordFailedEmailLoginAsync(accountKey);
+            console.warn(`[Auth] No salon user found for email: ${accountKey}`);
             return null;
           }
 
           // Single approach: verify real password against the hash stored in DB
           if (!rawUser.passwordHash) {
-            recordFailedEmailLogin(rawIp);
-            console.warn(`[Auth] No password configured for salon user: ${email}`);
+            await recordFailedEmailLoginAsync(accountKey);
+            console.warn(`[Auth] No password configured for salon user: ${accountKey}`);
             return null;
           }
 
-          const isPasswordValid = await bcrypt.compare(password, rawUser.passwordHash);
+          const [initialPasswordValid, tenantDoc] = await Promise.all([
+            bcrypt.compare(password, rawUser.passwordHash),
+            Tenant.collection.findOne(
+              { _id: rawUser.tenantId },
+              { projection: { status: 1 } }
+            ),
+          ]);
+          let isPasswordValid = initialPasswordValid;
+          if (!isPasswordValid && password !== password.trim()) {
+            isPasswordValid = await bcrypt.compare(password.trim(), rawUser.passwordHash);
+          }
           if (!isPasswordValid) {
-            recordFailedEmailLogin(rawIp);
-            console.warn(`[Auth] Incorrect password for email: ${email}`);
+            await recordFailedEmailLoginAsync(accountKey);
+            console.warn(`[Auth] Incorrect password for email: ${accountKey}`);
             return null;
           }
 
-          // Successful authentication -> reset rate limiter
-          resetEmailLoginRateLimit(rawIp);
-
-          // Check if salon tenant account is suspended
-          const tenantDoc = await Tenant.collection.findOne(
-            { _id: rawUser.tenantId },
-            { projection: { status: 1 } }
-          );
+          // Successful authentication -> clear limiter asynchronously without blocking response
+          resetEmailLoginRateLimitAsync(accountKey).catch((err) => {
+            console.error("[Auth] Failed to reset email rate limit:", err);
+          });
 
           if (tenantDoc?.status === "suspended") {
             console.warn(`[Auth] Login blocked: Salon tenant ${rawUser.tenantId} is suspended.`);
             throw new SuspendedAccountError();
           }
 
-          console.log(`[Auth] Shop authenticated successfully: ${email}`);
+          console.log(`[Auth] Shop authenticated successfully: ${accountKey}`);
 
           return {
             id: rawUser._id.toString(),
@@ -152,14 +181,25 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
         return null;
       }
 
-      // Invalidate session if shop password was changed after this session token was issued
-      if (token.id) {
+      // Validate passwordChangedAt & tenant suspension concurrently in one DB roundtrip
+      if (token.id || token.tenantId) {
         try {
           await connectToDatabase();
-          const userDoc = await User.collection.findOne(
-            { _id: new Types.ObjectId(token.id as string) },
-            { projection: { passwordChangedAt: 1 } }
-          );
+          const [userDoc, tenantDoc] = await Promise.all([
+            token.id
+              ? User.collection.findOne(
+                  { _id: new Types.ObjectId(token.id as string) },
+                  { projection: { passwordChangedAt: 1 } }
+                )
+              : Promise.resolve(null),
+            token.tenantId
+              ? Tenant.collection.findOne(
+                  { _id: new Types.ObjectId(token.tenantId as string) },
+                  { projection: { status: 1 } }
+                )
+              : Promise.resolve(null),
+          ]);
+
           if (userDoc?.passwordChangedAt) {
             const tokenIssuedAt = (token.tokenIssuedAt || token.shopLoginAt || token.sessionCreatedAt || 0) as number;
             const pwdChangedTime = new Date(userDoc.passwordChangedAt).getTime();
@@ -170,31 +210,16 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
               return null;
             }
           }
-        } catch (e) {
-          console.error("[Auth] Error validating passwordChangedAt in jwt callback:", e);
-        }
-      }
 
-      // Invalidate session if salon tenant is suspended (unless it's an admin session)
-      if (token.tenantId) {
-        try {
-          await connectToDatabase();
-          const tenantDoc = await Tenant.collection.findOne(
-            { _id: new Types.ObjectId(token.tenantId as string) },
-            { projection: { status: 1 } }
-          );
-          if (tenantDoc?.status === "suspended") {
-            const { getRoleSession } = await import("@/lib/auth/role-session");
-            const roleSession = await getRoleSession().catch(() => null);
-            if (roleSession?.role !== "admin") {
-              console.warn(
-                `[Auth] Session invalidated: Salon tenant ${token.tenantId} is suspended.`
-              );
-              return null;
-            }
+          if (tenantDoc?.status === "suspended" && token.isAdminImpersonation !== true) {
+            console.warn(
+              `[Auth] Session invalidated: Salon tenant ${token.tenantId} is suspended.`
+            );
+            return null;
           }
         } catch (e) {
-          console.error("[Auth] Error validating tenant status in jwt callback:", e);
+          console.error("[Auth] Error validating session state in jwt callback:", e);
+          return null;
         }
       }
 
@@ -211,22 +236,34 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
       return session;
     },
     async redirect({ url, baseUrl }) {
+      const canonicalBase = getCanonicalAppOrigin();
       let resolvedBase = baseUrl;
-      if (
-        (process.env.NODE_ENV === "production" || process.env.VERCEL) &&
-        (resolvedBase.includes("localhost") || resolvedBase.includes("127.0.0.1"))
-      ) {
-        const liveHost =
-          process.env.VERCEL_PROJECT_PRODUCTION_URL ||
-          process.env.VERCEL_URL ||
-          "galla-five.vercel.app";
-        resolvedBase = `https://${liveHost}`;
+
+      if (!isProdDeployment) {
+        // In local development, always keep redirects on localhost
+        if (!isLocalHostUrl(resolvedBase)) {
+          resolvedBase = localDevOrigin;
+        }
+      } else if (isLocalHostUrl(resolvedBase) || resolvedBase.includes("vercel.app")) {
+        resolvedBase = canonicalBase;
       }
 
       if (url.startsWith("/")) return `${resolvedBase}${url}`;
       try {
         const urlObj = new URL(url);
         const baseObj = new URL(resolvedBase);
+
+        if (!isProdDeployment) {
+          if (isLocalHostUrl(urlObj.host)) {
+            return url;
+          }
+          return `${resolvedBase}${urlObj.pathname}${urlObj.search}`;
+        }
+
+        // In production, rewrite legacy vercel.app or localhost targets to canonical host
+        if (urlObj.host.includes("vercel.app") || isLocalHostUrl(urlObj.host)) {
+          return `${resolvedBase}${urlObj.pathname}${urlObj.search}`;
+        }
         if (urlObj.host === baseObj.host) return url;
       } catch {
         // fallback
@@ -235,3 +272,5 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
     },
   },
 });
+
+export const getCachedAuth = cache(async () => auth());

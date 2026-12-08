@@ -3,7 +3,9 @@ export type AnalyticsRangePreset =
   | "7d"
   | "this_month"
   | "30d"
-  | "custom";
+  | "custom"
+  | "select_month"
+  | "yearly";
 
 export interface MetricDelta {
   current: number;
@@ -159,6 +161,7 @@ export interface MainAnalyticsData {
   endDate: string;
   previousStartDate: string;
   previousEndDate: string;
+  earliestYear?: number;
   executive: ExecutiveMetricsData;
   procurement: ProcurementHealthData;
   cashflow: {

@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { DashboardExpense } from "@/types/dashboard";
 import { formatRupee, formatDisplayNumber, formatNoteDisplay } from "@/lib/utils";
+import { useUiLayer } from "@/lib/ui/layer-stack";
 
 interface ExpenseDetailsModalProps {
   expense: DashboardExpense | null;
@@ -25,16 +26,7 @@ export function ExpenseDetailsModal({
   isOpen,
   onClose,
 }: ExpenseDetailsModalProps) {
-  useEffect(() => {
-    if (!isOpen) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isOpen, onClose]);
+  useUiLayer(isOpen && Boolean(expense), onClose);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -80,7 +72,7 @@ export function ExpenseDetailsModal({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="w-full max-w-[420px] bg-galla-surface border border-galla-line rounded-[8px] p-6 shadow-xl space-y-5 animate-in fade-in zoom-in-95 duration-150">
+      <div className="w-full max-w-[420px] max-h-[90dvh] overflow-y-auto bg-galla-surface border border-galla-line rounded-[8px] p-6 shadow-xl space-y-5 animate-in fade-in zoom-in-95 duration-150">
         {/* Header */}
         <div className="flex items-start justify-between gap-3 border-b border-galla-line/60 pb-3.5">
           <div className="space-y-1 min-w-0 flex-1">
@@ -103,7 +95,7 @@ export function ExpenseDetailsModal({
           <button
             type="button"
             onClick={onClose}
-            className="p-1 rounded-[4px] text-galla-ink-soft hover:text-galla-ink hover:bg-galla-paper transition-colors cursor-pointer shrink-0"
+            className="h-9 w-9 rounded-[6px] bg-galla-surface border border-galla-line hover:bg-galla-paper flex items-center justify-center text-galla-ink shadow-2xs transition-all cursor-pointer shrink-0"
             title="Close modal"
           >
             <X className="h-4 w-4" />

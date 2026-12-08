@@ -1,71 +1,59 @@
 import { NextResponse } from "next/server";
-import { Types } from "mongoose";
-import { auth } from "@/auth";
+import { z } from "zod";
 import { connectToDatabase } from "@/lib/db/mongodb";
-import { Tenant } from "@/lib/db/models/tenant.model";
-import { User } from "@/lib/db/models/user.model";
 import { Order } from "@/lib/db/models/order.model";
 import { DashboardOrder, DashboardPaymentMode, DashboardRefundMode } from "@/types/dashboard";
-import { formatOrderTime, checkIsToday, checkIsLast24Hours, resolveOrderLineItems, formatNoteDisplay } from "@/lib/utils";
+import { requireRoleSession } from "@/lib/auth/role-session";
+import { formatOrderTime, checkIsToday, checkIsLast24Hours, resolveOrderLineItems, formatNoteDisplay, canOrderBeModified24h, computeOrderTodayPaid, serializeClearedDues, escapeRegex } from "@/lib/utils";
+
+const isoDateRegex = /^\d{4}-\d{2}-\d{2}$/;
+const ordersQuerySchema = z.object({
+  page: z.coerce.number().int().min(1).default(1),
+  pageSize: z.coerce.number().int().min(1).max(100).default(20),
+  status: z.string().trim().max(40).default("all"),
+  search: z.string().trim().max(120).default(""),
+  startDate: z.string().regex(isoDateRegex).or(z.literal("")).default(""),
+  endDate: z.string().regex(isoDateRegex).or(z.literal("")).default(""),
+  sortOrder: z.enum(["newest", "oldest"]).optional(),
+});
 
 export async function GET(request: Request) {
   try {
-    const session = await auth();
-    if (!session?.user) {
+    const guard = await requireRoleSession();
+    if (!guard.ok) {
       return NextResponse.json(
-        { success: false, error: "Unauthorized session" },
-        { status: 401 }
+        { success: false, error: guard.error },
+        { status: guard.status }
       );
     }
 
     await connectToDatabase();
+    const tenantId = guard.tenantObjectId;
 
-    // Zero-tolerance multi-tenant scoping: resolve tenantId strictly server-side
-    let tenantId: Types.ObjectId | null = null;
-    const sessionTenantId = session.user.tenantId;
-
-    if (sessionTenantId && Types.ObjectId.isValid(sessionTenantId)) {
-      const exists = await Tenant.exists({ _id: new Types.ObjectId(sessionTenantId) });
-      if (exists) tenantId = new Types.ObjectId(sessionTenantId);
-    }
-
-    if (!tenantId && session.user.id && Types.ObjectId.isValid(session.user.id)) {
-      const dbUser = await User.findById(new Types.ObjectId(session.user.id));
-      if (dbUser && dbUser.tenantId) {
-        tenantId = dbUser.tenantId;
-      }
-    }
-
-    if (!tenantId) {
+    const { searchParams } = new URL(request.url);
+    const parsedQuery = ordersQuerySchema.safeParse({
+      page: searchParams.get("page") ?? undefined,
+      pageSize: searchParams.get("pageSize") ?? undefined,
+      status: searchParams.get("status") ?? undefined,
+      search: searchParams.get("search") ?? undefined,
+      startDate: searchParams.get("startDate") ?? undefined,
+      endDate: searchParams.get("endDate") ?? undefined,
+      sortOrder: searchParams.get("sortOrder") ?? undefined,
+    });
+    if (!parsedQuery.success) {
       return NextResponse.json(
-        { success: false, error: "Salon tenant not found" },
-        { status: 404 }
+        { success: false, error: parsedQuery.error.issues[0]?.message || "Invalid query parameters" },
+        { status: 400 }
       );
     }
 
-    const { searchParams } = new URL(request.url);
-    const page = Math.max(1, Number(searchParams.get("page")) || 1);
-    const pageSize = Math.max(1, Math.min(100, Number(searchParams.get("pageSize")) || 20));
-    const status = searchParams.get("status") || "all";
-    const search = (searchParams.get("search") || "").trim();
-    const startDate = searchParams.get("startDate") || "";
-    const endDate = searchParams.get("endDate") || "";
-    const sortOrder = searchParams.get("sortOrder") === "oldest" ? "oldest" : "newest";
+    const { page, pageSize, status, search, startDate, endDate } = parsedQuery.data;
+    const sortOrder = parsedQuery.data.sortOrder === "oldest" ? "oldest" : "newest";
 
-    const conditions: Record<string, unknown>[] = [{ tenantId }];
-
-    // Status filter
-    if (status && status !== "all") {
-      if (status === "advance_paid") {
-        conditions.push({ status: { $in: ["advance_paid", "paid_full"] } });
-      } else if (status === "replacement") {
-        conditions.push({
-          status: { $in: ["replacement", "replacement_pending", "replacement_completed"] },
-        });
-      } else {
-        conditions.push({ status });
-      }
-    }
+    const baseConditions: Record<string, unknown>[] = [
+      { tenantId },
+      { isDeleted: { $ne: true } },
+    ];
 
     // Date range filter: matches creation OR activity date (completion, payment settlement, refund, or updates)
     if (startDate || endDate) {
@@ -73,15 +61,16 @@ export async function GET(request: Request) {
       if (startDate && endDate) {
         const from = startDate <= endDate ? startDate : endDate;
         const to = startDate <= endDate ? endDate : startDate;
-        dateFilter.$gte = new Date(`${from}T00:00:00`);
-        dateFilter.$lte = new Date(`${to}T23:59:59.999`);
+        dateFilter.$gte = new Date(`${from}T00:00:00.000+05:30`);
+        dateFilter.$lte = new Date(`${to}T23:59:59.999+05:30`);
       } else if (startDate) {
-        dateFilter.$gte = new Date(`${startDate}T00:00:00`);
+        dateFilter.$gte = new Date(`${startDate}T00:00:00.000+05:30`);
       } else if (endDate) {
-        dateFilter.$lte = new Date(`${endDate}T23:59:59.999`);
+        dateFilter.$lte = new Date(`${endDate}T23:59:59.999+05:30`);
       }
-      conditions.push({
+      baseConditions.push({
         $or: [
+          { orderDate: dateFilter },
           { createdAt: dateFilter },
           { completedAt: dateFilter },
           { "payments.recordedAt": dateFilter },
@@ -92,8 +81,8 @@ export async function GET(request: Request) {
 
     // Search filter (orderNumber, customer name, phone, status, or refund reason)
     if (search) {
-      const regex = new RegExp(search, "i");
-      conditions.push({
+      const regex = new RegExp(escapeRegex(search), "i");
+      baseConditions.push({
         $or: [
           { orderNumber: regex },
           { "customerSnapshot.name": regex },
@@ -104,7 +93,30 @@ export async function GET(request: Request) {
       });
     }
 
+    const baseQuery =
+      baseConditions.length === 1 ? baseConditions[0] : { $and: baseConditions };
+
+    // Apply status filter on top of date/search base conditions for the paginated list
+    const conditions: Record<string, unknown>[] = [...baseConditions];
+    if (status && status !== "all") {
+      if (status === "advance_paid") {
+        conditions.push({ status: "advance_paid" });
+      } else if (status === "replacement") {
+        conditions.push({
+          status: { $in: ["replacement", "replacement_pending", "replacement_completed"] },
+        });
+      } else {
+        conditions.push({ status });
+      }
+    }
+
     const query = conditions.length === 1 ? conditions[0] : { $and: conditions };
+    const replacementQuery = {
+      $and: [
+        ...baseConditions,
+        { status: { $in: ["replacement", "replacement_pending", "replacement_completed"] } },
+      ],
+    };
 
     const sortDirection = sortOrder === "oldest" ? 1 : -1;
     const sortQuery: Record<string, 1 | -1> =
@@ -122,32 +134,29 @@ export async function GET(request: Request) {
         .limit(pageSize)
         .lean(),
       Order.aggregate([
-        { $match: { tenantId } },
+        { $match: baseQuery },
         { $group: { _id: "$status", count: { $sum: 1 } } },
       ]),
-      Order.countDocuments({ tenantId }),
-      Order.countDocuments({
-        tenantId,
-        status: { $in: ["replacement", "replacement_pending", "replacement_completed"] },
-      }),
+      Order.countDocuments(baseQuery),
+      Order.countDocuments(replacementQuery),
     ]);
 
     const statusCounts: Record<string, number> = {
       all: overallTotal,
       created: 0,
       advance_paid: 0,
-      paid_full: 0,
+      fulfilled: 0,
       completed: 0,
       cancelled_refunded: 0,
+      cancelled_converted: 0,
       replacement: replacementCount,
     };
     statusAgg.forEach((item: { _id: string; count: number }) => {
-      if (item._id && statusCounts[item._id] !== undefined) {
-        statusCounts[item._id] = item.count;
+      const key = item._id === "paid_full" ? "completed" : item._id;
+      if (key && statusCounts[key] !== undefined) {
+        statusCounts[key] += item.count;
       }
     });
-    // Combine paid_full into advance_paid for unified Advance Bookings count
-    statusCounts.advance_paid = (statusCounts.advance_paid || 0) + (statusCounts.paid_full || 0);
 
     const orders: DashboardOrder[] = rawOrders.map((o) => {
       const hasTodayPayment = Boolean(
@@ -160,30 +169,11 @@ export async function GET(request: Request) {
       const hasLast24hRefund = Boolean(o.refundDetails?.refundedAt && checkIsLast24Hours(o.refundDetails.refundedAt));
       const hasTodayReturn = Boolean(o.returns && Array.isArray(o.returns) && o.returns.some((r: any) => r.returnedAt && checkIsToday(r.returnedAt)));
       const hasLast24hReturn = Boolean(o.returns && Array.isArray(o.returns) && o.returns.some((r: any) => r.returnedAt && checkIsLast24Hours(r.returnedAt)));
-      const isToday = checkIsToday(o.createdAt) || Boolean(o.completedAt && checkIsToday(o.completedAt)) || hasTodayPayment || hasTodayRefund || hasTodayReturn;
+      const effectiveOrderDate = o.orderDate || o.createdAt;
+      const isToday = checkIsToday(effectiveOrderDate) || Boolean(o.completedAt && checkIsToday(o.completedAt)) || hasTodayPayment || hasTodayRefund || hasTodayReturn;
       const isLast24Hours = checkIsLast24Hours(o.createdAt) || Boolean(o.completedAt && checkIsLast24Hours(o.completedAt)) || hasLast24hPayment || hasLast24hRefund || hasLast24hReturn;
 
-      const todayPaid = (() => {
-        let rawTodayPaid = 0;
-        if (o.payments && Array.isArray(o.payments) && o.payments.length > 0) {
-          rawTodayPaid = o.payments
-            .filter((p: any) => {
-              if (!p.recordedAt || !checkIsToday(p.recordedAt)) return false;
-              if (checkIsToday(o.createdAt)) return true;
-              return p.type !== "refund" && p.amount > 0;
-            })
-            .reduce((sum: number, p: any) => sum + (typeof p.amount === "number" && !isNaN(p.amount) ? p.amount : 0), 0);
-        } else {
-          rawTodayPaid = checkIsToday(o.createdAt) ? (typeof o.amountPaid === "number" && !isNaN(o.amountPaid) ? o.amountPaid : 0) : 0;
-        }
-
-        const totalCashRefunds = o.returns && Array.isArray(o.returns)
-          ? o.returns.reduce((sum: number, r: any) => sum + (r.cashRefund || (r.refundMode !== "reduce_due" && r.customerResolution === "refund" ? r.refundAmount || 0 : 0)), 0)
-          : (o.refundDetails?.refundAmount || 0);
-
-        const netRetained = Math.max(0, (o.amountPaid || 0) - (o.status === "cancelled_refunded" ? (o.refundDetails?.refundAmount || o.amountPaid || 0) : totalCashRefunds));
-        return Math.max(0, Math.min(rawTodayPaid, netRetained));
-      })();
+      const todayPaid = computeOrderTodayPaid(o);
 
       const latestPaymentDate = (o.payments && Array.isArray(o.payments) && o.payments.length > 0)
         ? o.payments[o.payments.length - 1]?.recordedAt
@@ -230,11 +220,15 @@ export async function GET(request: Request) {
         paid: typeof o.amountPaid === "number" && !isNaN(o.amountPaid) ? o.amountPaid : 0,
         todayPaid,
         status: o.status,
-        time: formatOrderTime(o.createdAt),
+        time: formatOrderTime(effectiveOrderDate),
         lastUpdatedTime,
         isToday,
         isLast24Hours,
+        canEditOrDelete: canOrderBeModified24h(o).allowed,
+        isDeleted: Boolean(o.isDeleted),
+        clearedDues: serializeClearedDues((o as any).clearedDues),
         createdAt: o.createdAt ? new Date(o.createdAt).toISOString() : undefined,
+        orderDate: effectiveOrderDate ? new Date(effectiveOrderDate).toISOString() : undefined,
         completedAt: o.completedAt ? new Date(o.completedAt).toISOString() : undefined,
         refundedAt: o.refundDetails?.refundedAt ? new Date(o.refundDetails.refundedAt).toISOString() : undefined,
         latestActivityAt: latestActivityDate ? new Date(latestActivityDate).toISOString() : undefined,

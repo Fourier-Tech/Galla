@@ -1,11 +1,26 @@
 import mongoose, { Document, Model, Schema, Types } from "mongoose";
+import { formatPhoneNumber } from "@/lib/utils";
 
 export interface IPurchaseOrderItem {
   productId: Types.ObjectId;
   productName: string;
+  hsnCode?: string;
+  quantity?: number;
   quantityForSell: number;
   quantityForUse: number;
   purchaseCost: number;
+  basePurchaseCost?: number;
+  gstPercent?: number;
+  gstIncluded?: boolean;
+  taxableAmount?: number;
+  gstAmount?: number;
+  cgstPercent?: number;
+  cgstAmount?: number;
+  sgstPercent?: number;
+  sgstAmount?: number;
+  igstPercent?: number;
+  igstAmount?: number;
+  gstTaxType?: "cgst_sgst" | "igst" | "none";
   expectedSellPrice: number;
   itemTotalCost: number;
   returnedQuantity?: number;
@@ -39,17 +54,34 @@ export interface IPurchaseOrder extends Document {
     name: string;
     phone: string;
     companyName?: string;
+    gstin?: string;
   };
   items: IPurchaseOrderItem[];
   payments?: IPurchaseOrderPayment[];
   returns?: IPurchaseOrderReturn[];
+  gstBreakdown?: {
+    supplyType: "intra_state" | "inter_state";
+    usesUtgst?: boolean;
+    salonGstin?: string;
+    salonStateCode?: string;
+    salonStateName?: string;
+    supplierGstin?: string;
+    supplierStateCode?: string;
+    supplierStateName?: string;
+    determinationReason?: string;
+    totalTaxableAmount: number;
+    totalCgstAmount: number;
+    totalSgstAmount: number;
+    totalIgstAmount: number;
+    totalGstAmount: number;
+  };
   totalAmount: number;
   amountPaid: number;
   ledgerAdjustment?: number;
   amountPending: number;
   paymentMode: "cash" | "upi" | "card" | "bank_transfer" | "credit";
   paymentStatus: "paid" | "partial" | "unpaid";
-  settlementMode?: "completed" | "pending" | "advance" | "paid_full";
+  settlementMode?: "completed" | "pending" | "advance";
   stockAllocated?: boolean;
   dueDate?: Date;
   expectedDeliveryDate?: Date;
@@ -100,30 +132,95 @@ const PurchaseOrderItemSchema = new Schema<IPurchaseOrderItem>(
       type: String,
       required: true,
     },
-    quantityForSell: {
+    hsnCode: {
+      type: String,
+      trim: true,
+      uppercase: true,
+    },
+    quantity: {
       type: Number,
-      required: true,
+      required: false,
       min: 0,
       default: 0,
       validate: {
         validator: Number.isInteger,
-        message: "Quantity for sell must be an integer piece count",
+        message: "Quantity must be an integer piece count",
+      },
+    },
+    quantityForSell: {
+      type: Number,
+      required: false,
+      min: 0,
+      default: 0,
+      validate: {
+        validator: Number.isInteger,
+        message: "Sell quantity must be an integer piece count",
       },
     },
     quantityForUse: {
       type: Number,
-      required: true,
+      required: false,
       min: 0,
       default: 0,
       validate: {
         validator: Number.isInteger,
-        message: "Quantity for use must be an integer piece count",
+        message: "Internal use quantity must be an integer piece count",
       },
     },
     purchaseCost: {
       type: Number,
       required: true,
       min: 0,
+    },
+    basePurchaseCost: {
+      type: Number,
+      min: 0,
+    },
+    gstPercent: {
+      type: Number,
+      min: 0,
+      max: 100,
+      default: 0,
+    },
+    gstIncluded: {
+      type: Boolean,
+      default: false,
+    },
+    taxableAmount: {
+      type: Number,
+      min: 0,
+    },
+    gstAmount: {
+      type: Number,
+      min: 0,
+    },
+    cgstPercent: {
+      type: Number,
+      min: 0,
+    },
+    cgstAmount: {
+      type: Number,
+      min: 0,
+    },
+    sgstPercent: {
+      type: Number,
+      min: 0,
+    },
+    sgstAmount: {
+      type: Number,
+      min: 0,
+    },
+    igstPercent: {
+      type: Number,
+      min: 0,
+    },
+    igstAmount: {
+      type: Number,
+      min: 0,
+    },
+    gstTaxType: {
+      type: String,
+      enum: ["cgst_sgst", "igst", "none"],
     },
     expectedSellPrice: {
       type: Number,
@@ -232,8 +329,14 @@ const PurchaseOrderSchema = new Schema<IPurchaseOrder>(
     },
     supplierSnapshot: {
       name: { type: String, required: true },
-      phone: { type: String, required: true },
+      phone: {
+        type: String,
+        required: false,
+        default: "",
+        set: (val?: string) => (val?.trim() ? formatPhoneNumber(val) || val.trim() : ""),
+      },
       companyName: { type: String },
+      gstin: { type: String, trim: true },
     },
     items: {
       type: [PurchaseOrderItemSchema],
@@ -250,6 +353,25 @@ const PurchaseOrderSchema = new Schema<IPurchaseOrder>(
     returns: {
       type: [PurchaseOrderReturnSchema],
       default: [],
+    },
+    gstBreakdown: {
+      supplyType: {
+        type: String,
+        enum: ["intra_state", "inter_state"],
+      },
+      usesUtgst: { type: Boolean },
+      salonGstin: { type: String, trim: true },
+      salonStateCode: { type: String, trim: true },
+      salonStateName: { type: String, trim: true },
+      supplierGstin: { type: String, trim: true },
+      supplierStateCode: { type: String, trim: true },
+      supplierStateName: { type: String, trim: true },
+      determinationReason: { type: String, trim: true },
+      totalTaxableAmount: { type: Number, min: 0 },
+      totalCgstAmount: { type: Number, min: 0 },
+      totalSgstAmount: { type: Number, min: 0 },
+      totalIgstAmount: { type: Number, min: 0 },
+      totalGstAmount: { type: Number, min: 0 },
     },
     totalAmount: {
       type: Number,
@@ -284,7 +406,7 @@ const PurchaseOrderSchema = new Schema<IPurchaseOrder>(
     },
     settlementMode: {
       type: String,
-      enum: ["completed", "pending", "advance", "paid_full"],
+      enum: ["completed", "pending", "advance"],
       default: "completed",
     },
     stockAllocated: {
@@ -326,8 +448,17 @@ const PurchaseOrderSchema = new Schema<IPurchaseOrder>(
 );
 
 PurchaseOrderSchema.index({ tenantId: 1, invoiceDate: -1 });
+PurchaseOrderSchema.index({ tenantId: 1, createdAt: -1 });
+PurchaseOrderSchema.index({ tenantId: 1, invoiceDate: -1, createdAt: -1 });
+PurchaseOrderSchema.index({ tenantId: 1, paymentStatus: 1, invoiceDate: 1 });
 PurchaseOrderSchema.index({ tenantId: 1, supplierId: 1 });
-PurchaseOrderSchema.index({ tenantId: 1, purchaseOrderNumber: 1 });
+PurchaseOrderSchema.index({ tenantId: 1, supplierId: 1, invoiceDate: -1, createdAt: -1 });
+PurchaseOrderSchema.index({ tenantId: 1, "payments.recordedAt": -1 });
+PurchaseOrderSchema.index({ tenantId: 1, "items.productId": 1, createdAt: -1 });
+PurchaseOrderSchema.index(
+  { tenantId: 1, purchaseOrderNumber: 1 },
+  { unique: true, partialFilterExpression: { purchaseOrderNumber: { $type: "string" } } }
+);
 
 if (process.env.NODE_ENV === "development") {
   delete mongoose.models.PurchaseOrder;

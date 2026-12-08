@@ -11,6 +11,7 @@ import {
   ChevronDown,
   Check,
 } from "lucide-react";
+import { useUiLayer } from "@/lib/ui/layer-stack";
 
 export type PaymentModeKey =
   | "cash"
@@ -131,7 +132,8 @@ export function PaymentModeSelect({
       return {
         value: item.value,
         label: item.label || defaultOption?.label || item.value,
-        sublabel: item.sublabel !== undefined ? item.sublabel : defaultOption?.sublabel,
+        sublabel:
+          item.sublabel !== undefined ? item.sublabel : defaultOption?.sublabel,
         icon: item.icon || defaultOption?.icon || Banknote,
         tone: item.tone || defaultOption?.tone || "default",
       };
@@ -147,7 +149,9 @@ export function PaymentModeSelect({
     tone: "default" as const,
   };
 
-  // Close dropdown on click outside
+  // Close dropdown on click outside & Escape
+  useUiLayer(isOpen, () => setIsOpen(false), { pushHistory: false });
+
   useEffect(() => {
     function handleClickOutside(event: MouseEvent) {
       if (
@@ -158,19 +162,11 @@ export function PaymentModeSelect({
       }
     }
 
-    function handleKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") {
-        setIsOpen(false);
-      }
-    }
-
     if (isOpen) {
       document.addEventListener("mousedown", handleClickOutside);
-      document.addEventListener("keydown", handleKeyDown);
     }
     return () => {
       document.removeEventListener("mousedown", handleClickOutside);
-      document.removeEventListener("keydown", handleKeyDown);
     };
   }, [isOpen]);
 
@@ -237,67 +233,71 @@ export function PaymentModeSelect({
           <div
             role="listbox"
             tabIndex={-1}
-            className="absolute z-50 left-0 right-0 mt-1 bg-galla-surface border border-galla-line rounded-[6px] shadow-lg py-1 max-h-64 overflow-y-auto overscroll-contain animate-in fade-in-50 zoom-in-95 duration-100 divide-y divide-galla-line/40"
+            className="absolute z-50 left-0 right-0 mt-1 bg-galla-surface border border-galla-line rounded-[6px] shadow-lg py-1 max-h-64 overflow-y-auto overscroll-contain animate-in fade-in-50 zoom-in-95 duration-100"
           >
-            {options.map((option) => {
-              const isSelected = option.value === value;
-              const Icon = option.icon || Banknote;
+            <div className="divide-y divide-galla-line/40">
+              {options.map((option) => {
+                const isSelected = option.value === value;
+                const Icon = option.icon || Banknote;
 
-              return (
-                <div
-                  key={option.value}
-                  role="option"
-                  aria-selected={isSelected}
-                  onClick={() => {
-                    onChange(option.value);
-                    setIsOpen(false);
-                  }}
-                  className={`px-3 py-2 flex items-center justify-between gap-3 cursor-pointer transition-colors text-left group ${
-                    isSelected
-                      ? "bg-galla-teal-soft/70 text-galla-teal font-medium"
-                      : "hover:bg-galla-paper text-galla-ink"
-                  }`}
-                >
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <div
-                      className={`h-6 w-6 rounded-[4px] border flex items-center justify-center shrink-0 transition-colors ${
-                        isSelected
-                          ? "bg-galla-teal text-white border-galla-teal"
-                          : "bg-galla-paper border-galla-line text-galla-ink-soft group-hover:text-galla-teal group-hover:border-galla-teal/40"
-                      }`}
-                    >
-                      <Icon className="h-3.5 w-3.5" />
-                    </div>
-                    <div className="min-w-0">
+                return (
+                  <div
+                    key={option.value}
+                    role="option"
+                    aria-selected={isSelected}
+                    onClick={() => {
+                      onChange(option.value);
+                      setIsOpen(false);
+                    }}
+                    className={`px-3 py-2 flex items-center justify-between gap-3 cursor-pointer transition-colors text-left group ${
+                      isSelected
+                        ? "bg-galla-teal-soft/70 text-galla-teal font-medium"
+                        : "hover:bg-galla-paper text-galla-ink"
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
                       <div
-                        className={`text-[13px] truncate ${
+                        className={`h-6 w-6 rounded-[4px] border flex items-center justify-center shrink-0 transition-colors ${
                           isSelected
-                            ? "font-semibold text-galla-teal"
-                            : "font-medium text-galla-ink"
+                            ? "bg-galla-teal text-white border-galla-teal"
+                            : "bg-galla-paper border-galla-line text-galla-ink-soft group-hover:text-galla-teal group-hover:border-galla-teal/40"
                         }`}
                       >
-                        {option.label}
+                        <Icon className="h-3.5 w-3.5" />
                       </div>
-                      {option.sublabel && (
-                        <div className="text-[11px] text-galla-ink-soft/80 truncate">
-                          {option.sublabel}
+                      <div className="min-w-0">
+                        <div
+                          className={`text-[13px] truncate ${
+                            isSelected
+                              ? "font-semibold text-galla-teal"
+                              : "font-medium text-galla-ink"
+                          }`}
+                        >
+                          {option.label}
                         </div>
-                      )}
+                        {option.sublabel && (
+                          <div className="text-[11px] text-galla-ink-soft/80 truncate">
+                            {option.sublabel}
+                          </div>
+                        )}
+                      </div>
                     </div>
-                  </div>
 
-                  {isSelected && (
-                    <Check className="h-4 w-4 text-galla-teal shrink-0 ml-1" />
-                  )}
-                </div>
-              );
-            })}
+                    {isSelected && (
+                      <Check className="h-4 w-4 text-galla-teal shrink-0 ml-1" />
+                    )}
+                  </div>
+                );
+              })}
+            </div>
           </div>
         )}
       </div>
 
       {helperText && (
-        <p className="text-[11px] text-galla-ink-soft font-sans">{helperText}</p>
+        <p className="text-[11px] text-galla-ink-soft font-sans">
+          {helperText}
+        </p>
       )}
     </div>
   );

@@ -1,10 +1,9 @@
 import mongoose, { Document, Model, Schema, Types } from "mongoose";
-import { formatCustomerName } from "@/lib/utils";
+import { formatCustomerName, formatPhoneNumber } from "@/lib/utils";
 
 export type OrderStatus =
   | "created"
   | "advance_paid"
-  | "paid_full"
   | "fulfilled"
   | "completed"
   | "cancelled_refunded"
@@ -20,6 +19,17 @@ export interface IOrderPackageComponent {
   serviceId: Types.ObjectId;
   name: string;
   componentPrice: number;
+  staffName?: string;
+}
+
+export interface IOrderSelectedUnit {
+  productId: Types.ObjectId;
+  productName?: string;
+  unitNumber: number;
+  unitId?: Types.ObjectId;
+  staffName?: string;
+  serviceId?: Types.ObjectId;
+  serviceName?: string;
 }
 
 export interface IOrderLineItem {
@@ -33,11 +43,13 @@ export interface IOrderLineItem {
   finalPrice: number;
   fulfilled: boolean;
   purchaseCost?: number;
+  staffName?: string;
   packageDetails?: {
     templateId?: Types.ObjectId;
     isCustomized: boolean;
     components: IOrderPackageComponent[];
   };
+  selectedUnits?: IOrderSelectedUnit[];
   returnedQuantity?: number;
   replacedQuantity?: number;
   returnCondition?: "restocked" | "defective_dealer_claim";
@@ -103,6 +115,21 @@ export interface IOrderItemReturn {
   returnedAt: Date;
 }
 
+export interface IOrderEditHistory {
+  editedAt: Date;
+  editedBy: "owner" | "staff";
+  reason?: string;
+  previousSnapshot: {
+    totalAmount: number;
+    amountPaid: number;
+    amountPending: number;
+    subtotal: number;
+    discountAmount: number;
+    lineItemsCount: number;
+    customerName?: string;
+  };
+}
+
 export interface IOrder extends Document {
   tenantId: Types.ObjectId;
   orderNumber: string;
@@ -110,6 +137,7 @@ export interface IOrder extends Document {
   customerSnapshot?: {
     name: string;
     phone: string;
+    address?: string;
   };
   orderType: OrderType;
   status: OrderStatus;
@@ -125,12 +153,24 @@ export interface IOrder extends Document {
   payments: IOrderPayment[];
   returns?: IOrderItemReturn[];
   refundDetails?: IOrderRefund;
+  clearedDues?: {
+    orderId: Types.ObjectId;
+    orderNumber: string;
+    amount: number;
+    previousStatus?: string;
+  }[];
   conversionDetails?: IOrderConversion;
   notes?: string;
+  orderDate?: Date;
   scheduledFor?: Date;
   scheduledTime?: string;
   recordedBy: "owner" | "staff";
   completedAt?: Date;
+  isDeleted?: boolean;
+  deletedAt?: Date;
+  deletedBy?: "owner" | "staff";
+  deleteReason?: string;
+  editHistory?: IOrderEditHistory[];
   createdAt: Date;
   updatedAt: Date;
 }
@@ -150,6 +190,10 @@ const OrderPackageComponentSchema = new Schema<IOrderPackageComponent>(
       type: Number,
       required: true,
       min: 0,
+    },
+    staffName: {
+      type: String,
+      trim: true,
     },
   },
   { _id: false }
@@ -205,6 +249,10 @@ const OrderLineItemSchema = new Schema<IOrderLineItem>(
       min: 0,
       default: 0,
     },
+    staffName: {
+      type: String,
+      trim: true,
+    },
     packageDetails: {
       templateId: {
         type: Schema.Types.ObjectId,
@@ -216,6 +264,40 @@ const OrderLineItemSchema = new Schema<IOrderLineItem>(
       },
       components: [OrderPackageComponentSchema],
     },
+    selectedUnits: [
+      {
+        productId: {
+          type: Schema.Types.ObjectId,
+          ref: "Product",
+          required: true,
+        },
+        productName: {
+          type: String,
+          trim: true,
+        },
+        unitNumber: {
+          type: Number,
+          required: true,
+        },
+        unitId: {
+          type: Schema.Types.ObjectId,
+          ref: "ProductUnit",
+        },
+        staffName: {
+          type: String,
+          trim: true,
+        },
+        serviceId: {
+          type: Schema.Types.ObjectId,
+          ref: "Service",
+        },
+        serviceName: {
+          type: String,
+          trim: true,
+        },
+        _id: false,
+      },
+    ],
     returnedQuantity: {
       type: Number,
       min: 0,
@@ -347,7 +429,12 @@ const OrderSchema = new Schema<IOrder>(
         trim: true,
         set: (val: string) => formatCustomerName(val),
       },
-      phone: { type: String, trim: true },
+      phone: {
+        type: String,
+        trim: true,
+        set: (val?: string) => (val?.trim() ? formatPhoneNumber(val) || val.trim() : ""),
+      },
+      address: { type: String, trim: true },
     },
     orderType: {
       type: String,
@@ -359,7 +446,6 @@ const OrderSchema = new Schema<IOrder>(
       enum: [
         "created",
         "advance_paid",
-        "paid_full",
         "fulfilled",
         "completed",
         "cancelled_refunded",
@@ -449,6 +535,11 @@ const OrderSchema = new Schema<IOrder>(
       type: String,
       trim: true,
     },
+    orderDate: {
+      type: Date,
+      default: Date.now,
+      index: true,
+    },
     scheduledFor: {
       type: Date,
       index: true,
@@ -465,6 +556,55 @@ const OrderSchema = new Schema<IOrder>(
     completedAt: {
       type: Date,
     },
+    isDeleted: {
+      type: Boolean,
+      default: false,
+      index: true,
+    },
+    deletedAt: {
+      type: Date,
+    },
+    deletedBy: {
+      type: String,
+      enum: ["owner", "staff"],
+    },
+    deleteReason: {
+      type: String,
+      trim: true,
+    },
+    clearedDues: {
+      type: [
+        new Schema(
+          {
+            orderId: { type: Schema.Types.ObjectId, ref: "Order" },
+            orderNumber: { type: String },
+            amount: { type: Number },
+            previousStatus: { type: String },
+          },
+          { _id: false }
+        ),
+      ],
+      default: [],
+    },
+    editHistory: {
+      type: [
+        {
+          editedAt: { type: Date, default: Date.now },
+          editedBy: { type: String, enum: ["owner", "staff"] },
+          reason: { type: String, trim: true },
+          previousSnapshot: {
+            totalAmount: { type: Number },
+            amountPaid: { type: Number },
+            amountPending: { type: Number },
+            subtotal: { type: Number },
+            discountAmount: { type: Number },
+            lineItemsCount: { type: Number },
+            customerName: { type: String },
+          },
+        },
+      ],
+      default: [],
+    },
   },
   {
     timestamps: true,
@@ -473,9 +613,17 @@ const OrderSchema = new Schema<IOrder>(
 
 // Compound tenant indexes
 OrderSchema.index({ tenantId: 1, orderNumber: 1 }, { unique: true });
+OrderSchema.index({ tenantId: 1, isDeleted: 1, createdAt: -1 });
+OrderSchema.index({ tenantId: 1, isDeleted: 1, updatedAt: -1, createdAt: -1 });
+OrderSchema.index({ tenantId: 1, isDeleted: 1, status: 1 });
+OrderSchema.index({ tenantId: 1, isDeleted: 1, status: 1, scheduledFor: 1, createdAt: -1 });
 OrderSchema.index({ tenantId: 1, createdAt: -1 });
+OrderSchema.index({ tenantId: 1, orderDate: -1 });
 OrderSchema.index({ tenantId: 1, status: 1 });
 OrderSchema.index({ tenantId: 1, customerId: 1 });
+OrderSchema.index({ tenantId: 1, customerId: 1, orderDate: -1 });
+OrderSchema.index({ tenantId: 1, "customerSnapshot.phone": 1 });
+OrderSchema.index({ tenantId: 1, "lineItems.itemId": 1, status: 1 });
 OrderSchema.index({ tenantId: 1, "payments.recordedAt": -1 });
 
 // Bypass Next.js HMR cache for this model to apply schema updates immediately

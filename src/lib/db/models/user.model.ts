@@ -1,5 +1,4 @@
 import mongoose, { Document, Model, Schema, Types } from "mongoose";
-import bcrypt from "bcryptjs";
 
 export interface IUser extends Document {
   tenantId: Types.ObjectId;
@@ -32,6 +31,7 @@ const UserSchema = new Schema<IUser>(
       required: [true, "Owner email is required"],
       lowercase: true,
       trim: true,
+      unique: true,
       index: true,
     },
     passwordHash: {
@@ -45,12 +45,10 @@ const UserSchema = new Schema<IUser>(
     ownerPinHash: {
       type: String,
       default: null,
-      index: true,
     },
     staffPinHash: {
       type: String,
       default: null,
-      index: true,
     },
     ownerActiveSessionId: {
       type: String,
@@ -79,22 +77,11 @@ const UserSchema = new Schema<IUser>(
   }
 );
 
-UserSchema.pre("save", async function () {
-  if (!this.passwordHash) {
-    this.passwordHash = await bcrypt.hash("password123", 10);
-  }
-  if (!this.ownerPinHash) {
-    this.ownerPinHash = await bcrypt.hash("888888", 10);
-  }
-  if (!this.staffPinHash) {
-    this.staffPinHash = await bcrypt.hash("567890", 10);
-  }
-});
-
-if (mongoose.models.User) {
+if (process.env.NODE_ENV !== "production" && mongoose.models.User) {
   delete (mongoose.models as Record<string, unknown>).User;
 }
 
-export const User: Model<IUser> = mongoose.model<IUser>("User", UserSchema);
+export const User: Model<IUser> =
+  mongoose.models.User || mongoose.model<IUser>("User", UserSchema);
 
 export default User;

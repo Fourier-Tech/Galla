@@ -1,19 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import { processPlanExpirations } from "@/lib/services/plan-expiry-service";
+import { verifyCronSecretRequest } from "@/lib/auth/admin-auth";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(request: NextRequest) {
   try {
-    const authHeader = request.headers.get("authorization");
-    const cronSecret = process.env.CRON_SECRET;
-
-    // Optional bearer secret check if CRON_SECRET is configured
-    if (cronSecret && authHeader !== `Bearer ${cronSecret}`) {
-      const urlSecret = request.nextUrl.searchParams.get("secret");
-      if (urlSecret !== cronSecret) {
-        return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-      }
+    const authCheck = verifyCronSecretRequest(request);
+    if (!authCheck.ok) {
+      return NextResponse.json({ error: authCheck.error }, { status: authCheck.status });
     }
 
     const result = await processPlanExpirations();

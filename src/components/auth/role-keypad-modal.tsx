@@ -2,7 +2,6 @@
 
 import React, { useState, useEffect, useCallback } from "react";
 import Image from "next/image";
-import { signOut } from "next-auth/react";
 import {
   Lock,
   Delete,
@@ -16,13 +15,15 @@ import {
   Eye,
   EyeOff,
   Store,
+  Clock,
 } from "lucide-react";
 import {
   verifyRolePinAction,
+  getRolePinLockStatusAction,
   requestForgotPinOtpAction,
   verifyOtpAndResetPinsAction,
-  lockRoleSessionAction,
 } from "@/app/actions/auth-actions";
+import { formatCooldownTimer, performShopSignOut } from "@/lib/utils";
 import { UserRole } from "@/types/dashboard";
 
 interface RoleKeypadModalProps {
@@ -43,8 +44,29 @@ export function RoleKeypadModal({
   const [pin, setPin] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [isSigningOut, setIsSigningOut] = useState(false);
   const [retryCooldown, setRetryCooldown] = useState<number | null>(null);
   const [imgError, setImgError] = useState(false);
+
+  // Sync server PIN lockout when modal opens so reloads keep keypad disabled
+  useEffect(() => {
+    if (!isOpen) return;
+    let cancelled = false;
+    getRolePinLockStatusAction()
+      .then((res) => {
+        if (cancelled) return;
+        if (res.locked && res.retryAfterSeconds > 0) {
+          setRetryCooldown(res.retryAfterSeconds);
+          setPin("");
+        } else {
+          setRetryCooldown(null);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen]);
 
   useEffect(() => {
     setImgError(false);
@@ -66,7 +88,11 @@ export function RoleKeypadModal({
   useEffect(() => {
     if (!retryCooldown || retryCooldown <= 0) return;
     const interval = setInterval(() => {
-      setRetryCooldown((prev) => (prev && prev > 1 ? prev - 1 : null));
+      setRetryCooldown((prev) => {
+        if (prev && prev > 1) return prev - 1;
+        setError(null);
+        return null;
+      });
     }, 1000);
     return () => clearInterval(interval);
   }, [retryCooldown]);
@@ -160,17 +186,10 @@ export function RoleKeypadModal({
     setError(null);
   }, [triggerHaptic]);
 
-  const handleSignOut = async () => {
-    if (typeof window !== "undefined") {
-      sessionStorage.removeItem("galla_role_session");
-      try {
-        const bc = new BroadcastChannel("galla_role_channel");
-        bc.postMessage({ type: "ROLE_LOGOUT" });
-        bc.close();
-      } catch {}
-    }
-    await lockRoleSessionAction();
-    await signOut({ callbackUrl: "/login" });
+  const handleSignOut = () => {
+    if (isSigningOut) return;
+    setIsSigningOut(true);
+    performShopSignOut();
   };
 
   // Physical keyboard listener for digits, backspace, and Enter key
@@ -178,6 +197,12 @@ export function RoleKeypadModal({
     if (!isOpen || isForgotMode) return;
 
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (loadingRef.current || isSubmittingRef.current || retryCooldownRef.current) {
+        if (/^[0-9]$/.test(e.key) || e.key === "Backspace" || e.key === "Enter") {
+          e.preventDefault();
+        }
+        return;
+      }
       if (/^[0-9]$/.test(e.key)) {
         e.preventDefault();
         handleDigit(e.key);
@@ -227,39 +252,35 @@ export function RoleKeypadModal({
   const handleVerifyOtpAndReset = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isSubmittingRef.current) return;
-    isSubmittingRef.current = true;
-    setForgotLoading(true);
-    setForgotError(null);
 
     if (otp.length !== 6) {
       setForgotError("Please enter the complete 6-digit verification code.");
-      setForgotLoading(false);
       return;
     }
 
     if (!newOwnerPin && !newStaffPin) {
       setForgotError("Please specify at least one new PIN to reset.");
-      setForgotLoading(false);
       return;
     }
 
     if (newOwnerPin && newOwnerPin.length !== 6) {
       setForgotError("New Owner PIN must be exactly 6 digits.");
-      setForgotLoading(false);
       return;
     }
 
     if (newStaffPin && newStaffPin.length !== 6) {
       setForgotError("New Staff PIN must be exactly 6 digits.");
-      setForgotLoading(false);
       return;
     }
 
     if (newOwnerPin && newStaffPin && newOwnerPin === newStaffPin) {
       setForgotError("Owner PIN and Staff PIN cannot be the same.");
-      setForgotLoading(false);
       return;
     }
+
+    isSubmittingRef.current = true;
+    setForgotLoading(true);
+    setForgotError(null);
 
     try {
       const res = await verifyOtpAndResetPinsAction({
@@ -294,7 +315,7 @@ export function RoleKeypadModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/40 backdrop-blur-xs p-0 sm:p-4 animate-in fade-in duration-150">
-      <div className="w-full max-w-[390px] bg-white border-t sm:border border-galla-line rounded-t-[20px] sm:rounded-[8px] p-5 sm:p-6 shadow-2xl space-y-4 sm:space-y-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] animate-in slide-in-from-bottom-4 sm:slide-in-from-bottom-0 duration-200">
+      <div className="w-full max-w-[390px] max-h-[90dvh] overflow-y-auto bg-white border-t sm:border border-galla-line rounded-t-[20px] sm:rounded-[8px] p-5 sm:p-6 shadow-2xl space-y-4 sm:space-y-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] animate-in slide-in-from-bottom-4 sm:slide-in-from-bottom-0 duration-200">
         {/* Eviction Warning */}
         {isEvicted && (
           <div className="p-3 rounded-[6px] bg-amber-50 border border-amber-200 text-amber-900 text-[12.5px] flex items-start gap-2 leading-snug">
@@ -353,8 +374,9 @@ export function RoleKeypadModal({
 
             {/* Rate Limit Cooldown Notice */}
             {retryCooldown && (
-              <div className="p-2.5 rounded-[5px] bg-amber-50 border border-amber-200 text-amber-900 text-[12px] text-center font-medium">
-                Keypad locked. Retry in {retryCooldown}s
+              <div className="p-2.5 rounded-[5px] bg-amber-50 border border-amber-200 text-amber-900 text-[12px] flex items-center justify-center gap-1.5 font-medium">
+                <Clock className="h-3.5 w-3.5 text-amber-600 shrink-0" />
+                <span>Keypad locked. Retry in {formatCooldownTimer(retryCooldown)}</span>
               </div>
             )}
 
@@ -444,21 +466,24 @@ export function RoleKeypadModal({
             <div className="pt-2 flex items-center justify-between text-[12px] text-galla-ink-soft border-t border-galla-line/60">
               <button
                 type="button"
+                disabled={loading || isSigningOut}
                 onClick={() => {
                   setIsForgotMode(true);
                   setForgotError(null);
                 }}
-                className="hover:text-galla-teal hover:underline transition-colors cursor-pointer"
+                className="hover:text-galla-teal hover:underline transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 Forgot Role PIN?
               </button>
 
               <button
                 type="button"
+                disabled={loading || isSigningOut}
                 onClick={handleSignOut}
-                className="hover:text-red-700 hover:underline transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1.5 hover:text-red-700 hover:underline transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
               >
-                Sign Out of Shop
+                {isSigningOut && <Loader2 className="h-3 w-3 animate-spin" />}
+                <span>{isSigningOut ? "Signing Out..." : "Sign Out of Shop"}</span>
               </button>
             </div>
           </>
@@ -470,8 +495,9 @@ export function RoleKeypadModal({
             <div className="flex items-center justify-between">
               <button
                 type="button"
+                disabled={forgotLoading}
                 onClick={() => setIsForgotMode(false)}
-                className="inline-flex items-center gap-1 text-[12px] text-galla-ink-soft hover:text-galla-ink transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1 text-[12px] text-galla-ink-soft hover:text-galla-ink transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 <ArrowLeft className="h-3.5 w-3.5" />
                 <span>Back to PIN Keypad</span>
@@ -539,10 +565,11 @@ export function RoleKeypadModal({
                     maxLength={6}
                     required
                     autoFocus
+                    disabled={forgotLoading}
                     value={otp}
                     onChange={(e) => setOtp(e.target.value.replace(/\D/g, ""))}
                     placeholder="••••••"
-                    className="w-full bg-galla-paper/60 border border-galla-line rounded-[6px] px-3 py-2 text-[16px] text-center font-bold tracking-[4px] text-galla-ink placeholder:text-galla-ink-soft/40 focus:outline-none focus:border-galla-teal"
+                    className="w-full bg-galla-paper/60 border border-galla-line rounded-[6px] px-3 py-2 text-[16px] text-center font-bold tracking-[4px] text-galla-ink placeholder:text-galla-ink-soft/40 focus:outline-none focus:border-galla-teal disabled:opacity-60 disabled:cursor-not-allowed"
                   />
                 </div>
 
@@ -556,18 +583,20 @@ export function RoleKeypadModal({
                       type={showForgotOwnerPin ? "text" : "password"}
                       inputMode="numeric"
                       maxLength={6}
+                      disabled={forgotLoading}
                       value={newOwnerPin}
                       onChange={(e) =>
                         setNewOwnerPin(e.target.value.replace(/\D/g, ""))
                       }
                       placeholder="6 digits"
-                      className="w-full bg-galla-paper/60 border border-galla-line rounded-[6px] pl-3 pr-8 py-2 text-[13px] text-galla-ink placeholder:text-galla-ink-soft/40 focus:outline-none focus:border-galla-teal"
+                      className="w-full bg-galla-paper/60 border border-galla-line rounded-[6px] pl-3 pr-8 py-2 text-[13px] text-galla-ink placeholder:text-galla-ink-soft/40 focus:outline-none focus:border-galla-teal disabled:opacity-60 disabled:cursor-not-allowed"
                     />
                     <button
                       type="button"
                       tabIndex={-1}
+                      disabled={forgotLoading}
                       onClick={() => setShowForgotOwnerPin(!showForgotOwnerPin)}
-                      className="absolute inset-y-0 right-0 pr-2.5 flex items-center text-galla-ink-soft hover:text-galla-ink cursor-pointer"
+                      className="absolute inset-y-0 right-0 pr-2.5 flex items-center text-galla-ink-soft hover:text-galla-ink cursor-pointer disabled:opacity-40"
                     >
                       {showForgotOwnerPin ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
                     </button>
@@ -584,18 +613,20 @@ export function RoleKeypadModal({
                       type={showForgotStaffPin ? "text" : "password"}
                       inputMode="numeric"
                       maxLength={6}
+                      disabled={forgotLoading}
                       value={newStaffPin}
                       onChange={(e) =>
                         setNewStaffPin(e.target.value.replace(/\D/g, ""))
                       }
                       placeholder="6 digits"
-                      className="w-full bg-galla-paper/60 border border-galla-line rounded-[6px] pl-3 pr-8 py-2 text-[13px] text-galla-ink placeholder:text-galla-ink-soft/40 focus:outline-none focus:border-galla-teal"
+                      className="w-full bg-galla-paper/60 border border-galla-line rounded-[6px] pl-3 pr-8 py-2 text-[13px] text-galla-ink placeholder:text-galla-ink-soft/40 focus:outline-none focus:border-galla-teal disabled:opacity-60 disabled:cursor-not-allowed"
                     />
                     <button
                       type="button"
                       tabIndex={-1}
+                      disabled={forgotLoading}
                       onClick={() => setShowForgotStaffPin(!showForgotStaffPin)}
-                      className="absolute inset-y-0 right-0 pr-2.5 flex items-center text-galla-ink-soft hover:text-galla-ink cursor-pointer"
+                      className="absolute inset-y-0 right-0 pr-2.5 flex items-center text-galla-ink-soft hover:text-galla-ink cursor-pointer disabled:opacity-40"
                     >
                       {showForgotStaffPin ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
                     </button>

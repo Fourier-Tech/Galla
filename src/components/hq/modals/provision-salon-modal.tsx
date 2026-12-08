@@ -3,35 +3,65 @@
 import React, { useState, useEffect } from "react";
 import {
   X,
+  ArrowLeft,
+  Mail,
+  RefreshCw,
   Loader2,
   Store,
   Calendar,
   Hash,
   KeyRound,
-  ShieldCheck,
   ChevronDown,
   ChevronUp,
   Sparkles,
   Eye,
   EyeOff,
+  Clock,
 } from "lucide-react";
-import { provisionTenantAction, type PlanType } from "@/app/hq/actions";
+import {
+  sendProvisionOtpAction,
+  verifyProvisionOtpAndCreateAction,
+  type PlanType,
+} from "@/app/hq/actions";
+import { formatCooldownTimer, formatPhoneNumber, formatPhoneInput } from "@/lib/utils";
+import {
+  BillingLedgerFields,
+  type BillingPaymentMode,
+} from "@/components/hq/billing-ledger-fields";
 
 interface Props {
   isOpen: boolean;
   onClose: () => void;
+  onSuccess?: (message: string, tone?: "success" | "error") => void;
+}
+
+function toLocalYyyyMmDd(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+function parseLocalDate(dateStr: string): Date | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr.trim());
+  if (match) {
+    return new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+  }
+  const parsed = new Date(dateStr);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
 }
 
 function calculateDateFromDays(days: number): string {
   if (!days || days < 1) return "";
   const d = new Date();
   d.setDate(d.getDate() + days);
-  return d.toISOString().split("T")[0];
+  return toLocalYyyyMmDd(d);
 }
 
 function calculateDaysFromDate(dateStr: string): number {
   if (!dateStr) return 0;
-  const target = new Date(dateStr);
+  const target = parseLocalDate(dateStr);
+  if (!target) return 0;
   const now = new Date();
   target.setHours(0, 0, 0, 0);
   now.setHours(0, 0, 0, 0);
@@ -40,7 +70,7 @@ function calculateDaysFromDate(dateStr: string): number {
   return Math.max(0, diffDays);
 }
 
-export function ProvisionSalonModal({ isOpen, onClose }: Props) {
+export function ProvisionSalonModal({ isOpen, onClose, onSuccess }: Props) {
   // Profile fields
   const [name, setName] = useState("");
   const [ownerEmail, setOwnerEmail] = useState("");
@@ -59,10 +89,44 @@ export function ProvisionSalonModal({ isOpen, onClose }: Props) {
   const [planType, setPlanType] = useState<PlanType>("trial");
   const [trialDays, setTrialDays] = useState(28);
   const [expiresAt, setExpiresAt] = useState(() => calculateDateFromDays(28));
+  const [amountPaid, setAmountPaid] = useState("");
+  const [paymentMode, setPaymentMode] = useState<BillingPaymentMode>("");
+  const [paymentNote, setPaymentNote] = useState("");
+
+  const [step, setStep] = useState<"form" | "otp">("form");
+  const [verificationToken, setVerificationToken] = useState("");
+  const [otp, setOtp] = useState("");
+  const [resendCooldown, setResendCooldown] = useState(0);
+  const [resendLoading, setResendLoading] = useState(false);
+  const [lockCooldown, setLockCooldown] = useState(0);
+  const [infoMsg, setInfoMsg] = useState<string | null>(null);
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const isSubmittingRef = React.useRef(false);
+  const isLockedOut = lockCooldown > 0;
+
+  useEffect(() => {
+    if (resendCooldown <= 0) return;
+    const timer = setTimeout(() => {
+      setResendCooldown((prev) => Math.max(0, prev - 1));
+    }, 1000);
+    return () => clearTimeout(timer);
+  }, [resendCooldown]);
+
+  useEffect(() => {
+    if (lockCooldown <= 0) return;
+    const timer = setTimeout(() => {
+      setLockCooldown((prev) => {
+        if (prev <= 1) {
+          setError(null);
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => clearTimeout(timer);
+  }, [lockCooldown]);
 
   // When switching plan types, set reasonable defaults
   const handlePlanChange = (type: PlanType) => {
@@ -116,6 +180,16 @@ export function ProvisionSalonModal({ isOpen, onClose }: Props) {
     setPlanType("trial");
     setTrialDays(28);
     setExpiresAt(calculateDateFromDays(28));
+    setAmountPaid("");
+    setPaymentMode("");
+    setPaymentNote("");
+    setStep("form");
+    setVerificationToken("");
+    setOtp("");
+    setResendCooldown(0);
+    setResendLoading(false);
+    setLockCooldown(0);
+    setInfoMsg(null);
     setError(null);
   };
 
@@ -124,12 +198,29 @@ export function ProvisionSalonModal({ isOpen, onClose }: Props) {
     onClose();
   };
 
+  const buildPayload = () => ({
+    name: name.trim(),
+    ownerEmail: ownerEmail.trim().toLowerCase(),
+    phone: phone.trim() ? formatPhoneNumber(phone) || phone.trim() : undefined,
+    address: address.trim() || undefined,
+    currency,
+    password: password.trim() || "password123",
+    ownerPin: ownerPin.trim() || "888888",
+    staffPin: staffPin.trim() || "567890",
+    planType,
+    trialDays: planType !== "lifetime" ? trialDays : undefined,
+    expiresAt: planType !== "lifetime" ? expiresAt : undefined,
+    amountPaid: amountPaid.trim() ? Number(amountPaid) : undefined,
+    paymentMode: paymentMode || undefined,
+    paymentNote: paymentNote.trim() || undefined,
+  });
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (isSubmittingRef.current) return;
+    if (isSubmittingRef.current || lockCooldown > 0) return;
 
-    if (!name.trim()) {
-      setError("Salon name is required.");
+    if (!name.trim() || name.trim().length < 2) {
+      setError("Salon name must be at least 2 characters.");
       return;
     }
     if (!ownerEmail.trim()) {
@@ -144,33 +235,145 @@ export function ProvisionSalonModal({ isOpen, onClose }: Props) {
       }
     }
 
+    const cleanPwd = password.trim() || "password123";
+    const cleanOwnerPin = ownerPin.trim() || "888888";
+    const cleanStaffPin = staffPin.trim() || "567890";
+    if (cleanPwd.length < 6) {
+      setError("Default password must be at least 6 characters.");
+      return;
+    }
+    if (!/^\d{6}$/.test(cleanOwnerPin) || !/^\d{6}$/.test(cleanStaffPin)) {
+      setError("Owner PIN and Staff PIN must each be exactly 6 digits.");
+      return;
+    }
+    if (cleanOwnerPin === cleanStaffPin) {
+      setError("Owner PIN and Staff PIN cannot be identical.");
+      return;
+    }
+
+    const parsedAmt = amountPaid.trim() ? Number(amountPaid) : 0;
+    if (amountPaid.trim() && (Number.isNaN(parsedAmt) || parsedAmt < 0)) {
+      setError("Please enter a valid payment amount.");
+      return;
+    }
+    if (parsedAmt > 0 && !paymentMode) {
+      setError("Please select a payment mode for the recorded amount.");
+      return;
+    }
+
+    isSubmittingRef.current = true;
+    setLoading(true);
+    setError(null);
+    setInfoMsg(null);
+
+    try {
+      const res = await sendProvisionOtpAction(buildPayload());
+
+      if (res.success && res.verificationToken) {
+        setVerificationToken(res.verificationToken);
+        setOtp("");
+        setResendCooldown(30);
+        if (res.provider === "mock") {
+          setInfoMsg("Dev mode: Verification OTP logged to server console.");
+        }
+        setStep("otp");
+      } else {
+        if (res.retryAfterSeconds && res.retryAfterSeconds > 0) {
+          setLockCooldown(res.retryAfterSeconds);
+        }
+        setError(res.error ?? "Failed to send verification OTP.");
+      }
+    } catch {
+      setError("A network error occurred. Please try again.");
+    } finally {
+      isSubmittingRef.current = false;
+      setLoading(false);
+    }
+  };
+
+  const handleResendOtp = async () => {
+    if (resendLoading || resendCooldown > 0 || loading || lockCooldown > 0) return;
+    setResendLoading(true);
+    setError(null);
+    setInfoMsg(null);
+
+    try {
+      const res = await sendProvisionOtpAction(buildPayload());
+      if (res.success && res.verificationToken) {
+        setVerificationToken(res.verificationToken);
+        setOtp("");
+        setResendCooldown(30);
+        setInfoMsg(
+          res.provider === "mock"
+            ? "New verification OTP logged to server console (dev mock)."
+            : `A new 6-digit verification code has been sent to ${ownerEmail.trim().toLowerCase()}.`,
+        );
+      } else {
+        if (res.retryAfterSeconds && res.retryAfterSeconds > 0) {
+          setLockCooldown(res.retryAfterSeconds);
+        }
+        setError(res.error ?? "Failed to resend verification code.");
+      }
+    } catch {
+      setError("Network error while resending verification code.");
+    } finally {
+      setResendLoading(false);
+    }
+  };
+
+  const handleBackToForm = () => {
+    if (loading || resendLoading) return;
+    setStep("form");
+    setOtp("");
+    setError(null);
+    setInfoMsg(null);
+  };
+
+  const handleVerifyOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isSubmittingRef.current || lockCooldown > 0) return;
+
+    const cleanOtp = otp.replace(/\s+/g, "");
+    if (!/^\d{6}$/.test(cleanOtp)) {
+      setError("Please enter the 6-digit numeric verification code.");
+      return;
+    }
+
     isSubmittingRef.current = true;
     setLoading(true);
     setError(null);
 
     try {
-      const res = await provisionTenantAction({
-        name: name.trim(),
-        ownerEmail: ownerEmail.trim(),
-        phone: phone.trim() || undefined,
-        address: address.trim() || undefined,
-        currency,
-        password: password.trim() || "password123",
-        ownerPin: ownerPin.trim() || "888888",
-        staffPin: staffPin.trim() || "567890",
-        planType,
-        trialDays: planType !== "lifetime" ? trialDays : undefined,
-        expiresAt: planType !== "lifetime" ? expiresAt : undefined,
+      const res = await verifyProvisionOtpAndCreateAction({
+        verificationToken,
+        otp: cleanOtp,
+        data: buildPayload(),
       });
 
       if (res.success) {
+        const codeSuffix = res.tenantCode ? ` (${res.tenantCode})` : "";
+        if (res.welcomeEmailSent === false) {
+          onSuccess?.(
+            `Provisioned ${res.salonName || name.trim()}${codeSuffix}, but welcome email could not be sent — share credentials manually.`,
+            "error",
+          );
+        } else {
+          onSuccess?.(
+            `Provisioned ${res.salonName || name.trim()}${codeSuffix} and dispatched welcome email.`,
+            "success",
+          );
+        }
         reset();
         onClose();
       } else {
-        setError(res.error ?? "Failed to provision salon.");
+        if (res.retryAfterSeconds && res.retryAfterSeconds > 0) {
+          setLockCooldown(res.retryAfterSeconds);
+          setOtp("");
+        }
+        setError(res.error ?? "Verification failed. Please check the OTP and try again.");
       }
     } catch {
-      setError("A network error occurred. Please try again.");
+      setError("A network error occurred while verifying the OTP.");
     } finally {
       isSubmittingRef.current = false;
       setLoading(false);
@@ -188,27 +391,47 @@ export function ProvisionSalonModal({ isOpen, onClose }: Props) {
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-galla-ink/40 backdrop-blur-sm font-sans">
-      <div className="bg-white rounded-[12px] shadow-2xl w-full max-w-[560px] flex flex-col max-h-[92vh] overflow-hidden border border-galla-line animate-in fade-in zoom-in-95 duration-150">
+      <div className="bg-white rounded-[12px] shadow-2xl w-full max-w-[560px] flex flex-col max-h-[90dvh] overflow-hidden border border-galla-line animate-in fade-in zoom-in-95 duration-150">
         {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-galla-line bg-white shrink-0">
+        <div className="flex items-center justify-between gap-3 px-6 py-4 border-b border-galla-line bg-white shrink-0">
           <div className="flex items-center gap-3">
-            <div className="h-9 w-9 rounded-[8px] bg-galla-teal/10 flex items-center justify-center">
-              <Store className="h-5 w-5 text-galla-teal" />
-            </div>
+            {step === "otp" ? (
+              <button
+                type="button"
+                onClick={handleBackToForm}
+                disabled={loading || resendLoading}
+                className="h-9 w-9 rounded-[8px] bg-galla-paper border border-galla-line hover:bg-galla-teal/10 hover:border-galla-teal/30 flex items-center justify-center text-galla-ink transition-all cursor-pointer disabled:opacity-50"
+                title="Back to salon details"
+              >
+                <ArrowLeft className="h-4 w-4" />
+              </button>
+            ) : (
+              <div className="h-9 w-9 rounded-[8px] bg-galla-teal/10 flex items-center justify-center">
+                <Store className="h-5 w-5 text-galla-teal" />
+              </div>
+            )}
             <div>
-              <h2 className="text-[16px] font-bold text-galla-ink">Provision New Salon</h2>
-              <p className="text-[12px] text-galla-ink-soft">Create full salon profile and access</p>
+              <h2 className="text-[16px] font-bold text-galla-ink">
+                {step === "otp" ? "Verify Owner Email" : "Provision New Salon"}
+              </h2>
+              <p className="text-[12px] text-galla-ink-soft">
+                {step === "otp"
+                  ? "Step 2 of 2 • Salon is created only after email verification"
+                  : "Create full salon profile and access"}
+              </p>
             </div>
           </div>
           <button
+            type="button"
             onClick={handleClose}
-            className="p-1.5 rounded-full hover:bg-galla-paper text-galla-ink-soft hover:text-galla-ink transition-colors cursor-pointer"
+            disabled={loading}
+            className="h-9 w-9 rounded-[6px] bg-galla-surface border border-galla-line hover:bg-galla-paper flex items-center justify-center text-galla-ink shadow-2xs transition-all cursor-pointer shrink-0 disabled:opacity-50"
           >
-            <X className="h-5 w-5" />
+            <X className="h-4 w-4" />
           </button>
         </div>
 
-        {/* Scrollable Form Body */}
+        {/* Scrollable Form / OTP Body */}
         <div className="overflow-y-auto px-6 py-5 space-y-5">
           {error && (
             <div className="p-3 bg-red-50 border border-red-200 text-red-700 text-[13px] rounded-[6px] flex items-center gap-2">
@@ -216,10 +439,89 @@ export function ProvisionSalonModal({ isOpen, onClose }: Props) {
             </div>
           )}
 
+          {isLockedOut && (
+            <div className="p-2.5 bg-amber-50 border border-amber-200 text-amber-900 text-[12.5px] rounded-[6px] flex items-center justify-center gap-2 font-medium">
+              <Clock className="h-4 w-4 text-amber-600 shrink-0" />
+              <span>Verification temporarily locked. Retry in {formatCooldownTimer(lockCooldown)}</span>
+            </div>
+          )}
+
+          {infoMsg && (
+            <div className="p-3 bg-galla-teal-soft border border-galla-teal/20 text-galla-teal text-[12.5px] rounded-[6px]">
+              {infoMsg}
+            </div>
+          )}
+
+          {step === "otp" ? (
+            <form id="provision-otp-form" onSubmit={handleVerifyOtp} className="space-y-4">
+              <div className="p-4 bg-galla-paper border border-galla-line rounded-[8px] space-y-2">
+                <div className="flex items-start gap-3">
+                  <div className="h-9 w-9 rounded-[6px] bg-galla-teal/10 text-galla-teal flex items-center justify-center shrink-0 mt-0.5">
+                    <Mail className="h-4 w-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-[13px] font-semibold text-galla-ink">
+                      6-digit verification code sent
+                    </div>
+                    <p className="text-[12.5px] text-galla-ink-soft mt-0.5 leading-relaxed">
+                      Enter the OTP sent to{" "}
+                      <strong className="text-galla-ink font-semibold break-all">
+                        {ownerEmail.trim().toLowerCase()}
+                      </strong>{" "}
+                      to confirm email ownership and provision{" "}
+                      <strong className="text-galla-ink font-semibold">
+                        {name.trim()}
+                      </strong>
+                      .
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[12px] font-semibold text-galla-ink-soft uppercase tracking-wide mb-1.5">
+                  Email Verification OTP <span className="text-red-500">*</span>
+                </label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  autoFocus
+                  maxLength={6}
+                  disabled={loading || isLockedOut}
+                  value={otp}
+                  onChange={(e) => {
+                    setOtp(e.target.value.replace(/\D/g, "").slice(0, 6));
+                    if (error) setError(null);
+                  }}
+                  placeholder="000000"
+                  className="w-full bg-galla-paper border border-galla-line rounded-[6px] px-4 py-3 text-[24px] font-mono font-bold tracking-[0.45em] text-center text-galla-ink focus:outline-none focus:border-galla-teal focus:ring-2 focus:ring-galla-teal/15 transition-all placeholder:text-galla-ink-soft/30 disabled:opacity-60 disabled:cursor-not-allowed"
+                />
+                <div className="flex items-center justify-between mt-2 text-[12px] text-galla-ink-soft">
+                  <span>Code valid for 15 minutes</span>
+                  <button
+                    type="button"
+                    onClick={handleResendOtp}
+                    disabled={resendLoading || resendCooldown > 0 || loading || isLockedOut}
+                    className="inline-flex items-center gap-1.5 font-semibold text-galla-teal hover:underline disabled:opacity-50 disabled:no-underline cursor-pointer disabled:cursor-not-allowed"
+                  >
+                    <RefreshCw className={`h-3 w-3 ${resendLoading ? "animate-spin" : ""}`} />
+                    <span>
+                      {resendLoading
+                        ? "Sending..."
+                        : resendCooldown > 0
+                          ? `Resend in ${resendCooldown}s`
+                          : "Resend OTP"}
+                    </span>
+                  </button>
+                </div>
+              </div>
+            </form>
+          ) : (
           <form id="provision-form" onSubmit={handleSubmit} className="space-y-4">
             {/* ── Salon Basic Details ───────────────────────── */}
             <div className="space-y-3">
-              <div className="text-[12px] font-bold text-galla-ink uppercase tracking-wider text-galla-teal">
+              <div className="text-[12px] font-bold uppercase tracking-wider text-galla-teal">
                 Salon Profile Details
               </div>
 
@@ -230,10 +532,11 @@ export function ProvisionSalonModal({ isOpen, onClose }: Props) {
                 <input
                   type="text"
                   required
+                  disabled={loading || isLockedOut}
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   placeholder="e.g. Ghachu Beauty Care"
-                  className="w-full bg-galla-paper border border-galla-line rounded-[6px] px-3.5 py-2 text-[14px] text-galla-ink focus:outline-none focus:border-galla-teal focus:ring-2 focus:ring-galla-teal/10 transition-all placeholder:text-galla-ink-soft/40"
+                  className="w-full bg-galla-paper border border-galla-line rounded-[6px] px-3.5 py-2 text-[14px] text-galla-ink focus:outline-none focus:border-galla-teal focus:ring-2 focus:ring-galla-teal/10 transition-all placeholder:text-galla-ink-soft/40 disabled:opacity-60 disabled:cursor-not-allowed"
                 />
               </div>
 
@@ -244,11 +547,13 @@ export function ProvisionSalonModal({ isOpen, onClose }: Props) {
                   </label>
                   <input
                     type="email"
+                    autoComplete="off"
                     required
+                    disabled={loading || isLockedOut}
                     value={ownerEmail}
                     onChange={(e) => setOwnerEmail(e.target.value)}
                     placeholder="owner@ghachu.com"
-                    className="w-full bg-galla-paper border border-galla-line rounded-[6px] px-3.5 py-2 text-[14px] text-galla-ink focus:outline-none focus:border-galla-teal focus:ring-2 focus:ring-galla-teal/10 transition-all placeholder:text-galla-ink-soft/40"
+                    className="w-full bg-galla-paper border border-galla-line rounded-[6px] px-3.5 py-2 text-[14px] text-galla-ink focus:outline-none focus:border-galla-teal focus:ring-2 focus:ring-galla-teal/10 transition-all placeholder:text-galla-ink-soft/40 disabled:opacity-60 disabled:cursor-not-allowed"
                   />
                 </div>
 
@@ -258,9 +563,16 @@ export function ProvisionSalonModal({ isOpen, onClose }: Props) {
                   </label>
                   <input
                     type="tel"
+                    autoComplete="off"
+                    maxLength={15}
                     value={phone}
-                    onChange={(e) => setPhone(e.target.value)}
-                    placeholder="e.g. 9876543210"
+                    onChange={(e) => setPhone(formatPhoneInput(e.target.value))}
+                    onBlur={() => {
+                      if (phone.trim()) {
+                        setPhone(formatPhoneInput(phone));
+                      }
+                    }}
+                    placeholder="+91 98765 43210"
                     className="w-full bg-galla-paper border border-galla-line rounded-[6px] px-3.5 py-2 text-[14px] text-galla-ink focus:outline-none focus:border-galla-teal focus:ring-2 focus:ring-galla-teal/10 transition-all placeholder:text-galla-ink-soft/40"
                   />
                 </div>
@@ -302,7 +614,7 @@ export function ProvisionSalonModal({ isOpen, onClose }: Props) {
             {/* ── Plan & Subscription ────────────────────────── */}
             <div className="pt-2 border-t border-galla-line space-y-3">
               <div className="flex items-center justify-between">
-                <span className="text-[12px] font-bold text-galla-ink uppercase tracking-wider text-galla-teal">
+                <span className="text-[12px] font-bold uppercase tracking-wider text-galla-teal">
                   Subscription & Expiry Plan
                 </span>
                 <span className="text-[11px] text-galla-ink-soft">
@@ -413,7 +725,7 @@ export function ProvisionSalonModal({ isOpen, onClose }: Props) {
                       <input
                         type="date"
                         value={expiresAt}
-                        min={new Date().toISOString().split("T")[0]}
+                        min={toLocalYyyyMmDd(new Date())}
                         onChange={(e) => handleDateChange(e.target.value)}
                         className="w-full bg-white border border-galla-line rounded-[6px] px-3 py-1.5 text-[14px] font-medium text-galla-ink focus:outline-none focus:border-galla-teal focus:ring-1 focus:ring-galla-teal"
                       />
@@ -431,6 +743,16 @@ export function ProvisionSalonModal({ isOpen, onClose }: Props) {
                   )}
                 </div>
               )}
+
+              <BillingLedgerFields
+                amountPaid={amountPaid}
+                onAmountPaidChange={setAmountPaid}
+                paymentMode={paymentMode}
+                onPaymentModeChange={setPaymentMode}
+                paymentNote={paymentNote}
+                onPaymentNoteChange={setPaymentNote}
+                title="Initial Subscription Billing (Optional)"
+              />
             </div>
 
             {/* ── Security & Credentials (Collapsible) ───────── */}
@@ -461,6 +783,8 @@ export function ProvisionSalonModal({ isOpen, onClose }: Props) {
                       <div className="relative">
                         <input
                           type={showPassword ? "text" : "password"}
+                          name="salon-default-password"
+                          autoComplete="new-password"
                           value={password}
                           onChange={(e) => setPassword(e.target.value)}
                           className="w-full bg-white border border-galla-line rounded-[6px] pl-2.5 pr-8 py-1.5 text-[13px] font-mono text-galla-ink focus:outline-none focus:border-galla-teal"
@@ -486,6 +810,8 @@ export function ProvisionSalonModal({ isOpen, onClose }: Props) {
                       </label>
                       <input
                         type="text"
+                        name="salon-owner-pin"
+                        autoComplete="off"
                         maxLength={6}
                         value={ownerPin}
                         onChange={(e) => setOwnerPin(e.target.value.replace(/\D/g, ""))}
@@ -499,6 +825,8 @@ export function ProvisionSalonModal({ isOpen, onClose }: Props) {
                       </label>
                       <input
                         type="text"
+                        name="salon-staff-pin"
+                        autoComplete="off"
                         maxLength={6}
                         value={staffPin}
                         onChange={(e) => setStaffPin(e.target.value.replace(/\D/g, ""))}
@@ -513,25 +841,73 @@ export function ProvisionSalonModal({ isOpen, onClose }: Props) {
               )}
             </div>
           </form>
+          )}
         </div>
 
         {/* Sticky Footer */}
-        <div className="px-6 py-3.5 border-t border-galla-line flex items-center justify-end gap-2 bg-galla-paper/50 shrink-0">
-          <button
-            type="button"
-            onClick={handleClose}
-            className="px-4 py-2 text-[13px] font-medium text-galla-ink-soft hover:text-galla-ink hover:bg-galla-paper rounded-[6px] transition-colors cursor-pointer"
-          >
-            Cancel
-          </button>
-          <button
-            type="submit"
-            form="provision-form"
-            disabled={loading || !name.trim() || !ownerEmail.trim()}
-            className="flex items-center gap-2 bg-galla-teal hover:bg-galla-teal/90 text-white px-5 py-2 rounded-[6px] text-[13px] font-semibold transition-all disabled:opacity-50 cursor-pointer shadow-sm"
-          >
-            {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : "Provision Salon"}
-          </button>
+        <div className="px-6 py-3.5 border-t border-galla-line flex items-center justify-between gap-2 bg-galla-paper/50 shrink-0">
+          <div>
+            {step === "otp" && (
+              <button
+                type="button"
+                onClick={handleBackToForm}
+                disabled={loading || resendLoading}
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-[13px] font-medium text-galla-ink hover:bg-galla-paper rounded-[6px] border border-galla-line transition-colors cursor-pointer disabled:opacity-50"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                <span>Back</span>
+              </button>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleClose}
+              disabled={loading}
+              className="px-4 py-2 text-[13px] font-medium text-galla-ink-soft hover:text-galla-ink hover:bg-galla-paper rounded-[6px] transition-colors cursor-pointer disabled:opacity-50"
+            >
+              Cancel
+            </button>
+            {step === "otp" ? (
+              <button
+                type="submit"
+                form="provision-otp-form"
+                disabled={loading || isLockedOut || otp.replace(/\s+/g, "").length !== 6}
+                className="flex items-center gap-2 bg-galla-teal hover:bg-galla-teal/90 text-white px-5 py-2 rounded-[6px] text-[13px] font-semibold transition-all disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer shadow-sm"
+              >
+                {loading ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    <span>Verifying &amp; Provisioning...</span>
+                  </>
+                ) : isLockedOut ? (
+                  <>
+                    <Clock className="h-4 w-4" />
+                    <span>Locked ({formatCooldownTimer(lockCooldown)})</span>
+                  </>
+                ) : (
+                  "Verify & Provision Salon"
+                )}
+              </button>
+            ) : (
+              <button
+                type="submit"
+                form="provision-form"
+                disabled={loading || isLockedOut || !name.trim() || !ownerEmail.trim()}
+                className="flex items-center gap-2 bg-galla-teal hover:bg-galla-teal/90 text-white px-5 py-2 rounded-[6px] text-[13px] font-semibold transition-all disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer shadow-sm"
+              >
+                {loading ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    <span>Sending OTP...</span>
+                  </>
+                ) : (
+                  "Provision Salon"
+                )}
+              </button>
+            )}
+          </div>
         </div>
       </div>
     </div>

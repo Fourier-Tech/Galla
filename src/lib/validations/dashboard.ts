@@ -1,14 +1,54 @@
 import { z } from "zod";
 
+const orderSelectedUnitSchema = z.object({
+  productId: z.string(),
+  productName: z.string().optional(),
+  unitNumber: z.number(),
+  unitId: z.string().optional(),
+  staffName: z.string().optional(),
+  serviceId: z.string().optional(),
+  serviceName: z.string().optional(),
+});
+
+const orderLineItemInputSchema = z.object({
+  itemId: z.string(),
+  itemType: z.enum(["service", "package", "product"]),
+  name: z.string(),
+  originalUnitPrice: z.number().optional(),
+  unitPrice: z.number(),
+  quantity: z.number().default(1),
+  discount: z.number().optional(),
+  finalPrice: z.number(),
+  staffName: z.string().optional(),
+  packageDetails: z
+    .object({
+      templateId: z.string().optional(),
+      isCustomized: z.boolean().optional(),
+      components: z
+        .array(
+          z.object({
+            serviceId: z.string().optional(),
+            name: z.string(),
+            componentPrice: z.number().optional(),
+            staffName: z.string().optional(),
+          })
+        )
+        .optional(),
+    })
+    .optional(),
+  selectedUnits: z.array(orderSelectedUnitSchema).optional(),
+});
+
 export const createOrderSchema = z.object({
   customerName: z.string().min(1, "Customer name is required").trim(),
   customerPhone: z.string().optional(),
+  customerAddress: z.string().optional(),
+  orderDate: z.string().optional(),
   orderType: z.enum(["Product sale", "Service booking", "Package sale"]),
   totalAmount: z.number().min(0, "Total amount cannot be negative"),
   paidAmount: z.number().min(0, "Paid amount cannot be negative"),
   status: z.enum([
     "completed",
-    "paid_full",
     "advance_paid",
     "cancelled_refunded",
     "cancelled_converted",
@@ -21,19 +61,7 @@ export const createOrderSchema = z.object({
   paymentMode: z.enum(["cash", "upi", "card"]).default("cash"),
   bookingDate: z.string().optional(),
   bookingTime: z.string().optional(),
-  lineItems: z
-    .array(
-      z.object({
-        itemId: z.string(),
-        itemType: z.enum(["service", "package", "product"]),
-        name: z.string(),
-        unitPrice: z.number(),
-        quantity: z.number().default(1),
-        discount: z.number().optional(),
-        finalPrice: z.number(),
-      })
-    )
-    .optional(),
+  lineItems: z.array(orderLineItemInputSchema).optional(),
   clearedDueOrderIds: z.array(z.string()).optional(),
   clearedDueAmount: z.number().optional(),
   allowSellStockUsage: z.boolean().optional(),
@@ -50,6 +78,20 @@ export const completeOrderSchema = z.object({
   allowSellStockUsage: z.boolean().optional(),
   allowUseStockUsage: z.boolean().optional(),
   notes: z.string().optional(),
+  settlementType: z.enum(["complete", "pending_due"]).optional(),
+  dueDate: z.string().optional(),
+  dueTime: z.string().optional(),
+  completionDateTime: z.string().optional(),
+  lineItemFulfillments: z
+    .array(
+      z.object({
+        lineItemIndex: z.number().int().min(0),
+        staffName: z.string().optional(),
+        packageStaffAssignments: z.record(z.string(), z.string()).optional(),
+        selectedUnits: z.array(orderSelectedUnitSchema).optional(),
+      })
+    )
+    .optional(),
 });
 
 export type CompleteOrderInput = z.infer<typeof completeOrderSchema>;
@@ -66,10 +108,46 @@ export const refundOrderSchema = z.object({
   orderId: z.string().min(1, "Order ID is required"),
   refundAmount: z.number().positive("Refund amount must be greater than 0"),
   refundMode: z.enum(["cash", "upi", "card"]).default("cash"),
+  refundDate: z.string().optional(),
   refundReason: z.string().optional(),
 });
 
 export type RefundOrderInput = z.infer<typeof refundOrderSchema>;
+
+export const deleteOrderSchema = z.object({
+  orderId: z.string().min(1, "Order ID is required"),
+  reason: z.string().optional(),
+});
+
+export type DeleteOrderInput = z.infer<typeof deleteOrderSchema>;
+
+export const editOrderSchema = z.object({
+  orderId: z.string().min(1, "Order ID is required"),
+  customerName: z.string().min(1, "Customer name is required").trim(),
+  customerPhone: z.string().optional(),
+  customerAddress: z.string().optional(),
+  orderDate: z.string().optional(),
+  totalAmount: z.number().min(0, "Total amount cannot be negative"),
+  paidAmount: z.number().min(0, "Paid amount cannot be negative"),
+  status: z.enum(["completed", "created", "advance_paid"]).optional(),
+  paymentMode: z.enum(["cash", "upi", "card"]).default("cash"),
+  subtotal: z.number().optional(),
+  discountType: z.enum(["flat", "percentage"]).optional(),
+  discountValue: z.number().optional(),
+  discountAmount: z.number().optional(),
+  bookingDate: z.string().optional(),
+  bookingTime: z.string().optional(),
+  notes: z.string().optional(),
+  editReason: z.string().optional(),
+  clearedDueOrderIds: z.array(z.string()).optional(),
+  clearedDueAmount: z.number().optional(),
+  allowSellStockUsage: z.boolean().optional(),
+  lineItems: z
+    .array(orderLineItemInputSchema)
+    .min(1, "Order must have at least one line item"),
+});
+
+export type EditOrderInput = z.infer<typeof editOrderSchema>;
 
 export const createExpenseSchema = z.object({
   desc: z.string().min(1, "Description is required").trim(),
@@ -103,9 +181,14 @@ export const purchaseOrderItemInputSchema = z.object({
   isNewProduct: z.boolean().optional(),
   productName: z.string().min(1, "Product name is required").trim(),
   category: z.string().optional(),
+  hsnCode: z.string().trim().max(12, "HSN code cannot exceed 12 characters").optional(),
+  quantity: z.number().int().min(0, "Quantity cannot be negative").default(0).optional(),
   quantityForSell: z.number().int().min(0, "Quantity for sell cannot be negative").default(0),
   quantityForUse: z.number().int().min(0, "Quantity for use cannot be negative").default(0),
   purchaseCost: z.number().min(0, "Purchase cost cannot be negative"),
+  basePurchaseCost: z.number().min(0).optional(),
+  gstPercent: z.number().min(0).max(100).default(0).optional(),
+  gstIncluded: z.boolean().default(false).optional(),
   expectedSellPrice: z.number().min(0, "Sell price cannot be negative"),
   isReplacement: z.boolean().optional(),
   originalPoId: z.string().optional(),
@@ -116,6 +199,7 @@ export const createPurchaseOrderSchema = z.object({
   supplierName: z.string().min(1, "Supplier name is required").trim(),
   supplierPhone: z.string().optional(),
   supplierCompany: z.string().optional(),
+  supplierGstin: z.string().trim().optional(),
   items: z.array(purchaseOrderItemInputSchema).min(1, "At least one item is required in a purchase order"),
   paymentMode: z.enum(["cash", "upi", "card", "bank_transfer", "credit"]).default("cash"),
   amountPaid: z.number().min(0, "Paid amount cannot be negative").optional(),
@@ -123,7 +207,7 @@ export const createPurchaseOrderSchema = z.object({
   ledgerAdjustment: z.number().optional(),
   creditUsed: z.number().min(0).optional(),
   oldDuesPaid: z.number().min(0).optional(),
-  settlementMode: z.enum(["completed", "pending", "advance", "paid_full"]).optional().default("completed"),
+  settlementMode: z.enum(["completed", "pending", "advance"]).optional().default("completed"),
   dueDate: z.string().optional(),
   expectedDeliveryDate: z.string().optional(),
   deliveryTime: z.string().optional(),
@@ -133,6 +217,16 @@ export const createPurchaseOrderSchema = z.object({
 });
 
 export type CreatePurchaseOrderInput = z.infer<typeof createPurchaseOrderSchema>;
+
+export const completeAdvancePurchaseOrderSchema = createPurchaseOrderSchema.extend({
+  purchaseOrderId: z.string().min(1, "Purchase order ID is required"),
+  supplierName: z.string().trim().optional(),
+  settlementMode: z.enum(["completed", "pending"]).default("completed"),
+});
+
+export type CompleteAdvancePurchaseOrderInput = z.infer<
+  typeof completeAdvancePurchaseOrderSchema
+>;
 
 export const recordPurchaseOrderPaymentSchema = z.object({
   purchaseOrderId: z.string().min(1, "Purchase order ID is required"),
@@ -159,10 +253,12 @@ export const createProductSchema = z.object({
   category: z.string().min(1, "Category is required").trim().default("General"),
   price: z.number().min(0, "Retail sell price cannot be negative"),
   purchaseCost: z.number().min(0, "Purchase cost cannot be negative").default(0),
-  sellStock: z.number().int("Sell stock must be an integer").min(0, "Sell stock cannot be negative").default(0),
-  useStock: z.number().int("Use stock must be an integer").min(0, "Use stock cannot be negative").default(0),
+  stock: z.number().int("Stock must be an integer").min(0, "Stock cannot be negative").default(0).optional(),
+  sellStock: z.number().int("Sell stock must be an integer").min(0, "Sell stock cannot be negative").default(0).optional(),
+  useStock: z.number().int("Use stock must be an integer").min(0, "Use stock cannot be negative").default(0).optional(),
   lowStockThreshold: z.number().int().min(0).default(0),
   barcode: z.string().optional(),
+  hsnCode: z.string().trim().max(12, "HSN code cannot exceed 12 characters").optional(),
   description: z.string().optional(),
   expiryDate: z.string().optional().nullable(),
 });
@@ -177,6 +273,7 @@ export const updateProductSchema = z.object({
   purchaseCost: z.number().min(0, "Purchase cost cannot be negative").default(0),
   lowStockThreshold: z.number().int().min(0).default(0),
   barcode: z.string().optional(),
+  hsnCode: z.string().trim().max(12, "HSN code cannot exceed 12 characters").optional(),
   description: z.string().optional(),
   expiryDate: z.string().optional().nullable(),
 });
@@ -195,6 +292,8 @@ export const updateSalonProfileSchema = z.object({
   email: z.string().email().optional(),
   phone: z.string().optional(),
   address: z.string().optional(),
+  gstin: z.string().trim().max(15, "GSTIN cannot exceed 15 characters").optional(),
+  stateCode: z.string().trim().max(2).optional(),
   profileImageUrl: z.string().optional(),
   ownerName: z.string().optional(),
 });
@@ -206,6 +305,7 @@ export const serviceProductItemSchema = z.object({
   name: z.string().min(1, "Product name is required"),
   quantity: z.number().int().min(1, "Quantity must be at least 1").default(1),
   unitCost: z.number().min(0).optional(),
+  usageType: z.enum(["one_time", "partial"]).default("one_time"),
 });
 
 export type ServiceProductItemInput = z.infer<typeof serviceProductItemSchema>;
@@ -296,14 +396,45 @@ export const updateSupplierSchema = z.object({
 export type UpdateSupplierInput = z.infer<typeof updateSupplierSchema>;
 
 
-export const updateCustomerSchema = z.object({
-  id: z.string().optional(),
-  originalPhone: z.string().optional(),
+export const createCustomerSchema = z.object({
   name: z.string().trim().min(1, "Customer name is required"),
   phone: z.string().trim().min(1, "Phone number is required"),
   email: z.string().email("Invalid email address").optional().or(z.literal("")),
   gender: z.enum(["female", "male", "other"]).optional(),
+  address: z.string().optional(),
   notes: z.string().optional(),
+  isFavorite: z.boolean().optional(),
+});
+
+export type CreateCustomerInput = z.infer<typeof createCustomerSchema>;
+
+export const updateCustomerSchema = createCustomerSchema.extend({
+  id: z.string().optional(),
+  originalPhone: z.string().optional(),
 });
 
 export type UpdateCustomerInput = z.infer<typeof updateCustomerSchema>;
+
+export const toggleCustomerFavoriteSchema = z
+  .object({
+    id: z.string().trim().optional(),
+    phone: z.string().trim().optional(),
+    isFavorite: z.boolean(),
+  })
+  .refine((data) => Boolean(data.id || data.phone), {
+    message: "Customer ID or phone number is required",
+  });
+
+export type ToggleCustomerFavoriteInput = z.infer<typeof toggleCustomerFavoriteSchema>;
+
+export const openProductUnitSchema = z.object({
+  productId: z.string().min(1, "Product ID is required"),
+});
+
+export type OpenProductUnitInput = z.infer<typeof openProductUnitSchema>;
+
+export const markProductUnitEmptySchema = z.object({
+  unitId: z.string().min(1, "Unit ID is required"),
+});
+
+export type MarkProductUnitEmptyInput = z.infer<typeof markProductUnitEmptySchema>;

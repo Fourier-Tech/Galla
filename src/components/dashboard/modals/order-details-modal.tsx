@@ -15,27 +15,37 @@ import {
   FileText,
   RotateCcw,
   Receipt,
-  Wallet,
   Undo2,
   ArrowLeft,
+  MapPin,
   X,
+  Pencil,
+  Trash2,
+  ChevronDown,
+  ChevronUp,
 } from "lucide-react";
-import { DashboardOrder, OrderStatus } from "@/types/dashboard";
+import { DashboardOrder, DashboardProduct, OrderStatus } from "@/types/dashboard";
 import { StatusPill } from "@/components/dashboard/status-pill";
 import {
   formatRupee,
   formatBookingDate,
   formatAppointmentTime,
-  formatPhoneNumber,
   getWhatsAppReminderUrl,
+  getWhatsAppUrl,
   getBookingUrgency,
+  checkOrderProductStockAvailability,
   formatDisplayNumber,
   formatNoteDisplay,
   canOrderBeRefunded,
   getOrderEffectiveStatus,
+  canOrderBeModified24h,
+  canOrderBeDeleted24h,
+  getOrderSettledDuesAmount,
+  buildOrderBillBreakdown,
 } from "@/lib/utils";
 import { ReturnCustomerOrderItemModal } from "@/components/dashboard/modals/return-customer-order-item-modal";
 import { useState } from "react";
+import { useUiLayer } from "@/lib/ui/layer-stack";
 
 interface OrderDetailsModalProps {
   order: DashboardOrder | null;
@@ -45,7 +55,19 @@ interface OrderDetailsModalProps {
   onOpenSettle?: (order: DashboardOrder) => void;
   onOpenReschedule?: (order: DashboardOrder) => void;
   onOpenRefund?: (order: DashboardOrder) => void;
+  onOpenEdit?: (order: DashboardOrder) => void;
+  onOpenDelete?: (order: DashboardOrder) => void;
+  orders?: DashboardOrder[];
+  products?: DashboardProduct[];
   zIndex?: string;
+}
+
+function cleanProductName(name?: string): string {
+  // ponytail: Regex strips trailing unit numbers (e.g. #1) and generic unit placeholders. Upgrade path: maintain strict pure productName field if brands include '#' in real titles.
+  if (!name) return "";
+  const trimmed = name.trim();
+  if (/^unit\s*#\d+(\s*\(.*\))?$/i.test(trimmed)) return "";
+  return trimmed.replace(/\s*#\d+\s*$/, "").trim();
 }
 
 export function OrderDetailsModal({
@@ -56,20 +78,61 @@ export function OrderDetailsModal({
   onOpenSettle,
   onOpenReschedule,
   onOpenRefund,
+  onOpenEdit,
+  onOpenDelete,
+  orders = [],
+  products = [],
   zIndex = "z-50",
 }: OrderDetailsModalProps) {
   const [returningItemIndex, setReturningItemIndex] = useState<number | null>(null);
+  const [expandedPackages, setExpandedPackages] = useState<Record<number, boolean>>({});
 
-  React.useEffect(() => {
-    if (!isOpen) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isOpen, onClose]);
+  const togglePackageExpanded = (idx: number) => {
+    setExpandedPackages((prev) => ({
+      ...prev,
+      [idx]: !prev[idx],
+    }));
+  };
+
+  const clearedOrders = React.useMemo(() => {
+    if (!order) return [];
+    const noteMatch = (order.notes || "").match(/Includes previous dues:\s*([^|]+)/i);
+    const parsedFromNote = noteMatch ? noteMatch[1].trim() : null;
+
+    const fromOtherOrders = (orders || []).filter((o) => {
+      if (o.id === order.id) return false;
+      const cleanId = order.id.replace(/^#/, "");
+      return (
+        o.notes &&
+        new RegExp(`Cleared via Order #?${cleanId}\\b`, "i").test(o.notes)
+      );
+    });
+
+    if (fromOtherOrders.length > 0) {
+      return fromOtherOrders.map((o) => {
+        const dueMatch = (o.notes || "").match(/Cleared via Order [^|(]+\(₹([0-9.]+)\)/i);
+        const amount = dueMatch ? Number(dueMatch[1]) : (o.paid || o.amount || 0);
+        return {
+          id: o.id,
+          amount,
+        };
+      });
+    }
+
+    if (parsedFromNote) {
+      return parsedFromNote.split(",").map((part) => {
+        const m = part.trim().match(/^#?([^\s(]+)(?:\s*\(₹?([0-9.]+)\))?/);
+        return {
+          id: m ? m[1] : part.trim(),
+          amount: m && m[2] ? Number(m[2]) : undefined,
+        };
+      });
+    }
+
+    return [];
+  }, [order, orders]);
+
+  useUiLayer(isOpen && Boolean(order), onClose);
 
   React.useEffect(() => {
     if (!isOpen) return;
@@ -114,41 +177,51 @@ export function OrderDetailsModal({
 
   const originalDiscountAmount = order.discountAmount || 0;
 
-  const originalBillAmount =
-    order.lineItems && order.lineItems.length > 0
-      ? Math.max(
-        order.lineItems.reduce(
-          (sum, item) =>
-            sum +
-            (typeof item.finalPrice === "number"
-              ? item.finalPrice
-              : item.unitPrice * (item.quantity || 1)),
-          0
-        ),
-        order.amount
-      )
-      : order.amount;
+  const replacementUpgradeTotal = returnEvents
+    .filter((r) => r.customerResolution === "replacement" && (r.priceDifference || 0) > 0)
+    .reduce((sum, r) => sum + (r.priceDifference || 0), 0);
+
+  const replacementDowngradeTotal = returnEvents
+    .filter((r) => r.customerResolution === "replacement" && (r.priceDifference || 0) < 0)
+    .reduce((sum, r) => sum + Math.abs(r.priceDifference || 0), 0);
+
+  // Use authoritative order.amount (plus any replacement downgrade already subtracted from totalAmount)
+  // rather than Math.max(sum(lineItems.finalPrice), order.amount), so post-checkout concessions stay accurate.
+  const originalBillAmount = Math.max(0, (order.amount || 0) + replacementDowngradeTotal);
 
   const positivePayments = (order.payments || [])
     .filter((p) => p.amount > 0 && p.type !== "refund")
     .reduce((sum, p) => sum + p.amount, 0);
 
+  const negativePayments = (order.payments || [])
+    .filter((p) => p.amount < 0 || p.type === "refund")
+    .reduce((sum, p) => sum + Math.abs(p.amount), 0);
+
   const originalAmountPaid =
     positivePayments > 0 ? positivePayments : (order.paid || 0) + totalCashRefund;
 
-  // Net Computed Values after Return Events
-  const netBillAmount = Math.max(0, originalBillAmount - totalReturnRefundAmount);
-  const netAmountPaid = Math.max(0, originalAmountPaid - totalCashRefund);
-  const balanceDue = Math.max(0, netBillAmount - netAmountPaid);
-
-  const dueAmount = balanceDue;
-  const isDue = dueAmount > 0 && order.status !== "cancelled_refunded" && order.status !== "cancelled_converted";
+  // Net Computed Values after Return / Replacement Events
+  const netBillAmount = Math.max(
+    0,
+    originalBillAmount - totalReturnRefundAmount - replacementDowngradeTotal
+  );
+  const netAmountPaid =
+    positivePayments > 0
+      ? Math.max(
+          0,
+          positivePayments - Math.max(negativePayments, totalCashRefund + replacementDowngradeTotal)
+        )
+      : Math.max(0, originalAmountPaid - totalCashRefund);
   const effectiveStatus: OrderStatus = getOrderEffectiveStatus(order) as OrderStatus;
   const isAdvance = effectiveStatus === "advance_paid";
-  const isPaidFull = effectiveStatus === "paid_full";
   const isCompleted = effectiveStatus === "completed" || effectiveStatus === "replacement_completed";
   const isReplacement = effectiveStatus === "replacement_pending" || effectiveStatus === "replacement";
   const isRefunded = effectiveStatus === "cancelled_refunded";
+  const isConverted = order.status === "cancelled_converted";
+
+  const balanceDue = Math.max(0, netBillAmount - netAmountPaid);
+  const dueAmount = isCompleted || isRefunded || isConverted ? 0 : balanceDue;
+  const isDue = dueAmount > 0;
   const hasPendingDelivery = Boolean(
     (order.lineItems && order.lineItems.some((li) => !li.fulfilled)) || isReplacement
   );
@@ -159,8 +232,36 @@ export function OrderDetailsModal({
   const isOverdue = urgency?.tone === "overdue";
   const isScheduledDateArrived = !order.scheduledFor || (urgency !== null && urgency.daysAway <= 0);
 
-  // Prefill reminder text for advance booking, paid in full pre-order, payment due, or replacement orders
-  const shouldPrefillMsg = isAdvance || isPaidFull || isDue || isReplacement;
+  // Only treat as a payment-due reminder when the order is not awaiting advance appointment or replacement delivery
+  const isDueOrder = !isAdvance && !isReplacement && isDue;
+
+  // Prefill message ONLY when the order has an immediate actionable reason right now;
+  // completed, cancelled, or far-future orders open a clean blank WhatsApp chat.
+  const shouldPrefillMsg = Boolean(
+    (isReplacement && (isToday || isTomorrow || isOverdue || !order.scheduledFor)) ||
+    (isAdvance && (isToday || isTomorrow || isOverdue)) ||
+    (isDueOrder && (!order.scheduledFor || isToday || isOverdue))
+  );
+
+  const isProductSale = order.type === "Product sale";
+  const isProductInStock =
+    isAdvance && isProductSale && !isReplacement
+      ? checkOrderProductStockAvailability(order, products).isInStock
+      : undefined;
+
+  const waTitle = !shouldPrefillMsg
+    ? "Open WhatsApp chat"
+    : isReplacement
+      ? "Notify customer about replacement via WhatsApp"
+      : isDueOrder
+        ? "Send pending balance reminder via WhatsApp"
+        : isProductSale
+          ? isProductInStock === false
+            ? "Product out of stock — send delay apology asking customer not to arrive yet via WhatsApp"
+            : "Send pickup notification via WhatsApp"
+          : isOverdue
+            ? "Send overdue booking follow-up via WhatsApp"
+            : "Send appointment reminder via WhatsApp";
 
   const waUrl = order.customerPhone
     ? shouldPrefillMsg
@@ -174,22 +275,14 @@ export function OrderDetailsModal({
         productName: order.itemsSummary,
         orderId: order.id,
         pendingAmount: dueAmount,
-        isPaymentDue: isDue,
+        isPaymentDue: isDueOrder,
         isReplacement: isReplacement,
+        isProductInStock,
         isTomorrow: isTomorrow,
         isToday: isToday,
+        isOverdue: isOverdue,
       })
-      : (() => {
-        // ponytail: Assumes Indian 10-digit mobile numbers (+91). Upgrade path: Add country code support to tenant profile if expanding internationally.
-        const cleaned = order.customerPhone.replace(/\D/g, "");
-        const standardNumber =
-          cleaned.length === 10
-            ? `91${cleaned}`
-            : cleaned.startsWith("0") && cleaned.length === 11
-              ? `91${cleaned.slice(1)}`
-              : cleaned;
-        return `https://api.whatsapp.com/send/?phone=${standardNumber}`;
-      })()
+      : getWhatsAppUrl(order.customerPhone)
     : null;
 
   const formatDateTime = (dateStr?: string) => {
@@ -210,7 +303,7 @@ export function OrderDetailsModal({
   };
 
   const expectedNet = Math.max(0, originalSubtotal - originalDiscountAmount);
-  const extraOnBill = originalBillAmount > expectedNet ? originalBillAmount - expectedNet : 0;
+  const otherExtraOnBill = Math.max(0, originalBillAmount - expectedNet - replacementUpgradeTotal);
 
   const combinedPayments = (() => {
     const list = [...(order.payments || [])];
@@ -242,7 +335,7 @@ export function OrderDetailsModal({
         }
       }
     }
-    return list;
+    return list.filter((p) => (Number(p.amount) || 0) !== 0);
   })();
 
   const totalCollected = originalAmountPaid;
@@ -251,7 +344,45 @@ export function OrderDetailsModal({
     ? (order.refundAmount ?? Math.abs(order.payments?.filter((p) => p.amount < 0).reduce((sum, p) => sum + p.amount, 0) || 0) ?? order.paid)
     : totalReturnRefundAmount;
 
-  const retainedByShop = Math.max(0, totalCollected - totalRefunded);
+  const clearedOrdersTotal = clearedOrders.reduce((sum, co) => sum + (co.amount || 0), 0);
+  const settledDuesTotal = clearedOrdersTotal > 0 ? clearedOrdersTotal : getOrderSettledDuesAmount(order);
+  const retainedByShop = Math.max(0, totalCollected - totalRefunded - settledDuesTotal);
+
+  const previousDuesOnBill = settledDuesTotal > 0 ? Math.min(otherExtraOnBill, settledDuesTotal) : 0;
+  const extraPaidOnBill = Math.max(0, otherExtraOnBill - previousDuesOnBill);
+
+  const matchesPercentageDiscount =
+    order.discountType === "percentage" &&
+    typeof order.discountValue === "number" &&
+    originalSubtotal > 0 &&
+    Math.abs(
+      Math.round((originalSubtotal * Math.min(100, order.discountValue)) / 100) -
+        originalDiscountAmount,
+    ) <= 1;
+
+  const billBreakdown = buildOrderBillBreakdown({
+    subtotal: originalSubtotal,
+    discountAmount: originalDiscountAmount,
+    discountLabel: matchesPercentageDiscount
+      ? `Discount (${order.discountValue}%)`
+      : "Discount",
+    previousDuesAdded: previousDuesOnBill,
+    extraPaid: extraPaidOnBill,
+    originalBillAmount,
+    replacementUpgrade: replacementUpgradeTotal,
+    replacementDowngrade: replacementDowngradeTotal,
+    returnDeduction: hasReturns ? totalReturnRefundAmount : 0,
+    totalCollected,
+    netAmountPaid,
+    totalRefunded,
+    settledDuesTotal,
+    retainedByShop,
+    netBillAmount,
+    dueAmount,
+    isDue,
+    isRefunded,
+    isConverted,
+  });
 
   return (
     <div
@@ -277,11 +408,11 @@ export function OrderDetailsModal({
             <div className="p-1.5 rounded-[5px] bg-galla-teal-soft text-galla-teal">
               <Receipt className="h-4 w-4" />
             </div>
-            <h1 className="text-[16px] font-bold text-galla-ink">
+            <h1 className="text-[15px] font-bold text-galla-ink">
               Order {formatDisplayNumber(order.id)}
             </h1>
             <StatusPill status={effectiveStatus} />
-            <span className="text-[12px] text-galla-ink-soft hidden md:inline">
+            <span className="text-[13px] text-galla-ink-soft hidden md:inline">
               &bull; {order.type} &bull; {order.time}
             </span>
           </div>
@@ -310,34 +441,40 @@ export function OrderDetailsModal({
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <User className="h-4 w-4 text-galla-teal" />
-                <h2 className="text-[14px] font-bold text-galla-ink uppercase tracking-wider">
+                <h2 className="text-[13px] font-bold text-galla-ink uppercase tracking-wider">
                   Customer Details
                 </h2>
               </div>
-              <div className="text-[12px] text-galla-ink-soft">
+              <div className="text-[13px] text-galla-ink-soft">
                 {order.type}
               </div>
             </div>
 
             <div className="p-4 bg-galla-paper/40 border border-galla-line/70 rounded-[6px] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div className="flex items-center gap-3.5">
-                <div className="h-12 w-12 rounded-full bg-galla-teal-soft border border-galla-teal/30 flex items-center justify-center text-galla-teal font-bold text-[16px] shrink-0">
+                <div className="h-12 w-12 rounded-full bg-galla-teal-soft border border-galla-teal/30 flex items-center justify-center text-galla-teal font-bold text-[15px] shrink-0">
                   {order.customer.slice(0, 1).toUpperCase()}
                 </div>
                 <div>
                   <div className="flex items-center gap-2 flex-wrap">
-                    <span className="font-bold text-[16px] text-galla-ink">
+                    <span className="font-bold text-[15px] text-galla-ink">
                       {order.customer}
                     </span>
                   </div>
                   {order.customerPhone ? (
                     <div className="tabular-nums text-[13px] text-galla-ink-soft mt-0.5 flex items-center gap-1.5">
                       <Phone className="h-3.5 w-3.5 text-galla-teal" />
-                      <span>{formatPhoneNumber(order.customerPhone)}</span>
+                      <span>{order.customerPhone}</span>
                     </div>
                   ) : (
-                    <div className="text-[12px] text-galla-ink-soft/70 italic mt-0.5">
+                    <div className="text-[13px] text-galla-ink-soft/70 italic mt-0.5">
                       No phone number recorded
+                    </div>
+                  )}
+                  {order.customerAddress && (
+                    <div className="text-[13px] text-galla-ink-soft mt-1 flex items-start gap-1.5">
+                      <MapPin className="h-3.5 w-3.5 text-galla-teal shrink-0 mt-0.5" />
+                      <span className="line-clamp-2">{order.customerAddress}</span>
                     </div>
                   )}
                 </div>
@@ -347,7 +484,7 @@ export function OrderDetailsModal({
                 <div className="flex items-center gap-2 shrink-0">
                   <a
                     href={`tel:${order.customerPhone.replace(/\s+/g, "")}`}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[5px] text-[12.5px] font-medium bg-galla-surface text-galla-ink border border-galla-line hover:border-galla-teal hover:text-galla-teal transition-all shadow-2xs"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[5px] text-[13px] font-medium bg-galla-surface text-galla-ink border border-galla-line hover:border-galla-teal hover:text-galla-teal transition-all shadow-2xs"
                     title={`Call ${order.customer}`}
                   >
                     <Phone className="h-3.5 w-3.5 text-galla-teal" />
@@ -358,11 +495,11 @@ export function OrderDetailsModal({
                       href={waUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[5px] text-[12.5px] font-medium bg-emerald-50 text-emerald-800 border border-emerald-300 hover:bg-emerald-100 transition-all shadow-2xs"
-                      title="Open WhatsApp message"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[5px] text-[13px] font-medium bg-emerald-50 text-emerald-800 border border-emerald-300 hover:bg-emerald-100 transition-all shadow-2xs"
+                      title={waTitle}
                     >
                       <MessageSquare className="h-3.5 w-3.5 text-emerald-700" />
-                      <span>WhatsApp</span>
+                      <span>{shouldPrefillMsg ? "WhatsApp Msg" : "WhatsApp"}</span>
                     </a>
                   )}
                 </div>
@@ -374,7 +511,7 @@ export function OrderDetailsModal({
           <section className="bg-galla-surface border border-galla-line rounded-[8px] p-5 shadow-xs space-y-4">
             <div className="flex items-center gap-2">
               <Calendar className="h-4 w-4 text-galla-teal" />
-              <h2 className="text-[14px] font-bold text-galla-ink uppercase tracking-wider">
+              <h2 className="text-[13px] font-bold text-galla-ink uppercase tracking-wider">
                 Timeline &amp; Order Status
               </h2>
             </div>
@@ -384,14 +521,14 @@ export function OrderDetailsModal({
               <div className="p-3.5 bg-galla-paper/30 border border-galla-line rounded-[5px] flex items-start gap-3">
                 <Calendar className="h-4 w-4 text-galla-teal shrink-0 mt-0.5" />
                 <div>
-                  <span className="block text-[12px] font-medium text-galla-ink-soft">
+                  <span className="block text-[13px] font-medium text-galla-ink-soft">
                     Order Placed
                   </span>
                   <span className="text-[13px] font-semibold text-galla-ink mt-0.5 block">
-                    {formatDateTime(order.createdAt) || order.time}
+                    {formatDateTime(order.orderDate || order.createdAt) || order.time}
                   </span>
                   {order.recordedBy && (
-                    <span className="text-[11.5px] text-galla-ink-soft/75 mt-0.5 block capitalize">
+                    <span className="text-[13px] text-galla-ink-soft/75 mt-0.5 block capitalize">
                       Recorded by: {order.recordedBy}
                     </span>
                   )}
@@ -404,14 +541,14 @@ export function OrderDetailsModal({
                   <CheckCircle2 className="h-4 w-4 text-emerald-700 shrink-0 mt-0.5" />
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1.5 flex-wrap">
-                      <span className="block text-[12px] font-semibold text-emerald-900">
+                      <span className="block text-[13px] font-semibold text-emerald-900">
                         {order.scheduledFor
                           ? order.type === "Product sale"
                             ? "Picked Up (Completed)"
                             : "Appointment Slot (Completed)"
                           : "Completed & Settled"}
                       </span>
-                      <span className="text-[10.5px] font-semibold px-1.5 py-0.5 rounded-[4px] bg-emerald-100 text-emerald-800 border border-emerald-300/80">
+                      <span className="text-[13px] font-semibold px-2 py-0.5 rounded-[4px] bg-emerald-100 text-emerald-800 border border-emerald-300/80">
                         Done
                       </span>
                     </div>
@@ -425,10 +562,10 @@ export function OrderDetailsModal({
                   <RotateCcw className="h-4 w-4 text-rose-700 shrink-0 mt-0.5" />
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1.5 flex-wrap">
-                      <span className="block text-[12px] font-semibold text-rose-900">
+                      <span className="block text-[13px] font-semibold text-rose-900">
                         Order Refunded
                       </span>
-                      <span className="text-[10.5px] font-semibold px-1.5 py-0.5 rounded-[4px] bg-rose-100 text-rose-800 border border-rose-300/80">
+                      <span className="text-[13px] font-semibold px-2 py-0.5 rounded-[4px] bg-rose-100 text-rose-800 border border-rose-300/80">
                         Refunded
                       </span>
                     </div>
@@ -463,7 +600,7 @@ export function OrderDetailsModal({
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1.5 flex-wrap">
                       <span
-                        className={`block text-[12px] font-semibold ${(isReplacement && isTomorrow) || isToday
+                        className={`block text-[13px] font-semibold ${(isReplacement && isTomorrow) || isToday
                           ? "text-rose-900"
                           : isOverdue
                             ? "text-red-900"
@@ -479,7 +616,7 @@ export function OrderDetailsModal({
                               : "Appointment Slot"}
                       </span>
                       <span
-                        className={`text-[10.5px] font-semibold px-1.5 py-0.5 rounded-[4px] border ${isReplacement && isTomorrow
+                        className={`text-[13px] font-semibold px-2 py-0.5 rounded-[4px] border ${isReplacement && isTomorrow
                           ? "bg-rose-100 text-rose-800 border-rose-300 font-semibold"
                           : isToday
                             ? "bg-rose-100 text-rose-800 border-rose-300 font-semibold"
@@ -508,10 +645,10 @@ export function OrderDetailsModal({
                   <AlertCircle className="h-4 w-4 text-amber-700 shrink-0 mt-0.5" />
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1.5 flex-wrap">
-                      <span className="block text-[12px] font-semibold text-amber-900">
+                      <span className="block text-[13px] font-semibold text-amber-900">
                         Payment Due
                       </span>
-                      <span className="text-[10.5px] font-semibold px-1.5 py-0.5 rounded-[4px] bg-amber-100 text-amber-800 border border-amber-300/80">
+                      <span className="text-[13px] font-semibold px-2 py-0.5 rounded-[4px] bg-amber-100 text-amber-800 border border-amber-300/80">
                         Pending
                       </span>
                     </div>
@@ -524,7 +661,7 @@ export function OrderDetailsModal({
                 <div className="p-3.5 bg-galla-paper/30 border border-galla-line rounded-[5px] flex items-start gap-3">
                   <Clock className="h-4 w-4 text-galla-teal shrink-0 mt-0.5" />
                   <div className="min-w-0 flex-1">
-                    <span className="block text-[12px] font-medium text-galla-ink-soft">
+                    <span className="block text-[13px] font-medium text-galla-ink-soft">
                       Last Activity
                     </span>
                     <span className="text-[13px] font-semibold text-galla-ink mt-0.5 block">
@@ -537,17 +674,19 @@ export function OrderDetailsModal({
           </section>
 
           {/* Card 3: Items Purchased */}
-          <section className="bg-galla-surface border border-galla-line rounded-[8px] p-5 shadow-xs space-y-4">
-            <div className="flex items-center justify-between">
+          <section className="bg-galla-surface border border-galla-line rounded-[8px] p-5 shadow-xs space-y-3.5">
+            <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <Receipt className="h-4 w-4 text-galla-teal" />
-                <h2 className="text-[14px] font-bold text-galla-ink uppercase tracking-wider">
+                <h2 className="text-[13px] font-semibold text-galla-ink-soft uppercase tracking-wider">
                   Items Purchased ({order.lineItems?.length || (order.itemsSummary ? 1 : 0)})
                 </h2>
               </div>
-              <span className="text-[12px] font-semibold text-galla-ink-soft tabular-nums">
-                {totalUnits} {totalUnits === 1 ? "unit" : "units"} total
-              </span>
+              {totalUnits > (order.lineItems?.length || 1) && (
+                <span className="text-[13px] font-medium text-galla-ink-soft tabular-nums">
+                  {totalUnits} units total
+                </span>
+              )}
             </div>
 
             <div className="border border-galla-line rounded-[6px] overflow-hidden bg-galla-surface">
@@ -576,9 +715,19 @@ export function OrderDetailsModal({
 
                     const isFullyReturned = returnedQty >= item.quantity;
                     const totalHandled = returnedQty + replacedQty;
+                    const usedServiceProducts =
+                      item.itemType === "service" && item.selectedUnits
+                        ? Array.from(
+                            new Set(
+                              item.selectedUnits
+                                .map((u) => cleanProductName(u.productName))
+                                .filter(Boolean),
+                            ),
+                          )
+                        : [];
 
                     return (
-                      <div key={idx} className="p-4 hover:bg-galla-paper/20 transition-colors">
+                      <div key={idx} className="p-4 hover:bg-galla-paper/20 transition-colors text-[13px]">
                         <div className="flex items-start justify-between gap-4">
                           <div className="space-y-1.5 flex-1 min-w-0">
                             <div className="flex items-center gap-2 flex-wrap">
@@ -589,11 +738,11 @@ export function OrderDetailsModal({
                               ) : (
                                 <Scissors className="h-4 w-4 text-purple-600 shrink-0" />
                               )}
-                              <span className={`font-semibold text-[14px] ${isFullyReturned ? "text-galla-ink-soft line-through" : "text-galla-ink"}`}>
+                              <span className={`font-semibold text-[13px] ${isFullyReturned ? "text-galla-ink-soft line-through" : "text-galla-ink"}`}>
                                 {item.name}
                               </span>
                               <span
-                                className={`text-[10.5px] font-semibold uppercase px-1.5 py-0.5 rounded-[4px] border ${item.itemType === "product"
+                                className={`text-[13px] font-medium px-2 py-0.5 rounded-[4px] border capitalize ${item.itemType === "product"
                                   ? "bg-blue-50 text-blue-700 border-blue-200"
                                   : item.itemType === "package"
                                     ? "bg-indigo-50 text-indigo-700 border-indigo-200"
@@ -603,18 +752,17 @@ export function OrderDetailsModal({
                                 {item.itemType}
                               </span>
                               {returnedQty > 0 && (
-                                <span className="text-[11px] font-semibold px-2 py-0.5 rounded-[4px] bg-rose-50 text-rose-700 border border-rose-200">
+                                <span className="text-[13px] font-medium px-2 py-0.5 rounded-[4px] bg-rose-50 text-rose-700 border border-rose-200">
                                   {returnedQty} Returned
                                 </span>
                               )}
                               {replacedQty > 0 && (
-                                <span className="text-[11px] font-semibold px-2 py-0.5 rounded-[4px] bg-blue-50 text-blue-700 border border-blue-200">
+                                <span className="text-[13px] font-medium px-2 py-0.5 rounded-[4px] bg-blue-50 text-blue-700 border border-blue-200">
                                   {replacedQty} Replaced
                                 </span>
                               )}
                               {item.itemType === "product" &&
                                 !isAdvance &&
-                                !isPaidFull &&
                                 item.fulfilled !== false &&
                                 order.status !== "cancelled_refunded" &&
                                 order.status !== "cancelled_converted" &&
@@ -622,77 +770,245 @@ export function OrderDetailsModal({
                                   <button
                                     type="button"
                                     onClick={() => setReturningItemIndex(idx)}
-                                    className="text-[11.5px] font-medium text-rose-600 hover:text-rose-700 bg-rose-50 hover:bg-rose-100 px-2 py-0.5 rounded-[4px] border border-rose-200 transition-colors flex items-center gap-1 cursor-pointer"
+                                    className="text-[13px] font-medium text-rose-600 hover:text-rose-700 bg-rose-50 hover:bg-rose-100 px-2 py-0.5 rounded-[4px] border border-rose-200 transition-colors flex items-center gap-1 cursor-pointer"
                                   >
-                                    <Undo2 className="h-3 w-3" />
+                                    <Undo2 className="h-3.5 w-3.5" />
                                     <span>Return Item</span>
                                   </button>
                                 )}
                             </div>
 
-                            {/* Package Components Breakdown */}
-                            {item.packageDetails?.components && item.packageDetails.components.length > 0 && (
-                              <div className="pl-6 pt-1 space-y-0.5">
-                                <span className="text-[11.5px] font-medium text-galla-ink-soft">
-                                  Includes services:
-                                </span>
-                                <ul className="list-disc list-inside text-[11.5px] text-galla-ink-soft/90 space-y-0.5">
-                                  {item.packageDetails.components.map((comp, cIdx) => (
-                                    <li key={cIdx}>
-                                      {comp.name} ({formatRupee(comp.componentPrice)})
-                                    </li>
-                                  ))}
-                                </ul>
-                              </div>
-                            )}
-
-                            {/* Fulfillment status */}
+                            {/* Fulfillment status for products */}
                             {item.itemType === "product" && (
-                              <div className="pl-6 text-[11.5px]">
+                              <div className="pl-6 text-[13px]">
                                 {item.fulfilled ? (
-                                  <span className="text-emerald-700 font-medium inline-flex items-center gap-1">
-                                    <CheckCircle2 className="h-3.5 w-3.5" /> Delivered / Handed over
+                                  <span className="text-emerald-700 font-medium inline-flex items-center gap-1.5">
+                                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0" /> Delivered
                                   </span>
                                 ) : order.paid >= order.amount ? (
-                                  <span className="text-blue-700 font-medium inline-flex items-center gap-1">
-                                    <Clock className="h-3.5 w-3.5" /> Fully Paid &bull; Delivery Pending (Awaiting Stock Pickup)
+                                  <span className="text-blue-700 font-medium inline-flex items-center gap-1.5">
+                                    <Clock className="h-3.5 w-3.5 shrink-0" /> Paid &bull; Awaiting Stock Pickup
                                   </span>
                                 ) : order.paid > 0 ? (
-                                  <span className="text-amber-800 font-medium inline-flex items-center gap-1">
-                                    <Clock className="h-3.5 w-3.5" /> Advance Received &bull; Delivery Pending
+                                  <span className="text-amber-800 font-medium inline-flex items-center gap-1.5">
+                                    <Clock className="h-3.5 w-3.5 shrink-0" /> Advance Paid &bull; Delivery Pending
                                   </span>
                                 ) : (
-                                  <span className="text-amber-700 font-medium inline-flex items-center gap-1">
-                                    <Clock className="h-3.5 w-3.5" /> Pending Pickup / Backorder
+                                  <span className="text-amber-700 font-medium inline-flex items-center gap-1.5">
+                                    <Clock className="h-3.5 w-3.5 shrink-0" /> Pending Pickup / Backorder
                                   </span>
                                 )}
                               </div>
                             )}
 
-                            {item.itemType === "package" && (
-                              <div className="pl-6 text-[11.5px]">
-                                {item.fulfilled ? (
-                                  <span className="text-emerald-700 font-medium inline-flex items-center gap-1">
-                                    <CheckCircle2 className="h-3.5 w-3.5" /> Package Rendered &bull; Products Deducted
-                                  </span>
-                                ) : (
-                                  <span className="text-indigo-700 font-medium inline-flex items-center gap-1">
-                                    <Clock className="h-3.5 w-3.5" /> Advance Booking &bull; Products deducted on order completion
-                                  </span>
-                                )}
-                              </div>
-                            )}
+                            {/* Package Line Item Display */}
+                            {item.itemType === "package" &&
+                              (() => {
+                                const components =
+                                  item.packageDetails?.components || [];
+                                const selectedUnits = item.selectedUnits || [];
+                                const isExpanded = Boolean(
+                                  expandedPackages[idx],
+                                );
+
+                                // Build clean list of bundled services with staff and product name (no unit numbers)
+                                const servicesList: {
+                                  serviceName: string;
+                                  staffName?: string;
+                                  productName?: string;
+                                }[] = [];
+
+                                if (components.length > 0) {
+                                  components.forEach((comp, cIdx) => {
+                                    // 1. Resolve staff for this component
+                                    const directUnitStaff = selectedUnits.find(
+                                      (u) =>
+                                        (u.serviceId &&
+                                          (comp as any).serviceId &&
+                                          u.serviceId.toString() ===
+                                            (comp as any).serviceId.toString()) ||
+                                        (u.serviceName &&
+                                          comp.name &&
+                                          u.serviceName.trim().toLowerCase() ===
+                                            comp.name.trim().toLowerCase()),
+                                    )?.staffName;
+
+                                    let staff = comp.staffName || directUnitStaff;
+                                    if (staff && staff.includes(",")) {
+                                      const parts = staff.split(",").map((s) => s.trim()).filter(Boolean);
+                                      staff = parts[cIdx] || parts[0];
+                                    } else if (!staff) {
+                                      if (item.staffName && item.staffName.includes(",")) {
+                                        const parts = item.staffName.split(",").map((s) => s.trim()).filter(Boolean);
+                                        staff = parts[cIdx];
+                                      } else if (components.length === 1) {
+                                        staff = item.staffName;
+                                      }
+                                    }
+
+                                    // 2. Resolve matching partial-use product units for this service
+                                    let matchedUnits = selectedUnits.filter(
+                                      (u) =>
+                                        (u.serviceId &&
+                                          (comp as any).serviceId &&
+                                          u.serviceId.toString() ===
+                                            (comp as any).serviceId.toString()) ||
+                                        (u.serviceName &&
+                                          comp.name &&
+                                          u.serviceName.trim().toLowerCase() ===
+                                            comp.name.trim().toLowerCase()),
+                                    );
+
+                                    // If no direct serviceId/serviceName match, match by staffName
+                                    if (matchedUnits.length === 0 && staff) {
+                                      matchedUnits = selectedUnits.filter(
+                                        (u) =>
+                                          u.staffName &&
+                                          u.staffName.trim().toLowerCase() === staff!.trim().toLowerCase(),
+                                      );
+                                    }
+
+                                    // Fallback if exactly 1 unit exists and this is the service matching it (e.g. spa/mask/treatment)
+                                    if (
+                                      matchedUnits.length === 0 &&
+                                      selectedUnits.length === 1 &&
+                                      (/spa|conditioning|mask|facial|treatment|color|colour/i.test(comp.name) ||
+                                        cIdx === components.length - 1)
+                                    ) {
+                                      matchedUnits = [selectedUnits[0]];
+                                    }
+
+                                    const prodNames = Array.from(
+                                      new Set(
+                                        matchedUnits
+                                          .map((u) => cleanProductName(u.productName) || u.productName)
+                                          .filter(Boolean),
+                                      ),
+                                    ).join(", ");
+
+                                    servicesList.push({
+                                      serviceName: comp.name,
+                                      staffName: staff || undefined,
+                                      productName: prodNames || undefined,
+                                    });
+                                  });
+                                } else if (selectedUnits.length > 0) {
+                                  const byService = new Map<string, typeof selectedUnits>();
+                                  selectedUnits.forEach((u) => {
+                                    const sName = u.serviceName || item.name;
+                                    if (!byService.has(sName)) byService.set(sName, []);
+                                    byService.get(sName)!.push(u);
+                                  });
+
+                                  byService.forEach((units, sName) => {
+                                    const rawStaff = units.find((u) => u.staffName)?.staffName || item.staffName;
+                                    let staff = rawStaff;
+                                    if (staff && staff.includes(",")) {
+                                      const parts = staff.split(",").map((s) => s.trim()).filter(Boolean);
+                                      staff = parts[servicesList.length] || parts[0];
+                                    }
+                                    const prods = Array.from(
+                                      new Set(units.map((u) => cleanProductName(u.productName)).filter(Boolean))
+                                    ).join(", ");
+                                    servicesList.push({
+                                      serviceName: sName,
+                                      staffName: staff || undefined,
+                                      productName: prods || undefined,
+                                    });
+                                  });
+                                }
+
+                                return (
+                                  <div className="pl-6 text-[13px] space-y-1.5 pt-0.5">
+                                    {item.fulfilled ? (
+                                      <span className="text-emerald-700 font-medium inline-flex items-center gap-1.5">
+                                        <CheckCircle2 className="h-3.5 w-3.5 shrink-0" /> Package Completed
+                                      </span>
+                                    ) : (
+                                      <span className="text-indigo-700 font-medium inline-flex items-center gap-1.5">
+                                        <Clock className="h-3.5 w-3.5 shrink-0" /> Advance Booking &bull; Products deducted on completion
+                                      </span>
+                                    )}
+
+                                    {servicesList.length > 0 && (
+                                      <div className="pt-0.5">
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            togglePackageExpanded(idx)
+                                          }
+                                          className="inline-flex items-center gap-1 text-[13px] font-semibold text-galla-teal hover:underline cursor-pointer py-0.5"
+                                        >
+                                          {isExpanded ? (
+                                            <ChevronUp className="h-3.5 w-3.5" />
+                                          ) : (
+                                            <ChevronDown className="h-3.5 w-3.5" />
+                                          )}
+                                          <span>
+                                            {isExpanded
+                                              ? "Hide Included Services"
+                                              : `Included Services (${servicesList.length})`}
+                                          </span>
+                                        </button>
+
+                                        {isExpanded && (
+                                          <div className="mt-1.5 space-y-1.5 border border-galla-line/60 rounded-[6px] p-3 bg-galla-paper/30 animate-in fade-in-50">
+                                            {servicesList.map((svc, sIdx) => (
+                                              <div
+                                                key={sIdx}
+                                                className="text-[13px] py-1 border-b border-galla-line/40 last:border-0 space-y-0.5"
+                                              >
+                                                <div className="font-semibold text-galla-ink">
+                                                  {svc.serviceName}
+                                                </div>
+                                                {(svc.staffName || svc.productName) && (
+                                                  <div className="flex items-center gap-x-4 gap-y-0.5 text-galla-ink-soft flex-wrap">
+                                                    {svc.staffName && (
+                                                      <span>
+                                                        Staff: <span className="font-medium text-galla-ink">{svc.staffName}</span>
+                                                      </span>
+                                                    )}
+                                                    {svc.productName && (
+                                                      <span>
+                                                        Product: <span className="font-medium text-galla-ink">{svc.productName}</span>
+                                                      </span>
+                                                    )}
+                                                  </div>
+                                                )}
+                                              </div>
+                                            ))}
+                                          </div>
+                                        )}
+                                      </div>
+                                    )}
+                                  </div>
+                                );
+                              })()}
 
                             {item.itemType === "service" && (
-                              <div className="pl-6 text-[11.5px]">
+                              <div className="pl-6 text-[13px] space-y-1 pt-0.5">
                                 {item.fulfilled ? (
-                                  <span className="text-emerald-700 font-medium inline-flex items-center gap-1">
-                                    <CheckCircle2 className="h-3.5 w-3.5" /> Service Rendered
+                                  <span className="text-emerald-700 font-medium inline-flex items-center gap-1.5">
+                                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0" /> Service Completed
                                   </span>
                                 ) : (
-                                  <span className="text-purple-700 font-medium inline-flex items-center gap-1">
-                                    <Clock className="h-3.5 w-3.5" /> Advance Booking &bull; Consumed products deducted on completion
+                                  <span className="text-purple-700 font-medium inline-flex items-center gap-1.5">
+                                    <Clock className="h-3.5 w-3.5 shrink-0" /> Advance Booking &bull; Products deducted on completion
                                   </span>
+                                )}
+                                {(item.staffName || usedServiceProducts.length > 0) && (
+                                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-galla-ink-soft">
+                                    {item.staffName && (
+                                      <span>
+                                        Staff: <span className="font-medium text-galla-ink">{item.staffName}</span>
+                                      </span>
+                                    )}
+                                    {usedServiceProducts.length > 0 && (
+                                      <span>
+                                        Product Used: <span className="font-medium text-galla-ink">{usedServiceProducts.join(", ")}</span>
+                                      </span>
+                                    )}
+                                  </div>
                                 )}
                               </div>
                             )}
@@ -702,27 +1018,31 @@ export function OrderDetailsModal({
                             <div className="text-[15px] font-bold text-galla-ink tabular-nums">
                               {formatRupee(item.unitPrice * (item.quantity || 1))}
                             </div>
-                            <div className="text-[11.5px] text-galla-ink-soft tabular-nums mt-0.5">
-                              {item.quantity} &times; {formatRupee(item.unitPrice)}
-                            </div>
+                            {(item.quantity || 1) > 1 && (
+                              <div className="text-[13px] text-galla-ink-soft tabular-nums mt-0.5">
+                                {item.quantity} &times; {formatRupee(item.unitPrice)}
+                              </div>
+                            )}
                           </div>
                         </div>
                       </div>
                     );
                   })}
 
-                  {/* Subtotal row */}
-                  <div className="px-5 py-3.5 bg-galla-paper/70 border-t border-galla-line flex items-center justify-between">
-                    <span className="text-[13px] font-semibold text-galla-ink">
-                      Items Subtotal ({order.lineItems.length} {order.lineItems.length === 1 ? "Item" : "Items"} &bull; {totalUnits} {totalUnits === 1 ? "Unit" : "Units"})
-                    </span>
-                    <span className="text-[15px] font-bold text-galla-ink tabular-nums">
-                      {formatRupee(originalSubtotal)}
-                    </span>
-                  </div>
+                  {/* Subtotal footer only when multiple line items exist */}
+                  {order.lineItems.length > 1 && (
+                    <div className="px-4 py-3 bg-galla-paper/70 border-t border-galla-line flex items-center justify-between">
+                      <span className="text-[13px] font-semibold text-galla-ink">
+                        Items Subtotal ({order.lineItems.length} Items &bull; {totalUnits} {totalUnits === 1 ? "Unit" : "Units"})
+                      </span>
+                      <span className="text-[15px] font-bold text-galla-ink tabular-nums">
+                        {formatRupee(originalSubtotal)}
+                      </span>
+                    </div>
+                  )}
                 </div>
               ) : (
-                <div className="p-5 text-[13px] text-galla-ink-soft">
+                <div className="p-4 text-[13px] text-galla-ink-soft">
                   {order.itemsSummary ? (
                     <div className="flex items-center justify-between">
                       <span className="font-semibold text-galla-ink">{order.itemsSummary}</span>
@@ -744,7 +1064,7 @@ export function OrderDetailsModal({
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
                   <RotateCcw className="h-4 w-4 text-rose-700" />
-                  <h2 className="text-[14px] font-bold text-rose-950 uppercase tracking-wider">
+                  <h2 className="text-[13px] font-bold text-rose-950 uppercase tracking-wider">
                     Item Returns &amp; Replacements ({order.returns!.length})
                   </h2>
                 </div>
@@ -754,7 +1074,7 @@ export function OrderDetailsModal({
                 {order.returns!.map((ret, rIdx) => (
                   <div
                     key={rIdx}
-                    className="p-3.5 bg-rose-50/40 rounded-[5px] border border-rose-200/70 text-[12px] space-y-1.5"
+                    className="p-3.5 bg-rose-50/40 rounded-[5px] border border-rose-200/70 text-[13px] space-y-1.5"
                   >
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-2">
@@ -762,7 +1082,7 @@ export function OrderDetailsModal({
                           {ret.quantity}x {ret.productName}
                         </span>
                         <span
-                          className={`text-[10.5px] font-semibold px-1.5 py-0.5 rounded-[4px] border ${ret.returnCondition === "defective_dealer_claim"
+                          className={`text-[13px] font-semibold px-2 py-0.5 rounded-[4px] border ${ret.returnCondition === "defective_dealer_claim"
                             ? "bg-rose-50 text-rose-700 border-rose-200"
                             : "bg-emerald-50 text-emerald-800 border-emerald-200"
                             }`}
@@ -770,12 +1090,12 @@ export function OrderDetailsModal({
                           {ret.returnCondition === "defective_dealer_claim" ? "Defective" : "Good (Restocked)"}
                         </span>
                       </div>
-                      <span className="tabular-nums text-[11.5px] text-galla-ink-soft">
+                      <span className="tabular-nums text-[13px] text-galla-ink-soft">
                         {ret.returnedAt ? formatDateTime(ret.returnedAt) : ""}
                       </span>
                     </div>
 
-                    <div className="flex items-center gap-2 flex-wrap text-[11.5px] text-galla-ink-soft">
+                    <div className="flex items-center gap-2 flex-wrap text-[13px] text-galla-ink-soft">
                       <span>
                         Resolution:{" "}
                         <strong className="text-galla-ink font-semibold">
@@ -804,15 +1124,13 @@ export function OrderDetailsModal({
                       {ret.restockLocation && (
                         <span>
                           &bull; Restock:{" "}
-                          <span className="text-galla-ink font-medium">
-                            {ret.restockLocation === "sellStock" ? "Retail Shelf" : "Salon Use"}
-                          </span>
+                          <span className="text-galla-ink font-medium">Inventory</span>
                         </span>
                       )}
                     </div>
 
                     {ret.notes && (
-                      <div className="text-[11.5px] text-galla-ink-soft/80 italic pt-1 border-t border-rose-200/50 whitespace-pre-wrap break-words">
+                      <div className="text-[13px] text-galla-ink-soft/80 italic pt-1 border-t border-rose-200/50 whitespace-pre-wrap break-words">
                         &ldquo;{formatNoteDisplay(ret.notes)}&rdquo;
                       </div>
                     )}
@@ -836,8 +1154,17 @@ export function OrderDetailsModal({
                 </span>
               </div>
 
+              {settledDuesTotal > 0 && (
+                <div className="flex items-center justify-between text-[13px] text-amber-900 font-semibold pt-1.5 border-t border-rose-200/60">
+                  <span>Applied to Previous Dues:</span>
+                  <span className="tabular-nums font-bold text-amber-800">
+                    {formatRupee(settledDuesTotal)}
+                  </span>
+                </div>
+              )}
+
               {retainedByShop > 0 && (
-                <div className="flex items-center justify-between text-[12.5px] text-emerald-800 font-semibold pt-1.5 border-t border-rose-200/60">
+                <div className="flex items-center justify-between text-[13px] text-emerald-800 font-semibold pt-1.5 border-t border-rose-200/60">
                   <span className="inline-flex items-center gap-1">
                     <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
                     <span>Retained by Shop (Charge / Fee):</span>
@@ -849,7 +1176,7 @@ export function OrderDetailsModal({
               )}
 
               {order.refundReason && (
-                <div className="text-[12px] text-rose-800 pt-1">
+                <div className="text-[13px] text-rose-800 pt-1">
                   Reason: {order.refundReason}
                 </div>
               )}
@@ -857,17 +1184,32 @@ export function OrderDetailsModal({
           )}
 
           {/* Card 6: Order Notes & Settlement Memo */}
-          {order.notes && (
-            <section className="bg-amber-50/50 border border-amber-200/80 rounded-[8px] p-5 shadow-xs space-y-1.5 text-[12.5px] text-amber-950">
+          {(order.notes || clearedOrders.length > 0) && (
+            <section className="bg-amber-50/50 border border-amber-200/80 rounded-[8px] p-5 shadow-xs space-y-2 text-[13px] text-amber-950">
               <div className="flex items-center gap-2">
                 <FileText className="h-4 w-4 text-amber-700 shrink-0" />
-                <h2 className="text-[14px] font-bold text-amber-950 uppercase tracking-wider">
+                <h2 className="text-[13px] font-bold text-amber-950 uppercase tracking-wider">
                   Notes &amp; Settlement Memo
                 </h2>
               </div>
-              <p className="pt-1 text-galla-ink leading-relaxed whitespace-pre-wrap break-words">
-                {formatNoteDisplay(order.notes)}
-              </p>
+              {order.notes && (
+                <p className="pt-1 text-galla-ink leading-relaxed whitespace-pre-wrap break-words">
+                  {formatNoteDisplay(order.notes)}
+                </p>
+              )}
+              {clearedOrders.length > 0 && !order.notes?.includes("Includes previous dues:") && (
+                <div className="pt-1 text-galla-ink">
+                  <span className="font-semibold text-amber-900">Settled Previous Dues: </span>
+                  <span className="font-medium text-galla-ink">
+                    {clearedOrders
+                      .map(
+                        (co) =>
+                          `#${formatDisplayNumber(co.id)}${co.amount ? ` (${formatRupee(co.amount)})` : ""}`,
+                      )
+                      .join(", ")}
+                  </span>
+                </div>
+              )}
             </section>
           )}
         </main>
@@ -875,7 +1217,7 @@ export function OrderDetailsModal({
         {/* ====================================================== */}
         {/* RIGHT COLUMN: BILL SUMMARY, PAYMENTS & ACTIONS         */}
         {/* ====================================================== */}
-        <aside className="bg-galla-surface border border-galla-line rounded-[8px] shadow-xs overflow-hidden flex flex-col lg:sticky lg:top-[68px] lg:max-h-[calc(100vh-92px)] order-2">
+        <aside className="bg-galla-surface border border-galla-line rounded-[8px] shadow-xs overflow-hidden flex flex-col lg:sticky lg:top-[68px] lg:max-h-[calc(100dvh-84px)] order-2">
           {/* Summary Header */}
           <div className="p-4 border-b border-galla-line/60 flex items-center justify-between shrink-0">
             <div className="flex items-center gap-2">
@@ -886,139 +1228,99 @@ export function OrderDetailsModal({
           </div>
 
           {/* Scrollable Summary Body */}
-          <div className="flex-1 overflow-y-auto p-4 space-y-4">
+          <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-5">
             {/* Financial Breakdown */}
             <div className="space-y-2 text-[13px]">
-              <span className="block text-[12px] font-semibold text-galla-ink-soft border-b border-galla-line/60 pb-1.5 uppercase tracking-wider">
+              <span className="block text-[13px] font-semibold text-galla-ink-soft border-b border-galla-line/60 pb-1.5 uppercase tracking-wider">
                 Financial Breakdown
               </span>
 
-              {/* 1. Subtotal */}
-              <div className="flex justify-between text-galla-ink-soft">
-                <span>Items Subtotal</span>
-                <span className="tabular-nums font-medium text-galla-ink">
-                  {formatRupee(originalSubtotal)}
-                </span>
-              </div>
+              {billBreakdown.rows.map((row, idx) => {
+                const labelToneClass =
+                  row.tone === "emerald"
+                    ? "text-emerald-700 font-medium"
+                    : row.tone === "amber"
+                      ? "text-amber-800 font-medium"
+                      : row.tone === "rose"
+                        ? "text-rose-700 font-medium"
+                        : row.tone === "muted"
+                          ? "text-galla-ink-soft"
+                          : "text-galla-ink";
+                const valueToneClass =
+                  row.tone === "emerald"
+                    ? "text-emerald-700 font-semibold"
+                    : row.tone === "amber"
+                      ? "text-amber-800 font-semibold"
+                      : row.tone === "rose"
+                        ? "text-rose-700 font-semibold"
+                        : row.bold
+                          ? "text-galla-ink font-semibold"
+                          : "text-galla-ink font-medium";
 
-              {/* 2. Discount */}
-              {originalDiscountAmount > 0 && (
-                <div className="flex justify-between text-emerald-700 font-medium">
-                  <span>
-                    Discount {order.discountType === "percentage" ? `(${order.discountValue}%)` : ""}
-                  </span>
-                  <span className="tabular-nums font-semibold">
-                    - {formatRupee(originalDiscountAmount)}
-                  </span>
-                </div>
-              )}
-
-              {/* Extra paid */}
-              {extraOnBill > 0 && (
-                <div className="flex justify-between text-emerald-700 font-medium">
-                  <span>Extra Paid</span>
-                  <span className="tabular-nums font-semibold">+{formatRupee(extraOnBill)}</span>
-                </div>
-              )}
-
-              {/* 3. Total Bill Amount */}
-              <div className="flex justify-between items-center pt-2 border-t border-galla-line text-[15px] font-bold text-galla-ink">
-                <span>Total Bill Amount</span>
-                <span className="tabular-nums text-galla-ink">
-                  {formatRupee(originalBillAmount)}
-                </span>
-              </div>
-
-              {/* 4. Returns Deduction if any */}
-              {hasReturns && totalReturnRefundAmount > 0 && (
-                <div className="space-y-1.5 pt-1.5 border-t border-dashed border-rose-200">
-                  <div className="flex justify-between text-rose-700 font-medium">
-                    <span className="flex items-center gap-1">
-                      <RotateCcw className="h-3 w-3" />
-                      <span>Returned Items Deduction</span>
+                return (
+                  <div
+                    key={`${row.label}-${idx}`}
+                    className={`flex justify-between items-baseline gap-3 text-[13px] ${
+                      row.dividerBefore ? "pt-2 mt-1 border-t border-galla-line/70" : ""
+                    }`}
+                  >
+                    <span className={`${labelToneClass} ${row.bold ? "font-semibold" : ""}`}>
+                      {row.label}
                     </span>
-                    <span className="tabular-nums font-semibold">
-                      - {formatRupee(totalReturnRefundAmount)}
+                    <span className={`tabular-nums shrink-0 ${valueToneClass}`}>
+                      {row.value}
                     </span>
                   </div>
+                );
+              })}
 
-                  <div className="flex justify-between text-[13px] font-semibold text-galla-ink pt-1 border-t border-galla-line/40">
-                    <span>Reduced Net Bill</span>
-                    <span className="tabular-nums font-bold text-galla-teal">
-                      {formatRupee(netBillAmount)}
-                    </span>
-                  </div>
-                </div>
-              )}
+              {/* Primary Highlighted Outcome (single larger size: 15px bold) */}
+              {(() => {
+                const h = billBreakdown.highlight;
+                const highlightToneClass =
+                  h.tone === "emerald"
+                    ? "text-emerald-800"
+                    : h.tone === "amber"
+                      ? "text-amber-900"
+                      : h.tone === "rose"
+                        ? "text-rose-700"
+                        : "text-galla-ink";
+                const boxClass = h.boxed
+                  ? h.tone === "emerald"
+                    ? "bg-emerald-50/70 px-3 py-2 rounded-[6px] border border-emerald-200/80"
+                    : h.tone === "amber"
+                      ? "bg-amber-50/70 px-3 py-2 rounded-[6px] border border-amber-200/80"
+                      : "bg-galla-paper/60 px-3 py-2 rounded-[6px] border border-galla-line"
+                  : billBreakdown.rows.length > 0
+                    ? "pt-2.5 mt-1 border-t border-galla-line"
+                    : "pt-1";
 
-              {/* 5. Payments & Due / Settled */}
-              {isRefunded ? (
-                <div className="space-y-1.5 pt-2 border-t border-galla-line/60">
-                  <div className="flex justify-between text-galla-ink font-medium">
-                    <span className="flex items-center gap-1.5">
-                      <Wallet className="h-3.5 w-3.5 text-galla-ink-soft" />
-                      <span>Amount Collected</span>
-                    </span>
-                    <span className="tabular-nums font-medium">{formatRupee(totalCollected)}</span>
+                return (
+                  <div
+                    className={`flex justify-between items-baseline gap-3 text-[15px] font-bold ${highlightToneClass} ${boxClass}`}
+                  >
+                    <span>{h.label}</span>
+                    <span className="tabular-nums shrink-0">{h.value}</span>
                   </div>
-                  <div className="flex justify-between text-rose-700 font-semibold">
-                    <span className="flex items-center gap-1.5">
-                      <Undo2 className="h-3.5 w-3.5" />
-                      <span>Total Refunded</span>
-                    </span>
-                    <span className="tabular-nums font-bold">- {formatRupee(totalRefunded)}</span>
-                  </div>
-                  {retainedByShop > 0 && (
-                    <div className="flex justify-between text-emerald-800 font-semibold bg-emerald-50/70 p-2 rounded-[5px] border border-emerald-200/80">
-                      <span>Retained Charge / Fee</span>
-                      <span className="tabular-nums font-bold">+{formatRupee(retainedByShop)}</span>
-                    </div>
+                );
+              })()}
+
+              {billBreakdown.statusNote && (
+                <div
+                  className={`flex items-center gap-1.5 text-[13px] pt-0.5 ${
+                    billBreakdown.statusNote.tone === "emerald"
+                      ? "text-emerald-700 font-medium"
+                      : billBreakdown.statusNote.tone === "amber"
+                        ? "text-amber-800 font-medium"
+                        : billBreakdown.statusNote.tone === "rose"
+                          ? "text-rose-700 font-medium"
+                          : "text-galla-ink-soft"
+                  }`}
+                >
+                  {billBreakdown.statusNote.tone === "emerald" && (
+                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
                   )}
-                </div>
-              ) : isDue ? (
-                <div className="space-y-1.5 pt-2 border-t border-galla-line/60">
-                  <div className="flex justify-between text-emerald-700 font-medium">
-                    <span className="flex items-center gap-1.5">
-                      <Wallet className="h-3.5 w-3.5" />
-                      <span>Amount Paid</span>
-                      {order.paymentMode && (
-                        <span className="text-[10.5px] font-medium px-1.5 py-0.2 rounded-[4px] bg-galla-paper text-galla-ink-soft border border-galla-line/60 uppercase">
-                          {order.paymentMode}
-                        </span>
-                      )}
-                    </span>
-                    <span className="tabular-nums font-bold">{formatRupee(netAmountPaid)}</span>
-                  </div>
-
-                  <div className="flex justify-between items-center text-[15px] text-rose-700 font-bold pt-1.5 border-t border-rose-200">
-                    <span className="flex items-center gap-1.5">
-                      <AlertCircle className="h-4 w-4 shrink-0 text-rose-600" />
-                      <span>Balance Due</span>
-                    </span>
-                    <span className="tabular-nums font-bold text-rose-700">
-                      {formatRupee(dueAmount)}
-                    </span>
-                  </div>
-                </div>
-              ) : (
-                <div className="space-y-1.5 pt-2 border-t border-galla-line/60">
-                  <div className="flex justify-between text-emerald-700 font-medium">
-                    <span className="flex items-center gap-1.5">
-                      <Wallet className="h-3.5 w-3.5" />
-                      <span>Amount Paid</span>
-                    </span>
-                    <span className="tabular-nums font-bold">
-                      {formatRupee(netAmountPaid || (hasReturns ? netBillAmount : originalBillAmount))}
-                    </span>
-                  </div>
-
-                  <div className="flex justify-between text-[13px] text-emerald-800 font-semibold pt-1 border-t border-emerald-200">
-                    <span className="flex items-center gap-1">
-                      <CheckCircle2 className="h-4 w-4 text-emerald-600" />
-                      <span>Settlement Status</span>
-                    </span>
-                    <span>Fully Settled (₹0 Due)</span>
-                  </div>
+                  <span>{billBreakdown.statusNote.text}</span>
                 </div>
               )}
             </div>
@@ -1072,7 +1374,7 @@ export function OrderDetailsModal({
 
               return (
                 <div className="pt-2 border-t border-galla-line/60 space-y-2">
-                  <span className="text-[12px] font-semibold text-galla-ink-soft block uppercase tracking-wider">
+                  <span className="text-[11.5px] font-semibold text-galla-ink-soft block uppercase tracking-wider">
                     Payment History ({combinedPayments.length})
                   </span>
                   <div className="space-y-1.5">
@@ -1084,27 +1386,27 @@ export function OrderDetailsModal({
                           key={pIdx}
                           className="bg-galla-paper/30 rounded-[5px] border border-galla-line/60 flex flex-col overflow-hidden"
                         >
-                          <div className="flex items-center justify-between text-[12px] px-3 py-2 text-galla-ink-soft">
-                            <div className="flex items-center gap-2">
+                          <div className="flex items-center justify-between gap-2 text-[12px] px-2.5 py-1.5 text-galla-ink-soft">
+                            <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
                               <span
-                                className={`text-[10.5px] font-semibold px-1.5 py-0.5 rounded-[4px] border shrink-0 ${badge.style}`}
+                                className={`text-[10.5px] font-semibold px-1.5 py-0.2 rounded-[4px] border shrink-0 ${badge.style}`}
                               >
                                 {badge.label}
                               </span>
-                              <span>
+                              <span className="truncate">
                                 <strong className={isRefund ? "text-rose-700 font-semibold" : "text-galla-ink font-semibold"}>
-                                  {formatRupee(p.amount)}
-                                </strong> via{" "}
-                                <span className="uppercase font-medium text-galla-ink">{p.mode}</span>
+                                  {isRefund ? formatRupee(-Math.abs(p.amount)) : formatRupee(p.amount)}
+                                </strong>{" "}
+                                via <span className="uppercase font-medium text-galla-ink">{p.mode}</span>
                                 {p.recordedBy ? ` (${p.recordedBy})` : ""}
                               </span>
                             </div>
-                            <span className="tabular-nums text-[11px] text-galla-ink-soft/75">
+                            <span className="tabular-nums text-[10.5px] text-galla-ink-soft/75 shrink-0">
                               {formatDateTime(p.recordedAt)}
                             </span>
                           </div>
                           {p.notes && (
-                            <div className="px-3 pb-2 pt-0.5 text-[11px] text-galla-ink-soft/80 bg-galla-paper/50 whitespace-pre-wrap break-words">
+                            <div className="px-2.5 pb-1.5 pt-0.5 text-[11px] text-galla-ink-soft/80 bg-galla-paper/50 whitespace-pre-wrap break-words">
                               {formatNoteDisplay(p.notes)}
                             </div>
                           )}
@@ -1120,12 +1422,12 @@ export function OrderDetailsModal({
           {/* Sidebar Footer Actions */}
           <div className="p-4 border-t border-galla-line/60 bg-galla-surface space-y-2.5 shrink-0">
             {/* Status notice */}
-            <div className="text-[11.5px] text-galla-ink-soft">
+            <div className="text-[13px] text-galla-ink-soft">
               {isDue ? (
                 <span className="text-amber-800 font-medium">
                   Customer has {formatRupee(dueAmount)} remaining due
                   {!isScheduledDateArrived && order.scheduledFor && (
-                    <span className="text-[11px] text-galla-ink-soft/80 block font-normal">
+                    <span className="text-[13px] text-galla-ink-soft/80 block font-normal">
                       Settle available on {isDue && !hasPendingDelivery ? "due date" : order.type === "Product sale" ? "pickup day" : "appointment day"} ({formatBookingDate(order.scheduledFor)})
                     </span>
                   )}
@@ -1146,7 +1448,7 @@ export function OrderDetailsModal({
                 onClick={() => {
                   onOpenSettle(order);
                 }}
-                className="w-full py-3 rounded-[5px] bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-[14px] shadow-sm transition-all cursor-pointer flex items-center justify-center gap-2"
+                className="w-full py-3 rounded-[5px] bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-[13px] shadow-sm transition-all cursor-pointer flex items-center justify-center gap-2"
               >
                 <CheckCircle2 className="h-4 w-4" />
                 <span>Settle Due ({formatRupee(dueAmount)})</span>
@@ -1159,7 +1461,7 @@ export function OrderDetailsModal({
                 onClick={() => {
                   onOpenSettle(order);
                 }}
-                className="w-full py-3 rounded-[5px] bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-[14px] shadow-sm transition-all cursor-pointer flex items-center justify-center gap-2"
+                className="w-full py-3 rounded-[5px] bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-[13px] shadow-sm transition-all cursor-pointer flex items-center justify-center gap-2"
               >
                 <CheckCircle2 className="h-4 w-4" />
                 <span>Deliver &amp; Complete Order</span>
@@ -1168,7 +1470,7 @@ export function OrderDetailsModal({
 
             {/* Action Buttons Row */}
             <div className="flex items-center gap-2">
-              {(isAdvance || isPaidFull || isDue || isReplacement) && onOpenReschedule && (
+              {(isAdvance || isDue || isReplacement) && onOpenReschedule && (
                 <button
                   type="button"
                   onClick={() => {
@@ -1203,7 +1505,7 @@ export function OrderDetailsModal({
               <button
                 type="button"
                 onClick={onClose}
-                className={`${((isAdvance || isPaidFull || isDue || isReplacement) && onOpenReschedule) ||
+                className={`${((isAdvance || isDue || isReplacement) && onOpenReschedule) ||
                   (canOrderBeRefunded(order) && onOpenRefund)
                   ? "flex-1"
                   : "w-full"
@@ -1212,11 +1514,50 @@ export function OrderDetailsModal({
                 Close
               </button>
             </div>
+
+            {/* 24-Hour Edit & Delete Controls */}
+            {(() => {
+              const canEdit = Boolean(onOpenEdit && canOrderBeModified24h(order).allowed);
+              const canDel = Boolean(onOpenDelete && canOrderBeDeleted24h(order).allowed);
+              if (!canEdit && !canDel) return null;
+
+              return (
+                <div className="flex items-center gap-2 pt-2 border-t border-galla-line/60">
+                  {canEdit && onOpenEdit && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onOpenEdit(order);
+                      }}
+                      className="flex-1 py-2 px-2.5 rounded-[5px] border border-galla-line bg-galla-paper/50 hover:bg-galla-paper text-galla-ink font-sans font-medium text-[13px] transition-colors flex items-center justify-center gap-1.5 cursor-pointer shadow-2xs"
+                    >
+                      <Pencil className="h-3.5 w-3.5 text-galla-teal" />
+                      <span>Edit Order (24h)</span>
+                    </button>
+                  )}
+                  {canDel && onOpenDelete && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onOpenDelete(order);
+                      }}
+                      className={`${canEdit ? "" : "flex-1 "}py-2 px-3 rounded-[5px] border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 font-sans font-medium text-[13px] transition-colors flex items-center justify-center gap-1.5 cursor-pointer shadow-2xs`}
+                      title="Void / Delete Order"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      <span>{canEdit ? "Delete" : "Delete Order (24h)"}</span>
+                    </button>
+                  )}
+                </div>
+              );
+            })()}
           </div>
         </aside>
       </div>
 
-      {returningItemIndex !== null && order.lineItems && !isAdvance && !isPaidFull && (
+      {returningItemIndex !== null && order.lineItems && !isAdvance && (
         <ReturnCustomerOrderItemModal
           isOpen={returningItemIndex !== null}
           onClose={() => setReturningItemIndex(null)}

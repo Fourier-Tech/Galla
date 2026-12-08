@@ -1,6 +1,5 @@
 export type OrderStatus =
   | "completed"
-  | "paid_full"
   | "fulfilled"
   | "advance_paid"
   | "cancelled_refunded"
@@ -19,14 +18,30 @@ export interface DashboardOrderLineItem {
   name: string;
   itemType: "product" | "service" | "package";
   itemId?: string;
+  originalUnitPrice?: number;
   unitPrice: number;
   quantity: number;
   discount?: number;
   finalPrice: number;
   fulfilled?: boolean;
+  staffName?: string;
+  selectedUnits?: {
+    productId: string;
+    productName?: string;
+    unitNumber: number;
+    unitId?: string;
+    staffName?: string;
+    serviceId?: string;
+    serviceName?: string;
+  }[];
   packageDetails?: {
     isCustomized?: boolean;
-    components?: { name: string; componentPrice: number }[];
+    components?: {
+      name: string;
+      componentPrice: number;
+      staffName?: string;
+      serviceId?: string;
+    }[];
   };
   returnedQuantity?: number;
   replacedQuantity?: number;
@@ -102,6 +117,8 @@ export interface DashboardOrder {
   scheduledFor?: string;
   scheduledTime?: string;
   customerPhone?: string;
+  customerAddress?: string;
+  orderDate?: string;
   subtotal?: number;
   discountType?: "flat" | "percentage";
   discountValue?: number;
@@ -111,20 +128,45 @@ export interface DashboardOrder {
   payments?: DashboardOrderPayment[];
   returns?: DashboardOrderReturn[];
   recordedBy?: "owner" | "staff";
+  isDeleted?: boolean;
+  canEditOrDelete?: boolean;
+  clearedDues?: {
+    id: string;
+    amount: number;
+  }[];
 }
+
+export interface DashboardProductUnitRecord {
+  id: string;
+  unitNumber: number;
+  status?: "open" | "closed" | "defective";
+  openedAt: string;
+  closedAt?: string;
+  purchaseCost: number;
+  customerCount: number;
+  attributedRevenue?: number;
+  attributedOneTimeCost?: number;
+  notes?: string;
+}
+
+export type DashboardOpenUnit = DashboardProductUnitRecord;
 
 export interface DashboardProduct {
   id: number | string;
   name: string;
   category?: string;
+  stock?: number;
+  inUse?: number;
   sell: number;
   use: number;
+  openUnits?: DashboardOpenUnit[];
   defectiveStock: number;
   price: number;
   purchaseCost?: number;
   lowStockThreshold?: number;
   description?: string;
   barcode?: string;
+  hsnCode?: string;
   expiryDate?: string;
   expiryNotifiedAt?: string;
   isActive?: boolean;
@@ -136,12 +178,14 @@ export interface DashboardCustomer {
   name: string;
   email?: string;
   gender?: "female" | "male" | "other";
+  address?: string;
   notes?: string;
   visits: number;
   lastVisit: string;
   lastVisitRaw?: string;
   totalSpent?: number;
   outstandingDue?: number;
+  isFavorite?: boolean;
   createdAt?: string;
 }
 
@@ -153,6 +197,7 @@ export interface DashboardExpense {
   category: "Inventory purchase" | "Day-to-day" | "Salary" | "Rent" | "Refund";
   time: string;
   isToday?: boolean;
+  isSameDay?: boolean;
   notes?: string;
   createdAt?: string;
   paymentMode?: string;
@@ -170,6 +215,8 @@ export interface DashboardSalonProfile {
   email: string;
   phone: string;
   address: string;
+  gstin?: string;
+  stateCode?: string;
   profileImageUrl?: string;
   profileImagePublicId?: string;
   status: string;
@@ -182,6 +229,7 @@ export interface DashboardServiceProductItem {
   name: string;
   quantity: number;
   unitCost?: number;
+  usageType?: "one_time" | "partial";
 }
 
 export interface DashboardService {
@@ -234,13 +282,28 @@ export type UserRole = "owner" | "staff" | "admin";
 export interface DashboardPurchaseOrderItem {
   productId: string;
   productName: string;
+  hsnCode?: string;
   quantityForSell: number;
   quantityForUse: number;
   purchaseCost: number;
+  basePurchaseCost?: number;
+  gstPercent?: number;
+  gstIncluded?: boolean;
+  taxableAmount?: number;
+  gstAmount?: number;
+  cgstPercent?: number;
+  cgstAmount?: number;
+  sgstPercent?: number;
+  sgstAmount?: number;
+  igstPercent?: number;
+  igstAmount?: number;
+  gstTaxType?: "cgst_sgst" | "igst" | "none";
   expectedSellPrice: number;
   itemTotalCost: number;
   returnedQuantity?: number;
   replacedQuantity?: number;
+  isReplacement?: boolean;
+  originalPoId?: string;
 }
 
 export interface DashboardPurchaseOrderPayment {
@@ -305,6 +368,23 @@ export interface DashboardCustomerReplacement {
   updatedAt: string;
 }
 
+export interface DashboardPurchaseOrderGstBreakdown {
+  supplyType: "intra_state" | "inter_state";
+  usesUtgst?: boolean;
+  salonGstin?: string;
+  salonStateCode?: string;
+  salonStateName?: string;
+  supplierGstin?: string;
+  supplierStateCode?: string;
+  supplierStateName?: string;
+  determinationReason?: string;
+  totalTaxableAmount: number;
+  totalCgstAmount: number;
+  totalSgstAmount: number;
+  totalIgstAmount: number;
+  totalGstAmount: number;
+}
+
 export interface DashboardPurchaseOrder {
   id: string;
   purchaseOrderNumber: string;
@@ -312,10 +392,12 @@ export interface DashboardPurchaseOrder {
   supplierName: string;
   supplierPhone?: string;
   supplierCompany?: string;
+  supplierGstin?: string;
   itemsCount: number;
   items?: DashboardPurchaseOrderItem[];
   payments?: DashboardPurchaseOrderPayment[];
   returns?: DashboardPurchaseOrderReturn[];
+  gstBreakdown?: DashboardPurchaseOrderGstBreakdown;
   totalAmount: number;
   amountPaid: number;
   ledgerAdjustment?: number;
@@ -326,7 +408,7 @@ export interface DashboardPurchaseOrder {
   dueDate?: string;
   expectedDeliveryDate?: string;
   deliveryTime?: string;
-  settlementMode?: "completed" | "pending" | "advance" | "paid_full";
+  settlementMode?: "completed" | "pending" | "advance";
   stockAllocated?: boolean;
   dealerInvoiceNumber?: string;
   notes?: string;

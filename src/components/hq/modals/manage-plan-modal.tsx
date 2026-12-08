@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState } from "react";
 import {
   X,
   Loader2,
@@ -15,6 +15,11 @@ import {
   EyeOff,
 } from "lucide-react";
 import { updateTenantAction, type PlanType } from "@/app/hq/actions";
+import {
+  BillingLedgerFields,
+  type BillingPaymentMode,
+} from "@/components/hq/billing-ledger-fields";
+import { formatPhoneNumber, formatPhoneInput } from "@/lib/utils";
 
 type Salon = {
   _id: string;
@@ -34,16 +39,33 @@ interface Props {
   onClose: () => void;
 }
 
+function toLocalYyyyMmDd(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+function parseLocalDate(dateStr: string): Date | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr.trim());
+  if (match) {
+    return new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+  }
+  const parsed = new Date(dateStr);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
+
 function calculateDateFromDays(days: number): string {
   if (!days || days < 1) return "";
   const d = new Date();
   d.setDate(d.getDate() + days);
-  return d.toISOString().split("T")[0];
+  return toLocalYyyyMmDd(d);
 }
 
 function calculateDaysFromDate(dateStr: string): number {
   if (!dateStr) return 0;
-  const target = new Date(dateStr);
+  const target = parseLocalDate(dateStr);
+  if (!target) return 0;
   const now = new Date();
   target.setHours(0, 0, 0, 0);
   now.setHours(0, 0, 0, 0);
@@ -67,7 +89,7 @@ export function ManagePlanModal({ salon, onClose }: Props) {
 
   // Expiry calculation
   const initialDateStr = salon.planExpiresAt
-    ? new Date(salon.planExpiresAt).toISOString().split("T")[0]
+    ? toLocalYyyyMmDd(new Date(salon.planExpiresAt))
     : calculateDateFromDays(28);
   const [expiresAt, setExpiresAt] = useState(initialDateStr);
   const [durationDays, setDurationDays] = useState(() =>
@@ -76,6 +98,9 @@ export function ManagePlanModal({ salon, onClose }: Props) {
 
   // Security / PIN & Password reset (optional)
   const [showSecurity, setShowSecurity] = useState(false);
+  const [amountPaid, setAmountPaid] = useState("");
+  const [paymentMode, setPaymentMode] = useState<BillingPaymentMode>("");
+  const [paymentNote, setPaymentNote] = useState("");
   const [resetPassword, setResetPassword] = useState("");
   const [showResetPassword, setShowResetPassword] = useState(false);
   const [resetOwnerPin, setResetOwnerPin] = useState("");
@@ -114,13 +139,13 @@ export function ManagePlanModal({ salon, onClose }: Props) {
     // If currently has a valid future date, extend from that date; otherwise from today
     let base = new Date();
     if (expiresAt) {
-      const current = new Date(expiresAt);
-      if (current.getTime() > base.getTime()) {
+      const current = parseLocalDate(expiresAt);
+      if (current && current.getTime() > base.getTime()) {
         base = current;
       }
     }
     base.setDate(base.getDate() + additionalDays);
-    const newDateStr = base.toISOString().split("T")[0];
+    const newDateStr = toLocalYyyyMmDd(base);
     setExpiresAt(newDateStr);
     setDurationDays(calculateDaysFromDate(newDateStr));
   };
@@ -154,6 +179,20 @@ export function ManagePlanModal({ salon, onClose }: Props) {
       setError("Staff PIN must be exactly 6 digits.");
       return;
     }
+    if (resetOwnerPin && resetStaffPin && resetOwnerPin === resetStaffPin) {
+      setError("Owner PIN and Staff PIN cannot be the same.");
+      return;
+    }
+
+    const parsedAmt = amountPaid.trim() ? Number(amountPaid) : 0;
+    if (amountPaid.trim() && (Number.isNaN(parsedAmt) || parsedAmt < 0)) {
+      setError("Please enter a valid payment amount.");
+      return;
+    }
+    if (parsedAmt > 0 && !paymentMode) {
+      setError("Please select a payment mode for the recorded amount.");
+      return;
+    }
 
     isSubmittingRef.current = true;
     setLoading(true);
@@ -162,12 +201,15 @@ export function ManagePlanModal({ salon, onClose }: Props) {
     try {
       const res = await updateTenantAction(salon._id, {
         name: name.trim(),
-        phone: phone.trim() || undefined,
+        phone: phone.trim() ? formatPhoneNumber(phone) || phone.trim() : undefined,
         address: address.trim() || undefined,
         ownerEmail: ownerEmail.trim() || undefined,
         planType,
         status,
         expiresAt: planType !== "lifetime" ? expiresAt : undefined,
+        amountPaid: amountPaid.trim() ? Number(amountPaid) : undefined,
+        paymentMode: paymentMode || undefined,
+        paymentNote: paymentNote.trim() || undefined,
         resetPassword: resetPassword.trim() || undefined,
         resetOwnerPin: resetOwnerPin || undefined,
         resetStaffPin: resetStaffPin || undefined,
@@ -197,9 +239,9 @@ export function ManagePlanModal({ salon, onClose }: Props) {
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-galla-ink/40 backdrop-blur-sm font-sans">
-      <div className="bg-white rounded-[12px] shadow-2xl w-full max-w-[540px] flex flex-col max-h-[92vh] overflow-hidden border border-galla-line animate-in fade-in zoom-in-95 duration-150">
+      <div className="bg-white rounded-[12px] shadow-2xl w-full max-w-[540px] flex flex-col max-h-[90dvh] overflow-hidden border border-galla-line animate-in fade-in zoom-in-95 duration-150">
         {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-galla-line bg-white shrink-0">
+        <div className="flex items-center justify-between gap-3 px-6 py-4 border-b border-galla-line bg-white shrink-0">
           <div className="flex items-center gap-3">
             <div className="h-9 w-9 rounded-[8px] bg-galla-teal/10 flex items-center justify-center">
               <Store className="h-5 w-5 text-galla-teal" />
@@ -214,14 +256,14 @@ export function ManagePlanModal({ salon, onClose }: Props) {
           </div>
           <button
             onClick={onClose}
-            className="p-1.5 rounded-full hover:bg-galla-paper text-galla-ink-soft hover:text-galla-ink transition-colors cursor-pointer"
+            className="h-9 w-9 rounded-[6px] bg-galla-surface border border-galla-line hover:bg-galla-paper flex items-center justify-center text-galla-ink shadow-2xs transition-all cursor-pointer shrink-0"
           >
-            <X className="h-5 w-5" />
+            <X className="h-4 w-4" />
           </button>
         </div>
 
         {/* Scrollable Form Body */}
-        <div className="overflow-y-auto px-6 py-5 space-y-5">
+        <div className="flex-1 min-h-0 overflow-y-auto px-6 py-5 space-y-5">
           {error && (
             <div className="p-3 bg-red-50 border border-red-200 text-red-700 text-[13px] rounded-[6px] flex items-center gap-2">
               <span className="font-semibold">Error:</span> {error}
@@ -231,7 +273,7 @@ export function ManagePlanModal({ salon, onClose }: Props) {
           <form id="manage-form" onSubmit={handleSubmit} className="space-y-4">
             {/* ── Profile Details ───────────────────────── */}
             <div className="space-y-3">
-              <div className="text-[12px] font-bold text-galla-ink uppercase tracking-wider text-galla-teal">
+              <div className="text-[12px] font-bold uppercase tracking-wider text-galla-teal">
                 Salon Profile
               </div>
 
@@ -267,9 +309,16 @@ export function ManagePlanModal({ salon, onClose }: Props) {
                   </label>
                   <input
                     type="tel"
+                    autoComplete="off"
+                    maxLength={15}
                     value={phone}
-                    onChange={(e) => setPhone(e.target.value)}
-                    placeholder="e.g. 9876543210"
+                    onChange={(e) => setPhone(formatPhoneInput(e.target.value))}
+                    onBlur={() => {
+                      if (phone.trim()) {
+                        setPhone(formatPhoneInput(phone));
+                      }
+                    }}
+                    placeholder="+91 98765 43210"
                     className="w-full bg-galla-paper border border-galla-line rounded-[6px] px-3.5 py-2 text-[14px] text-galla-ink focus:outline-none focus:border-galla-teal"
                   />
                 </div>
@@ -291,7 +340,7 @@ export function ManagePlanModal({ salon, onClose }: Props) {
 
             {/* ── Plan & Subscription ───────────────────── */}
             <div className="pt-2 border-t border-galla-line space-y-3">
-              <div className="text-[12px] font-bold text-galla-ink uppercase tracking-wider text-galla-teal">
+              <div className="text-[12px] font-bold uppercase tracking-wider text-galla-teal">
                 Plan & Account Status
               </div>
 
@@ -417,6 +466,16 @@ export function ManagePlanModal({ salon, onClose }: Props) {
                   )}
                 </div>
               )}
+
+              {/* Optional SaaS Billing Ledger Entry */}
+              <BillingLedgerFields
+                amountPaid={amountPaid}
+                onAmountPaidChange={setAmountPaid}
+                paymentMode={paymentMode}
+                onPaymentModeChange={setPaymentMode}
+                paymentNote={paymentNote}
+                onPaymentNoteChange={setPaymentNote}
+              />
             </div>
 
             {/* ── Security / Reset PINs (Collapsible) ───── */}

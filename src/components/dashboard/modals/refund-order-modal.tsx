@@ -10,9 +10,19 @@ import {
 } from "lucide-react";
 import { DashboardOrder, DashboardExpense, DashboardProduct } from "@/types/dashboard";
 import { refundOrderAction } from "@/app/dashboard/actions";
-import { formatRupee, formatDisplayNumber } from "@/lib/utils";
+import {
+  formatRupee,
+  formatDisplayNumber,
+  getOrderSettledDuesAmount,
+  toLocalDateTimeInputString,
+  isSameCalendarDayIST,
+  formatISTDateTimeLabel,
+  validateBoundedRefundTimestamp,
+} from "@/lib/utils";
 import { ConfirmModal } from "./confirm-modal";
+import { DateTimeAutoField } from "./date-time-auto-field";
 import { PaymentModeSelect } from "../payment-mode-select";
+import { useUiLayer } from "@/lib/ui/layer-stack";
 
 interface RefundOrderModalProps {
   order: DashboardOrder | null;
@@ -78,20 +88,39 @@ function RefundOrderModalContent({
     return sum + Math.floor((item.unitPrice || 0) * unret);
   }, 0);
 
+  const settledDuesAmount = getOrderSettledDuesAmount(order);
+
   const remainingRefundable =
     isReplacementOrder && totalPaid === 0
       ? Math.max(0, unreturnedCatalogValue - totalCashRefunds)
-      : Math.max(0, Math.floor(totalPaid - totalCashRefunds));
+      : Math.max(0, Math.floor(totalPaid - totalCashRefunds - settledDuesAmount));
 
   const [refundAmount, setRefundAmount] = useState(String(remainingRefundable));
   const [refundMode, setRefundMode] = useState<"cash" | "upi" | "card">(
     (order.paymentMode === "card" || order.paymentMode === "upi") ? order.paymentMode : "cash"
   );
   const [refundReason, setRefundReason] = useState("");
+  const [isCustomRefundDate, setIsCustomRefundDate] = useState(false);
+  const [customRefundDateTime, setCustomRefundDateTime] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const isSubmittingRef = React.useRef(false);
   const [showConfirm, setShowConfirm] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  useUiLayer(true, onClose, { disabled: isSubmitting });
+
+  const purchaseDateRaw = order.orderDate || order.createdAt;
+  const minRefundDateTime = purchaseDateRaw ? toLocalDateTimeInputString(purchaseDateRaw) : "";
+  const purchaseTimeLabel = purchaseDateRaw ? formatISTDateTimeLabel(purchaseDateRaw) : "";
+  const customDateValidation = isCustomRefundDate
+    ? validateBoundedRefundTimestamp(customRefundDateTime, purchaseDateRaw)
+    : { valid: true };
+  const hasInvalidRefundDate = isCustomRefundDate && !customDateValidation.valid;
+  const effectiveRefundDateCheck =
+    isCustomRefundDate && customRefundDateTime ? new Date(customRefundDateTime) : new Date();
+  const isRefundSameDayAsPurchase = purchaseDateRaw
+    ? isSameCalendarDayIST(purchaseDateRaw, effectiveRefundDateCheck)
+    : true;
 
   const isProductOrder =
     order.type === "Product sale" ||
@@ -117,6 +146,14 @@ function RefundOrderModalContent({
       return;
     }
 
+    if (isCustomRefundDate) {
+      const dateCheck = validateBoundedRefundTimestamp(customRefundDateTime, purchaseDateRaw);
+      if (!dateCheck.valid) {
+        setErrorMsg(dateCheck.reason || "Invalid refund date & time");
+        return;
+      }
+    }
+
     if (isProductOrder) {
       // Direct execution for product order
       executeRefund();
@@ -134,6 +171,10 @@ function RefundOrderModalContent({
         orderId: order.id,
         refundAmount: parsedAmount,
         refundMode,
+        refundDate:
+          isCustomRefundDate && customRefundDateTime
+            ? new Date(customRefundDateTime).toISOString()
+            : undefined,
         refundReason: refundReason.trim() || undefined,
       });
 
@@ -150,15 +191,47 @@ function RefundOrderModalContent({
     }
   };
 
+  const renderRefundDatePicker = () => (
+    <div className="space-y-1.5">
+      <DateTimeAutoField
+        label="Refund Date & Time"
+        autoLabel="Current Date & Time (Today)"
+        resetTitle="Reset to current date & time"
+        isCustom={isCustomRefundDate}
+        value={customRefundDateTime}
+        minDateTime={minRefundDateTime}
+        minViolationMessage={
+          purchaseTimeLabel
+            ? `Must be after purchase time (${purchaseTimeLabel}).`
+            : "Refund date & time cannot be before purchase time."
+        }
+        onChange={(custom, val) => {
+          setIsCustomRefundDate(custom);
+          setCustomRefundDateTime(val);
+        }}
+      />
+      <p className="text-[11px] text-galla-ink-soft leading-snug">
+        {purchaseTimeLabel && (
+          <span className="block text-[10.5px] text-galla-ink-soft/85 mb-0.5">
+            Allowed range: {purchaseTimeLabel} &ndash; Now
+          </span>
+        )}
+        {isRefundSameDayAsPurchase
+          ? "Same day as purchase — refund reduces purchase-day income directly."
+          : "Different day from purchase — purchase-day income stays unchanged and refund logs as an expense on the refund date."}
+      </p>
+    </div>
+  );
+
   return (
     <div
       role="dialog"
       aria-modal="true"
       className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/40 backdrop-blur-[2px]"
     >
-      <div className={`w-full ${isProductOrder ? "max-w-[460px]" : "max-w-[420px]"} bg-galla-surface border border-galla-line rounded-[8px] p-5 shadow-2xl transition-all max-h-[90vh] overflow-y-auto`}>
+      <div className={`w-full ${isProductOrder ? "max-w-[460px]" : "max-w-[420px]"} bg-galla-surface border border-galla-line rounded-[8px] p-5 shadow-2xl transition-all max-h-[90dvh] overflow-y-auto`}>
         {/* Header */}
-        <div className="flex items-center justify-between pb-3 border-b border-galla-line/60 mb-3">
+        <div className="flex items-center justify-between gap-3 pb-3 border-b border-galla-line/60 mb-3">
           <div>
             <div className="flex items-center gap-2">
               <h3 className="text-[15px] font-bold text-galla-ink">
@@ -179,7 +252,7 @@ function RefundOrderModalContent({
             onClick={onClose}
             type="button"
             disabled={isSubmitting}
-            className="text-galla-ink-soft hover:text-galla-ink p-1 rounded transition-colors disabled:opacity-50 cursor-pointer"
+            className="h-9 w-9 rounded-[6px] bg-galla-surface border border-galla-line hover:bg-galla-paper flex items-center justify-center text-galla-ink shadow-2xs transition-all cursor-pointer shrink-0 disabled:opacity-50"
           >
             <X className="h-4 w-4" />
           </button>
@@ -328,6 +401,8 @@ function RefundOrderModalContent({
               allowedModes={["cash", "upi", "card"]}
             />
 
+            {renderRefundDatePicker()}
+
             {/* Refund Reason (Optional) */}
             <div>
               <label className="block text-[12px] font-medium text-galla-ink mb-1.5">
@@ -354,8 +429,8 @@ function RefundOrderModalContent({
               </button>
               <button
                 type="submit"
-                disabled={isSubmitting || !refundAmount || parsedAmount <= 0}
-                className="w-2/3 bg-red-600 hover:bg-red-700 text-white font-sans text-[13px] font-semibold py-2 rounded-[5px] shadow-sm transition-colors cursor-pointer disabled:opacity-50 flex items-center justify-center gap-1.5"
+                disabled={isSubmitting || !refundAmount || parsedAmount <= 0 || hasInvalidRefundDate}
+                className="w-2/3 bg-red-600 hover:bg-red-700 text-white font-sans text-[13px] font-semibold py-2 rounded-[5px] shadow-sm transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-1.5"
               >
                 {isSubmitting ? (
                   <>
@@ -452,6 +527,8 @@ function RefundOrderModalContent({
               allowedModes={["cash", "upi", "card"]}
             />
 
+            {renderRefundDatePicker()}
+
             <div>
               <label className="block text-[12px] font-medium text-galla-ink mb-1.5">
                 Refund Reason (Optional)
@@ -476,8 +553,8 @@ function RefundOrderModalContent({
               </button>
               <button
                 type="submit"
-                disabled={isSubmitting || !refundAmount || parsedAmount <= 0}
-                className="w-2/3 bg-red-600 hover:bg-red-700 text-white font-sans text-[13px] font-medium py-[9px] rounded-[5px] shadow-sm transition-colors cursor-pointer disabled:opacity-50 flex items-center justify-center gap-1.5"
+                disabled={isSubmitting || !refundAmount || parsedAmount <= 0 || hasInvalidRefundDate}
+                className="w-2/3 bg-red-600 hover:bg-red-700 text-white font-sans text-[13px] font-medium py-[9px] rounded-[5px] shadow-sm transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-1.5"
               >
                 {isSubmitting
                   ? "Processing..."

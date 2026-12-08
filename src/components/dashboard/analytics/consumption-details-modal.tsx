@@ -4,17 +4,18 @@ import React, { useState, useEffect, useCallback } from "react";
 import {
   X,
   Repeat,
-  Loader2,
   Calendar,
   AlertCircle,
   FileText,
 } from "lucide-react";
-import { formatRupee } from "@/lib/utils";
+import { formatRupee, handleUnauthorizedResponse } from "@/lib/utils";
+import { ListRowSkeleton } from "@/components/ui/skeleton";
 import {
   AnalyticsRangePreset,
   ConsumptionDetailsData,
   InternalConsumptionMovementItem,
 } from "@/types/analytics";
+import { useUiLayer } from "@/lib/ui/layer-stack";
 
 interface ConsumptionDetailsModalProps {
   isOpen: boolean;
@@ -22,6 +23,8 @@ interface ConsumptionDetailsModalProps {
   range: AnalyticsRangePreset;
   customStart?: string;
   customEnd?: string;
+  selectedMonth?: number;
+  selectedYear?: number;
   rangeLabel: string;
   expectedTotalCost?: number;
 }
@@ -32,6 +35,8 @@ export function ConsumptionDetailsModal({
   range,
   customStart,
   customEnd,
+  selectedMonth,
+  selectedYear,
   rangeLabel,
   expectedTotalCost,
 }: ConsumptionDetailsModalProps) {
@@ -50,9 +55,17 @@ export function ConsumptionDetailsModal({
       if (range === "custom" && customStart && customEnd) {
         params.set("startDate", customStart);
         params.set("endDate", customEnd);
+      } else if (range === "select_month" && selectedYear && selectedMonth) {
+        params.set("year", String(selectedYear));
+        params.set("month", String(selectedMonth));
+      } else if (range === "yearly" && selectedYear) {
+        params.set("year", String(selectedYear));
       }
 
       const res = await fetch(`/api/analytics?${params.toString()}`);
+      if (await handleUnauthorizedResponse(res)) {
+        return;
+      }
       if (!res.ok) {
         const errJson = await res.json().catch(() => ({}));
         throw new Error(errJson.error || `HTTP ${res.status}: Failed to load details`);
@@ -69,7 +82,7 @@ export function ConsumptionDetailsModal({
     } finally {
       setIsLoading(false);
     }
-  }, [range, customStart, customEnd]);
+  }, [range, customStart, customEnd, selectedMonth, selectedYear]);
 
   useEffect(() => {
     if (isOpen) {
@@ -77,15 +90,8 @@ export function ConsumptionDetailsModal({
     }
   }, [isOpen, fetchDetails]);
 
-  // Close on Escape key
-  useEffect(() => {
-    if (!isOpen) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isOpen, onClose]);
+  // Close on Escape / mobile Back press
+  useUiLayer(isOpen, onClose);
 
   if (!isOpen) return null;
 
@@ -96,7 +102,7 @@ export function ConsumptionDetailsModal({
       className="fixed inset-0 z-[70] flex items-center justify-center p-3 sm:p-5 bg-black/55 backdrop-blur-[2px] animate-in fade-in duration-150"
     >
       <div
-        className="w-full max-w-4xl max-h-[85vh] bg-galla-surface border border-galla-line rounded-[6px] shadow-2xl flex flex-col overflow-hidden animate-in zoom-in-95 duration-150"
+        className="w-full max-w-4xl max-h-[85dvh] bg-galla-surface border border-galla-line rounded-[6px] shadow-2xl flex flex-col overflow-hidden animate-in zoom-in-95 duration-150"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Modal Header */}
@@ -117,10 +123,10 @@ export function ConsumptionDetailsModal({
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-[4px] text-galla-ink-soft hover:text-galla-ink hover:bg-galla-paper transition-colors cursor-pointer"
+            className="h-9 w-9 rounded-[6px] bg-galla-surface border border-galla-line hover:bg-galla-paper flex items-center justify-center text-galla-ink shadow-2xs transition-all cursor-pointer shrink-0"
             title="Close"
           >
-            <X className="w-4 h-4" />
+            <X className="h-4 w-4" />
           </button>
         </div>
 
@@ -147,11 +153,14 @@ export function ConsumptionDetailsModal({
         </div>
 
         {/* Modal Body */}
-        <div className="flex-1 overflow-y-auto p-5">
+        <div className="flex-1 min-h-0 overflow-y-auto p-5">
           {isLoading && (
-            <div className="py-16 flex flex-col items-center justify-center gap-2 text-galla-ink-soft">
-              <Loader2 className="w-6 h-6 animate-spin text-galla-teal" />
-              <span className="text-[12.5px] font-sans">Loading consumption entries...</span>
+            <div className="border border-galla-line rounded-[5px] overflow-hidden">
+              <div className="px-4 py-2.5 bg-galla-paper/70 border-b border-galla-line flex justify-between">
+                <div className="h-3 w-36 bg-galla-line/65 rounded animate-pulse" />
+                <div className="h-3 w-20 bg-galla-line/65 rounded animate-pulse" />
+              </div>
+              <ListRowSkeleton rows={5} />
             </div>
           )}
 
