@@ -3,7 +3,7 @@ import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { getHqSession } from "@/lib/auth/admin-auth";
 import { hqExternalPath } from "@/lib/auth/hq-host";
-import { getHqDashboardDataAction, getSalonsAction } from "@/app/hq/actions";
+import { getHqDashboardDataAction } from "@/app/hq/actions";
 import { HqDashboardClient } from "@/components/hq/hq-dashboard-client";
 
 export const dynamic = "force-dynamic";
@@ -15,23 +15,10 @@ export default async function HqDashboardPage() {
     redirect(hqExternalPath("/login?evicted=1", hdrs.get("host")));
   }
 
-  const [dashboardRes, salonsRes] = await Promise.all([
-    getHqDashboardDataAction(),
-    getSalonsAction(),
-  ]);
-
+  const dashboardRes = await getHqDashboardDataAction();
   const salonsForQuickSelect =
-    salonsRes.success && salonsRes.salons
-      ? salonsRes.salons.map((s) => ({
-          _id: s._id,
-          name: s.name,
-          tenantCode: s.tenantCode,
-          planType: s.planType,
-          planKey: s.planKey,
-          planExpiresAt: s.planExpiresAt,
-          status: s.status,
-          enabledAddonKeys: s.enabledAddonKeys || [],
-        }))
+    dashboardRes.success && dashboardRes.salonsForQuickSelect
+      ? dashboardRes.salonsForQuickSelect
       : [];
 
   return (

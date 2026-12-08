@@ -2,14 +2,13 @@
 
 import React, { useState, useEffect, Suspense } from "react";
 import Image from "next/image";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import { getHqLoginLockStatusAction, hqLoginAction } from "@/app/hq/actions";
 import { HqForgotPasswordModal } from "@/components/hq/modals/hq-forgot-password-modal";
 import { formatCooldownTimer } from "@/lib/utils";
 import { Loader2, AlertTriangle, Eye, EyeOff, ShieldAlert, Clock } from "lucide-react";
 
 function HqLoginForm() {
-  const router = useRouter();
   const searchParams = useSearchParams();
   const isEvicted = searchParams.get("evicted") === "1";
 
@@ -62,8 +61,8 @@ function HqLoginForm() {
     try {
       const res = await hqLoginAction(email, password);
       if (res.success) {
-        router.replace("/");
-        router.refresh();
+        // Hard replace ensures a single clean document load with the new HQ cookie and avoids router.replace/refresh race
+        window.location.replace("/");
       } else {
         if (res.retryAfterSeconds && res.retryAfterSeconds > 0) {
           setLockCooldown(res.retryAfterSeconds);

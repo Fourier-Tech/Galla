@@ -1,4 +1,5 @@
 import crypto from "crypto";
+import { cache } from "react";
 import { SignJWT, jwtVerify } from "jose";
 import { cookies, headers } from "next/headers";
 
@@ -191,6 +192,44 @@ export async function verifyHqImpersonationToken(
   }
 }
 
+const verifyHqSessionCached = cache(
+  async (token: string): Promise<HqSessionPayload | null> => {
+    const payload = await verifyHqSession(token);
+    if (!payload || !payload.adminId) return null;
+
+    try {
+      const { connectToDatabase } = await import("@/lib/db/mongodb");
+      const { default: SuperAdmin } = await import("@/lib/db/models/super-admin.model");
+      await connectToDatabase();
+
+      const admin = await SuperAdmin.findById(payload.adminId)
+        .select("activeSessionId isActive passwordChangedAt")
+        .lean();
+      if (!admin || !admin.isActive) {
+        return null;
+      }
+
+      // Single-device concurrency check:
+      // If activeSessionId is not present or doesn't match the current DB session, session is displaced.
+      if (!payload.activeSessionId || admin.activeSessionId !== payload.activeSessionId) {
+        return null;
+      }
+
+      // Invalidate tokens issued strictly before the last password change (1s clock tolerance)
+      if (admin.passwordChangedAt && typeof payload.iat === "number") {
+        if (payload.iat * 1000 < new Date(admin.passwordChangedAt).getTime() - 1000) {
+          return null;
+        }
+      }
+
+      return payload;
+    } catch (err) {
+      console.error("[getHqSession] Failed to verify activeSessionId:", err);
+      return null;
+    }
+  },
+);
+
 export async function getHqSession(): Promise<HqSessionPayload | null> {
   const cookieStore = await cookies();
   const isSecure = await isHqSecureRequest();
@@ -198,50 +237,17 @@ export async function getHqSession(): Promise<HqSessionPayload | null> {
   const token = cookieStore.get(activeCookieName)?.value;
   if (!token) return null;
 
-  const payload = await verifyHqSession(token);
-  if (!payload || !payload.adminId) return null;
-
-  try {
-    const { connectToDatabase } = await import("@/lib/db/mongodb");
-    const { default: SuperAdmin } = await import("@/lib/db/models/super-admin.model");
-    await connectToDatabase();
-
-    const safeDeleteCookie = () => {
-      try {
-        cookieStore.delete(activeCookieName);
-      } catch {
-        // cookies() is read-only in Server Components; cookie deletion is handled on redirect by middleware
-      }
-    };
-
-    const admin = await SuperAdmin.findById(payload.adminId).select(
-      "activeSessionId isActive passwordChangedAt",
-    );
-    if (!admin || !admin.isActive) {
-      safeDeleteCookie();
-      return null;
+  const session = await verifyHqSessionCached(token);
+  if (!session) {
+    try {
+      cookieStore.delete(activeCookieName);
+    } catch {
+      // cookies() is read-only in Server Components; cookie deletion is handled on redirect by middleware
     }
-
-    // Single-device concurrency check:
-    // If activeSessionId is not present or doesn't match the current DB session, session is displaced.
-    if (!payload.activeSessionId || admin.activeSessionId !== payload.activeSessionId) {
-      safeDeleteCookie();
-      return null;
-    }
-
-    // Invalidate tokens issued strictly before the last password change (1s clock tolerance)
-    if (admin.passwordChangedAt && typeof payload.iat === "number") {
-      if (payload.iat * 1000 < admin.passwordChangedAt.getTime() - 1000) {
-        safeDeleteCookie();
-        return null;
-      }
-    }
-
-    return payload;
-  } catch (err) {
-    console.error("[getHqSession] Failed to verify activeSessionId:", err);
     return null;
   }
+
+  return session;
 }
 
 export async function recordAdminAuditLog(entry: {

@@ -103,7 +103,7 @@ export function middleware(request: NextRequest) {
         searchParams.has("error") ||
         searchParams.has("expired");
 
-      if (hqToken && !hasSessionClearReason) {
+      if (!isServerActionPost && hqToken && !hasSessionClearReason) {
         const url = request.nextUrl.clone();
         url.pathname = "/";
         url.search = "";

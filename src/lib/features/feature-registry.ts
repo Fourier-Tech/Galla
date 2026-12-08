@@ -54,6 +54,7 @@ export const DEFAULT_PLANS: DefaultPlanSeed[] = [
 ];
 
 let catalogChecked = false;
+let catalogSeedPromise: Promise<void> | null = null;
 
 /**
  * Seeds only the 3 base plan definitions if PlanCatalog is completely empty
@@ -61,15 +62,22 @@ let catalogChecked = false;
  */
 export async function ensureCatalogSeeded(): Promise<void> {
   if (catalogChecked) return;
-  try {
-    const existingCount = await PlanCatalog.estimatedDocumentCount();
-    if (existingCount === 0) {
-      await PlanCatalog.insertMany(DEFAULT_PLANS, { ordered: false }).catch(
-        () => {},
-      );
-    }
-    catalogChecked = true;
-  } catch (err) {
-    console.error("[ensureCatalogSeeded] Failed:", err);
+  if (!catalogSeedPromise) {
+    catalogSeedPromise = (async () => {
+      try {
+        const existingCount = await PlanCatalog.estimatedDocumentCount();
+        if (existingCount === 0) {
+          await PlanCatalog.insertMany(DEFAULT_PLANS, { ordered: false }).catch(
+            () => {},
+          );
+        }
+        catalogChecked = true;
+      } catch (err) {
+        console.error("[ensureCatalogSeeded] Failed:", err);
+      } finally {
+        catalogSeedPromise = null;
+      }
+    })();
   }
+  return catalogSeedPromise;
 }

@@ -13,6 +13,18 @@ const nextConfig: NextConfig = {
   experimental: {
     serverActions: {
       bodySizeLimit: "6mb",
+      ...(process.env.NODE_ENV !== "production"
+        ? {
+            allowedOrigins: [
+              "localhost:3000",
+              "hq.localhost:3000",
+              "*.localhost:3000",
+              "localhost",
+              "hq.localhost",
+              "*.localhost",
+            ],
+          }
+        : {}),
     },
   },
   images: {
@@ -50,7 +62,15 @@ const nextConfig: NextConfig = {
           { key: "X-Content-Type-Options", value: "nosniff" },
           { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
           { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=()" },
-          { key: "Strict-Transport-Security", value: "max-age=63072000; includeSubDomains; preload" },
+          // Only emit HSTS on Vercel HTTPS deployments so localhost / *.localhost HTTP never gets browser-upgraded
+          ...(process.env.VERCEL === "1"
+            ? [
+                {
+                  key: "Strict-Transport-Security",
+                  value: "max-age=63072000; includeSubDomains; preload",
+                },
+              ]
+            : []),
         ],
       },
     ];

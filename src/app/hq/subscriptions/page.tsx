@@ -19,7 +19,6 @@ import {
 import {
   deleteFeatureCatalogAction,
   deletePlanCatalogAction,
-  getSalonsAction,
   getSubscriptionsHubDataAction,
   upsertFeatureCatalogAction,
   upsertPlanCatalogAction,
@@ -185,30 +184,14 @@ function SubscriptionsHubContent() {
   const fetchHubData = useCallback(async () => {
     setLoading(true);
     try {
-      const [res, salonsRes] = await Promise.all([
-        getSubscriptionsHubDataAction(),
-        getSalonsAction(),
-      ]);
+      const res = await getSubscriptionsHubDataAction();
       if (res.success) {
         setEvents((res.events || []) as SubEventRow[]);
         setPlans((res.plansCatalog || []) as PlanRow[]);
         setFeatures((res.featuresCatalog || []) as FeatureRow[]);
+        setSalonsList(res.salonsForQuickSelect || []);
       } else {
         showToast(res.error || "Failed to load subscriptions data.", "error");
-      }
-      if (salonsRes.success && salonsRes.salons) {
-        setSalonsList(
-          salonsRes.salons.map((s) => ({
-            _id: s._id,
-            name: s.name,
-            tenantCode: s.tenantCode,
-            planType: s.planType,
-            planKey: s.planKey,
-            planExpiresAt: s.planExpiresAt,
-            status: s.status,
-            enabledAddonKeys: s.enabledAddonKeys || [],
-          })),
-        );
       }
     } catch {
       showToast("Network error loading subscriptions hub.", "error");

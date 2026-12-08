@@ -132,7 +132,9 @@ export async function hqLoginAction(email: string, password: string) {
 
     await connectToDatabase();
     const cleanEmail = email.toLowerCase().trim();
-    const admin = await SuperAdmin.findOne({ email: cleanEmail });
+    const admin = await SuperAdmin.findOne({ email: cleanEmail })
+      .select("email passwordHash role isActive")
+      .lean();
 
     if (!admin || !admin.isActive) {
       const fail = await recordFailedHqLoginAsync(ip);
@@ -167,14 +169,15 @@ export async function hqLoginAction(email: string, password: string) {
       };
     }
 
-    // Successful login — reset failed attempts
-    await resetHqLoginRateLimitAsync(ip);
-
-    // Single-device concurrency: assign a new unique session ID to displace any other active session
+    // Single-device concurrency: assign a new unique session ID and reset rate limit in parallel
     const activeSessionId = crypto.randomUUID();
-    admin.activeSessionId = activeSessionId;
-    admin.lastLoginAt = new Date();
-    await admin.save();
+    await Promise.all([
+      resetHqLoginRateLimitAsync(ip),
+      SuperAdmin.updateOne(
+        { _id: admin._id },
+        { $set: { activeSessionId, lastLoginAt: new Date() } },
+      ),
+    ]);
 
     const token = await signHqSession({
       adminId: admin._id.toString(),
@@ -843,7 +846,12 @@ export async function getSalonsAction(params?: GetSalonsFilterParams) {
     await connectToDatabase();
     await ensureCatalogSeeded();
     const [salons, plansCatalog, featuresCatalog] = await Promise.all([
-      Tenant.find().sort({ createdAt: -1 }).lean(),
+      Tenant.find()
+        .select(
+          "name slug tenantCode phone address gstin status suspendedReason planType planKey planExpiresAt settings.currency features createdAt updatedAt",
+        )
+        .sort({ createdAt: -1 })
+        .lean(),
       PlanCatalog.find().sort({ sortOrder: 1 }).lean(),
       FeatureCatalog.find().sort({ sortOrder: 1 }).lean(),
     ]);
@@ -1127,6 +1135,7 @@ export async function getHqDashboardDataAction() {
         .select(
           "name tenantCode status suspendedReason planType planKey planExpiresAt createdAt features",
         )
+        .sort({ createdAt: -1 })
         .lean(),
       User.find({}, "tenantId ownerEmail").lean(),
       PlanCatalog.find().sort({ sortOrder: 1 }).lean(),
@@ -1154,6 +1163,16 @@ export async function getHqDashboardDataAction() {
     let activePaidAddonsCount = 0;
 
     const tierCountMap = new Map<string, number>();
+    const salonsForQuickSelect: Array<{
+      _id: string;
+      name: string;
+      tenantCode: string;
+      planType: "trial" | "active" | "lifetime";
+      planKey: string;
+      planExpiresAt: string | null;
+      status: "trial" | "active" | "suspended";
+      enabledAddonKeys: string[];
+    }> = [];
 
     const renewalsQueue: Array<{
       _id: string;
@@ -1169,7 +1188,8 @@ export async function getHqDashboardDataAction() {
       enabledAddonKeys: string[];
     }> = [];
 
-    const planKeySet = new Set(plansCatalog.map((p) => p.key));
+    const planMap = new Map(plansCatalog.map((p) => [p.key, p]));
+    const planKeySet = new Set(planMap.keys());
     for (const s of allTenants) {
       if (s.status === "active") activeSalons++;
       else if (s.status === "trial") trialSalons++;
@@ -1184,6 +1204,26 @@ export async function getHqDashboardDataAction() {
         availablePlanKeys: planKeySet,
       });
       tierCountMap.set(effectiveKey, (tierCountMap.get(effectiveKey) || 0) + 1);
+
+      const resolved = resolveTenantFeatures({
+        tenant: s,
+        catalogFeatures: featuresCatalog,
+        planBundledKeys: planMap.get(effectiveKey)?.bundledFeatures ?? [],
+      });
+      const quickSelectAddonKeys = Object.values(resolved)
+        .filter((f) => f.enabled && (f.source === "addon" || f.source === "promo" || f.source === "manual"))
+        .map((f) => f.key);
+
+      salonsForQuickSelect.push({
+        _id: s._id.toString(),
+        name: s.name,
+        tenantCode: s.tenantCode || "",
+        planType: (s.planType || "trial") as "trial" | "active" | "lifetime",
+        planKey: effectiveKey,
+        planExpiresAt: s.planExpiresAt ? new Date(s.planExpiresAt).toISOString() : null,
+        status: s.status as "trial" | "active" | "suspended",
+        enabledAddonKeys: quickSelectAddonKeys,
+      });
 
       const enabledAddonKeys: string[] = [];
       if (s.features) {
@@ -1377,6 +1417,7 @@ export async function getHqDashboardDataAction() {
         billingCycle: f.billingCycle,
         rolloutStage: f.rolloutStage,
       })),
+      salonsForQuickSelect,
     };
   } catch (err) {
     console.error("[getHqDashboardDataAction] Error:", err);
@@ -2172,16 +2213,30 @@ export async function getSubscriptionsHubDataAction() {
         .lean(),
       PlanCatalog.find().sort({ sortOrder: 1 }).lean(),
       FeatureCatalog.find().sort({ sortOrder: 1 }).lean(),
-      Tenant.find().select("name tenantCode planType planKey features").lean(),
+      Tenant.find()
+        .select("name tenantCode status planType planKey planExpiresAt features")
+        .sort({ createdAt: -1 })
+        .lean(),
     ]);
 
-    // Count active salons per feature across catalog
+    // Count active salons per feature across catalog & build quick-select targets in single pass
     const activeFeatureCounts = new Map<string, number>();
     for (const feat of featuresCatalog) {
       activeFeatureCounts.set(feat.key, 0);
     }
     const planMap = new Map(plansCatalog.map((p) => [p.key, p]));
     const planKeySet = new Set(planMap.keys());
+    const salonsForQuickSelect: Array<{
+      _id: string;
+      name: string;
+      tenantCode: string;
+      planType: "trial" | "active" | "lifetime";
+      planKey: string;
+      planExpiresAt: string | null;
+      status: "trial" | "active" | "suspended";
+      enabledAddonKeys: string[];
+    }> = [];
+
     for (const t of tenants) {
       const pKey = resolveEffectivePlanKey({
         planType: t.planType,
@@ -2193,11 +2248,25 @@ export async function getSubscriptionsHubDataAction() {
         catalogFeatures: featuresCatalog,
         planBundledKeys: planMap.get(pKey)?.bundledFeatures ?? [],
       });
+      const enabledAddonKeys: string[] = [];
       for (const [k, v] of Object.entries(resolved)) {
         if (v.enabled) {
           activeFeatureCounts.set(k, (activeFeatureCounts.get(k) || 0) + 1);
+          if (v.source === "addon" || v.source === "promo" || v.source === "manual") {
+            enabledAddonKeys.push(k);
+          }
         }
       }
+      salonsForQuickSelect.push({
+        _id: t._id.toString(),
+        name: t.name,
+        tenantCode: t.tenantCode || "",
+        planType: (t.planType || "trial") as "trial" | "active" | "lifetime",
+        planKey: pKey,
+        planExpiresAt: t.planExpiresAt ? new Date(t.planExpiresAt).toISOString() : null,
+        status: t.status as "trial" | "active" | "suspended",
+        enabledAddonKeys,
+      });
     }
 
     return {
@@ -2250,6 +2319,7 @@ export async function getSubscriptionsHubDataAction() {
         rolloutStage: f.rolloutStage,
         enabledSalonsCount: activeFeatureCounts.get(f.key) || 0,
       })),
+      salonsForQuickSelect,
     };
   } catch (err) {
     console.error("[getSubscriptionsHubDataAction] Error:", err);
