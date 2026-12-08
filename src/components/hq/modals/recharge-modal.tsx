@@ -1,7 +1,15 @@
 "use client";
 
 import React, { useEffect, useMemo, useState } from "react";
-import { X, Zap, Calendar, Loader2, CheckCircle2 } from "lucide-react";
+import {
+  X,
+  Zap,
+  Calendar,
+  Loader2,
+  CheckCircle2,
+  FileSignature,
+  ReceiptIndianRupee,
+} from "lucide-react";
 import { rechargeTenantPlanAction } from "@/app/hq/actions";
 import {
   calculateRechargeExpiry,
@@ -44,6 +52,11 @@ interface Props {
   featuresCatalog: FeatureCatalogOption[];
   onClose: () => void;
   onSuccess?: (message: string) => void;
+  onGenerateDocument?: (
+    tenantId: string,
+    docType: "agreement" | "receipt",
+    eventId?: string | null,
+  ) => void;
 }
 
 const PAYMENT_MODES = [
@@ -62,6 +75,7 @@ export function RechargeModal({
   featuresCatalog,
   onClose,
   onSuccess,
+  onGenerateDocument,
 }: Props) {
   const [selectedTenantId, setSelectedTenantId] = useState("");
   const [planKey, setPlanKey] = useState("yearly");
@@ -74,6 +88,13 @@ export function RechargeModal({
   const [sendEmailNotice, setSendEmailNotice] = useState(true);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [completedTarget, setCompletedTarget] = useState<{
+    tenantId: string;
+    salonName: string;
+    planName: string;
+    amount: number;
+    eventId: string | null;
+  } | null>(null);
 
   const activePlans = useMemo(
     () => plansCatalog.filter((p) => p.isActive),
@@ -101,6 +122,7 @@ export function RechargeModal({
     if (!isOpen) return;
     setError(null);
     setPaymentNote("");
+    setCompletedTarget(null);
     const target = salon || salonsList[0] || null;
     if (target) {
       setSelectedTenantId(target._id);
@@ -198,7 +220,17 @@ export function RechargeModal({
         onSuccess?.(
           `Recharged ${resolvedSalon.name} (${selectedPlan.name}) for ₹${numericAmount.toLocaleString("en-IN")}.`,
         );
-        onClose();
+        if (selectedPlan.tenantPlanType !== "trial" && onGenerateDocument) {
+          setCompletedTarget({
+            tenantId: resolvedSalon._id,
+            salonName: resolvedSalon.name,
+            planName: selectedPlan.name,
+            amount: numericAmount,
+            eventId: res.eventId || null,
+          });
+        } else {
+          onClose();
+        }
       } else {
         setError(res.error || "Failed to record recharge.");
       }
@@ -239,12 +271,54 @@ export function RechargeModal({
           </button>
         </div>
 
-        {/* Scrollable Body */}
-        <form
-          id="hq-recharge-form"
-          onSubmit={handleSubmit}
-          className="flex-1 overflow-y-auto p-5 space-y-4"
-        >
+        {/* Scrollable Body / Completion Card */}
+        {completedTarget ? (
+          <div className="p-6 space-y-4 text-center">
+            <div className="h-11 w-11 rounded-full bg-galla-sage text-white flex items-center justify-center mx-auto">
+              <CheckCircle2 className="h-5 w-5" />
+            </div>
+            <div>
+              <h3 className="text-[15.5px] font-bold text-galla-ink">
+                Subscription Recorded for {completedTarget.salonName}
+              </h3>
+              <p className="text-[12.5px] text-galla-ink-soft mt-1">
+                {completedTarget.planName} &middot; ₹
+                {completedTarget.amount.toLocaleString("en-IN")}. Generate their Commercial Bill or B2B Agreement now, or skip and generate anytime from Salon Details.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  const target = completedTarget;
+                  onClose();
+                  onGenerateDocument?.(target.tenantId, "receipt", target.eventId);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-[6px] bg-galla-teal px-4 py-2 text-[12.5px] font-semibold text-white hover:bg-galla-teal/90 cursor-pointer shadow-xs"
+              >
+                <ReceiptIndianRupee className="h-3.5 w-3.5" />
+                Generate Bill / Receipt
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const target = completedTarget;
+                  onClose();
+                  onGenerateDocument?.(target.tenantId, "agreement", target.eventId);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-[6px] border border-galla-line bg-white px-3.5 py-2 text-[12.5px] font-semibold text-galla-ink hover:bg-galla-paper cursor-pointer"
+              >
+                <FileSignature className="h-3.5 w-3.5 text-galla-teal" />
+                Generate Agreement
+              </button>
+            </div>
+          </div>
+        ) : (
+          <form
+            id="hq-recharge-form"
+            onSubmit={handleSubmit}
+            className="flex-1 overflow-y-auto p-5 space-y-4"
+          >
           {error && (
             <div className="rounded-[6px] border border-red-200 bg-red-50 px-3 py-2 text-[12.5px] font-medium text-red-800">
               {error}
@@ -427,29 +501,42 @@ export function RechargeModal({
             Send recharge confirmation email to shop owner
           </label>
         </form>
+        )}
 
         {/* Sticky Footer */}
         <div className="flex items-center justify-end gap-2 border-t border-galla-line bg-galla-paper/60 px-5 py-3.5 shrink-0">
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-[6px] border border-galla-line bg-white px-4 py-2 text-[12.5px] font-medium text-galla-ink-soft hover:bg-galla-paper cursor-pointer"
-          >
-            Cancel
-          </button>
-          <button
-            type="submit"
-            form="hq-recharge-form"
-            disabled={loading || !resolvedSalon}
-            className="inline-flex items-center gap-1.5 rounded-[6px] bg-galla-teal px-4 py-2 text-[12.5px] font-semibold text-white hover:bg-galla-teal/90 disabled:opacity-50 cursor-pointer shadow-sm"
-          >
-            {loading ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <CheckCircle2 className="h-3.5 w-3.5" />
-            )}
-            Confirm Recharge
-          </button>
+          {completedTarget ? (
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-[6px] border border-galla-line bg-white px-4 py-2 text-[12.5px] font-semibold text-galla-ink hover:bg-galla-paper cursor-pointer"
+            >
+              Skip / Done
+            </button>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={onClose}
+                className="rounded-[6px] border border-galla-line bg-white px-4 py-2 text-[12.5px] font-medium text-galla-ink-soft hover:bg-galla-paper cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                form="hq-recharge-form"
+                disabled={loading || !resolvedSalon}
+                className="inline-flex items-center gap-1.5 rounded-[6px] bg-galla-teal px-4 py-2 text-[12.5px] font-semibold text-white hover:bg-galla-teal/90 disabled:opacity-50 cursor-pointer shadow-sm"
+              >
+                {loading ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                )}
+                Confirm Recharge
+              </button>
+            </>
+          )}
         </div>
       </div>
     </div>

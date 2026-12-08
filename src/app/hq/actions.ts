@@ -13,6 +13,9 @@ import Order from "@/lib/db/models/order.model";
 import Product from "@/lib/db/models/product.model";
 import Service from "@/lib/db/models/service.model";
 import { Counter } from "@/lib/db/models/counter.model";
+import { ProviderLegalSettings } from "@/lib/db/models/provider-legal-settings.model";
+import { getProviderLegalSettings } from "@/lib/legal/provider-settings";
+import { type ProviderLegalEntityConfig } from "@/lib/legal/policies";
 import { SubscriptionEvent } from "@/lib/db/models/subscription-event.model";
 import { AdminAuditLog } from "@/lib/db/models/admin-audit-log.model";
 import { ImpersonationNonce } from "@/lib/db/models/impersonation-nonce.model";
@@ -72,6 +75,8 @@ import {
   hqUpsertPlanSchema,
   hqUpsertFeatureSchema,
   hqRefundEventSchema,
+  hqLegalSettingsSchema,
+  hqGenerateDocumentAuditSchema,
   type ProvisionTenantValidatedInput,
 } from "@/lib/validations/auth";
 import {
@@ -561,6 +566,7 @@ export async function sendProvisionOtpAction(rawInput: unknown): Promise<{
  */
 export async function verifyProvisionOtpAndCreateAction(rawInput: unknown): Promise<{
   success: boolean;
+  tenantId?: string;
   salonName?: string;
   tenantCode?: string;
   welcomeEmailSent?: boolean;
@@ -810,6 +816,7 @@ export async function verifyProvisionOtpAndCreateAction(rawInput: unknown): Prom
     revalidatePath("/hq");
     return {
       success: true,
+      tenantId: tenant._id.toString(),
       salonName: tenant.name,
       tenantCode,
       welcomeEmailSent,
@@ -2015,7 +2022,7 @@ export async function rechargeTenantPlanAction(rawInput: unknown) {
     tenant.suspendedReason = null;
     await tenant.save();
 
-    await SubscriptionEvent.create({
+    const createdEvent = await SubscriptionEvent.create({
       tenantId: tenant._id,
       action: "recharged",
       planType: tenant.planType,
@@ -2074,6 +2081,7 @@ export async function rechargeTenantPlanAction(rawInput: unknown) {
 
     return {
       success: true,
+      eventId: createdEvent._id.toString(),
       expiresAt: nextExpiresAt ? nextExpiresAt.toISOString() : null,
     };
   } catch (err) {
@@ -2732,5 +2740,277 @@ export async function getHqAuditLogsAction() {
   } catch (err) {
     console.error("[getHqAuditLogsAction] Error:", err);
     return { success: false, error: "Failed to load admin audit trail." };
+  }
+}
+
+// ─── Legal Profile & Client Document Generation ──────────────────────────────
+
+export async function getProviderLegalSettingsAction(): Promise<{
+  success: boolean;
+  settings?: ProviderLegalEntityConfig;
+  error?: string;
+}> {
+  try {
+    const session = await getHqSession();
+    if (!session) return { success: false, error: "Unauthorized." };
+
+    const settings = await getProviderLegalSettings();
+    return { success: true, settings };
+  } catch (err) {
+    console.error("[getProviderLegalSettingsAction] Error:", err);
+    return { success: false, error: "Failed to load provider legal profile." };
+  }
+}
+
+export async function updateProviderLegalSettingsAction(rawInput: unknown) {
+  try {
+    const session = await getHqSession();
+    if (!session || session.role !== "superadmin") {
+      return { success: false, error: "Unauthorized." };
+    }
+
+    const parsed = hqLegalSettingsSchema.safeParse(rawInput);
+    if (!parsed.success) {
+      return {
+        success: false,
+        error: parsed.error.issues[0]?.message || "Invalid legal settings.",
+      };
+    }
+
+    const data = parsed.data;
+    if (data.isGstRegistered && !data.gstin) {
+      return {
+        success: false,
+        error: "Please enter a GSTIN or turn off GST Registered.",
+      };
+    }
+
+    await connectToDatabase();
+    await ProviderLegalSettings.findOneAndUpdate(
+      { key: "default" },
+      {
+        $set: {
+          firmName: data.firmName,
+          legalForm: data.legalForm,
+          udyamNumber: data.udyamNumber,
+          registeredAddress: data.registeredAddress,
+          authorisedPartnerName: data.authorisedPartnerName,
+          grievanceOfficerName: data.grievanceOfficerName,
+          jurisdictionCity: data.jurisdictionCity,
+          contactEmail: data.contactEmail,
+          isGstRegistered: data.isGstRegistered,
+          gstin: data.isGstRegistered ? data.gstin : "",
+          updatedBy: session.email,
+        },
+      },
+      { upsert: true, new: true },
+    );
+
+    await recordAdminAuditLog({
+      adminId: session.adminId,
+      adminEmail: session.email,
+      action: "update_legal_settings",
+      metadata: {
+        udyamNumber: data.udyamNumber,
+        jurisdictionCity: data.jurisdictionCity,
+        isGstRegistered: data.isGstRegistered,
+      },
+    });
+
+    revalidatePath("/hq/settings");
+    revalidatePath("/privacy");
+    revalidatePath("/terms");
+    revalidatePath("/refund-policy");
+
+    return { success: true };
+  } catch (err) {
+    console.error("[updateProviderLegalSettingsAction] Error:", err);
+    return { success: false, error: "Failed to save provider legal profile." };
+  }
+}
+
+export async function getHqDocumentGeneratorContextAction(tenantId: string) {
+  try {
+    const session = await getHqSession();
+    if (!session) return { success: false, error: "Unauthorized." };
+
+    await connectToDatabase();
+    await ensureCatalogSeeded();
+
+    const year = new Date().getFullYear();
+    const [provider, tenant, user, events, plans, features, agrCounter, recCounter] =
+      await Promise.all([
+        getProviderLegalSettings(),
+        Tenant.findById(tenantId).lean(),
+        User.findOne({ tenantId }).select("ownerEmail").lean(),
+        SubscriptionEvent.find({ tenantId })
+          .sort({ createdAt: -1 })
+          .limit(30)
+          .lean(),
+        PlanCatalog.find().lean(),
+        FeatureCatalog.find().lean(),
+        Counter.findOne({ tenantId: null, name: `hq_agr_${year}` }).lean(),
+        Counter.findOne({ tenantId: null, name: `hq_rec_${year}` }).lean(),
+      ]);
+
+    if (!tenant) {
+      return { success: false, error: "Salon not found." };
+    }
+
+    const planMap = new Map(plans.map((p) => [p.key, p]));
+    const effectivePlanKey = resolveEffectivePlanKey({
+      planType: tenant.planType,
+      planKey: tenant.planKey,
+      availablePlanKeys: Array.from(planMap.keys()),
+    });
+    const planDoc = planMap.get(effectivePlanKey) || null;
+    const featureNamesByKey = new Map(features.map((f) => [f.key, f.name]));
+    const resolved = resolveTenantFeatures({
+      tenant,
+      catalogFeatures: features,
+      planBundledKeys: planDoc?.bundledFeatures ?? [],
+    });
+    const activeAddonEntries = Object.values(resolved).filter(
+      (entry) => entry.enabled && entry.source !== "core" && entry.source !== "plan",
+    );
+    const activeAddonKeys = activeAddonEntries.map((entry) => entry.key);
+    const activeAddons = activeAddonEntries.map(
+      (entry) => featureNamesByKey.get(entry.key) || entry.key,
+    );
+
+    const clientPlans = plans
+      .filter((p) => p.isActive && p.tenantPlanType !== "lifetime")
+      .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0))
+      .map((p) => ({
+        key: p.key,
+        name: p.name,
+        tenantPlanType: p.tenantPlanType,
+        durationDays: p.durationDays ?? null,
+        defaultPriceInr: p.defaultPriceInr ?? 0,
+        bundledFeatures: p.bundledFeatures || [],
+      }));
+
+    const clientFeatures = features
+      .filter((f) => f.accessType !== "core_all")
+      .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0))
+      .map((f) => ({
+        key: f.key,
+        name: f.name,
+        accessType: f.accessType,
+        defaultAddonPriceInr: f.defaultAddonPriceInr ?? 0,
+        billingCycle: f.billingCycle,
+      }));
+
+    const nextAgrSeq = ((agrCounter as { seq?: number } | null)?.seq ?? 0) + 1;
+    const nextRecSeq = ((recCounter as { seq?: number } | null)?.seq ?? 0) + 1;
+
+    return {
+      success: true,
+      provider,
+      plansCatalog: clientPlans,
+      featuresCatalog: clientFeatures,
+      salon: {
+        _id: tenant._id.toString(),
+        name: tenant.name,
+        tenantCode: tenant.tenantCode || "",
+        phone: tenant.phone || "",
+        address: tenant.address || "",
+        gstin: tenant.gstin || "",
+        ownerEmail: user?.ownerEmail || "",
+        planKey: effectivePlanKey,
+        planName:
+          planDoc?.name ||
+          tenant.planKey ||
+          tenant.planType,
+        planType: tenant.planType,
+        planExpiresAt: tenant.planExpiresAt
+          ? new Date(tenant.planExpiresAt).toISOString()
+          : null,
+        createdAt: tenant.createdAt
+          ? new Date(tenant.createdAt).toISOString()
+          : new Date().toISOString(),
+        enabledAddonKeys: activeAddonKeys,
+        activeAddonsSummary: activeAddons.join(", ") || "None",
+      },
+      suggestedAgreementRef: `AGR-${year}-${String(nextAgrSeq).padStart(4, "0")}`,
+      suggestedReceiptRef: `REC-${year}-${String(nextRecSeq).padStart(4, "0")}`,
+      events: events.map((ev) => ({
+        _id: ev._id.toString(),
+        action: ev.action,
+        planType: ev.planType,
+        planKey: ev.planKey || null,
+        planName:
+          (ev.planKey ? planMap.get(ev.planKey)?.name : null) ||
+          (ev.featureKey ? featureNamesByKey.get(ev.featureKey) : null) ||
+          ev.planKey ||
+          ev.planType,
+        featureKey: ev.featureKey || null,
+        periodStart: ev.periodStart ? new Date(ev.periodStart).toISOString() : "",
+        periodEnd: ev.periodEnd ? new Date(ev.periodEnd).toISOString() : null,
+        amountPaid: typeof ev.amountPaid === "number" ? ev.amountPaid : null,
+        paymentMode: ev.paymentMode || null,
+        paymentNote: ev.paymentNote || null,
+        createdAt: ev.createdAt ? new Date(ev.createdAt).toISOString() : "",
+      })),
+    };
+  } catch (err) {
+    console.error("[getHqDocumentGeneratorContextAction] Error:", err);
+    return { success: false, error: "Failed to load document generator data." };
+  }
+}
+
+export async function recordGeneratedDocumentAction(rawInput: unknown) {
+  try {
+    const session = await getHqSession();
+    if (!session || session.role !== "superadmin") {
+      return { success: false, error: "Unauthorized." };
+    }
+
+    const parsed = hqGenerateDocumentAuditSchema.safeParse(rawInput);
+    if (!parsed.success) {
+      return {
+        success: false,
+        error: parsed.error.issues[0]?.message || "Invalid document payload.",
+      };
+    }
+
+    const { tenantId, docType, docRef, eventId, amount } = parsed.data;
+    await connectToDatabase();
+
+    const tenant = await Tenant.findById(tenantId)
+      .select("name tenantCode")
+      .lean();
+    if (!tenant) {
+      return { success: false, error: "Salon not found." };
+    }
+
+    const year = new Date().getFullYear();
+    const counterName = docType === "agreement" ? `hq_agr_${year}` : `hq_rec_${year}`;
+    await Counter.findOneAndUpdate(
+      { tenantId: null, name: counterName },
+      { $inc: { seq: 1 } },
+      { upsert: true, new: true },
+    );
+
+    await recordAdminAuditLog({
+      adminId: session.adminId,
+      adminEmail: session.email,
+      action: "generate_legal_document",
+      tenantId,
+      tenantName: tenant.name,
+      tenantCode: tenant.tenantCode || null,
+      reason: `${docType === "agreement" ? "B2B Agreement" : "Commercial Bill"} (${docRef})`,
+      metadata: {
+        docType,
+        docRef,
+        eventId: eventId || null,
+        amount: typeof amount === "number" ? amount : null,
+      },
+    });
+
+    return { success: true };
+  } catch (err) {
+    console.error("[recordGeneratedDocumentAction] Error:", err);
+    return { success: false, error: "Failed to log generated document." };
   }
 }
