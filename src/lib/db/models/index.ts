@@ -10,3 +10,4 @@ export * from "./order.model";
 export * from "./expense.model";
 export * from "./counter.model";
 export * from "./product-unit.model";
+export * from "./provider-legal-settings.model";

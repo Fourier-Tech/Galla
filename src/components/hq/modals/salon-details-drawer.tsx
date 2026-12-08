@@ -14,7 +14,10 @@ import {
   CheckCircle2,
   Zap,
   RotateCcw,
+  FileSignature,
+  ReceiptIndianRupee,
 } from "lucide-react";
+import type { DocumentKind } from "@/components/hq/modals/salon-document-generator-modal";
 import Link from "next/link";
 import {
   getSalonDetailsAction,
@@ -95,6 +98,11 @@ interface Props {
   onManagePlan: (tenantId: string) => void;
   onImpersonate: (tenantId: string) => void;
   onToggleStatus: (tenantId: string, suspend: boolean) => void;
+  onGenerateDocument?: (
+    tenantId: string,
+    docType: DocumentKind,
+    eventId?: string | null,
+  ) => void;
   onToast: (message: string, tone?: "success" | "error") => void;
   onMutated?: () => void;
 }
@@ -132,6 +140,7 @@ export function SalonDetailsDrawer({
   onManagePlan,
   onImpersonate,
   onToggleStatus,
+  onGenerateDocument,
   onToast,
   onMutated,
 }: Props) {
@@ -402,6 +411,26 @@ export function SalonDetailsDrawer({
                   <ExternalLink className="h-3.5 w-3.5 text-galla-teal" />
                   Support Access
                 </button>
+                {onGenerateDocument && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => onGenerateDocument(details.salon._id, "agreement")}
+                      className="inline-flex items-center justify-center gap-1.5 rounded-[6px] border border-galla-line bg-white px-3 py-2 text-[12px] font-semibold text-galla-ink hover:bg-galla-paper cursor-pointer"
+                    >
+                      <FileSignature className="h-3.5 w-3.5 text-galla-teal" />
+                      Generate Agreement
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onGenerateDocument(details.salon._id, "receipt")}
+                      className="inline-flex items-center justify-center gap-1.5 rounded-[6px] border border-galla-line bg-white px-3 py-2 text-[12px] font-semibold text-galla-ink hover:bg-galla-paper cursor-pointer"
+                    >
+                      <ReceiptIndianRupee className="h-3.5 w-3.5 text-galla-teal" />
+                      Generate Bill
+                    </button>
+                  </>
+                )}
                 <button
                   type="button"
                   onClick={handleUnlockRateLimit}
@@ -636,29 +665,43 @@ export function SalonDetailsDrawer({
                           )}
                         </div>
 
-                        {canRefund && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setRefundTarget({
-                                _id: ev._id,
-                                tenantName: details.salon.name,
-                                action: ev.action,
-                                planType: ev.planType,
-                                planKey: ev.planKey,
-                                featureKey: ev.featureKey,
-                                durationDays: ev.durationDays,
-                                amountPaid: ev.amountPaid,
-                                refundedAmountInr: ev.refundedAmountInr,
-                                paymentMode: ev.paymentMode,
-                              })
-                            }
-                            className="inline-flex items-center gap-1 rounded-[5px] border border-galla-brick/30 bg-galla-brick-soft px-2 py-1 text-[11px] font-semibold text-galla-brick hover:bg-galla-brick/15 cursor-pointer"
-                          >
-                            <RotateCcw className="h-3 w-3" />
-                            Refund
-                          </button>
-                        )}
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {onGenerateDocument && ev.action !== "refunded" && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onGenerateDocument(details.salon._id, "receipt", ev._id)
+                              }
+                              className="inline-flex items-center gap-1 rounded-[5px] border border-galla-line bg-white px-2 py-1 text-[11px] font-semibold text-galla-ink hover:bg-galla-paper cursor-pointer"
+                            >
+                              <ReceiptIndianRupee className="h-3 w-3 text-galla-teal" />
+                              Bill
+                            </button>
+                          )}
+                          {canRefund && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setRefundTarget({
+                                  _id: ev._id,
+                                  tenantName: details.salon.name,
+                                  action: ev.action,
+                                  planType: ev.planType,
+                                  planKey: ev.planKey,
+                                  featureKey: ev.featureKey,
+                                  durationDays: ev.durationDays,
+                                  amountPaid: ev.amountPaid,
+                                  refundedAmountInr: ev.refundedAmountInr,
+                                  paymentMode: ev.paymentMode,
+                                })
+                              }
+                              className="inline-flex items-center gap-1 rounded-[5px] border border-galla-brick/30 bg-galla-brick-soft px-2 py-1 text-[11px] font-semibold text-galla-brick hover:bg-galla-brick/15 cursor-pointer"
+                            >
+                              <RotateCcw className="h-3 w-3" />
+                              Refund
+                            </button>
+                          )}
+                        </div>
                       </div>
                       {ev.paymentNote && (
                         <p className="text-[11.5px] text-galla-ink-soft italic">

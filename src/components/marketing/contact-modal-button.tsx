@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useId, useState } from "react";
+import Link from "next/link";
 import { createPortal } from "react-dom";
 import {
   AlertCircle,
@@ -327,6 +328,18 @@ export function ContactModalButton({
                     </>
                   )}
                 </button>
+
+                <p className="text-[11px] text-galla-ink-soft text-center leading-snug">
+                  By submitting, you agree to our{" "}
+                  <Link href="/privacy" className="text-galla-teal hover:underline">
+                    Privacy Policy
+                  </Link>{" "}
+                  and{" "}
+                  <Link href="/terms" className="text-galla-teal hover:underline">
+                    Terms of Service
+                  </Link>
+                  .
+                </p>
               </form>
             )}
 
