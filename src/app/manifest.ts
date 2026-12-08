@@ -5,7 +5,7 @@ export default function manifest(): MetadataRoute.Manifest {
     name: "Galla — Salon & Parlour Management",
     short_name: "Galla",
     description: "Salon & parlour operations, counter billing, orders & inventory management",
-    start_url: "/dashboard",
+    start_url: "/",
     display: "standalone",
     background_color: "#FAF8F9",
     theme_color: "#1E1217",
