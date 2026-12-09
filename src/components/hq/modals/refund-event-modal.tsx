@@ -1,8 +1,9 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { X, RotateCcw, Loader2 } from "lucide-react";
+import { X, RotateCcw, Loader2, ShieldAlert } from "lucide-react";
 import { refundSubscriptionEventAction } from "@/app/hq/actions";
+import { validateCashPaymentLimit } from "@/lib/subscriptions/recharge-calc";
 import { useUiLayer } from "@/lib/ui/layer-stack";
 import { FieldLabel } from "@/components/hq/field-label";
 
@@ -17,6 +18,7 @@ export interface RefundableEventTarget {
   amountPaid: number | null;
   refundedAmountInr?: number;
   paymentMode?: string | null;
+  createdAt?: string;
 }
 
 interface Props {
@@ -25,6 +27,29 @@ interface Props {
   onClose: () => void;
   onSuccess?: (message: string) => void;
 }
+
+type PolicyExceptionType =
+  | "duplicate_payment"
+  | "over_collection"
+  | "unactivated_error";
+
+const POLICY_EXCEPTION_OPTIONS: Array<{
+  value: PolicyExceptionType;
+  label: string;
+}> = [
+  {
+    value: "duplicate_payment",
+    label: "Duplicate Payment (Paid twice via UPI / Bank Transfer)",
+  },
+  {
+    value: "over_collection",
+    label: "Over-Collection / Billing Error (Collected above agreed invoice)",
+  },
+  {
+    value: "unactivated_error",
+    label: "Unactivated Technical Error (Paid but plan/add-on never activated)",
+  },
+];
 
 const PAYMENT_MODES = [
   { id: "upi" as const, label: "UPI" },
@@ -39,6 +64,8 @@ export function RefundEventModal({
   onClose,
   onSuccess,
 }: Props) {
+  const [policyExceptionType, setPolicyExceptionType] =
+    useState<PolicyExceptionType>("duplicate_payment");
   const [refundAmount, setRefundAmount] = useState("");
   const [paymentMode, setPaymentMode] = useState<
     "upi" | "bank_transfer" | "cash" | "card" | "complimentary"
@@ -55,6 +82,11 @@ export function RefundEventModal({
   const alreadyRefunded = Number(event?.refundedAmountInr || 0);
   const maxRefundable = Math.max(0, originalPaid - alreadyRefunded);
 
+  const isPast7DayWindow = Boolean(
+    event?.createdAt &&
+      Date.now() - new Date(event.createdAt).getTime() > 7 * 24 * 60 * 60 * 1000,
+  );
+
   useUiLayer(isOpen && Boolean(event), onClose, { disabled: loading });
 
   useEffect(() => {
@@ -62,6 +94,7 @@ export function RefundEventModal({
     const paid = Number(event.amountPaid || 0);
     const prevRefund = Number(event.refundedAmountInr || 0);
     const rem = Math.max(0, paid - prevRefund);
+    setPolicyExceptionType("duplicate_payment");
     setRefundAmount(String(rem));
     const initialMode =
       event.paymentMode === "bank_transfer" ||
@@ -84,6 +117,11 @@ export function RefundEventModal({
 
   if (!isOpen || !event) return null;
 
+  const cashPolicyErr = validateCashPaymentLimit(
+    refundAmount.trim() ? Number(refundAmount) : 0,
+    paymentMode,
+  );
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const numeric = Number(refundAmount);
@@ -93,8 +131,12 @@ export function RefundEventModal({
       );
       return;
     }
+    if (cashPolicyErr) {
+      setError(cashPolicyErr);
+      return;
+    }
     if (reason.trim().length < 3) {
-      setError("Please enter a brief refund reason (minimum 3 characters).");
+      setError("Please enter a verified billing error reference / reason (minimum 3 chars).");
       return;
     }
 
@@ -103,6 +145,7 @@ export function RefundEventModal({
     try {
       const res = await refundSubscriptionEventAction({
         eventId: event._id,
+        policyExceptionType,
         refundAmount: numeric,
         paymentMode,
         reason: reason.trim(),
@@ -143,7 +186,7 @@ export function RefundEventModal({
             </div>
             <div className="min-w-0">
               <h2 className="text-[16px] font-bold text-galla-ink truncate">
-                Issue Subscription Refund
+                Issue Policy Exception Refund
               </h2>
               <p className="text-[12px] text-galla-ink-soft truncate">
                 {event.tenantName || "Salon"} • Original ₹
@@ -168,11 +211,50 @@ export function RefundEventModal({
           onSubmit={handleSubmit}
           className="flex-1 overflow-y-auto p-5 space-y-4"
         >
+          {/* Strict No-Refund Policy Notice */}
+          <div className="rounded-[8px] border border-amber-200 bg-amber-50/80 p-3 flex items-start gap-2 text-[11.5px] text-amber-950">
+            <ShieldAlert className="h-4 w-4 text-amber-700 shrink-0 mt-0.5" />
+            <div className="space-y-0.5 leading-relaxed">
+              <p className="font-semibold">Galla No-Refund Policy</p>
+              <p className="text-amber-900">
+                Activated plans and add-ons have no pro-rata or mid-cycle change-of-mind refunds. Only verified billing/technical error exceptions qualify (7–14 business days to original source).
+              </p>
+              {isPast7DayWindow && (
+                <p className="font-semibold text-red-700 pt-0.5">
+                  Note: Payment is older than Galla&apos;s standard 7-day claim window.
+                </p>
+              )}
+            </div>
+          </div>
+
           {error && (
             <div className="rounded-[6px] border border-red-200 bg-red-50 px-3 py-2 text-[12.5px] font-medium text-red-800">
               {error}
             </div>
           )}
+
+          <div>
+            <FieldLabel
+              label="Verified Policy Exception Type"
+              htmlFor="refund-policy-exception"
+              required
+              details="Per Galla's Refund & Cancellation Policy, refunds are strictly permitted only for duplicate charges, over-collection, or unactivated payment errors."
+            />
+            <select
+              id="refund-policy-exception"
+              value={policyExceptionType}
+              onChange={(e) =>
+                setPolicyExceptionType(e.target.value as PolicyExceptionType)
+              }
+              className="w-full rounded-[6px] border border-galla-line bg-white px-3 py-2 text-[12.5px] text-galla-ink focus:border-galla-teal focus:outline-none"
+            >
+              {POLICY_EXCEPTION_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </div>
 
           <div>
             <div className="flex items-center justify-between mb-1">
@@ -229,13 +311,18 @@ export function RefundEventModal({
                 </button>
               ))}
             </div>
+            {cashPolicyErr && (
+              <p className="mt-1.5 text-[11px] font-medium text-red-700">
+                {cashPolicyErr}
+              </p>
+            )}
           </div>
 
           <div>
             <FieldLabel
-              label="What happens to their subscription?"
+              label="Account / Expiry Adjustment"
               htmlFor="refund-plan-action"
-              details="Keep keeps their expiry unchanged (use for goodwill partial refunds). Deduct Days rolls back the billed days and auto-suspends if now expired. Disable Add-On turns off just that add-on. Suspend immediately locks shop login."
+              details="Keep keeps their expiry unchanged (e.g. refunding only a duplicate extra transfer). Deduct Days rolls back billed days and auto-suspends if expired. Disable Add-On turns off that add-on. Suspend immediately locks shop login."
             />
             <select
               id="refund-plan-action"
@@ -252,7 +339,7 @@ export function RefundEventModal({
               className="w-full rounded-[6px] border border-galla-line bg-white px-3 py-2 text-[12.5px] text-galla-ink focus:border-galla-teal focus:outline-none"
             >
               <option value="keep">
-                Keep current plan &amp; expiry (goodwill / partial adjustment)
+                Keep active term unchanged (e.g. duplicate payment reversal)
               </option>
               {event.durationDays && event.durationDays > 0 && (
                 <option value="rollback_days">
@@ -270,7 +357,7 @@ export function RefundEventModal({
 
           <div>
             <label className="block text-[11px] font-semibold uppercase tracking-wide text-galla-ink-soft mb-1">
-              Refund Reason
+              Verification Notes &amp; UTR / Reference
             </label>
             <textarea
               rows={2}
@@ -278,7 +365,7 @@ export function RefundEventModal({
               maxLength={300}
               value={reason}
               onChange={(e) => setReason(e.target.value)}
-              placeholder="e.g. Duplicate UPI payment / Customer cancelled renewal"
+              placeholder="e.g. Verified duplicate UPI transfer UTR #..."
               className="w-full rounded-[6px] border border-galla-line bg-galla-paper p-2.5 text-[13px] text-galla-ink focus:border-galla-teal focus:outline-none"
             />
           </div>
@@ -313,7 +400,7 @@ export function RefundEventModal({
             ) : (
               <RotateCcw className="h-3.5 w-3.5" />
             )}
-            Record Refund
+            Record Policy Refund
           </button>
         </div>
       </div>

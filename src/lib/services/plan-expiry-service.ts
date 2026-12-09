@@ -17,7 +17,7 @@ interface SendExpiryEmailOptions {
   recipientEmail: string;
   adminEmail: string;
   salonName: string;
-  planType: "trial" | "active" | "lifetime";
+  planType: "trial" | "active";
   stage: "10_days" | "3_days" | "1_day" | "auto_suspended";
   expiresAt: Date;
 }
@@ -225,7 +225,6 @@ export async function processPlanExpirations(): Promise<PlanExpiryCheckResult> {
     // ponytail: O(n) sequential scan is sufficient for current tenant volume (<1k salons).
     // At >1k salons, index planExpiresAt, add { planExpiresAt: { $lte: new Date(now + 10 * 86400000) } }, and batch via cursor.
     const tenants = await Tenant.find({
-      planType: { $ne: "lifetime" },
       planExpiresAt: { $ne: null },
     });
 

@@ -8,14 +8,19 @@ import {
   Download,
   FileSignature,
   Loader2,
+  Lock,
   Printer,
   ReceiptIndianRupee,
+  RotateCcw,
+  Save,
   X,
 } from "lucide-react";
 import {
   getHqDocumentGeneratorContextAction,
   recordGeneratedDocumentAction,
+  saveSubscriptionDocumentMetaAction,
 } from "@/app/hq/actions";
+import type { TransactionDocumentMeta } from "@/lib/subscriptions/recharge-calc";
 import { useUiLayer } from "@/lib/ui/layer-stack";
 import {
   buildSafeDocumentTitle,
@@ -33,12 +38,26 @@ interface DocEventOption {
   planKey: string | null;
   planName: string;
   featureKey: string | null;
+  addonKeys?: string[];
+  agreementRef?: string | null;
+  receiptRef?: string | null;
+  documentMeta?: TransactionDocumentMeta | null;
   periodStart: string;
   periodEnd: string | null;
   amountPaid: number | null;
   paymentMode: string | null;
   paymentNote: string | null;
   createdAt: string;
+}
+
+interface SalonBaselineSnapshot {
+  name: string;
+  tenantCode: string;
+  phone: string;
+  ownerEmail: string;
+  address: string;
+  gstin: string;
+  enabledAddonKeys: string[];
 }
 
 interface ClientPlanOption {
@@ -136,8 +155,9 @@ export function SalonDocumentGeneratorModal({
   const [featuresCatalog, setFeaturesCatalog] = useState<ClientFeatureOption[]>([]);
   const [events, setEvents] = useState<DocEventOption[]>([]);
   const [selectedEventId, setSelectedEventId] = useState<string>("");
-  const [suggestedAgreementRef, setSuggestedAgreementRef] = useState("");
-  const [suggestedReceiptRef, setSuggestedReceiptRef] = useState("");
+  const [salonBaseline, setSalonBaseline] = useState<SalonBaselineSnapshot | null>(null);
+  const [hasUnsavedEdits, setHasUnsavedEdits] = useState(false);
+  const [savingMeta, setSavingMeta] = useState(false);
 
   // Client placeholders & overrides
   const [salonName, setSalonName] = useState("");
@@ -169,10 +189,13 @@ export function SalonDocumentGeneratorModal({
     (
       ev: DocEventOption | undefined,
       loadedPlans: ClientPlanOption[],
-      salonAddonKeys: string[],
-      fallbackPlanName: string,
+      salonSnapshot: SalonBaselineSnapshot,
+      activeDocType: DocumentKind,
+      ignoreSavedMeta = false,
+      fallbackOwnerName = "",
     ) => {
       if (!ev) return;
+      const meta = !ignoreSavedMeta && ev.documentMeta ? ev.documentMeta : null;
       const startYmd =
         isoToYyyyMmDd(ev.periodStart || ev.createdAt) || todayYyyyMmDd();
       const matchedPlan = loadedPlans.find(
@@ -184,32 +207,65 @@ export function SalonDocumentGeneratorModal({
         isoToYyyyMmDd(ev.periodEnd) ||
         addDaysYyyyMmDd(startYmd, matchedPlan?.durationDays ?? null);
 
-      if (matchedPlan) {
-        setSelectedPlanKey(matchedPlan.key);
-        setCustomPlanName(matchedPlan.name);
-      } else {
+      const snapshotAddons =
+        ev.addonKeys && ev.addonKeys.length > 0
+          ? ev.addonKeys
+          : ev.featureKey
+            ? Array.from(new Set([...salonSnapshot.enabledAddonKeys, ev.featureKey]))
+            : salonSnapshot.enabledAddonKeys;
+
+      setSalonName(meta?.salonName?.trim() || salonSnapshot.name);
+      setTenantCode(salonSnapshot.tenantCode);
+      setOwnerName(meta?.ownerName || fallbackOwnerName || "");
+      setPhone(meta?.phone?.trim() || salonSnapshot.phone);
+      setOwnerEmail(salonSnapshot.ownerEmail);
+      setBranchAddress(meta?.branchAddress?.trim() || salonSnapshot.address);
+      setSalonGstin(meta?.salonGstin?.trim() || salonSnapshot.gstin);
+
+      const savedPlanLabel = meta?.planName?.trim();
+      const matchedSavedPlan = savedPlanLabel
+        ? loadedPlans.find((p) => p.name.toLowerCase() === savedPlanLabel.toLowerCase())
+        : undefined;
+      if (matchedSavedPlan) {
+        setSelectedPlanKey(matchedSavedPlan.key);
+        setCustomPlanName(matchedSavedPlan.name);
+      } else if (savedPlanLabel && savedPlanLabel !== (matchedPlan?.name || ev.planName)) {
         setSelectedPlanKey("__custom__");
-        setCustomPlanName(ev.planName || fallbackPlanName);
-      }
-
-      if (ev.featureKey) {
-        setSelectedAddonKeys(
-          Array.from(new Set([...salonAddonKeys, ev.featureKey])),
-        );
+        setCustomPlanName(savedPlanLabel);
       } else {
-        setSelectedAddonKeys(salonAddonKeys);
+        setSelectedPlanKey(matchedPlan ? matchedPlan.key : "__custom__");
+        setCustomPlanName(matchedPlan?.name || ev.planName);
       }
 
-      setPeriodStart(startYmd);
-      setPeriodEnd(endYmd);
+      setSelectedAddonKeys(snapshotAddons);
+      setCustomAddonNote(meta?.addonsSummary || "");
+
+      const agrRef = ev.agreementRef || "";
+      const recRef = ev.receiptRef || "";
+      setAgreementRefLink(agrRef);
+      setDocRef(activeDocType === "receipt" ? recRef : agrRef);
+
+      setPeriodStart(meta?.periodStart?.trim() || startYmd);
+      setPeriodEnd(meta?.periodEnd?.trim() || endYmd);
       setAmountInr(
-        typeof ev.amountPaid === "number" ? String(ev.amountPaid) : "0",
+        typeof meta?.amountInr === "number"
+          ? String(meta.amountInr)
+          : typeof ev.amountPaid === "number"
+            ? String(ev.amountPaid)
+            : "0",
       );
-      setPaymentModeLabel(formatPaymentModeLabel(ev.paymentMode));
-      setTransactionRef(ev.paymentNote || "");
+      setPaymentModeLabel(
+        meta?.paymentModeLabel?.trim() || formatPaymentModeLabel(ev.paymentMode),
+      );
+      setTransactionRef(
+        meta?.transactionRef !== undefined && meta?.transactionRef !== null
+          ? meta.transactionRef
+          : ev.paymentNote || "",
+      );
       const createdYmd = isoToYyyyMmDd(ev.createdAt) || startYmd;
-      setPaymentDate(createdYmd);
-      setEffectiveDate(createdYmd);
+      setPaymentDate(meta?.paymentDate?.trim() || createdYmd);
+      setEffectiveDate(meta?.effectiveDate?.trim() || createdYmd);
+      setHasUnsavedEdits(false);
     },
     [],
   );
@@ -217,6 +273,7 @@ export function SalonDocumentGeneratorModal({
   useEffect(() => {
     if (!isOpen) return;
     setDocType(initialDocType);
+    setHasUnsavedEdits(false);
   }, [isOpen, initialDocType]);
 
   useEffect(() => {
@@ -239,69 +296,49 @@ export function SalonDocumentGeneratorModal({
         setPlansCatalog(loadedPlans);
         setFeaturesCatalog(loadedFeatures);
 
-        setSalonName(res.salon.name);
-        setTenantCode(res.salon.tenantCode);
-        setOwnerName("");
-        setPhone(res.salon.phone);
-        setOwnerEmail(res.salon.ownerEmail);
-        setBranchAddress(res.salon.address);
-        setSalonGstin(res.salon.gstin);
+        const baseline: SalonBaselineSnapshot = {
+          name: res.salon.name,
+          tenantCode: res.salon.tenantCode,
+          phone: res.salon.phone,
+          ownerEmail: res.salon.ownerEmail,
+          address: res.salon.address,
+          gstin: res.salon.gstin,
+          enabledAddonKeys: (res.salon.enabledAddonKeys || []) as string[],
+        };
+        setSalonBaseline(baseline);
 
-        const agrRef = res.suggestedAgreementRef || "";
-        const recRef = res.suggestedReceiptRef || "";
-        setSuggestedAgreementRef(agrRef);
-        setSuggestedReceiptRef(recRef);
-        setDocRef(initialDocType === "receipt" ? recRef : agrRef);
-        setAgreementRefLink(agrRef);
-        setCustomAddonNote("");
-
-        const salonAddons = (res.salon.enabledAddonKeys || []) as string[];
         const loadedEvents = (res.events || []) as DocEventOption[];
         setEvents(loadedEvents);
+        const priorOwnerName =
+          loadedEvents.find((e) => e.documentMeta?.ownerName?.trim())
+            ?.documentMeta?.ownerName?.trim() || "";
 
         const chosenEvent =
           (initialEventId
             ? loadedEvents.find((e) => e._id === initialEventId)
-            : undefined) ||
-          loadedEvents.find(
-            (e) => e.action !== "refunded" && (e.amountPaid || 0) > 0,
-          ) ||
-          loadedEvents[0];
+            : undefined) || loadedEvents[0];
 
         if (chosenEvent) {
           setSelectedEventId(chosenEvent._id);
           applyEventFields(
             chosenEvent,
             loadedPlans,
-            salonAddons,
-            res.salon.planName,
+            baseline,
+            initialDocType,
+            false,
+            priorOwnerName,
           );
         } else {
           setSelectedEventId("");
-          const today = todayYyyyMmDd();
-          setEffectiveDate(today);
-          setPaymentDate(today);
-          const matchedPlan = loadedPlans.find(
-            (p) => p.key === res.salon?.planKey,
-          );
-          if (matchedPlan) {
-            setSelectedPlanKey(matchedPlan.key);
-            setCustomPlanName(matchedPlan.name);
-            setAmountInr(String(matchedPlan.defaultPriceInr));
-          } else {
-            setSelectedPlanKey("__custom__");
-            setCustomPlanName(res.salon.planName);
-            setAmountInr("0");
-          }
-          setSelectedAddonKeys(salonAddons);
-          const startYmd = isoToYyyyMmDd(res.salon.createdAt) || today;
-          setPeriodStart(startYmd);
-          setPeriodEnd(
-            isoToYyyyMmDd(res.salon.planExpiresAt) ||
-              addDaysYyyyMmDd(startYmd, matchedPlan?.durationDays ?? null),
-          );
-          setPaymentModeLabel("UPI");
-          setTransactionRef("");
+          setSalonName(baseline.name);
+          setTenantCode(baseline.tenantCode);
+          setPhone(baseline.phone);
+          setOwnerEmail(baseline.ownerEmail);
+          setBranchAddress(baseline.address);
+          setSalonGstin(baseline.gstin);
+          setSelectedAddonKeys([]);
+          setDocRef("");
+          setAgreementRefLink("");
         }
       })
       .catch(() => {
@@ -318,8 +355,14 @@ export function SalonDocumentGeneratorModal({
 
   useUiLayer(isOpen, onClose);
 
+  const selectedEvent = useMemo(
+    () => events.find((e) => e._id === selectedEventId) || null,
+    [events, selectedEventId],
+  );
+
   const handlePlanDropdownChange = (nextKey: string) => {
     setSelectedPlanKey(nextKey);
+    setHasUnsavedEdits(true);
     if (nextKey === "__custom__") return;
     const planObj = plansCatalog.find((p) => p.key === nextKey);
     if (!planObj) return;
@@ -328,7 +371,6 @@ export function SalonDocumentGeneratorModal({
       const nextExp = addDaysYyyyMmDd(periodStart || todayYyyyMmDd(), planObj.durationDays);
       if (nextExp) setPeriodEnd(nextExp);
     }
-    // Suggest plan price + active add-ons when switching tiers cleanly
     const addonTotal = featuresCatalog
       .filter((f) => selectedAddonKeys.includes(f.key) && f.defaultAddonPriceInr > 0)
       .reduce((sum, f) => sum + f.defaultAddonPriceInr, 0);
@@ -337,6 +379,7 @@ export function SalonDocumentGeneratorModal({
 
   const handlePeriodStartChange = (nextStartYmd: string) => {
     setPeriodStart(nextStartYmd);
+    setHasUnsavedEdits(true);
     const planObj = plansCatalog.find((p) => p.key === selectedPlanKey);
     if (planObj?.durationDays && nextStartYmd) {
       const computedEnd = addDaysYyyyMmDd(nextStartYmd, planObj.durationDays);
@@ -345,6 +388,7 @@ export function SalonDocumentGeneratorModal({
   };
 
   const handleToggleAddon = (key: string) => {
+    setHasUnsavedEdits(true);
     setSelectedAddonKeys((prev) =>
       prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key],
     );
@@ -352,13 +396,15 @@ export function SalonDocumentGeneratorModal({
 
   const handleSwitchDocType = (nextType: DocumentKind) => {
     setDocType(nextType);
-    if (nextType === "agreement" && suggestedAgreementRef) {
-      setDocRef(suggestedAgreementRef);
-    } else if (nextType === "receipt" && suggestedReceiptRef) {
-      if (docRef === suggestedAgreementRef) {
-        setAgreementRefLink(docRef);
+    if (selectedEvent) {
+      setDocRef(
+        nextType === "agreement"
+          ? agreementRefLink || selectedEvent.agreementRef || ""
+          : selectedEvent.receiptRef || "",
+      );
+      if (nextType === "agreement") {
+        setAgreementRefLink(selectedEvent.agreementRef || agreementRefLink);
       }
-      setDocRef(suggestedReceiptRef);
     }
   };
 
@@ -457,13 +503,76 @@ export function SalonDocumentGeneratorModal({
 
   if (!isOpen || !tenantId) return null;
 
+  const persistDocumentEditsIfDirty = async () => {
+    if (!selectedEvent || !hasUnsavedEdits) return true;
+    setSavingMeta(true);
+    try {
+      const payloadMeta = {
+        ownerName: ownerName.trim(),
+        salonName: salonName.trim(),
+        phone: phone.trim(),
+        branchAddress: branchAddress.trim(),
+        salonGstin: salonGstin.trim().toUpperCase(),
+        effectiveDate,
+        planName: resolvedPlanDisplayName,
+        addonsSummary: customAddonNote.trim(),
+        periodStart,
+        periodEnd,
+        amountInr: numericAmount,
+        paymentModeLabel,
+        transactionRef: transactionRef.trim(),
+        paymentDate,
+      };
+      const nextAgreementRef =
+        docType === "agreement" ? docRef.trim() : agreementRefLink.trim();
+      const nextReceiptRef =
+        docType === "receipt" ? docRef.trim() : selectedEvent.receiptRef || "";
+      const res = await saveSubscriptionDocumentMetaAction({
+        eventId: selectedEvent._id,
+        agreementRef: nextAgreementRef || undefined,
+        receiptRef: nextReceiptRef || undefined,
+        addonKeys: selectedAddonKeys,
+        documentMeta: payloadMeta,
+      });
+      if (!res.success) {
+        onToast?.(res.error || "Failed to save document edits.", "error");
+        return false;
+      }
+      setEvents((prev) =>
+        prev.map((ev) =>
+          ev._id === selectedEvent._id
+            ? {
+                ...ev,
+                agreementRef: nextAgreementRef || ev.agreementRef,
+                receiptRef: nextReceiptRef || ev.receiptRef,
+                addonKeys: selectedAddonKeys,
+                documentMeta: payloadMeta,
+              }
+            : ev,
+        ),
+      );
+      setHasUnsavedEdits(false);
+      return true;
+    } finally {
+      setSavingMeta(false);
+    }
+  };
+
+  const handleSaveMetaOnly = async () => {
+    const ok = await persistDocumentEditsIfDirty();
+    if (ok) {
+      onToast?.("Saved edits to this transaction's document record.", "success");
+    }
+  };
+
   const logGenerationAudit = async () => {
-    if (!tenantId || !docRef.trim()) return;
+    if (!tenantId || !docRef.trim() || !selectedEvent) return;
+    await persistDocumentEditsIfDirty();
     await recordGeneratedDocumentAction({
       tenantId,
       docType,
       docRef: docRef.trim(),
-      eventId: selectedEventId || null,
+      eventId: selectedEvent._id,
       amount: numericAmount,
     }).catch(() => {});
   };
@@ -558,10 +667,10 @@ export function SalonDocumentGeneratorModal({
             </div>
             <div className="min-w-0">
               <h2 className="text-[15px] sm:text-[16px] font-bold text-galla-ink truncate">
-                Client Agreement &amp; Commercial Bill Generator
+                Transaction Bill &amp; B2B Agreement
               </h2>
               <p className="text-[11.5px] text-galla-ink-soft truncate">
-                Fill salon signatory details, preview live A4 layout, and Save as PDF or print.
+                Auto-generated from paid purchase records &bull; Download PDF/HTML or edit details.
               </p>
             </div>
           </div>
@@ -614,9 +723,21 @@ export function SalonDocumentGeneratorModal({
               {error}
             </div>
           </div>
+        ) : events.length === 0 ? (
+          <div className="flex-1 flex flex-col items-center justify-center p-8 text-center space-y-3 bg-galla-paper/30">
+            <div className="h-12 w-12 rounded-full bg-galla-paper border border-galla-line flex items-center justify-center text-galla-ink-soft">
+              <Lock className="h-5 w-5" />
+            </div>
+            <h3 className="text-[15px] font-bold text-galla-ink">
+              No Paid Subscription Transactions Yet
+            </h3>
+            <p className="max-w-md text-[13px] text-galla-ink-soft leading-relaxed">
+              Commercial Bills and B2B Agreements are generated automatically only when a salon purchases or recharges a <strong>paid plan</strong>. Trial plans do not generate bills or agreements.
+            </p>
+          </div>
         ) : (
           <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 overflow-hidden">
-            {/* Left Editable Inputs */}
+            {/* Left Transaction Summary / Edit Details */}
             <div className="lg:col-span-5 border-b lg:border-b-0 lg:border-r border-galla-line overflow-y-auto p-4 space-y-4 bg-white">
               {hasMissingFirmPlaceholders && (
                 <div className="rounded-[8px] border border-amber-200 bg-amber-50 p-3 flex items-start gap-2 text-[12px] text-amber-900">
@@ -638,38 +759,90 @@ export function SalonDocumentGeneratorModal({
                 </div>
               )}
 
-              {events.length > 0 && (
-                <div>
-                  <label className="block text-[11px] font-semibold uppercase tracking-wide text-galla-ink-soft mb-1">
-                    Prefill From Subscription Event
-                  </label>
-                  <select
-                    value={selectedEventId}
-                    onChange={(e) => {
-                      const nextId = e.target.value;
-                      setSelectedEventId(nextId);
-                      const found = events.find((ev) => ev._id === nextId);
+              <div>
+                <label className="block text-[11px] font-semibold uppercase tracking-wide text-galla-ink-soft mb-1">
+                  Paid Purchase Transaction
+                </label>
+                <select
+                  value={selectedEventId}
+                  onChange={(e) => {
+                    const nextId = e.target.value;
+                    setSelectedEventId(nextId);
+                    const found = events.find((ev) => ev._id === nextId);
+                    const fallbackOwner =
+                      events.find((ev) => ev.documentMeta?.ownerName?.trim())
+                        ?.documentMeta?.ownerName?.trim() || "";
+                    if (salonBaseline) {
                       applyEventFields(
                         found,
                         plansCatalog,
-                        selectedAddonKeys,
-                        resolvedPlanDisplayName,
+                        salonBaseline,
+                        docType,
+                        false,
+                        fallbackOwner,
                       );
-                    }}
-                    className="w-full rounded-[6px] border border-galla-line bg-galla-paper px-3 py-2 text-[12.5px] text-galla-ink focus:border-galla-teal focus:outline-none"
-                  >
-                    {events.map((ev) => (
-                      <option key={ev._id} value={ev._id}>
-                        {formatYmdToDisplay(isoToYyyyMmDd(ev.createdAt))} •{" "}
-                        {ev.action.replace(/_/g, " ")} • {ev.planName}
-                        {typeof ev.amountPaid === "number"
-                          ? ` (₹${ev.amountPaid.toLocaleString("en-IN")})`
-                          : ""}
-                      </option>
-                    ))}
-                  </select>
+                    }
+                  }}
+                  className="w-full rounded-[6px] border border-galla-line bg-galla-paper px-3 py-2 text-[12.5px] text-galla-ink focus:border-galla-teal focus:outline-none cursor-pointer"
+                >
+                  {events.map((ev) => (
+                    <option key={ev._id} value={ev._id}>
+                      {(docType === "receipt" ? ev.receiptRef : ev.agreementRef) ||
+                        ev.receiptRef ||
+                        ev.agreementRef ||
+                        "TXN"}{" "}
+                      • {formatYmdToDisplay(isoToYyyyMmDd(ev.createdAt))} • {ev.planName}
+                      {typeof ev.amountPaid === "number"
+                        ? ` (₹${ev.amountPaid.toLocaleString("en-IN")})`
+                        : ""}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-[8px] border border-galla-line bg-galla-paper/60 px-3 py-2">
+                <div className="text-[12px]">
+                  <span className="text-galla-ink-soft">Transaction Ref: </span>
+                  <strong className="font-mono text-galla-teal">{docRef || "—"}</strong>
+                  {selectedEvent?.documentMeta && (
+                    <span className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-800">
+                      Edited
+                    </span>
+                  )}
                 </div>
-              )}
+                <div className="flex items-center gap-1.5">
+                  {selectedEvent && salonBaseline && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        applyEventFields(
+                          selectedEvent,
+                          plansCatalog,
+                          salonBaseline,
+                          docType,
+                          true,
+                        );
+                        setHasUnsavedEdits(true);
+                      }}
+                      className="inline-flex items-center gap-1 rounded-[5px] border border-galla-line bg-white px-2.5 py-1 text-[11px] font-semibold text-galla-ink-soft hover:text-galla-ink cursor-pointer"
+                    >
+                      <RotateCcw className="h-3 w-3" />
+                      Reset
+                    </button>
+                  )}
+                  {hasUnsavedEdits && (
+                    <button
+                      type="button"
+                      onClick={() => void handleSaveMetaOnly()}
+                      disabled={savingMeta}
+                      className="inline-flex items-center gap-1 rounded-[5px] bg-galla-teal px-2.5 py-1 text-[11.5px] font-semibold text-white hover:bg-galla-teal/90 cursor-pointer"
+                    >
+                      <Save className="h-3 w-3" />
+                      {savingMeta ? "Saving..." : "Save Edits"}
+                    </button>
+                  )}
+                </div>
+              </div>
 
               <div className="space-y-2.5">
                 <h3 className="text-[11px] font-bold uppercase tracking-wider text-galla-ink-soft">
@@ -683,7 +856,10 @@ export function SalonDocumentGeneratorModal({
                     <input
                       type="text"
                       value={ownerName}
-                      onChange={(e) => setOwnerName(e.target.value)}
+                      onChange={(e) => {
+                        setOwnerName(e.target.value);
+                        setHasUnsavedEdits(true);
+                      }}
                       placeholder="e.g. Rajeshbhai Patel"
                       className="w-full rounded-[6px] border border-galla-line bg-galla-paper px-2.5 py-1.5 text-[12.5px] text-galla-ink focus:border-galla-teal focus:outline-none"
                     />
@@ -695,7 +871,10 @@ export function SalonDocumentGeneratorModal({
                     <input
                       type="text"
                       value={salonName}
-                      onChange={(e) => setSalonName(e.target.value)}
+                      onChange={(e) => {
+                        setSalonName(e.target.value);
+                        setHasUnsavedEdits(true);
+                      }}
                       className="w-full rounded-[6px] border border-galla-line bg-galla-paper px-2.5 py-1.5 text-[12.5px] text-galla-ink focus:border-galla-teal focus:outline-none"
                     />
                   </div>
@@ -706,7 +885,10 @@ export function SalonDocumentGeneratorModal({
                     <input
                       type="tel"
                       value={phone}
-                      onChange={(e) => setPhone(e.target.value)}
+                      onChange={(e) => {
+                        setPhone(e.target.value);
+                        setHasUnsavedEdits(true);
+                      }}
                       placeholder="+91 XXXXX XXXXX"
                       className="w-full rounded-[6px] border border-galla-line bg-galla-paper px-2.5 py-1.5 text-[12.5px] text-galla-ink focus:border-galla-teal focus:outline-none"
                     />
@@ -718,7 +900,10 @@ export function SalonDocumentGeneratorModal({
                     <input
                       type="text"
                       value={salonGstin}
-                      onChange={(e) => setSalonGstin(e.target.value.toUpperCase())}
+                      onChange={(e) => {
+                        setSalonGstin(e.target.value.toUpperCase());
+                        setHasUnsavedEdits(true);
+                      }}
                       placeholder="N/A"
                       className="w-full rounded-[6px] border border-galla-line bg-galla-paper px-2.5 py-1.5 font-mono text-[12px] text-galla-ink focus:border-galla-teal focus:outline-none"
                     />
@@ -731,7 +916,10 @@ export function SalonDocumentGeneratorModal({
                   <input
                     type="text"
                     value={branchAddress}
-                    onChange={(e) => setBranchAddress(e.target.value)}
+                    onChange={(e) => {
+                      setBranchAddress(e.target.value);
+                      setHasUnsavedEdits(true);
+                    }}
                     placeholder="Full shop address"
                     className="w-full rounded-[6px] border border-galla-line bg-galla-paper px-2.5 py-1.5 text-[12.5px] text-galla-ink focus:border-galla-teal focus:outline-none"
                   />
@@ -750,7 +938,10 @@ export function SalonDocumentGeneratorModal({
                     <input
                       type="text"
                       value={docRef}
-                      onChange={(e) => setDocRef(e.target.value)}
+                      onChange={(e) => {
+                        setDocRef(e.target.value);
+                        setHasUnsavedEdits(true);
+                      }}
                       className="w-full rounded-[6px] border border-galla-line bg-galla-paper px-2.5 py-1.5 font-mono text-[12px] text-galla-ink focus:border-galla-teal focus:outline-none"
                     />
                   </div>
@@ -761,7 +952,10 @@ export function SalonDocumentGeneratorModal({
                     <input
                       type="date"
                       value={effectiveDate}
-                      onChange={(e) => setEffectiveDate(e.target.value)}
+                      onChange={(e) => {
+                        setEffectiveDate(e.target.value);
+                        setHasUnsavedEdits(true);
+                      }}
                       className="w-full rounded-[6px] border border-galla-line bg-galla-paper px-2.5 py-1.5 font-mono text-[12px] text-galla-ink focus:border-galla-teal focus:outline-none cursor-pointer"
                     />
                   </div>
@@ -791,7 +985,10 @@ export function SalonDocumentGeneratorModal({
                       type="number"
                       min={0}
                       value={amountInr}
-                      onChange={(e) => setAmountInr(e.target.value)}
+                      onChange={(e) => {
+                        setAmountInr(e.target.value);
+                        setHasUnsavedEdits(true);
+                      }}
                       className="w-full rounded-[6px] border border-galla-line bg-galla-paper px-2.5 py-1.5 font-mono text-[12.5px] font-semibold text-galla-ink focus:border-galla-teal focus:outline-none"
                     />
                   </div>
@@ -804,7 +1001,10 @@ export function SalonDocumentGeneratorModal({
                       <input
                         type="text"
                         value={customPlanName}
-                        onChange={(e) => setCustomPlanName(e.target.value)}
+                        onChange={(e) => {
+                          setCustomPlanName(e.target.value);
+                          setHasUnsavedEdits(true);
+                        }}
                         placeholder="e.g. Yearly Paid Plan"
                         className="w-full rounded-[6px] border border-galla-line bg-galla-paper px-2.5 py-1.5 text-[12.5px] text-galla-ink focus:border-galla-teal focus:outline-none"
                       />
@@ -830,7 +1030,10 @@ export function SalonDocumentGeneratorModal({
                       type="date"
                       value={periodEnd}
                       min={periodStart || undefined}
-                      onChange={(e) => setPeriodEnd(e.target.value)}
+                      onChange={(e) => {
+                        setPeriodEnd(e.target.value);
+                        setHasUnsavedEdits(true);
+                      }}
                       className="w-full rounded-[6px] border border-galla-line bg-galla-paper px-2.5 py-1.5 font-mono text-[12px] text-galla-ink focus:border-galla-teal focus:outline-none cursor-pointer"
                     />
                   </div>
@@ -845,7 +1048,10 @@ export function SalonDocumentGeneratorModal({
                     {selectedAddonKeys.length > 0 && (
                       <button
                         type="button"
-                        onClick={() => setSelectedAddonKeys([])}
+                        onClick={() => {
+                          setSelectedAddonKeys([]);
+                          setHasUnsavedEdits(true);
+                        }}
                         className="text-[11px] font-medium text-galla-ink-soft hover:text-galla-brick cursor-pointer"
                       >
                         Clear ({selectedAddonKeys.length})
@@ -877,7 +1083,10 @@ export function SalonDocumentGeneratorModal({
                   <input
                     type="text"
                     value={customAddonNote}
-                    onChange={(e) => setCustomAddonNote(e.target.value)}
+                    onChange={(e) => {
+                      setCustomAddonNote(e.target.value);
+                      setHasUnsavedEdits(true);
+                    }}
                     placeholder="Additional add-on / custom scope note (optional)"
                     className="w-full rounded-[6px] border border-galla-line bg-galla-paper px-2.5 py-1.5 text-[12px] text-galla-ink focus:border-galla-teal focus:outline-none"
                   />
@@ -891,7 +1100,10 @@ export function SalonDocumentGeneratorModal({
                       </label>
                       <select
                         value={paymentModeLabel}
-                        onChange={(e) => setPaymentModeLabel(e.target.value)}
+                        onChange={(e) => {
+                          setPaymentModeLabel(e.target.value);
+                          setHasUnsavedEdits(true);
+                        }}
                         className="w-full rounded-[6px] border border-galla-line bg-galla-paper px-2.5 py-1.5 text-[12.5px] text-galla-ink focus:border-galla-teal focus:outline-none cursor-pointer"
                       >
                         {PAYMENT_MODE_OPTIONS.map((mode) => (
@@ -908,7 +1120,10 @@ export function SalonDocumentGeneratorModal({
                       <input
                         type="date"
                         value={paymentDate}
-                        onChange={(e) => setPaymentDate(e.target.value)}
+                        onChange={(e) => {
+                          setPaymentDate(e.target.value);
+                          setHasUnsavedEdits(true);
+                        }}
                         className="w-full rounded-[6px] border border-galla-line bg-galla-paper px-2.5 py-1.5 font-mono text-[12px] text-galla-ink focus:border-galla-teal focus:outline-none cursor-pointer"
                       />
                     </div>
@@ -919,7 +1134,10 @@ export function SalonDocumentGeneratorModal({
                       <input
                         type="text"
                         value={transactionRef}
-                        onChange={(e) => setTransactionRef(e.target.value)}
+                        onChange={(e) => {
+                          setTransactionRef(e.target.value);
+                          setHasUnsavedEdits(true);
+                        }}
                         placeholder="UPI Ref / Bank UTR"
                         className="w-full rounded-[6px] border border-galla-line bg-galla-paper px-2.5 py-1.5 text-[12.5px] text-galla-ink focus:border-galla-teal focus:outline-none"
                       />
@@ -931,7 +1149,10 @@ export function SalonDocumentGeneratorModal({
                       <input
                         type="text"
                         value={agreementRefLink}
-                        onChange={(e) => setAgreementRefLink(e.target.value)}
+                        onChange={(e) => {
+                          setAgreementRefLink(e.target.value);
+                          setHasUnsavedEdits(true);
+                        }}
                         className="w-full rounded-[6px] border border-galla-line bg-galla-paper px-2.5 py-1.5 font-mono text-[12px] text-galla-ink focus:border-galla-teal focus:outline-none"
                       />
                     </div>
@@ -968,13 +1189,13 @@ export function SalonDocumentGeneratorModal({
             onClick={onClose}
             className="rounded-[6px] border border-galla-line px-4 py-2 text-[12.5px] font-medium text-galla-ink-soft hover:bg-galla-paper cursor-pointer"
           >
-            Skip / Close
+            Close
           </button>
 
           <div className="flex items-center gap-2">
             <button
               type="button"
-              disabled={loading || Boolean(error) || savingAction || isCashOver269StLimit}
+              disabled={loading || Boolean(error) || events.length === 0 || savingAction || savingMeta || isCashOver269StLimit}
               onClick={handleDownloadHtml}
               className="inline-flex items-center gap-1.5 rounded-[6px] border border-galla-line bg-white px-3.5 py-2 text-[12.5px] font-semibold text-galla-ink hover:bg-galla-paper disabled:opacity-50 cursor-pointer"
             >
@@ -983,16 +1204,16 @@ export function SalonDocumentGeneratorModal({
             </button>
             <button
               type="button"
-              disabled={loading || Boolean(error) || savingAction || isCashOver269StLimit}
+              disabled={loading || Boolean(error) || events.length === 0 || savingAction || savingMeta || isCashOver269StLimit}
               onClick={handlePrintPdf}
               className="inline-flex items-center gap-1.5 rounded-[6px] bg-galla-teal px-4 py-2 text-[12.5px] font-semibold text-white hover:bg-galla-teal/90 disabled:opacity-50 cursor-pointer shadow-xs"
             >
-              {savingAction ? (
+              {savingAction || savingMeta ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
               ) : (
                 <Printer className="h-3.5 w-3.5" />
               )}
-              Print / Save as PDF
+              {hasUnsavedEdits ? "Save Edits & Print PDF" : "Print / Save as PDF"}
             </button>
           </div>
         </div>

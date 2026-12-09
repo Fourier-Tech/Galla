@@ -31,6 +31,10 @@ import {
   type PlanCatalogOption,
   type RechargeSalonTarget,
 } from "@/components/hq/modals/recharge-modal";
+import {
+  SalonDocumentGeneratorModal,
+  type DocumentKind,
+} from "@/components/hq/modals/salon-document-generator-modal";
 
 export interface HqDashboardData {
   kpis: {
@@ -88,7 +92,7 @@ export interface HqDashboardData {
 }
 
 function formatShortDate(iso: string | null): string {
-  if (!iso) return "Lifetime";
+  if (!iso) return "—";
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "—";
   return d.toLocaleDateString("en-IN", { day: "2-digit", month: "short" });
@@ -110,6 +114,11 @@ export function HqDashboardClient({ data }: { data: HqDashboardData }) {
   const [rechargeOpen, setRechargeOpen] = useState(false);
   const [rechargeTarget, setRechargeTarget] =
     useState<RechargeSalonTarget | null>(null);
+  const [docGeneratorTarget, setDocGeneratorTarget] = useState<{
+    tenantId: string;
+    docType: DocumentKind;
+    eventId?: string | null;
+  } | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
   useEffect(() => {
@@ -315,7 +324,10 @@ export function HqDashboardClient({ data }: { data: HqDashboardData }) {
               {data.renewalsQueue.map((item) => {
                 const isExpired =
                   item.status === "suspended" ||
-                  (item.daysLeft !== null && item.daysLeft <= 0);
+                  (item.planExpiresAt
+                    ? new Date(item.planExpiresAt).getTime() <= Date.now()
+                    : false) ||
+                  (item.daysLeft !== null && item.daysLeft < 0);
                 return (
                   <div
                     key={item._id}
@@ -343,7 +355,9 @@ export function HqDashboardClient({ data }: { data: HqDashboardData }) {
                         >
                           {isExpired
                             ? "Expired"
-                            : `${item.daysLeft}d left (${formatShortDate(item.planExpiresAt)})`}
+                            : item.daysLeft === 0
+                              ? `Expires today (${formatShortDate(item.planExpiresAt)})`
+                              : `${item.daysLeft}d left (${formatShortDate(item.planExpiresAt)})`}
                         </span>
                       </div>
                       <p className="text-[11.5px] text-galla-ink-soft mt-0.5 truncate">
@@ -573,6 +587,18 @@ export function HqDashboardClient({ data }: { data: HqDashboardData }) {
           setToast(msg);
           router.refresh();
         }}
+        onGenerateDocument={(tenantId, docType, eventId) =>
+          setDocGeneratorTarget({ tenantId, docType, eventId })
+        }
+      />
+
+      <SalonDocumentGeneratorModal
+        isOpen={Boolean(docGeneratorTarget)}
+        tenantId={docGeneratorTarget?.tenantId || null}
+        initialDocType={docGeneratorTarget?.docType}
+        initialEventId={docGeneratorTarget?.eventId}
+        onClose={() => setDocGeneratorTarget(null)}
+        onToast={(msg) => setToast(msg)}
       />
     </div>
   );

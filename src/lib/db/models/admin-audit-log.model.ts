@@ -5,6 +5,7 @@ export type AdminAuditAction =
   | "provision_salon"
   | "update_plan"
   | "recharge_salon"
+  | "referral_reward"
   | "refund_salon"
   | "toggle_feature"
   | "update_catalog"
@@ -52,6 +53,7 @@ const AdminAuditLogSchema = new Schema<IAdminAuditLog>(
         "provision_salon",
         "update_plan",
         "recharge_salon",
+        "referral_reward",
         "refund_salon",
         "toggle_feature",
         "update_catalog",

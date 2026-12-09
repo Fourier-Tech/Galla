@@ -72,7 +72,7 @@ export async function sendExpiryDigest(
   }
 
   // Skip if plan is past grace period (if subscription is tracked)
-  if (tenant.planExpiresAt && tenant.planType !== "lifetime") {
+  if (tenant.planExpiresAt) {
     const GRACE_PERIOD_MS = 5 * 60 * 60 * 1000;
     const msPastExpiry = Date.now() - new Date(tenant.planExpiresAt).getTime();
     if (msPastExpiry > GRACE_PERIOD_MS) {

@@ -16,6 +16,7 @@ import {
   Trash2,
   RotateCcw,
   Zap,
+  FileSignature,
   ReceiptIndianRupee,
 } from "lucide-react";
 import {
@@ -28,7 +29,10 @@ import {
   upsertFeatureCatalogAction,
   upsertPlanCatalogAction,
 } from "@/app/hq/actions";
-import { getSignedEventRevenueInr } from "@/lib/subscriptions/recharge-calc";
+import {
+  getSignedEventRevenueInr,
+  isPaidDocumentEligibleEvent,
+} from "@/lib/subscriptions/recharge-calc";
 import {
   RechargeModal,
   type RechargeSalonTarget,
@@ -68,6 +72,8 @@ interface SubEventRow {
   amountPaid: number | null;
   paymentMode: string | null;
   paymentNote: string | null;
+  agreementRef?: string | null;
+  receiptRef?: string | null;
   recordedBy: string;
   createdAt: string;
 }
@@ -77,7 +83,7 @@ interface PlanRow {
   key: string;
   name: string;
   description: string;
-  tenantPlanType: "trial" | "active" | "lifetime";
+  tenantPlanType: "trial" | "active";
   durationDays: number | null;
   defaultPriceInr: number;
   bundledFeatures: string[];
@@ -110,7 +116,7 @@ function formatDateTime(iso: string): string {
 }
 
 function formatShortDate(iso: string | null): string {
-  if (!iso) return "Lifetime";
+  if (!iso) return "—";
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "—";
   return d.toLocaleDateString("en-IN", {
@@ -146,6 +152,7 @@ function SubscriptionsHubContent() {
   } | null>(null);
 
   const [rechargeOpen, setRechargeOpen] = useState(false);
+  const [rechargeInitialPlanKey, setRechargeInitialPlanKey] = useState<string | null>(null);
   const [refundTarget, setRefundTarget] = useState<RefundableEventTarget | null>(
     null,
   );
@@ -163,7 +170,7 @@ function SubscriptionsHubContent() {
     showKeyOverride?: boolean;
     name: string;
     description: string;
-    tenantPlanType: "trial" | "active" | "lifetime";
+    tenantPlanType: "trial" | "active";
     durationDays: string;
     defaultPriceInr: string;
     bundledFeatures: string[];
@@ -293,10 +300,7 @@ function SubscriptionsHubContent() {
         name: planForm.name,
         description: planForm.description,
         tenantPlanType: planForm.tenantPlanType,
-        durationDays:
-          planForm.tenantPlanType === "lifetime"
-            ? null
-            : parseInt(planForm.durationDays) || 30,
+        durationDays: parseInt(planForm.durationDays) || 30,
         defaultPriceInr: Number(planForm.defaultPriceInr) || 0,
         bundledFeatures: planForm.bundledFeatures,
         isActive: planForm.isActive,
@@ -391,17 +395,6 @@ function SubscriptionsHubContent() {
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
             Refresh
           </button>
-          {activeTab === "ledger" && (
-            <button
-              type="button"
-              disabled={salonsList.length === 0}
-              onClick={() => setRechargeOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-[6px] bg-galla-teal px-3.5 py-2 text-[12.5px] font-semibold text-white hover:bg-galla-teal/90 disabled:opacity-50 cursor-pointer"
-            >
-              <Zap className="h-3.5 w-3.5" />
-              Record Recharge
-            </button>
-          )}
           {activeTab === "plans" && (
             <button
               type="button"
@@ -529,6 +522,7 @@ function SubscriptionsHubContent() {
               <option value="recharged">Recharged</option>
               <option value="provisioned">Provisioned</option>
               <option value="addon_enabled">Add-On Enabled</option>
+              <option value="referral_reward">Referral Reward (+30d)</option>
               <option value="refunded">Refunded</option>
               <option value="upgraded">Upgraded</option>
               <option value="suspended">Suspended</option>
@@ -630,21 +624,37 @@ function SubscriptionsHubContent() {
                           </td>
                           <td className="px-4 py-3 text-right">
                             <div className="inline-flex items-center justify-end gap-1.5">
-                              {ev.action !== "refunded" && (
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setDocGeneratorTarget({
-                                      tenantId: ev.tenantId,
-                                      docType: "receipt",
-                                      eventId: ev._id,
-                                    })
-                                  }
-                                  className="inline-flex items-center gap-1 rounded-[5px] border border-galla-line bg-white px-2.5 py-1 text-[11px] font-semibold text-galla-ink hover:bg-galla-paper cursor-pointer"
-                                >
-                                  <ReceiptIndianRupee className="h-3 w-3 text-galla-teal" />
-                                  Bill
-                                </button>
+                              {isPaidDocumentEligibleEvent(ev) && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setDocGeneratorTarget({
+                                        tenantId: ev.tenantId,
+                                        docType: "agreement",
+                                        eventId: ev._id,
+                                      })
+                                    }
+                                    className="inline-flex items-center gap-1 rounded-[5px] border border-galla-line bg-white px-2 py-1 text-[11px] font-semibold text-galla-ink hover:bg-galla-paper cursor-pointer"
+                                  >
+                                    <FileSignature className="h-3 w-3 text-galla-teal" />
+                                    Agreement
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setDocGeneratorTarget({
+                                        tenantId: ev.tenantId,
+                                        docType: "receipt",
+                                        eventId: ev._id,
+                                      })
+                                    }
+                                    className="inline-flex items-center gap-1 rounded-[5px] border border-galla-line bg-white px-2.5 py-1 text-[11px] font-semibold text-galla-ink hover:bg-galla-paper cursor-pointer"
+                                  >
+                                    <ReceiptIndianRupee className="h-3 w-3 text-galla-teal" />
+                                    Bill
+                                  </button>
+                                </>
                               )}
                               {canRefund && (
                                 <button
@@ -661,6 +671,7 @@ function SubscriptionsHubContent() {
                                       amountPaid: ev.amountPaid,
                                       refundedAmountInr: ev.refundedAmountInr,
                                       paymentMode: ev.paymentMode,
+                                      createdAt: ev.createdAt,
                                     })
                                   }
                                   className="inline-flex items-center gap-1 rounded-[5px] border border-galla-brick/30 bg-galla-brick-soft px-2.5 py-1 text-[11px] font-semibold text-galla-brick hover:bg-galla-brick/15 cursor-pointer"
@@ -719,21 +730,37 @@ function SubscriptionsHubContent() {
                           {ev.paymentMode ? ` • ${ev.paymentMode.toUpperCase()}` : ""}
                         </p>
                         <div className="flex items-center gap-1.5 shrink-0">
-                          {ev.action !== "refunded" && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setDocGeneratorTarget({
-                                  tenantId: ev.tenantId,
-                                  docType: "receipt",
-                                  eventId: ev._id,
-                                })
-                              }
-                              className="inline-flex items-center gap-1 rounded-[5px] border border-galla-line bg-white px-2 py-1 text-[11px] font-semibold text-galla-ink"
-                            >
-                              <ReceiptIndianRupee className="h-3 w-3 text-galla-teal" />
-                              Bill
-                            </button>
+                          {isPaidDocumentEligibleEvent(ev) && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setDocGeneratorTarget({
+                                    tenantId: ev.tenantId,
+                                    docType: "agreement",
+                                    eventId: ev._id,
+                                  })
+                                }
+                                className="inline-flex items-center gap-1 rounded-[5px] border border-galla-line bg-white px-2 py-1 text-[11px] font-semibold text-galla-ink"
+                              >
+                                <FileSignature className="h-3 w-3 text-galla-teal" />
+                                Agreement
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setDocGeneratorTarget({
+                                    tenantId: ev.tenantId,
+                                    docType: "receipt",
+                                    eventId: ev._id,
+                                  })
+                                }
+                                className="inline-flex items-center gap-1 rounded-[5px] border border-galla-line bg-white px-2 py-1 text-[11px] font-semibold text-galla-ink"
+                              >
+                                <ReceiptIndianRupee className="h-3 w-3 text-galla-teal" />
+                                Bill
+                              </button>
+                            </>
                           )}
                           {canRefund && (
                             <button
@@ -750,6 +777,7 @@ function SubscriptionsHubContent() {
                                   amountPaid: ev.amountPaid,
                                   refundedAmountInr: ev.refundedAmountInr,
                                   paymentMode: ev.paymentMode,
+                                  createdAt: ev.createdAt,
                                 })
                               }
                               className="inline-flex items-center gap-1 rounded-[5px] border border-galla-brick/30 bg-galla-brick-soft px-2 py-1 text-[11px] font-semibold text-galla-brick"
@@ -770,7 +798,7 @@ function SubscriptionsHubContent() {
       ) : activeTab === "plans" ? (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {plans.map((plan) => {
-            const isCoreTier = ["trial", "active", "lifetime"].includes(plan.key);
+            const isCoreTier = ["trial", "active"].includes(plan.key);
             return (
               <div
                 key={plan.key}
@@ -778,9 +806,27 @@ function SubscriptionsHubContent() {
               >
                 <div className="space-y-2">
                   <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <h3 className="text-[16px] font-bold text-galla-ink">{plan.name}</h3>
-                      <p className="font-mono text-[11px] text-galla-ink-soft">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <h3 className="text-[16px] font-bold text-galla-ink truncate">
+                          {plan.name}
+                        </h3>
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase ${
+                            plan.tenantPlanType === "trial"
+                              ? "bg-galla-brass-soft text-galla-brass"
+                              : "bg-galla-sage-soft text-galla-sage"
+                          }`}
+                        >
+                          {plan.tenantPlanType === "trial" ? "Trial" : "Paid"}
+                        </span>
+                        {!plan.isActive && (
+                          <span className="rounded-full bg-galla-paper border border-galla-line px-2 py-0.5 text-[10px] font-semibold text-galla-ink-soft uppercase">
+                            Hidden
+                          </span>
+                        )}
+                      </div>
+                      <p className="font-mono text-[11px] text-galla-ink-soft mt-0.5">
                         key: {plan.key}
                       </p>
                     </div>
@@ -834,7 +880,7 @@ function SubscriptionsHubContent() {
                     ₹{plan.defaultPriceInr.toLocaleString("en-IN")}
                     <span className="text-[12px] font-sans font-normal text-galla-ink-soft">
                       {" "}
-                      / {plan.durationDays ? `${plan.durationDays} days` : "Lifetime"}
+                      / {plan.durationDays ? `${plan.durationDays} days` : "30 days"}
                     </span>
                   </p>
 
@@ -843,24 +889,41 @@ function SubscriptionsHubContent() {
                   )}
                 </div>
 
-                <div className="border-t border-galla-line pt-3 space-y-1.5">
-                  <p className="text-[11px] font-semibold uppercase tracking-wide text-galla-ink-soft">
-                    Bundled Features ({plan.bundledFeatures.length})
-                  </p>
-                  <div className="flex flex-wrap gap-1">
-                    {plan.bundledFeatures.length === 0 ? (
-                      <span className="text-[11.5px] text-galla-ink-soft">Base only</span>
-                    ) : (
-                      plan.bundledFeatures.map((fk) => (
-                        <span
-                          key={fk}
-                          className="rounded bg-galla-paper border border-galla-line px-2 py-0.5 font-mono text-[10.5px] text-galla-ink"
-                        >
-                          {fk}
-                        </span>
-                      ))
-                    )}
+                <div className="border-t border-galla-line pt-3 space-y-2.5">
+                  <div className="space-y-1.5">
+                    <p className="text-[11px] font-semibold uppercase tracking-wide text-galla-ink-soft">
+                      Included Bundled Add-Ons ({plan.bundledFeatures.length})
+                    </p>
+                    <div className="flex flex-wrap gap-1">
+                      {plan.bundledFeatures.length === 0 ? (
+                        <span className="text-[11.5px] text-galla-ink-soft">Base plan only</span>
+                      ) : (
+                        plan.bundledFeatures.map((fk) => {
+                          const featName = features.find((f) => f.key === fk)?.name || fk;
+                          return (
+                            <span
+                              key={fk}
+                              className="rounded bg-galla-teal-soft border border-galla-teal/20 px-2 py-0.5 text-[10.5px] font-semibold text-galla-teal"
+                            >
+                              {featName}
+                            </span>
+                          );
+                        })
+                      )}
+                    </div>
                   </div>
+                  <button
+                    type="button"
+                    disabled={salonsList.length === 0}
+                    onClick={() => {
+                      setRechargeInitialPlanKey(plan.key);
+                      setRechargeOpen(true);
+                    }}
+                    className="w-full inline-flex items-center justify-center gap-1.5 rounded-[6px] border border-galla-teal/30 bg-galla-paper hover:bg-galla-teal hover:text-white px-3 py-1.5 text-[12px] font-semibold text-galla-teal transition-colors cursor-pointer disabled:opacity-50"
+                  >
+                    <Zap className="h-3.5 w-3.5" />
+                    Apply / Recharge a Salon
+                  </button>
                 </div>
               </div>
             );
@@ -1076,7 +1139,7 @@ function SubscriptionsHubContent() {
                   <FieldLabel
                     label="Plan Type"
                     htmlFor="hq-plan-type"
-                    details="Trial gives a free starter window; Paid is a normal renewable subscription; Lifetime never expires."
+                    details="Trial gives a free starter window; Paid is a normal renewable subscription."
                   />
                   <select
                     id="hq-plan-type"
@@ -1084,31 +1147,31 @@ function SubscriptionsHubContent() {
                     onChange={(e) =>
                       setPlanForm({
                         ...planForm,
-                        tenantPlanType: e.target.value as "trial" | "active" | "lifetime",
+                        tenantPlanType: e.target.value as "trial" | "active",
                       })
                     }
                     className="w-full rounded-[6px] border border-galla-line bg-white px-2.5 py-2 text-[12.5px]"
                   >
                     <option value="trial">Trial</option>
                     <option value="active">Paid</option>
-                    <option value="lifetime">Lifetime</option>
                   </select>
                 </div>
                 <div>
                   <FieldLabel
                     label="Days"
                     htmlFor="hq-plan-days"
-                    details="How many days are added to the salon's plan when this tier is applied. Disabled for Lifetime plans."
+                    details="How many days are added to the salon's plan when this tier is applied."
                   />
                   <input
                     id="hq-plan-days"
                     type="number"
-                    disabled={planForm.tenantPlanType === "lifetime"}
+                    min={1}
+                    max={3650}
                     value={planForm.durationDays}
                     onChange={(e) =>
                       setPlanForm({ ...planForm, durationDays: e.target.value })
                     }
-                    className="w-full rounded-[6px] border border-galla-line bg-white px-2.5 py-2 font-mono text-[13px] disabled:opacity-60"
+                    className="w-full rounded-[6px] border border-galla-line bg-white px-2.5 py-2 font-mono text-[13px]"
                   />
                 </div>
                 <div>
@@ -1391,7 +1454,11 @@ function SubscriptionsHubContent() {
         salonsList={salonsList}
         plansCatalog={plans}
         featuresCatalog={features}
-        onClose={() => setRechargeOpen(false)}
+        initialPlanKey={rechargeInitialPlanKey}
+        onClose={() => {
+          setRechargeOpen(false);
+          setRechargeInitialPlanKey(null);
+        }}
         onSuccess={(msg) => {
           showToast(msg, "success");
           fetchHubData();

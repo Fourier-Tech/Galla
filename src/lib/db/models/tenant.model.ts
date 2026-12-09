@@ -34,7 +34,7 @@ export interface ITenant extends Document {
   name: string;
   slug: string;
   status: "active" | "suspended" | "trial";
-  planType: "trial" | "active" | "lifetime";
+  planType: "trial" | "active";
   planKey?: string | null;
   planExpiresAt?: Date | null;
   expiryNotificationStages?: string[];
@@ -49,6 +49,9 @@ export interface ITenant extends Document {
   profileImageUrl?: string | null;
   profileImagePublicId?: string | null;
   googleReviewUrl?: string | null;
+  referredByTenantId?: mongoose.Types.ObjectId | null;
+  referralRewardGranted?: boolean;
+  referralRewardCount?: number;
   staffNames?: string[];
   whatsappConfig?: ITenantWhatsappConfig;
   settings: ITenantSettings;
@@ -86,7 +89,7 @@ const TenantSchema = new Schema<ITenant>(
     },
     planType: {
       type: String,
-      enum: ["trial", "active", "lifetime"],
+      enum: ["trial", "active"],
       default: "trial",
       index: true,
     },
@@ -175,6 +178,22 @@ const TenantSchema = new Schema<ITenant>(
       type: String,
       trim: true,
       default: null,
+    },
+    referredByTenantId: {
+      type: Schema.Types.ObjectId,
+      ref: "Tenant",
+      default: null,
+      immutable: true,
+      index: true,
+    },
+    referralRewardGranted: {
+      type: Boolean,
+      default: false,
+    },
+    referralRewardCount: {
+      type: Number,
+      min: 0,
+      default: 0,
     },
     staffNames: {
       type: [String],

@@ -8,7 +8,7 @@ export interface DefaultPlanSeed {
   key: string;
   name: string;
   description: string;
-  tenantPlanType: "trial" | "active" | "lifetime";
+  tenantPlanType: "trial" | "active";
   durationDays: number | null;
   defaultPriceInr: number;
   bundledFeatures: string[];
@@ -42,17 +42,6 @@ export const DEFAULT_PLANS: DefaultPlanSeed[] = [
     defaultPriceInr: 0,
     bundledFeatures: [],
     sortOrder: 2,
-    isActive: true,
-  },
-  {
-    key: "lifetime",
-    name: "Lifetime",
-    description: "Perpetual access license",
-    tenantPlanType: "lifetime",
-    durationDays: null,
-    defaultPriceInr: 0,
-    bundledFeatures: [],
-    sortOrder: 3,
     isActive: true,
   },
 ];

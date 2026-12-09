@@ -43,6 +43,7 @@ import { formatPhoneNumber, getPhoneDigits, BillStatusKey, formatDisplayNumber, 
 import { useTenantSubscription } from "@/lib/realtime/pusher-client";
 import { markLocalMutation, isRecentLocalMutation } from "@/lib/realtime/mutation-guard";
 import { registerTabPopStateHandler } from "@/lib/ui/layer-stack";
+import { getCalendarDaysRemaining } from "@/lib/subscriptions/recharge-calc";
 import { SalonMetaProvider } from "@/lib/ui/salon-meta-context";
 import { MobileBottomNav } from "@/components/dashboard/mobile-bottom-nav";
 import {
@@ -81,7 +82,7 @@ interface DashboardClientProps {
   initialTodayAdvance?: number;
   initialTodayNetProfit?: number;
   initialCustomerDues?: number;
-  planType?: "trial" | "active" | "lifetime";
+  planType?: "trial" | "active";
   planExpiresAt?: string | null;
   isGracePeriodActive?: boolean;
   gracePeriodRemainingMs?: number;
@@ -1641,16 +1642,14 @@ export function DashboardClient({
     );
   };
 
-  // Calculate expiry warning state (10 days or fewer)
+  // Calculate expiry warning state (10 calendar days or fewer)
   const expiryBannerData = React.useMemo(() => {
-    if (!planExpiresAt || planType === "lifetime") return null;
-    const now = Date.now();
+    if (!planExpiresAt) return null;
     const expiresAtMs = new Date(planExpiresAt).getTime();
-    const diffMs = expiresAtMs - now;
+    if (Number.isNaN(expiresAtMs) || expiresAtMs <= Date.now()) return null;
 
-    // Near expiry (10 days or fewer)
-    const daysLeft = Math.ceil(diffMs / (1000 * 60 * 60 * 24));
-    if (daysLeft <= 10 && daysLeft > 0) {
+    const daysLeft = getCalendarDaysRemaining(planExpiresAt);
+    if (daysLeft !== null && daysLeft >= 0 && daysLeft <= 10) {
       return {
         type: "near_expiry" as const,
         daysLeft,
@@ -1658,7 +1657,7 @@ export function DashboardClient({
     }
 
     return null;
-  }, [planExpiresAt, planType]);
+  }, [planExpiresAt]);
 
   const salonMetaValue = React.useMemo(
     () => ({
@@ -1766,7 +1765,13 @@ export function DashboardClient({
             <div className="flex items-center gap-2.5 min-w-0">
               <Clock className="h-4 w-4 text-amber-700 shrink-0" />
               <span className="text-[13px]">
-                <strong>Plan Notice:</strong> Your {planType === "trial" ? "free trial" : "subscription plan"} expires in <strong>{expiryBannerData.daysLeft} {expiryBannerData.daysLeft === 1 ? "day" : "days"}</strong>. Please coordinate renewal to avoid counter service interruption.
+                <strong>Plan Notice:</strong> Your {planType === "trial" ? "free trial" : "subscription plan"}{" "}
+                {expiryBannerData.daysLeft === 0 ? (
+                  <>expires <strong>today</strong></>
+                ) : (
+                  <>expires in <strong>{expiryBannerData.daysLeft} {expiryBannerData.daysLeft === 1 ? "day" : "days"}</strong></>
+                )}
+                . Please coordinate renewal to avoid counter service interruption.
               </span>
             </div>
           </div>

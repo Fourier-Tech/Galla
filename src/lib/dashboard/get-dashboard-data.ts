@@ -78,7 +78,7 @@ export interface DashboardInitialData {
   initialTodayNetProfit: number;
   initialCustomerDues: number;
   tenantStatus: "active" | "suspended" | "trial";
-  planType: "trial" | "active" | "lifetime";
+  planType: "trial" | "active";
   planExpiresAt?: string | null;
   isGracePeriodActive: boolean;
   gracePeriodRemainingMs: number;
@@ -172,7 +172,7 @@ export async function getDashboardInitialData(
   const isGracePeriodActive = false;
   const gracePeriodRemainingMs = 0;
 
-  if (tenant.planExpiresAt && tenant.planType !== "lifetime") {
+  if (tenant.planExpiresAt) {
     const expiresAtMs = new Date(tenant.planExpiresAt).getTime();
     const msPastExpiry = now - expiresAtMs;
 
