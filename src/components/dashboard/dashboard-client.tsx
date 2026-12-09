@@ -42,6 +42,7 @@ import { formatPhoneNumber, getPhoneDigits, BillStatusKey, formatDisplayNumber, 
 import { useTenantSubscription } from "@/lib/realtime/pusher-client";
 import { markLocalMutation, isRecentLocalMutation } from "@/lib/realtime/mutation-guard";
 import { registerTabPopStateHandler } from "@/lib/ui/layer-stack";
+import { SalonMetaProvider } from "@/lib/ui/salon-meta-context";
 import { MobileBottomNav } from "@/components/dashboard/mobile-bottom-nav";
 import {
   MobileMoreDrawer,
@@ -1644,7 +1645,16 @@ export function DashboardClient({
     return null;
   }, [planExpiresAt, planType]);
 
+  const salonMetaValue = React.useMemo(
+    () => ({
+      salonName: salonProfile.name || salonName,
+      googleReviewUrl: salonProfile.googleReviewUrl || "",
+    }),
+    [salonProfile.name, salonName, salonProfile.googleReviewUrl],
+  );
+
   return (
+    <SalonMetaProvider value={salonMetaValue}>
     <div className="flex w-full min-h-screen bg-galla-paper text-galla-ink">
       {/* Sidebar Navigation */}
       <Sidebar
@@ -2042,5 +2052,6 @@ export function DashboardClient({
         }}
       />
     </div>
+    </SalonMetaProvider>
   );
 }

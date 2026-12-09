@@ -724,6 +724,160 @@ export function getWhatsAppRescheduleUrl(options: {
   return getWhatsAppUrl(options.phone, message);
 }
 
+export const GOOGLE_REVIEW_PREFIX =
+  "https://search.google.com/local/writereview?placeid=";
+
+/**
+ * Extracts a bare Google Place ID when pasted as a full writereview URL,
+ * or preserves custom review URLs / plain Place IDs cleanly.
+ */
+export function extractGooglePlaceIdOrUrl(value?: string | null): string {
+  const trimmed = value?.trim() || "";
+  if (!trimmed) return "";
+  if (trimmed.toLowerCase().startsWith(GOOGLE_REVIEW_PREFIX)) {
+    return trimmed.slice(GOOGLE_REVIEW_PREFIX.length);
+  }
+  try {
+    const parsed = new URL(trimmed);
+    const pid = parsed.searchParams.get("placeid");
+    if (pid) return pid;
+  } catch {
+    // plain Place ID string
+  }
+  return trimmed;
+}
+
+/**
+ * Normalizes a Place ID (e.g. ChIJ...) or full URL into a canonical review URL.
+ */
+export function buildGoogleReviewUrl(value?: string | null): string {
+  const trimmed = value?.trim() || "";
+  if (!trimmed) return "";
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  return `${GOOGLE_REVIEW_PREFIX}${trimmed}`;
+}
+
+function formatReviewItemsLabel(options: {
+  lineItems?: { name?: string; quantity?: number; returnedQuantity?: number }[];
+  itemsSummary?: string;
+}): string {
+  const seen = new Set<string>();
+  const names: string[] = [];
+
+  for (const li of options.lineItems || []) {
+    const qty = typeof li.quantity === "number" ? li.quantity : 1;
+    const returned = typeof li.returnedQuantity === "number" ? li.returnedQuantity : 0;
+    if (qty <= returned) continue;
+    const name = li.name?.trim();
+    if (!name) continue;
+    const key = name.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      names.push(name);
+    }
+  }
+
+  if (names.length === 0 && options.itemsSummary?.trim()) {
+    return `*${options.itemsSummary.trim()}*`;
+  }
+  if (names.length === 0) return "recent visit";
+  if (names.length === 1) return `*${names[0]}*`;
+  if (names.length === 2) return `*${names[0]}* & *${names[1]}*`;
+  if (names.length === 3) return `*${names[0]}*, *${names[1]}* & *${names[2]}*`;
+  return `*${names[0]}*, *${names[1]}*, *${names[2]}* & more`;
+}
+
+/**
+ * Generates a WhatsApp deep link asking a customer to review the specific
+ * items/services from a completed order (never mentions star ratings).
+ */
+export function getWhatsAppReviewUrl(options: {
+  phone?: string | null;
+  customerName?: string;
+  salonName?: string;
+  lineItems?: { name?: string; quantity?: number; returnedQuantity?: number }[];
+  itemsSummary?: string;
+  googleReviewUrl?: string | null;
+}): string | null {
+  const cleanName = options.customerName?.trim() || "there";
+  const salon = options.salonName?.trim() || "our salon";
+  const itemsText = formatReviewItemsLabel(options);
+  const reviewLink = options.googleReviewUrl?.trim();
+
+  const message = reviewLink
+    ? `Hi ${cleanName},\n\nThank you for visiting *${salon}*! We hope you loved your ${itemsText}.\n\nIf you have a moment, we'd really appreciate a quick review sharing your experience with ${itemsText} on Google:\n${reviewLink}`
+    : `Hi ${cleanName},\n\nThank you for visiting *${salon}*! We hope you loved your ${itemsText}.\n\nWe'd love to hear how your experience was — feel free to share a quick review right here!`;
+
+  return getWhatsAppUrl(options.phone, message);
+}
+
+/**
+ * Generates a WhatsApp deep link sharing the customer's live digital receipt/bill link,
+ * tailored to the current order lifecycle stage (Advance, Due, Refund, Replacement, Completed).
+ */
+export function getWhatsAppBillUrl(options: {
+  phone?: string | null;
+  customerName?: string;
+  salonName?: string;
+  orderId?: string;
+  status?: string;
+  totalAmount?: number;
+  paidAmount?: number;
+  dueAmount?: number;
+  refundAmount?: number;
+  scheduledFor?: string;
+  scheduledTime?: string;
+  billUrl?: string | null;
+}): string | null {
+  const link = options.billUrl?.trim();
+  if (!link) return null;
+
+  const cleanName = options.customerName?.trim() || "there";
+  const salon = options.salonName?.trim() || "our salon";
+  const orderRef = options.orderId
+    ? `Order *#${formatDisplayNumber(options.orderId)}*`
+    : "your order";
+  const status = options.status || "";
+  const paid = typeof options.paidAmount === "number" ? options.paidAmount : 0;
+  const total = typeof options.totalAmount === "number" ? options.totalAmount : 0;
+  const due =
+    typeof options.dueAmount === "number"
+      ? Math.max(0, options.dueAmount)
+      : Math.max(0, total - paid);
+
+  let message: string;
+  if (status === "advance_paid") {
+    const slotDate = options.scheduledFor
+      ? formatBookingDate(options.scheduledFor)
+      : "";
+    const slotTime = options.scheduledTime
+      ? ` at ${formatAppointmentTime(options.scheduledTime)}`
+      : "";
+    const slotPart = slotDate ? `\nScheduled: *${slotDate}*${slotTime}` : "";
+    const balancePart =
+      due > 0
+        ? `\nBalance payable at visit: *${formatRupee(due)}*`
+        : "\nStatus: *Paid in full*";
+    message = `Hi ${cleanName},\n\nThank you for booking with *${salon}*! Here is your advance deposit receipt for ${orderRef}.\n\nAdvance Received: *${formatRupee(paid)}*${balancePart}${slotPart}\n\nView / download receipt:\n${link}`;
+  } else if (status === "cancelled_refunded") {
+    const refPart =
+      typeof options.refundAmount === "number" && options.refundAmount > 0
+        ? `\nRefund Amount: *${formatRupee(options.refundAmount)}*`
+        : "";
+    message = `Hi ${cleanName},\n\nHere is your refund receipt from *${salon}* for ${orderRef}.${refPart}\n\nView receipt:\n${link}`;
+  } else if (status === "cancelled_converted") {
+    message = `Hi ${cleanName},\n\nHere is your adjusted booking receipt from *${salon}* for ${orderRef}:\n${link}`;
+  } else if (status === "replacement" || status === "replacement_pending") {
+    message = `Hi ${cleanName},\n\nHere is your replacement order receipt from *${salon}* for ${orderRef}:\n${link}`;
+  } else if (due > 0) {
+    message = `Hi ${cleanName},\n\nThank you for visiting *${salon}*! Here is your bill for ${orderRef}.\n\nBill Total: *${formatRupee(total)}*\nBalance Due: *${formatRupee(due)}*\n\nView / download bill:\n${link}`;
+  } else {
+    message = `Hi ${cleanName},\n\nThank you for visiting *${salon}*! Here is your payment receipt for ${orderRef} (*${formatRupee(total)}* — Paid in full).\n\nView / download receipt:\n${link}`;
+  }
+
+  return getWhatsAppUrl(options.phone, message);
+}
+
 /**
  * Strips tenant sequence prefixes from standard Galla sequence numbers
  * for in-app display (e.g. "0001-S-2609-0014" -> "S-2609-0014", "0001-PO-2609-0004" -> "PO-2609-0004", "0001-EXP-2609-0032" -> "EXP-2609-0032").

@@ -16,6 +16,7 @@ import {
   RotateCcw,
 } from "lucide-react";
 import Link from "next/link";
+import { extractGooglePlaceIdOrUrl } from "@/lib/utils";
 import {
   getSalonDetailsAction,
   toggleTenantFeatureAction,
@@ -56,6 +57,7 @@ interface SalonDetails {
     address: string;
     gstin: string;
     hasGstin: boolean;
+    googleReviewUrl?: string;
     status: string;
     suspendedReason: string | null;
     planType: string;
@@ -371,6 +373,31 @@ export function SalonDetailsDrawer({
                     <dt className="text-galla-ink-soft text-[11px]">Last Shop Activity</dt>
                     <dd className="font-medium text-galla-ink mt-0.5">
                       {formatDateTime(details.salon.lastRoleLoginAt)}
+                    </dd>
+                  </div>
+                  <div className="sm:col-span-2">
+                    <dt className="text-galla-ink-soft text-[11px]">Google Review Link</dt>
+                    <dd className="font-medium text-galla-ink mt-0.5 flex items-center justify-between gap-2 flex-wrap">
+                      {details.salon.googleReviewUrl ? (
+                        <>
+                          <span className="font-mono text-[12px] truncate max-w-[260px]">
+                            {extractGooglePlaceIdOrUrl(details.salon.googleReviewUrl)}
+                          </span>
+                          <a
+                            href={details.salon.googleReviewUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 text-[11.5px] font-semibold text-galla-teal hover:underline"
+                          >
+                            <span>Test Link</span>
+                            <ExternalLink className="h-3 w-3" />
+                          </a>
+                        </>
+                      ) : (
+                        <span className="text-galla-ink-soft">
+                          Not configured (click Edit Profile / PINs)
+                        </span>
+                      )}
                     </dd>
                   </div>
                 </dl>

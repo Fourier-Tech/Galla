@@ -7,12 +7,14 @@ import {
   Building2,
   Camera,
   Check,
+  ExternalLink,
   Loader2,
   Mail,
   MapPin,
   Phone,
   Save,
   ShieldCheck,
+  Star,
   Upload,
   User,
 } from "lucide-react";
@@ -23,6 +25,7 @@ import {
   INDIAN_GST_STATES,
   extractGstStateCode,
   getGstStateInfo,
+  extractGooglePlaceIdOrUrl,
 } from "@/lib/utils";
 import {
   updateSalonProfileAction,
@@ -111,7 +114,7 @@ export function ProfileTab({
           phone,
           address,
           gstin: gstin.trim().toUpperCase(),
-          stateCode,
+          stateCode: stateCode,
           profileImageUrl: res.profileImageUrl,
           profileImagePublicId: res.profileImagePublicId,
         });
@@ -455,6 +458,43 @@ export function ProfileTab({
                 className="w-full bg-galla-paper/50 border border-galla-line rounded-[5px] pl-9 pr-3 py-[8px] text-[14px] text-galla-ink focus:outline-none focus:border-galla-teal focus:ring-1 focus:ring-galla-teal transition-all"
               />
             </div>
+          </div>
+
+          <div className="rounded-[6px] border border-galla-line bg-galla-paper/50 p-3.5 space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <Star className="h-3.5 w-3.5 text-amber-500 shrink-0" />
+                <span className="font-sans text-[12px] font-medium text-galla-ink">
+                  Google Review Link
+                </span>
+                <span className="inline-flex items-center rounded-[4px] border border-galla-line bg-white px-1.5 py-0.5 text-[10px] font-medium text-galla-ink-soft">
+                  Managed by Galla HQ
+                </span>
+              </div>
+              {salonProfile.googleReviewUrl ? (
+                <a
+                  href={salonProfile.googleReviewUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 text-[11.5px] font-semibold text-galla-teal hover:underline shrink-0"
+                >
+                  <span>Test Link</span>
+                  <ExternalLink className="h-3 w-3" />
+                </a>
+              ) : null}
+            </div>
+            {salonProfile.googleReviewUrl ? (
+              <p className="text-[12px] font-mono text-galla-ink-soft break-all">
+                Place ID / URL:{" "}
+                <span className="text-galla-ink font-medium">
+                  {extractGooglePlaceIdOrUrl(salonProfile.googleReviewUrl)}
+                </span>
+              </p>
+            ) : (
+              <p className="text-[12px] font-sans text-galla-ink-soft">
+                Not configured yet. Contact Galla Support to link your Google Business review page for completed-order WhatsApp messages.
+              </p>
+            )}
           </div>
         </div>
 

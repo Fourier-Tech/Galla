@@ -23,6 +23,9 @@ import {
   Trash2,
   ChevronDown,
   ChevronUp,
+  Copy,
+  Check,
+  ExternalLink,
 } from "lucide-react";
 import { DashboardOrder, DashboardProduct, OrderStatus } from "@/types/dashboard";
 import { StatusPill } from "@/components/dashboard/status-pill";
@@ -31,6 +34,8 @@ import {
   formatBookingDate,
   formatAppointmentTime,
   getWhatsAppReminderUrl,
+  getWhatsAppReviewUrl,
+  getWhatsAppBillUrl,
   getWhatsAppUrl,
   getBookingUrgency,
   checkOrderProductStockAvailability,
@@ -46,6 +51,8 @@ import {
 import { ReturnCustomerOrderItemModal } from "@/components/dashboard/modals/return-customer-order-item-modal";
 import { useState } from "react";
 import { useUiLayer } from "@/lib/ui/layer-stack";
+import { useSalonMeta } from "@/lib/ui/salon-meta-context";
+import { useOrderBillLink } from "@/lib/ui/use-order-bill-link";
 
 interface OrderDetailsModalProps {
   order: DashboardOrder | null;
@@ -84,6 +91,12 @@ export function OrderDetailsModal({
   products = [],
   zIndex = "z-50",
 }: OrderDetailsModalProps) {
+  const salonMeta = useSalonMeta();
+  const {
+    billUrl,
+    copied: billCopied,
+    copyBillUrl,
+  } = useOrderBillLink(isOpen ? order?.id : null, order?.billToken);
   const [returningItemIndex, setReturningItemIndex] = useState<number | null>(null);
   const [expandedPackages, setExpandedPackages] = useState<Record<number, boolean>>({});
 
@@ -285,6 +298,18 @@ export function OrderDetailsModal({
       : getWhatsAppUrl(order.customerPhone)
     : null;
 
+  const reviewWaUrl =
+    order.status === "completed" && order.customerPhone
+      ? getWhatsAppReviewUrl({
+          phone: order.customerPhone,
+          customerName: order.customer,
+          salonName: salonName || salonMeta.salonName || "our salon",
+          lineItems: order.lineItems,
+          itemsSummary: order.itemsSummary,
+          googleReviewUrl: salonMeta.googleReviewUrl,
+        })
+      : null;
+
   const formatDateTime = (dateStr?: string) => {
     if (!dateStr) return null;
     try {
@@ -481,7 +506,7 @@ export function OrderDetailsModal({
               </div>
 
               {order.customerPhone && (
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
                   <a
                     href={`tel:${order.customerPhone.replace(/\s+/g, "")}`}
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[5px] text-[13px] font-medium bg-galla-surface text-galla-ink border border-galla-line hover:border-galla-teal hover:text-galla-teal transition-all shadow-2xs"
@@ -500,6 +525,50 @@ export function OrderDetailsModal({
                     >
                       <MessageSquare className="h-3.5 w-3.5 text-emerald-700" />
                       <span>{shouldPrefillMsg ? "WhatsApp Msg" : "WhatsApp"}</span>
+                    </a>
+                  )}
+                  {billUrl &&
+                    (() => {
+                      const billWaHref = getWhatsAppBillUrl({
+                        phone: order.customerPhone,
+                        customerName: order.customer,
+                        salonName: salonName || salonMeta.salonName || "our salon",
+                        orderId: order.id,
+                        status: effectiveStatus,
+                        totalAmount: netBillAmount,
+                        paidAmount: netAmountPaid,
+                        dueAmount,
+                        refundAmount: isRefunded
+                          ? order.refundAmount
+                          : totalReturnRefundAmount,
+                        scheduledFor: order.scheduledFor,
+                        scheduledTime: order.scheduledTime,
+                        billUrl,
+                      });
+                      if (!billWaHref) return null;
+                      return (
+                        <a
+                          href={billWaHref}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[5px] text-[13px] font-medium bg-emerald-600 text-white hover:bg-emerald-700 transition-all shadow-2xs"
+                          title="Send digital bill link on WhatsApp"
+                        >
+                          <Receipt className="h-3.5 w-3.5" />
+                          <span>Send Bill</span>
+                        </a>
+                      );
+                    })()}
+                  {reviewWaUrl && (
+                    <a
+                      href={reviewWaUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[5px] text-[13px] font-medium bg-galla-surface text-galla-teal border border-galla-teal/40 hover:bg-galla-teal/5 transition-all shadow-2xs"
+                      title="Send order review request via WhatsApp"
+                    >
+                      <MessageSquare className="h-3.5 w-3.5 text-galla-teal" />
+                      <span>Ask Review</span>
                     </a>
                   )}
                 </div>
@@ -1226,6 +1295,37 @@ export function OrderDetailsModal({
             </div>
             <StatusPill status={effectiveStatus} />
           </div>
+
+          {billUrl && (
+            <div className="px-4 py-2 border-b border-galla-line/60 bg-galla-paper/40 flex items-center justify-between gap-2 shrink-0">
+              <a
+                href={billUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-galla-teal hover:underline"
+              >
+                <ExternalLink className="h-3.5 w-3.5" />
+                <span>View / Print Client Bill</span>
+              </a>
+              <button
+                type="button"
+                onClick={copyBillUrl}
+                className="inline-flex items-center gap-1 rounded-[4px] border border-galla-line bg-white px-2 py-1 text-[11.5px] font-medium text-galla-ink hover:bg-galla-paper cursor-pointer"
+              >
+                {billCopied ? (
+                  <>
+                    <Check className="h-3 w-3 text-emerald-600" />
+                    <span className="text-emerald-700">Copied</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-3 w-3 text-galla-teal" />
+                    <span>Copy Link</span>
+                  </>
+                )}
+              </button>
+            </div>
+          )}
 
           {/* Scrollable Summary Body */}
           <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-5">
