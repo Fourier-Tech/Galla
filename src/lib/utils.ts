@@ -811,9 +811,56 @@ export function getWhatsAppReviewUrl(options: {
   return getWhatsAppUrl(options.phone, message);
 }
 
+function formatOrderBriefBlock(options: {
+  lineItems?: {
+    name?: string;
+    quantity?: number;
+    unitPrice?: number;
+    finalPrice?: number;
+    returnedQuantity?: number;
+  }[];
+  itemsSummary?: string;
+  includeReturned?: boolean;
+}): string {
+  const bullets: string[] = [];
+  const items = Array.isArray(options.lineItems) ? options.lineItems : [];
+
+  for (const li of items) {
+    const rawQty = typeof li.quantity === "number" ? li.quantity : 1;
+    const returned = typeof li.returnedQuantity === "number" ? li.returnedQuantity : 0;
+    const activeQty = options.includeReturned ? rawQty : rawQty - returned;
+    if (activeQty <= 0) continue;
+    const name = li.name?.trim();
+    if (!name) continue;
+    const lineAmount =
+      typeof li.finalPrice === "number" && activeQty === rawQty
+        ? li.finalPrice
+        : typeof li.unitPrice === "number"
+          ? li.unitPrice * activeQty
+          : undefined;
+    const amtSuffix =
+      typeof lineAmount === "number" ? ` — ${formatRupee(lineAmount)}` : "";
+    bullets.push(`• ${name} × ${activeQty}${amtSuffix}`);
+  }
+
+  if (bullets.length > 0) {
+    if (bullets.length <= 6) {
+      return bullets.join("\n");
+    }
+    const extraCount = bullets.length - 6;
+    return `${bullets.slice(0, 6).join("\n")}\n• ...and ${extraCount} more item${extraCount === 1 ? "" : "s"}`;
+  }
+
+  if (options.itemsSummary?.trim()) {
+    return `• ${options.itemsSummary.trim()}`;
+  }
+  return "";
+}
+
 /**
  * Generates a WhatsApp deep link sharing the customer's live digital receipt/bill link,
- * tailored to the current order lifecycle stage (Advance, Due, Refund, Replacement, Completed).
+ * always including a concise order brief before the bill link and (when completed)
+ * a review request right below the bill link.
  */
 export function getWhatsAppBillUrl(options: {
   phone?: string | null;
@@ -821,6 +868,14 @@ export function getWhatsAppBillUrl(options: {
   salonName?: string;
   orderId?: string;
   status?: string;
+  lineItems?: {
+    name?: string;
+    quantity?: number;
+    unitPrice?: number;
+    finalPrice?: number;
+    returnedQuantity?: number;
+  }[];
+  itemsSummary?: string;
   totalAmount?: number;
   paidAmount?: number;
   dueAmount?: number;
@@ -835,10 +890,11 @@ export function getWhatsAppBillUrl(options: {
 
   const cleanName = options.customerName?.trim() || "there";
   const salon = options.salonName?.trim() || "our salon";
-  const orderRef = options.orderId
-    ? `Order *#${formatDisplayNumber(options.orderId)}*`
-    : "your order";
+  const orderHeader = options.orderId
+    ? `*Order #${formatDisplayNumber(options.orderId)}*`
+    : "*Order Summary*";
   const status = options.status || "";
+  const isRefundedOrder = status === "cancelled_refunded";
   const paid = typeof options.paidAmount === "number" ? options.paidAmount : 0;
   const total = typeof options.totalAmount === "number" ? options.totalAmount : 0;
   const due =
@@ -846,7 +902,15 @@ export function getWhatsAppBillUrl(options: {
       ? Math.max(0, options.dueAmount)
       : Math.max(0, total - paid);
 
-  let message: string;
+  const briefLines = formatOrderBriefBlock({
+    lineItems: options.lineItems,
+    itemsSummary: options.itemsSummary,
+    includeReturned: isRefundedOrder,
+  });
+
+  let intro: string;
+  let summaryLine: string;
+
   if (status === "advance_paid") {
     const slotDate = options.scheduledFor
       ? formatBookingDate(options.scheduledFor)
@@ -857,30 +921,54 @@ export function getWhatsAppBillUrl(options: {
     const slotPart = slotDate ? `\nScheduled: *${slotDate}*${slotTime}` : "";
     const balancePart =
       due > 0
-        ? `\nBalance payable at visit: *${formatRupee(due)}*`
-        : "\nStatus: *Paid in full*";
-    message = `Hi ${cleanName},\n\nThank you for booking with *${salon}*! Here is your advance deposit receipt for ${orderRef}.\n\nAdvance Received: *${formatRupee(paid)}*${balancePart}${slotPart}\n\nView / download receipt:\n${link}`;
-  } else if (status === "cancelled_refunded") {
-    const refPart =
+        ? ` | Balance Payable: *${formatRupee(due)}*`
+        : " | Status: *Paid in full*";
+    intro = `Thank you for booking with *${salon}*! Here are your order details & advance receipt:`;
+    summaryLine = `Total: *${formatRupee(total)}* | Advance Paid: *${formatRupee(paid)}*${balancePart}${slotPart}`;
+  } else if (isRefundedOrder) {
+    intro = `Here is your order summary & refund receipt from *${salon}*:`;
+    summaryLine =
       typeof options.refundAmount === "number" && options.refundAmount > 0
-        ? `\nRefund Amount: *${formatRupee(options.refundAmount)}*`
-        : "";
-    message = `Hi ${cleanName},\n\nHere is your refund receipt from *${salon}* for ${orderRef}.${refPart}\n\nView receipt:\n${link}`;
+        ? `Refund Amount: *${formatRupee(options.refundAmount)}*`
+        : "Status: *Cancelled & Refunded*";
   } else if (status === "cancelled_converted") {
-    message = `Hi ${cleanName},\n\nHere is your adjusted booking receipt from *${salon}* for ${orderRef}:\n${link}`;
+    intro = `Here is your adjusted booking summary & receipt from *${salon}*:`;
+    summaryLine = "Status: *Converted / Adjusted Booking*";
   } else if (status === "replacement" || status === "replacement_pending") {
-    message = `Hi ${cleanName},\n\nHere is your replacement order receipt from *${salon}* for ${orderRef}:\n${link}`;
+    const slotDate = options.scheduledFor
+      ? formatBookingDate(options.scheduledFor)
+      : "";
+    intro = `Here is your replacement order summary & receipt from *${salon}*:`;
+    summaryLine = slotDate
+      ? `Status: *Replacement Pending* (Expected: *${slotDate}*)`
+      : "Status: *Replacement Pending*";
   } else if (due > 0) {
-    message = `Hi ${cleanName},\n\nThank you for visiting *${salon}*! Here is your bill for ${orderRef}.\n\nBill Total: *${formatRupee(total)}*\nBalance Due: *${formatRupee(due)}*\n\nView / download bill:\n${link}`;
+    intro = `Thank you for visiting *${salon}*! Here is your order summary & bill:`;
+    summaryLine = `Bill Total: *${formatRupee(total)}* | Paid: *${formatRupee(paid)}* | Balance Due: *${formatRupee(due)}*`;
   } else {
-    message = `Hi ${cleanName},\n\nThank you for visiting *${salon}*! Here is your payment receipt for ${orderRef} (*${formatRupee(total)}* — Paid in full).\n\nView / download receipt:\n${link}`;
+    intro = `Thank you for visiting *${salon}*! Here is your order summary & payment receipt:`;
+    summaryLine = `Total Paid: *${formatRupee(total)}* (Paid in full)`;
   }
 
-  const reviewLink = options.googleReviewUrl?.trim();
+  const briefSection = briefLines
+    ? `${orderHeader}\n${briefLines}\n${summaryLine}`
+    : `${orderHeader}\n${summaryLine}`;
+
+  let message = `Hi ${cleanName},\n\n${intro}\n\n${briefSection}\n\nView / download your bill:\n${link}`;
+
   const isCompletedOrder =
     status === "completed" || status === "replacement_completed";
-  if (isCompletedOrder && reviewLink) {
-    message += `\n\nIf you loved your visit, we'd really appreciate a quick Google review:\n${reviewLink}`;
+  if (isCompletedOrder) {
+    const itemsText = formatReviewItemsLabel({
+      lineItems: options.lineItems,
+      itemsSummary: options.itemsSummary,
+    });
+    const reviewLink = options.googleReviewUrl?.trim();
+    if (reviewLink) {
+      message += `\n\nWe'd love to hear how your ${itemsText} was! Share a quick review on Google:\n${reviewLink}`;
+    } else {
+      message += `\n\nWe'd love to hear how your ${itemsText} was — feel free to share a quick review right here!`;
+    }
   }
 
   return getWhatsAppUrl(options.phone, message);

@@ -304,7 +304,7 @@ export function OrderDetailsModal({
 
   const reviewWaUrl =
     digitalBillsReviewsEnabled &&
-    order.status === "completed" &&
+    isCompleted &&
     order.customerPhone
       ? getWhatsAppReviewUrl({
           phone: order.customerPhone,
@@ -541,6 +541,8 @@ export function OrderDetailsModal({
                         salonName: salonName || salonMeta.salonName || "our salon",
                         orderId: order.id,
                         status: effectiveStatus,
+                        lineItems: order.lineItems,
+                        itemsSummary: order.itemsSummary,
                         totalAmount: netBillAmount,
                         paidAmount: netAmountPaid,
                         dueAmount,

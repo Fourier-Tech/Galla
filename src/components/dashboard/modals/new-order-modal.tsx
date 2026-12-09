@@ -1827,6 +1827,8 @@ export function NewOrderModal({
             salonName: resolvedSalonName,
             orderId: createdOrderResult.id,
             status: createdOrderResult.status,
+            lineItems: createdOrderResult.lineItems,
+            itemsSummary: createdOrderResult.itemsSummary,
             totalAmount: createdOrderResult.amount,
             paidAmount: createdOrderResult.paid,
             dueAmount: createdDueAmount,
