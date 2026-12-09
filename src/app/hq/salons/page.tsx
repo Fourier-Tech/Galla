@@ -41,6 +41,7 @@ import {
   type DocumentKind,
 } from "@/components/hq/modals/salon-document-generator-modal";
 import { useUiLayer } from "@/lib/ui/layer-stack";
+import { getCalendarDaysRemaining } from "@/lib/subscriptions/recharge-calc";
 
 interface SalonRow {
   _id: string;
@@ -58,7 +59,15 @@ interface SalonRow {
   suspendedReason: string | null;
   planType: PlanType;
   planKey: string;
+  planName?: string;
   planExpiresAt: string | null;
+  pendingPlan?: {
+    planType: "trial" | "active";
+    planKey: string;
+    planName: string;
+    startsAt: string;
+    expiresAt: string;
+  } | null;
   expiredDays?: number | null;
   isEligibleForHardDelete?: boolean;
   currency: string;
@@ -89,9 +98,15 @@ function formatShortDate(iso: string | null | undefined): string {
 }
 
 function getDaysRemaining(iso: string | null): number | null {
-  if (!iso) return null;
-  const diff = new Date(iso).getTime() - Date.now();
-  return Math.ceil(diff / (1000 * 60 * 60 * 24));
+  return getCalendarDaysRemaining(iso);
+}
+
+function isNearExpirySalon(status: string, planExpiresAt: string | null): boolean {
+  if (status === "suspended" || !planExpiresAt) return false;
+  const expMs = new Date(planExpiresAt).getTime();
+  if (Number.isNaN(expMs) || expMs <= Date.now()) return false;
+  const days = getDaysRemaining(planExpiresAt);
+  return days !== null && days >= 0 && days <= 10;
 }
 
 function StatusBadge({
@@ -130,23 +145,29 @@ function StatusBadge({
   );
 }
 
-function PlanBadge({ plan, planKey }: { plan: SalonRow["planType"]; planKey?: string }) {
+function PlanBadge({
+  plan,
+  planKey,
+  planName,
+}: {
+  plan: SalonRow["planType"];
+  planKey?: string;
+  planName?: string;
+}) {
   const map = {
     trial: "bg-galla-paper text-galla-ink-soft border border-galla-line",
     active: "bg-galla-teal/10 text-galla-teal font-semibold",
-    lifetime: "bg-galla-ink text-white font-semibold",
   };
   const label =
-    planKey && planKey !== "active"
+    planName ||
+    (planKey && planKey !== "active"
       ? planKey
       : plan === "active"
-        ? "Yearly"
-        : plan === "trial"
-          ? "Trial"
-          : "Lifetime";
+        ? "Base Plan"
+        : "Trial");
   return (
     <span
-      className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] capitalize ${map[plan] || map.trial}`}
+      className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] ${map[plan] || map.trial}`}
     >
       {label}
     </span>
@@ -288,13 +309,13 @@ function SalonsDirectoryContent() {
     return () => clearInterval(interval);
   }, []);
 
+  const planNameMap = useMemo(
+    () => new Map(plansCatalog.map((p) => [p.key, p.name])),
+    [plansCatalog],
+  );
+
   const nearExpiryCount = useMemo(
-    () =>
-      salons.filter((s) => {
-        if (s.planType === "lifetime" || s.status === "suspended") return false;
-        const d = getDaysRemaining(s.planExpiresAt);
-        return d !== null && d > 0 && d <= 10;
-      }).length,
+    () => salons.filter((s) => isNearExpirySalon(s.status, s.planExpiresAt)).length,
     [salons],
   );
 
@@ -320,11 +341,7 @@ function SalonsDirectoryContent() {
 
     if (filterStatus !== "all") {
       if (filterStatus === "near_expiry") {
-        list = list.filter((s) => {
-          if (s.planType === "lifetime" || s.status === "suspended") return false;
-          const days = getDaysRemaining(s.planExpiresAt);
-          return days !== null && days > 0 && days <= 10;
-        });
+        list = list.filter((s) => isNearExpirySalon(s.status, s.planExpiresAt));
       } else if (filterStatus === "expired_30d") {
         list = list.filter((s) => Boolean(s.isEligibleForHardDelete));
       } else {
@@ -576,12 +593,7 @@ function SalonsDirectoryContent() {
               <tbody className="divide-y divide-galla-line text-[13px]">
                 {filteredSalons.map((salon) => {
                   const daysLeft = getDaysRemaining(salon.planExpiresAt);
-                  const isNearExpiry =
-                    salon.planType !== "lifetime" &&
-                    salon.status !== "suspended" &&
-                    daysLeft !== null &&
-                    daysLeft > 0 &&
-                    daysLeft <= 10;
+                  const isNearExpiry = isNearExpirySalon(salon.status, salon.planExpiresAt);
 
                   return (
                     <tr
@@ -615,7 +627,11 @@ function SalonsDirectoryContent() {
 
                       <td className="px-4 py-3.5 text-[12px]">
                         <div className="flex items-center gap-1.5 flex-wrap">
-                          <PlanBadge plan={salon.planType} planKey={salon.planKey} />
+                          <PlanBadge
+                            plan={salon.planType}
+                            planKey={salon.planKey}
+                            planName={planNameMap.get(salon.planKey)}
+                          />
                           {salon.activeAddonsCount > 0 && (
                             <span className="rounded-full bg-galla-sage-soft px-2 py-0.5 text-[10.5px] font-semibold text-galla-sage">
                               +{salon.activeAddonsCount} add-on
@@ -624,15 +640,19 @@ function SalonsDirectoryContent() {
                           )}
                           {isNearExpiry && (
                             <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10.5px] font-semibold text-amber-800">
-                              {daysLeft}d left
+                              {daysLeft === 0 ? "Expires today" : `${daysLeft}d left`}
                             </span>
                           )}
                         </div>
                         <p className="text-galla-ink-soft mt-1">
-                          {salon.planType === "lifetime"
-                            ? "No Expiry"
-                            : formatShortDate(salon.planExpiresAt)}
+                          {formatShortDate(salon.planExpiresAt)}
                         </p>
+                        {salon.pendingPlan && (
+                          <p className="mt-1 inline-flex items-center gap-1 rounded bg-galla-teal-soft px-1.5 py-0.5 text-[10.5px] font-semibold text-galla-teal">
+                            Next: {salon.pendingPlan.planName} ({formatShortDate(salon.pendingPlan.startsAt)} →{" "}
+                            {formatShortDate(salon.pendingPlan.expiresAt)})
+                          </p>
+                        )}
                       </td>
 
                       <td className="px-4 py-3.5">
@@ -721,12 +741,7 @@ function SalonsDirectoryContent() {
           <div className="grid grid-cols-1 gap-3 lg:hidden sm:grid-cols-2">
             {filteredSalons.map((salon) => {
               const daysLeft = getDaysRemaining(salon.planExpiresAt);
-              const isNearExpiry =
-                salon.planType !== "lifetime" &&
-                salon.status !== "suspended" &&
-                daysLeft !== null &&
-                daysLeft > 0 &&
-                daysLeft <= 10;
+              const isNearExpiry = isNearExpirySalon(salon.status, salon.planExpiresAt);
 
               return (
               <div
@@ -764,17 +779,16 @@ function SalonsDirectoryContent() {
                   </div>
                   <div>
                     <p className="text-galla-ink-soft text-[11px]">Plan &amp; Expiry</p>
-                    <p className="font-semibold capitalize text-galla-ink">
-                      {salon.planKey === "active" ? "Yearly" : salon.planKey || salon.planType}{" "}
-                      {salon.planType !== "lifetime"
-                        ? `• ${formatShortDate(salon.planExpiresAt)}`
-                        : ""}
+                    <p className="font-semibold text-galla-ink">
+                      {planNameMap.get(salon.planKey) ||
+                        (salon.planKey === "active" ? "Base Plan" : salon.planKey || salon.planType)}{" "}
+                      • {formatShortDate(salon.planExpiresAt)}
                     </p>
                     {(isNearExpiry || salon.activeAddonsCount > 0) && (
                       <div className="flex flex-wrap gap-1 mt-1">
                         {isNearExpiry && (
                           <span className="rounded bg-amber-100 px-1.5 py-0.2 text-[10px] font-semibold text-amber-800">
-                            {daysLeft}d left
+                            {daysLeft === 0 ? "Expires today" : `${daysLeft}d left`}
                           </span>
                         )}
                         {salon.activeAddonsCount > 0 && (
@@ -783,6 +797,12 @@ function SalonsDirectoryContent() {
                           </span>
                         )}
                       </div>
+                    )}
+                    {salon.pendingPlan && (
+                      <p className="mt-1 text-[10.5px] font-semibold text-galla-teal">
+                        Next: {salon.pendingPlan.planName} ({formatShortDate(salon.pendingPlan.startsAt)} →{" "}
+                        {formatShortDate(salon.pendingPlan.expiresAt)})
+                      </p>
                     )}
                   </div>
                 </div>
@@ -854,6 +874,7 @@ function SalonsDirectoryContent() {
         isOpen={showProvisionModal}
         plansCatalog={plansCatalog}
         featuresCatalog={featuresCatalog}
+        existingSalons={salons}
         onClose={() => {
           setShowProvisionModal(false);
           fetchSalons();
@@ -862,8 +883,8 @@ function SalonsDirectoryContent() {
           showToast(msg, tone || "success");
           fetchSalons();
         }}
-        onGenerateDocument={(tenantId, docType) =>
-          setDocGeneratorTarget({ tenantId, docType })
+        onGenerateDocument={(tenantId, docType, eventId) =>
+          setDocGeneratorTarget({ tenantId, docType, eventId })
         }
       />
 

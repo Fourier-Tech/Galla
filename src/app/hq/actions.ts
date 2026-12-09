@@ -4,6 +4,7 @@ import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import bcrypt from "bcryptjs";
 import crypto from "crypto";
+import mongoose from "mongoose";
 import { SignJWT, jwtVerify } from "jose";
 import { connectToDatabase } from "@/lib/db/mongodb";
 import SuperAdmin from "@/lib/db/models/super-admin.model";
@@ -39,10 +40,18 @@ import {
 import {
   calculateRechargeExpiry,
   calculateRefundExpiryRollback,
+  getCalendarDaysRemaining,
   getExpiredDaysCount,
   getSignedEventRevenueInr,
+  isPaidDocumentEligibleEvent,
   isSalonEligibleForHardDelete,
+  resolveExtendBaseExpiry,
 } from "@/lib/subscriptions/recharge-calc";
+import {
+  applyPlanEntitlementsToTenant,
+  isPendingPlanDue,
+  syncDuePendingPlansForIds,
+} from "@/lib/subscriptions/pending-plan-service";
 import {
   signHqSession,
   signHqImpersonationToken,
@@ -88,6 +97,7 @@ import {
   hqRefundEventSchema,
   hqLegalSettingsSchema,
   hqGenerateDocumentAuditSchema,
+  hqSaveDocumentMetaSchema,
   hqSaveWhatsappConfigSchema,
   hqTestWhatsappConfigSchema,
   hqHardDeleteTenantSchema,
@@ -105,7 +115,7 @@ import {
 import { renderNotificationEmail } from "@/lib/email/templates/notification-template";
 import { renderOtpEmail } from "@/lib/email/templates/otp-template";
 import { revalidatePath } from "next/cache";
-import { formatPhoneNumber } from "@/lib/utils";
+import { extractGstStateCode, formatPhoneNumber } from "@/lib/utils";
 
 async function getClientIp(): Promise<string> {
   const headerList = await headers();
@@ -118,6 +128,164 @@ async function getClientIp(): Promise<string> {
     .map((s) => s.trim())
     .filter(Boolean);
   return (forwarded && forwarded.length > 0 ? forwarded[0] : null) || "127.0.0.1";
+}
+
+function serializePendingPlan(
+  pending?: {
+    planType?: string;
+    planKey?: string;
+    planName?: string | null;
+    startsAt?: Date | string | null;
+    expiresAt?: Date | string | null;
+  } | null,
+  planMap?: Map<string, { name?: string }>,
+) {
+  if (!pending?.startsAt || !pending?.expiresAt || !pending?.planKey) return null;
+  return {
+    planType: (pending.planType === "trial" ? "trial" : "active") as "trial" | "active",
+    planKey: pending.planKey,
+    planName: planMap?.get(pending.planKey)?.name || pending.planName || pending.planKey,
+    startsAt: new Date(pending.startsAt).toISOString(),
+    expiresAt: new Date(pending.expiresAt).toISOString(),
+  };
+}
+
+function formatPlanLabelForDisplay(
+  planKey: string | null | undefined,
+  planType: string,
+  planMap?: Map<string, { name?: string }>,
+): string {
+  if (planKey && planMap?.get(planKey)?.name) {
+    return planMap.get(planKey)!.name!;
+  }
+  if (planKey && planKey !== "active" && planKey !== "trial") return planKey;
+  return planType === "active" ? "Base Plan" : "Trial";
+}
+
+async function allocateReceiptRef(
+  year = new Date().getFullYear(),
+): Promise<string> {
+  const recCounter = await Counter.findOneAndUpdate(
+    { tenantId: null, name: `hq_rec_${year}` },
+    { $inc: { seq: 1 } },
+    { upsert: true, new: true },
+  );
+  return `REC-${year}-${String(recCounter.seq).padStart(4, "0")}`;
+}
+
+async function ensureSalonMasterAgreementRef(options: {
+  tenantId: { toString(): string };
+  existingMasterRef?: string | null;
+  existingEffectiveDate?: Date | string | null;
+  effectiveDate?: Date;
+}): Promise<{ agreementRef: string; effectiveDate: Date; isNew: boolean }> {
+  const {
+    tenantId,
+    existingMasterRef,
+    existingEffectiveDate,
+    effectiveDate = new Date(),
+  } = options;
+  if (existingMasterRef?.trim()) {
+    return {
+      agreementRef: existingMasterRef.trim(),
+      effectiveDate: existingEffectiveDate
+        ? new Date(existingEffectiveDate)
+        : effectiveDate,
+      isNew: false,
+    };
+  }
+
+  const tenantIdStr = tenantId.toString();
+  const earliestWithAgr = await SubscriptionEvent.findOne({
+    tenantId: tenantIdStr,
+    agreementRef: { $nin: [null, ""] },
+  })
+    .sort({ createdAt: 1 })
+    .select("agreementRef createdAt")
+    .lean();
+
+  let ref = earliestWithAgr?.agreementRef?.trim() || "";
+  const resolvedEffective = earliestWithAgr?.createdAt
+    ? new Date(earliestWithAgr.createdAt)
+    : effectiveDate;
+  const isNew = !ref;
+
+  if (!ref) {
+    const year = resolvedEffective.getFullYear();
+    const agrCounter = await Counter.findOneAndUpdate(
+      { tenantId: null, name: `hq_agr_${year}` },
+      { $inc: { seq: 1 } },
+      { upsert: true, new: true },
+    );
+    ref = `AGR-${year}-${String(agrCounter.seq).padStart(4, "0")}`;
+  }
+
+  await Tenant.updateOne(
+    { _id: tenantIdStr, masterAgreementRef: { $in: [null, ""] } },
+    {
+      $set: {
+        masterAgreementRef: ref,
+        masterAgreementEffectiveDate: resolvedEffective,
+      },
+    },
+  );
+
+  return { agreementRef: ref, effectiveDate: resolvedEffective, isNew };
+}
+
+async function allocatePaidEventDocRefs(options: {
+  tenantId: { toString(): string };
+  existingMasterRef?: string | null;
+  existingEffectiveDate?: Date | string | null;
+  action: string;
+  planType?: string | null;
+  amountPaid?: number | null;
+}): Promise<{
+  agreementRef: string | null;
+  receiptRef: string | null;
+  isNewAgreement: boolean;
+  effectiveDate: Date | null;
+}> {
+  if (
+    !isPaidDocumentEligibleEvent({
+      action: options.action,
+      planType: options.planType,
+      amountPaid: options.amountPaid,
+    })
+  ) {
+    return {
+      agreementRef: null,
+      receiptRef: null,
+      isNewAgreement: false,
+      effectiveDate: null,
+    };
+  }
+  const [masterAgr, receiptRef] = await Promise.all([
+    ensureSalonMasterAgreementRef({
+      tenantId: options.tenantId,
+      existingMasterRef: options.existingMasterRef,
+      existingEffectiveDate: options.existingEffectiveDate,
+    }),
+    allocateReceiptRef(),
+  ]);
+  return {
+    agreementRef: masterAgr.agreementRef,
+    receiptRef,
+    isNewAgreement: masterAgr.isNew,
+    effectiveDate: masterAgr.effectiveDate,
+  };
+}
+
+async function syncDueTenantsList<
+  T extends { _id: { toString(): string }; pendingPlan?: { startsAt?: Date | string | null } | null },
+>(tenants: T[], selectFields: string, sortOpt: Record<string, 1 | -1> = { createdAt: -1 }): Promise<T[]> {
+  const nowMs = Date.now();
+  const dueIds = tenants
+    .filter((s) => isPendingPlanDue(s.pendingPlan, nowMs))
+    .map((s) => s._id);
+  if (dueIds.length === 0) return tenants;
+  await syncDuePendingPlansForIds(dueIds, nowMs);
+  return Tenant.find().select(selectFields).sort(sortOpt).lean() as unknown as Promise<T[]>;
 }
 
 // ─── Auth ────────────────────────────────────────────────────────────────────
@@ -426,13 +594,16 @@ export async function completeHqResetPasswordAction(input: {
 
 // ─── Tenant Provisioning ─────────────────────────────────────────────────────
 
-export type PlanType = "trial" | "active" | "lifetime";
+export type PlanType = "trial" | "active";
 
 export interface ProvisionTenantInput {
   name: string;
   ownerEmail: string;
   phone?: string;
   address?: string;
+  gstin?: string;
+  googleReviewUrl?: string;
+  referredByTenantId?: string | null;
   currency?: string;
   password?: string;
   ownerPin?: string;
@@ -458,6 +629,9 @@ function buildProvisionPayloadHash(data: ProvisionTenantValidatedInput): string 
     ownerEmail: data.ownerEmail.toLowerCase().trim(),
     phone: data.phone?.trim() ? formatPhoneNumber(data.phone) || data.phone.trim() : "",
     address: data.address?.trim() || "",
+    gstin: data.gstin?.trim().toUpperCase() || "",
+    googleReviewUrl: data.googleReviewUrl?.trim() || "",
+    referredByTenantId: data.referredByTenantId?.trim() || "",
     currency: data.currency?.trim() || "INR",
     password: data.password?.trim() || "password123",
     ownerPin: data.ownerPin?.trim() || "888888",
@@ -465,13 +639,201 @@ function buildProvisionPayloadHash(data: ProvisionTenantValidatedInput): string 
     planType: data.planType,
     planKey: data.planKey?.trim().toLowerCase() || "",
     selectedAddonKeys: [...(data.selectedAddonKeys || [])].sort(),
-    trialDays: data.planType !== "lifetime" ? (data.trialDays ?? 0) : 0,
-    expiresAt: data.planType !== "lifetime" ? (data.expiresAt?.trim() || "") : "",
+    excludedAddonKeys: [...(data.excludedAddonKeys || [])].sort(),
+    trialDays: data.trialDays ?? 0,
+    expiresAt: data.expiresAt?.trim() || "",
     amountPaid: typeof data.amountPaid === "number" ? data.amountPaid : null,
     paymentMode: data.paymentMode || null,
     paymentNote: data.paymentNote?.trim() || null,
   };
   return crypto.createHash("sha256").update(JSON.stringify(normalized)).digest("hex");
+}
+
+const REFERRAL_REWARD_DAYS = 30;
+
+function normalizePhoneDigits(phone?: string | null): string {
+  const digits = (phone || "").replace(/\D/g, "");
+  return digits.length > 10 ? digits.slice(-10) : digits;
+}
+
+async function validateReferralCandidate(
+  referredByTenantId?: string | null,
+  newSalonPhone?: string | null,
+) {
+  const cleanId = referredByTenantId?.trim();
+  if (!cleanId) return { ok: true as const, referrer: null };
+  if (!mongoose.Types.ObjectId.isValid(cleanId)) {
+    return { ok: false as const, error: "Invalid referring salon selection." };
+  }
+  const referrer = await Tenant.findById(cleanId);
+  if (!referrer) {
+    return { ok: false as const, error: "Selected referring salon was not found." };
+  }
+  if (referrer.status === "suspended") {
+    return {
+      ok: false as const,
+      error: "Suspended salons are not eligible to receive referral rewards.",
+    };
+  }
+  const newDigits = normalizePhoneDigits(newSalonPhone);
+  const refDigits = normalizePhoneDigits(referrer.phone);
+  if (newDigits && refDigits && newDigits === refDigits) {
+    return {
+      ok: false as const,
+      error:
+        "Referring salon contact phone matches the new salon — self-referral is not permitted.",
+    };
+  }
+  return { ok: true as const, referrer };
+}
+
+async function grantReferralRewardIfEligible(options: {
+  referredTenantId: mongoose.Types.ObjectId | string;
+  referredTenantName: string;
+  referredTenantCode: string;
+  referrerTenantId?: mongoose.Types.ObjectId | string | null;
+  assignedPlanType: string;
+  adminId: string;
+  adminEmail: string;
+  periodStart: Date;
+}): Promise<{
+  referrerName: string;
+  referrerCode: string;
+  newExpiresAt: string;
+} | null> {
+  const {
+    referredTenantId,
+    referredTenantName,
+    referredTenantCode,
+    referrerTenantId,
+    assignedPlanType,
+    adminId,
+    adminEmail,
+    periodStart,
+  } = options;
+
+  // Trial plans never qualify for the 1-month referral bonus; any Paid plan qualifies once.
+  if (assignedPlanType === "trial" || !referrerTenantId) {
+    return null;
+  }
+
+  const referrerTenant = await Tenant.findById(referrerTenantId);
+  if (!referrerTenant || referrerTenant.status === "suspended") {
+    return null;
+  }
+
+  const claimed = await Tenant.findOneAndUpdate(
+    { _id: referredTenantId, referralRewardGranted: { $ne: true } },
+    { $set: { referralRewardGranted: true } },
+    { returnDocument: "before" },
+  );
+  if (!claimed) {
+    return null;
+  }
+
+  const previousRefExpiresAt = referrerTenant.planExpiresAt
+    ? new Date(referrerTenant.planExpiresAt)
+    : null;
+  const nextRefExpiresAt = calculateRechargeExpiry({
+    currentExpiresAt: previousRefExpiresAt,
+    durationDays: REFERRAL_REWARD_DAYS,
+    mode: "extend",
+  });
+  if (!nextRefExpiresAt) {
+    return null;
+  }
+
+  referrerTenant.planExpiresAt = nextRefExpiresAt;
+  referrerTenant.expiryNotificationStages = [];
+  referrerTenant.referralRewardCount = (referrerTenant.referralRewardCount || 0) + 1;
+
+  if (referrerTenant.features) {
+    const refFeatureEntries =
+      referrerTenant.features instanceof Map
+        ? Array.from(referrerTenant.features.entries())
+        : Object.entries(referrerTenant.features as Record<string, any>);
+    for (const [fKey, fVal] of refFeatureEntries) {
+      if (fVal && fVal.enabled) {
+        const updatedEntry = {
+          ...(typeof fVal.toObject === "function" ? fVal.toObject() : fVal),
+          expiresAt: nextRefExpiresAt,
+        };
+        if (referrerTenant.features instanceof Map) {
+          referrerTenant.features.set(fKey, updatedEntry);
+        } else {
+          (referrerTenant.features as Record<string, any>)[fKey] = updatedEntry;
+        }
+      }
+    }
+    referrerTenant.markModified("features");
+  }
+
+  await referrerTenant.save();
+
+  await SubscriptionEvent.create({
+    tenantId: referrerTenant._id,
+    action: "referral_reward",
+    planType: referrerTenant.planType,
+    planKey: referrerTenant.planKey || referrerTenant.planType,
+    periodStart:
+      previousRefExpiresAt && previousRefExpiresAt.getTime() > periodStart.getTime()
+        ? previousRefExpiresAt
+        : periodStart,
+    periodEnd: nextRefExpiresAt,
+    durationDays: REFERRAL_REWARD_DAYS,
+    amountPaid: 0,
+    paymentMode: "complimentary",
+    paymentNote: `Referral reward (+${REFERRAL_REWARD_DAYS}d free): referred ${referredTenantName} (${referredTenantCode})`,
+    recordedBy: adminEmail,
+  });
+
+  await recordAdminAuditLog({
+    adminId,
+    adminEmail,
+    action: "referral_reward",
+    tenantId: referrerTenant._id.toString(),
+    tenantName: referrerTenant.name,
+    tenantCode: referrerTenant.tenantCode || null,
+    reason: `Referred paid salon ${referredTenantName} (${referredTenantCode})`,
+    metadata: {
+      referredTenantId: referredTenantId.toString(),
+      referredTenantName,
+      referredTenantCode,
+      rewardDays: REFERRAL_REWARD_DAYS,
+      newExpiresAt: nextRefExpiresAt.toISOString(),
+    },
+  });
+
+  const referrerUser = await User.findOne({ tenantId: referrerTenant._id })
+    .select("ownerEmail")
+    .lean();
+  if (referrerUser?.ownerEmail) {
+    const expiryLabel = nextRefExpiresAt.toLocaleDateString("en-IN", {
+      day: "2-digit",
+      month: "short",
+      year: "numeric",
+    });
+    const { html, text } = renderNotificationEmail({
+      salonName: referrerTenant.name,
+      title: "Referral Reward Credited (+1 Month Free)",
+      message: `Thank you for referring ${referredTenantName} to Galla!\n\nWe have credited +${REFERRAL_REWARD_DAYS} days (1 month) free onto your existing ${referrerTenant.planKey || referrerTenant.planType} plan.\nNew Valid Until Date: ${expiryLabel}`,
+    });
+    sendBillingEmail({
+      to: referrerUser.ownerEmail,
+      subject: `+1 Month Free Referral Reward Credited — Galla`,
+      html,
+      text,
+      tags: ["billing", "referral_reward"],
+    }).catch((err) =>
+      console.warn("[grantReferralRewardIfEligible] Referral reward email failed:", err),
+    );
+  }
+
+  return {
+    referrerName: referrerTenant.name,
+    referrerCode: referrerTenant.tenantCode || "",
+    newExpiresAt: nextRefExpiresAt.toISOString(),
+  };
 }
 
 /**
@@ -521,6 +883,17 @@ export async function sendProvisionOtpAction(rawInput: unknown): Promise<{
       return {
         success: false,
         error: "Owner email is already registered to another salon.",
+      };
+    }
+
+    const referralCheck = await validateReferralCandidate(
+      data.referredByTenantId,
+      data.phone,
+    );
+    if (!referralCheck.ok) {
+      return {
+        success: false,
+        error: referralCheck.error,
       };
     }
 
@@ -587,7 +960,16 @@ export async function verifyProvisionOtpAndCreateAction(rawInput: unknown): Prom
   tenantId?: string;
   salonName?: string;
   tenantCode?: string;
+  eventId?: string;
+  agreementRef?: string | null;
+  receiptRef?: string | null;
+  isNewAgreement?: boolean;
   welcomeEmailSent?: boolean;
+  referralRewardInfo?: {
+    referrerName: string;
+    referrerCode: string;
+    newExpiresAt: string;
+  } | null;
   error?: string;
   retryAfterSeconds?: number;
 }> {
@@ -697,17 +1079,15 @@ export async function verifyProvisionOtpAndCreateAction(rawInput: unknown): Prom
 
     // Calculate plan expiry
     let planExpiresAt: Date | null = null;
-    if (data.planType !== "lifetime") {
-      if (data.expiresAt) {
-        const d = new Date(data.expiresAt);
-        d.setHours(23, 59, 59, 999);
-        planExpiresAt = d;
-      } else if (data.trialDays && data.trialDays > 0) {
-        const d = new Date();
-        d.setDate(d.getDate() + data.trialDays);
-        d.setHours(23, 59, 59, 999);
-        planExpiresAt = d;
-      }
+    if (data.expiresAt) {
+      const d = new Date(data.expiresAt);
+      d.setHours(23, 59, 59, 999);
+      planExpiresAt = d;
+    } else if (data.trialDays && data.trialDays > 0) {
+      const d = new Date();
+      d.setDate(d.getDate() + data.trialDays);
+      d.setHours(23, 59, 59, 999);
+      planExpiresAt = d;
     }
 
     // Hash passwords & PINs
@@ -723,10 +1103,10 @@ export async function verifyProvisionOtpAndCreateAction(rawInput: unknown): Prom
     const requestedPlanKey = data.planKey?.trim().toLowerCase();
     const [matchedPlanDoc, selectedFeatureDocs] = await Promise.all([
       requestedPlanKey
-        ? PlanCatalog.findOne({ key: requestedPlanKey }).select("key").lean()
+        ? PlanCatalog.findOne({ key: requestedPlanKey }).select("key bundledFeatures").lean()
         : data.planType === "active"
           ? PlanCatalog.findOne({ key: { $in: ["yearly", "active"] } })
-              .select("key")
+              .select("key bundledFeatures")
               .sort({ key: -1 })
               .lean()
           : Promise.resolve(null),
@@ -737,19 +1117,51 @@ export async function verifyProvisionOtpAndCreateAction(rawInput: unknown): Prom
         : Promise.resolve([]),
     ]);
     const resolvedPlanKey = matchedPlanDoc?.key || data.planType;
+    const bundledFeatureSet = new Set(matchedPlanDoc?.bundledFeatures || []);
+    const excludedFeatureSet = new Set(data.excludedAddonKeys || []);
 
     const initialFeatures = new Map<string, ITenantFeatureEntitlement>();
     for (const feat of selectedFeatureDocs) {
+      if (excludedFeatureSet.has(feat.key)) continue;
+      const isBundled = bundledFeatureSet.has(feat.key);
       initialFeatures.set(feat.key, {
         enabled: true,
-        source: feat.defaultAddonPriceInr > 0 ? "addon" : "promo",
-        priceOverrideInr: feat.defaultAddonPriceInr ?? 0,
+        source: isBundled ? "plan" : feat.defaultAddonPriceInr > 0 ? "addon" : "promo",
+        priceOverrideInr: isBundled ? 0 : feat.defaultAddonPriceInr ?? 0,
         expiresAt: planExpiresAt,
-        note: "Included at store provisioning",
+        note: isBundled ? "Bundled in plan at provisioning" : "Included at store provisioning",
         updatedBy: session.email,
         updatedAt: new Date(),
       });
     }
+    for (const excludedKey of excludedFeatureSet) {
+      if (bundledFeatureSet.has(excludedKey)) {
+        initialFeatures.set(excludedKey, {
+          enabled: false,
+          source: "manual",
+          priceOverrideInr: null,
+          expiresAt: null,
+          note: "Excluded at store provisioning",
+          updatedBy: session.email,
+          updatedAt: new Date(),
+        });
+      }
+    }
+
+    const normalizedGstin = data.gstin?.trim().toUpperCase() || null;
+    const derivedStateCode = extractGstStateCode(normalizedGstin) || null;
+
+    const referralCheck = await validateReferralCandidate(
+      data.referredByTenantId,
+      data.phone,
+    );
+    if (!referralCheck.ok) {
+      return {
+        success: false,
+        error: referralCheck.error,
+      };
+    }
+    const referrerTenant = referralCheck.referrer;
 
     const tenant: any = await Tenant.create({
       name: data.name.trim(),
@@ -759,6 +1171,10 @@ export async function verifyProvisionOtpAndCreateAction(rawInput: unknown): Prom
         ? formatPhoneNumber(data.phone) || data.phone.trim()
         : null,
       address: data.address?.trim() || null,
+      gstin: normalizedGstin,
+      stateCode: derivedStateCode,
+      googleReviewUrl: data.googleReviewUrl?.trim() || null,
+      referredByTenantId: referrerTenant ? referrerTenant._id : null,
       status: data.planType === "trial" ? "trial" : "active",
       planType: data.planType,
       planKey: resolvedPlanKey,
@@ -791,18 +1207,15 @@ export async function verifyProvisionOtpAndCreateAction(rawInput: unknown): Prom
     await resetEmailLoginRateLimitAsync(cleanEmail);
 
     const periodStart = new Date();
-    const computedDurationDays =
-      data.planType === "lifetime"
-        ? null
-        : planExpiresAt
-          ? Math.max(
-              1,
-              Math.ceil(
-                (planExpiresAt.getTime() - periodStart.getTime()) /
-                  (1000 * 60 * 60 * 24),
-              ),
-            )
-          : data.trialDays ?? null;
+    const computedDurationDays = planExpiresAt
+      ? Math.max(
+          1,
+          Math.ceil(
+            (planExpiresAt.getTime() - periodStart.getTime()) /
+              (1000 * 60 * 60 * 24),
+          ),
+        )
+      : data.trialDays ?? null;
 
     const addonSummaryNote =
       selectedFeatureDocs.length > 0
@@ -812,7 +1225,27 @@ export async function verifyProvisionOtpAndCreateAction(rawInput: unknown): Prom
       .filter(Boolean)
       .join(" | ");
 
-    await SubscriptionEvent.create({
+    const recordedProvisionAmount =
+      data.planType === "trial"
+        ? null
+        : typeof data.amountPaid === "number"
+          ? data.amountPaid
+          : matchedPlanDoc?.defaultPriceInr ?? 0;
+
+    const provisionAddonSnapshot = selectedFeatureDocs
+      .filter((f) => !excludedFeatureSet.has(f.key))
+      .map((f) => f.key);
+
+    const provisionDocRefs = await allocatePaidEventDocRefs({
+      tenantId: tenant._id,
+      existingMasterRef: tenant.masterAgreementRef,
+      existingEffectiveDate: tenant.masterAgreementEffectiveDate,
+      action: "provisioned",
+      planType: data.planType,
+      amountPaid: recordedProvisionAmount,
+    });
+
+    const createdProvisionEvent = await SubscriptionEvent.create({
       tenantId: tenant._id,
       action: "provisioned",
       planType: data.planType,
@@ -821,9 +1254,12 @@ export async function verifyProvisionOtpAndCreateAction(rawInput: unknown): Prom
       periodStart,
       periodEnd: planExpiresAt || null,
       durationDays: computedDurationDays,
-      amountPaid: typeof data.amountPaid === "number" ? data.amountPaid : null,
-      paymentMode: data.paymentMode || null,
+      amountPaid: recordedProvisionAmount,
+      paymentMode: data.planType === "trial" ? null : data.paymentMode || "upi",
       paymentNote: combinedProvisionNote || null,
+      agreementRef: provisionDocRefs.agreementRef,
+      receiptRef: provisionDocRefs.receiptRef,
+      addonKeys: provisionAddonSnapshot,
       recordedBy: session.email,
     });
 
@@ -838,8 +1274,20 @@ export async function verifyProvisionOtpAndCreateAction(rawInput: unknown): Prom
         planType: data.planType,
         planKey: tenant.planKey || data.planType,
         selectedAddonKeys: selectedFeatureDocs.map((f) => f.key),
+        referredByTenantId: referrerTenant ? referrerTenant._id.toString() : null,
         expiresAt: planExpiresAt ? planExpiresAt.toISOString() : null,
       },
+    });
+
+    const referralRewardInfo = await grantReferralRewardIfEligible({
+      referredTenantId: tenant._id,
+      referredTenantName: tenant.name,
+      referredTenantCode: tenantCode,
+      referrerTenantId: referrerTenant ? referrerTenant._id : null,
+      assignedPlanType: data.planType,
+      adminId: session.adminId,
+      adminEmail: session.email,
+      periodStart,
     });
 
     let welcomeEmailSent = false;
@@ -861,13 +1309,19 @@ export async function verifyProvisionOtpAndCreateAction(rawInput: unknown): Prom
     }
 
     revalidatePath("/hq/salons");
+    revalidatePath("/hq/subscriptions");
     revalidatePath("/hq");
     return {
       success: true,
       tenantId: tenant._id.toString(),
       salonName: tenant.name,
       tenantCode,
+      eventId: createdProvisionEvent._id.toString(),
+      agreementRef: provisionDocRefs.agreementRef,
+      receiptRef: provisionDocRefs.receiptRef,
+      isNewAgreement: provisionDocRefs.isNewAgreement,
       welcomeEmailSent,
+      referralRewardInfo,
     };
   } catch (err: unknown) {
     console.error("Verify & Provision Tenant Error:", err);
@@ -900,16 +1354,14 @@ export async function getSalonsAction(params?: GetSalonsFilterParams) {
 
     await connectToDatabase();
     await ensureCatalogSeeded();
-    const [salons, plansCatalog, featuresCatalog] = await Promise.all([
-      Tenant.find()
-        .select(
-          "name slug tenantCode phone address gstin googleReviewUrl status suspendedReason planType planKey planExpiresAt settings.currency features createdAt updatedAt",
-        )
-        .sort({ createdAt: -1 })
-        .lean(),
+    const salonSelect =
+      "name slug tenantCode phone address gstin googleReviewUrl status suspendedReason planType planKey planExpiresAt pendingPlan settings.currency features createdAt updatedAt";
+    const [rawSalons, plansCatalog, featuresCatalog] = await Promise.all([
+      Tenant.find().select(salonSelect).sort({ createdAt: -1 }).lean(),
       PlanCatalog.find().sort({ sortOrder: 1 }).lean(),
       FeatureCatalog.find().sort({ sortOrder: 1 }).lean(),
     ]);
+    const salons = await syncDueTenantsList(rawSalons, salonSelect);
     const tenantIds = salons.map((s) => s._id);
     const users = await User.find(
       { tenantId: { $in: tenantIds } },
@@ -953,7 +1405,9 @@ export async function getSalonsAction(params?: GetSalonsFilterParams) {
         suspendedReason: salon.suspendedReason || null,
         planType: salon.planType || "trial",
         planKey: effectivePlanKey,
+        planName: formatPlanLabelForDisplay(effectivePlanKey, salon.planType || "trial", planMap),
         planExpiresAt: salon.planExpiresAt ? salon.planExpiresAt.toISOString() : null,
+        pendingPlan: serializePendingPlan(salon.pendingPlan, planMap),
         expiredDays: getExpiredDaysCount(salon.planExpiresAt, salon.planType),
         isEligibleForHardDelete: isSalonEligibleForHardDelete({
           status: salon.status,
@@ -963,6 +1417,9 @@ export async function getSalonsAction(params?: GetSalonsFilterParams) {
         currency: salon.settings?.currency || "INR",
         activeAddonsCount: enabledAddonKeys.length,
         enabledAddonKeys,
+        allEnabledFeatureKeys: Object.values(resolved)
+          .filter((f) => f.enabled)
+          .map((f) => f.key),
         createdAt: salon.createdAt ? salon.createdAt.toISOString() : "",
         updatedAt: salon.updatedAt ? salon.updatedAt.toISOString() : "",
       };
@@ -985,7 +1442,7 @@ export async function getSalonsAction(params?: GetSalonsFilterParams) {
         const now = Date.now();
         const tenDaysFromNow = now + 10 * 24 * 60 * 60 * 1000;
         formattedSalons = formattedSalons.filter((s) => {
-          if (s.planType === "lifetime" || !s.planExpiresAt) return false;
+          if (!s.planExpiresAt) return false;
           const expMs = new Date(s.planExpiresAt).getTime();
           return expMs > now && expMs <= tenDaysFromNow;
         });
@@ -1016,6 +1473,7 @@ export async function getSalonsAction(params?: GetSalonsFilterParams) {
       plansCatalog: plansCatalog.map((p) => ({
         key: p.key,
         name: p.name,
+        description: p.description || "",
         tenantPlanType: p.tenantPlanType,
         durationDays: p.durationDays,
         defaultPriceInr: p.defaultPriceInr,
@@ -1046,11 +1504,19 @@ export async function getSalonDetailsAction(tenantId: string) {
 
     await connectToDatabase();
     await ensureCatalogSeeded();
-    const [tenant, plansCatalog] = await Promise.all([
+    const [initialTenant, plansCatalog] = await Promise.all([
       Tenant.findById(tenantId).select("+whatsappConfig.encryptedAccessToken").lean(),
-      PlanCatalog.find().select("key bundledFeatures").lean(),
+      PlanCatalog.find().select("key name bundledFeatures").lean(),
     ]);
-    if (!tenant) return { success: false, error: "Salon not found." };
+    if (!initialTenant) return { success: false, error: "Salon not found." };
+    let tenant = initialTenant;
+    if (isPendingPlanDue(tenant.pendingPlan, Date.now())) {
+      await syncDuePendingPlansForIds([tenant._id], Date.now());
+      const refreshed = await Tenant.findById(tenantId)
+        .select("+whatsappConfig.encryptedAccessToken")
+        .lean();
+      if (refreshed) tenant = refreshed;
+    }
 
     const planMap = new Map(plansCatalog.map((p) => [p.key, p]));
     const effectivePlanKey = resolveEffectivePlanKey({
@@ -1069,6 +1535,8 @@ export async function getSalonDetailsAction(tenantId: string) {
       subscriptionEvents,
       auditLogs,
       featuresCatalog,
+      referredBySalon,
+      referredSalons,
     ] = await Promise.all([
       User.findOne(
         { tenantId: tenant._id },
@@ -1086,6 +1554,15 @@ export async function getSalonDetailsAction(tenantId: string) {
         .limit(30)
         .lean(),
       FeatureCatalog.find().sort({ sortOrder: 1 }).lean(),
+      tenant.referredByTenantId
+        ? Tenant.findById(tenant.referredByTenantId)
+            .select("name tenantCode")
+            .lean()
+        : Promise.resolve(null),
+      Tenant.find({ referredByTenantId: tenant._id })
+        .select("name tenantCode planKey status createdAt")
+        .sort({ createdAt: -1 })
+        .lean(),
     ]);
 
     const resolvedFeatures = resolveTenantFeatures({
@@ -1111,8 +1588,14 @@ export async function getSalonDetailsAction(tenantId: string) {
           suspendedReason: tenant.suspendedReason || null,
           planType: tenant.planType || "trial",
           planKey: effectivePlanKey,
+          planName: formatPlanLabelForDisplay(effectivePlanKey, tenant.planType || "trial", planMap),
           planExpiresAt: tenant.planExpiresAt
             ? new Date(tenant.planExpiresAt).toISOString()
+            : null,
+          pendingPlan: serializePendingPlan(tenant.pendingPlan, planMap),
+          masterAgreementRef: tenant.masterAgreementRef || null,
+          masterAgreementEffectiveDate: tenant.masterAgreementEffectiveDate
+            ? new Date(tenant.masterAgreementEffectiveDate).toISOString()
             : null,
           expiredDays: getExpiredDaysCount(tenant.planExpiresAt, tenant.planType),
           isEligibleForHardDelete: isSalonEligibleForHardDelete({
@@ -1144,6 +1627,22 @@ export async function getSalonDetailsAction(tenantId: string) {
               ? new Date(tenant.whatsappConfig.connectedAt).toISOString()
               : null,
           },
+          referralRewardCount: tenant.referralRewardCount || 0,
+          referredBySalon: referredBySalon
+            ? {
+                _id: referredBySalon._id.toString(),
+                name: referredBySalon.name,
+                tenantCode: referredBySalon.tenantCode || "",
+              }
+            : null,
+          referredSalons: referredSalons.map((r) => ({
+            _id: r._id.toString(),
+            name: r.name,
+            tenantCode: r.tenantCode || "",
+            planKey: r.planKey || "trial",
+            status: r.status,
+            createdAt: r.createdAt ? new Date(r.createdAt).toISOString() : "",
+          })),
         },
         usageCounts: {
           ordersCount,
@@ -1176,6 +1675,9 @@ export async function getSalonDetailsAction(tenantId: string) {
           amountPaid: ev.amountPaid ?? null,
           paymentMode: ev.paymentMode || null,
           paymentNote: ev.paymentNote || null,
+          agreementRef: ev.agreementRef || null,
+          receiptRef: ev.receiptRef || null,
+          addonKeys: ev.addonKeys || [],
           recordedBy: ev.recordedBy,
           createdAt: ev.createdAt ? new Date(ev.createdAt).toISOString() : "",
         })),
@@ -1204,25 +1706,21 @@ export async function getHqDashboardDataAction() {
     await ensureCatalogSeeded();
 
     const now = new Date();
-    const tenDaysFromNow = new Date(now.getTime() + 10 * 24 * 60 * 60 * 1000);
     const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
     const startOfLastMonth = new Date(now.getFullYear(), now.getMonth() - 1, 1);
     const sixMonthsAgo = new Date(now.getFullYear(), now.getMonth() - 5, 1);
 
+    const dashTenantSelect =
+      "name tenantCode address gstin status suspendedReason planType planKey planExpiresAt pendingPlan createdAt features";
     const [
-      allTenants,
+      rawTenants,
       allUsers,
       plansCatalog,
       featuresCatalog,
       recentSubscriptionEvents,
       recentBillingEvents6m,
     ] = await Promise.all([
-      Tenant.find()
-        .select(
-          "name tenantCode status suspendedReason planType planKey planExpiresAt createdAt features",
-        )
-        .sort({ createdAt: -1 })
-        .lean(),
+      Tenant.find().select(dashTenantSelect).sort({ createdAt: -1 }).lean(),
       User.find({}, "tenantId ownerEmail").lean(),
       PlanCatalog.find().sort({ sortOrder: 1 }).lean(),
       FeatureCatalog.find().sort({ sortOrder: 1 }).lean(),
@@ -1238,6 +1736,7 @@ export async function getHqDashboardDataAction() {
         .select("action amountPaid createdAt")
         .lean(),
     ]);
+    const allTenants = await syncDueTenantsList(rawTenants, dashTenantSelect);
 
     const userEmailMap = new Map(allUsers.map((u) => [u.tenantId.toString(), u.ownerEmail]));
 
@@ -1253,11 +1752,21 @@ export async function getHqDashboardDataAction() {
       _id: string;
       name: string;
       tenantCode: string;
-      planType: "trial" | "active" | "lifetime";
+      address?: string;
+      gstin?: string;
+      planType: "trial" | "active";
       planKey: string;
       planExpiresAt: string | null;
+      pendingPlan?: {
+        planType: "trial" | "active";
+        planKey: string;
+        planName: string;
+        startsAt: string;
+        expiresAt: string;
+      } | null;
       status: "trial" | "active" | "suspended";
       enabledAddonKeys: string[];
+      allEnabledFeatureKeys?: string[];
     }> = [];
 
     const renewalsQueue: Array<{
@@ -1269,6 +1778,7 @@ export async function getHqDashboardDataAction() {
       suspendedReason: string | null;
       planType: string;
       planKey: string;
+      planName: string;
       planExpiresAt: string | null;
       daysLeft: number | null;
       enabledAddonKeys: string[];
@@ -1304,11 +1814,17 @@ export async function getHqDashboardDataAction() {
         _id: s._id.toString(),
         name: s.name,
         tenantCode: s.tenantCode || "",
-        planType: (s.planType || "trial") as "trial" | "active" | "lifetime",
+        address: s.address || "",
+        gstin: s.gstin || "",
+        planType: (s.planType || "trial") as "trial" | "active",
         planKey: effectiveKey,
         planExpiresAt: s.planExpiresAt ? new Date(s.planExpiresAt).toISOString() : null,
+        pendingPlan: serializePendingPlan(s.pendingPlan, planMap),
         status: s.status as "trial" | "active" | "suspended",
         enabledAddonKeys: quickSelectAddonKeys,
+        allEnabledFeatureKeys: Object.values(resolved)
+          .filter((f) => f.enabled)
+          .map((f) => f.key),
       });
 
       const enabledAddonKeys: string[] = [];
@@ -1325,38 +1841,37 @@ export async function getHqDashboardDataAction() {
         }
       }
 
-      if (s.planType !== "lifetime") {
-        const expDate = s.planExpiresAt ? new Date(s.planExpiresAt) : null;
-        const daysLeft = expDate
-          ? Math.ceil((expDate.getTime() - now.getTime()) / (1000 * 60 * 60 * 24))
-          : null;
+      const expDate = s.planExpiresAt ? new Date(s.planExpiresAt) : null;
+      const daysLeft = expDate ? getCalendarDaysRemaining(expDate, now) : null;
 
-        const isNearExpiry =
-          s.status !== "suspended" &&
-          expDate !== null &&
-          expDate.getTime() <= tenDaysFromNow.getTime();
-        if (isNearExpiry && expDate && expDate.getTime() > now.getTime()) {
-          nearExpiryCount++;
-        }
+      const isNearExpiry =
+        s.status !== "suspended" &&
+        !s.pendingPlan?.startsAt &&
+        expDate !== null &&
+        daysLeft !== null &&
+        daysLeft <= 10;
+      if (isNearExpiry && expDate && expDate.getTime() > now.getTime()) {
+        nearExpiryCount++;
+      }
 
-        const isExpiredSuspended =
-          s.status === "suspended" && s.suspendedReason === "plan_expired";
+      const isExpiredSuspended =
+        s.status === "suspended" && s.suspendedReason === "plan_expired";
 
-        if (isNearExpiry || isExpiredSuspended) {
-          renewalsQueue.push({
-            _id: s._id.toString(),
-            name: s.name,
-            tenantCode: s.tenantCode || "",
-            ownerEmail: userEmailMap.get(s._id.toString()) || "",
-            status: s.status,
-            suspendedReason: s.suspendedReason || null,
-            planType: s.planType,
-            planKey: effectiveKey,
-            planExpiresAt: expDate ? expDate.toISOString() : null,
-            daysLeft,
-            enabledAddonKeys,
-          });
-        }
+      if (isNearExpiry || isExpiredSuspended) {
+        renewalsQueue.push({
+          _id: s._id.toString(),
+          name: s.name,
+          tenantCode: s.tenantCode || "",
+          ownerEmail: userEmailMap.get(s._id.toString()) || "",
+          status: s.status,
+          suspendedReason: s.suspendedReason || null,
+          planType: s.planType,
+          planKey: effectiveKey,
+          planName: formatPlanLabelForDisplay(effectiveKey, s.planType, planMap),
+          planExpiresAt: expDate ? expDate.toISOString() : null,
+          daysLeft,
+          enabledAddonKeys,
+        });
       }
     }
 
@@ -1487,6 +2002,7 @@ export async function getHqDashboardDataAction() {
       plansCatalog: plansCatalog.map((p) => ({
         key: p.key,
         name: p.name,
+        description: p.description || "",
         tenantPlanType: p.tenantPlanType,
         durationDays: p.durationDays,
         defaultPriceInr: p.defaultPriceInr,
@@ -1517,6 +2033,7 @@ export async function updateTenantAction(
     name?: string;
     phone?: string;
     address?: string;
+    gstin?: string;
     googleReviewUrl?: string;
     ownerEmail?: string;
     planType: PlanType;
@@ -1615,9 +2132,7 @@ export async function updateTenantAction(
       : null;
 
     let planExpiresAt: Date | null | undefined;
-    if (validated.planType === "lifetime") {
-      planExpiresAt = null;
-    } else if (validated.expiresAt) {
+    if (validated.expiresAt) {
       const d = new Date(validated.expiresAt);
       d.setHours(23, 59, 59, 999);
       planExpiresAt = d;
@@ -1648,6 +2163,14 @@ export async function updateTenantAction(
     if (typeof validated.address !== "undefined") {
       setFields.address = validated.address.trim() || null;
     }
+    if (typeof validated.gstin !== "undefined") {
+      const normalizedGstin = validated.gstin.trim().toUpperCase() || null;
+      setFields.gstin = normalizedGstin;
+      const derivedStateCode = extractGstStateCode(normalizedGstin);
+      if (derivedStateCode) {
+        setFields.stateCode = derivedStateCode;
+      }
+    }
     if (typeof validated.googleReviewUrl !== "undefined") {
       setFields.googleReviewUrl = validated.googleReviewUrl.trim() || null;
     }
@@ -1655,6 +2178,15 @@ export async function updateTenantAction(
     if (planExpiresAt !== undefined) {
       setFields.planExpiresAt = planExpiresAt;
       setFields.expiryNotificationStages = [];
+      const prevExpMs = existingTenant.planExpiresAt
+        ? new Date(existingTenant.planExpiresAt).getTime()
+        : null;
+      if (
+        (planExpiresAt ? planExpiresAt.getTime() : null) !== prevExpMs ||
+        validated.planType !== existingTenant.planType
+      ) {
+        setFields.pendingPlan = null;
+      }
     }
 
     if (validated.status === "suspended") {
@@ -1727,13 +2259,21 @@ export async function updateTenantAction(
             ? "renewed"
             : "modified";
 
-      const durationDays =
-        validated.planType === "lifetime" || !nextExpiresAt
-          ? null
-          : Math.max(
-              1,
-              Math.ceil((nextExpiresAt.getTime() - Date.now()) / (1000 * 60 * 60 * 24)),
-            );
+      const durationDays = !nextExpiresAt
+        ? null
+        : Math.max(
+            1,
+            Math.ceil((nextExpiresAt.getTime() - Date.now()) / (1000 * 60 * 60 * 24)),
+          );
+
+      const updatedDocRefs = await allocatePaidEventDocRefs({
+        tenantId: existingTenant._id,
+        existingMasterRef: existingTenant.masterAgreementRef,
+        existingEffectiveDate: existingTenant.masterAgreementEffectiveDate,
+        action,
+        planType: validated.planType,
+        amountPaid: typeof validated.amountPaid === "number" ? validated.amountPaid : null,
+      });
 
       await SubscriptionEvent.create({
         tenantId: existingTenant._id,
@@ -1747,6 +2287,8 @@ export async function updateTenantAction(
           typeof validated.amountPaid === "number" ? validated.amountPaid : null,
         paymentMode: validated.paymentMode || null,
         paymentNote: validated.paymentNote?.trim() || null,
+        agreementRef: updatedDocRefs.agreementRef,
+        receiptRef: updatedDocRefs.receiptRef,
         recordedBy: session.email,
       });
     }
@@ -1828,8 +2370,20 @@ export async function updateTenantAction(
       }
     }
 
+    await grantReferralRewardIfEligible({
+      referredTenantId: existingTenant._id,
+      referredTenantName: (setFields.name as string) || existingTenant.name,
+      referredTenantCode: existingTenant.tenantCode || "",
+      referrerTenantId: existingTenant.referredByTenantId,
+      assignedPlanType: validated.planType,
+      adminId: session.adminId,
+      adminEmail: session.email,
+      periodStart: new Date(),
+    });
+
     revalidatePath("/dashboard");
     revalidatePath("/hq/salons");
+    revalidatePath("/hq/subscriptions");
     revalidatePath("/hq");
     return { success: true };
   } catch (err) {
@@ -2092,73 +2646,164 @@ export async function rechargeTenantPlanAction(rawInput: unknown) {
     if (!planDoc) return { success: false, error: "Selected plan tier was not found." };
 
     const previousPlanType = tenant.planType;
-    const isLifetime = planDoc.tenantPlanType === "lifetime";
-    const resolvedDays = isLifetime ? null : data.durationDays ?? planDoc.durationDays ?? 30;
+    const resolvedDays = data.durationDays ?? planDoc.durationDays ?? 30;
+    const nowMs = Date.now();
+    const existingExpiryDate = tenant.planExpiresAt ? new Date(tenant.planExpiresAt) : null;
+    const hasActiveFutureExpiry = Boolean(
+      tenant.status !== "suspended" &&
+        existingExpiryDate &&
+        existingExpiryDate.getTime() > nowMs,
+    );
+
+    // "extend" while current Trial/plan still has time remaining schedules the new plan
+    // to start right after current plan expires (instead of replacing it early).
+    const shouldScheduleFuture = Boolean(
+      data.expiryMode === "extend" && hasActiveFutureExpiry,
+    );
+
+    const hasExplicitAddonUpdate =
+      typeof data.selectedAddonKeys !== "undefined" ||
+      typeof data.excludedAddonKeys !== "undefined";
 
     let nextExpiresAt: Date | null = null;
-    if (!isLifetime) {
-      if (data.customExpiresAt) {
-        const parsedDate = new Date(data.customExpiresAt);
-        if (!Number.isNaN(parsedDate.getTime())) {
-          parsedDate.setHours(23, 59, 59, 999);
-          nextExpiresAt = parsedDate;
-        }
-      } else {
-        nextExpiresAt = calculateRechargeExpiry({
-          currentExpiresAt: tenant.planExpiresAt,
-          durationDays: resolvedDays,
-          isLifetime: false,
-        });
+    let eventPeriodStart = new Date(nowMs);
+    let startsAtDate: Date | null = null;
+
+    if (shouldScheduleFuture && existingExpiryDate) {
+      startsAtDate =
+        tenant.pendingPlan?.startsAt &&
+        new Date(tenant.pendingPlan.startsAt).getTime() > nowMs
+          ? new Date(tenant.pendingPlan.startsAt)
+          : existingExpiryDate;
+      const baseForEnd =
+        resolveExtendBaseExpiry(existingExpiryDate, tenant.pendingPlan?.expiresAt) ||
+        existingExpiryDate;
+      eventPeriodStart = baseForEnd;
+      nextExpiresAt = calculateRechargeExpiry({
+        currentExpiresAt: baseForEnd,
+        durationDays: resolvedDays,
+        mode: "extend",
+      });
+    } else if ((data.expiryMode === "custom" || !data.expiryMode) && data.customExpiresAt) {
+      const parsedDate = new Date(data.customExpiresAt);
+      if (!Number.isNaN(parsedDate.getTime())) {
+        parsedDate.setHours(23, 59, 59, 999);
+        nextExpiresAt = parsedDate;
       }
+    } else {
+      nextExpiresAt = calculateRechargeExpiry({
+        currentExpiresAt: tenant.planExpiresAt,
+        durationDays: resolvedDays,
+        mode: data.expiryMode === "from_today" ? "from_today" : "extend",
+      });
     }
 
-    tenant.planType = planDoc.tenantPlanType;
-    tenant.planKey = planDoc.key;
-    tenant.planExpiresAt = nextExpiresAt;
-    tenant.expiryNotificationStages = [];
-    // Automatically reactivate trial/expired-suspended salons when recharged
-    if (planDoc.tenantPlanType === "trial") {
-      tenant.status = "trial";
-    } else {
-      tenant.status = "active";
+    const effectiveEventDays = nextExpiresAt
+      ? Math.max(
+          1,
+          Math.ceil(
+            (nextExpiresAt.getTime() - eventPeriodStart.getTime()) /
+              (1000 * 60 * 60 * 24),
+          ),
+        )
+      : resolvedDays;
+
+    const scheduledSelectedSet = new Set(
+      hasExplicitAddonUpdate
+        ? data.selectedAddonKeys || []
+        : planDoc.bundledFeatures || [],
+    );
+    const scheduledExcludedSet = new Set(data.excludedAddonKeys || []);
+    let rechargeAddonSnapshot: string[] = Array.from(scheduledSelectedSet).filter(
+      (k) => !scheduledExcludedSet.has(k),
+    );
+
+    if (!shouldScheduleFuture) {
+      tenant.planType = planDoc.tenantPlanType;
+      tenant.planKey = planDoc.key;
+      tenant.planExpiresAt = nextExpiresAt;
+      tenant.pendingPlan = null;
+      tenant.expiryNotificationStages = [];
+      tenant.status = planDoc.tenantPlanType === "trial" ? "trial" : "active";
+      tenant.suspendedReason = null;
+
+      const applied = await applyPlanEntitlementsToTenant({
+        tenant,
+        planName: planDoc.name,
+        bundledFeatures: planDoc.bundledFeatures || [],
+        nextExpiresAt,
+        selectedAddonKeys: hasExplicitAddonUpdate ? data.selectedAddonKeys || [] : null,
+        excludedAddonKeys: hasExplicitAddonUpdate ? data.excludedAddonKeys || [] : null,
+        updatedBy: session.email,
+      });
+      rechargeAddonSnapshot = applied.snapshotAddonKeys;
     }
-    tenant.suspendedReason = null;
-    if (tenant.features) {
-      const featureEntries =
-        tenant.features instanceof Map
-          ? Array.from(tenant.features.entries())
-          : Object.entries(tenant.features as Record<string, any>);
-      for (const [fKey, fVal] of featureEntries) {
-        if (fVal && fVal.enabled) {
-          const updatedEntry = {
-            ...(typeof fVal.toObject === "function" ? fVal.toObject() : fVal),
-            expiresAt: isLifetime ? null : nextExpiresAt,
-          };
-          if (tenant.features instanceof Map) {
-            tenant.features.set(fKey, updatedEntry);
-          } else {
-            (tenant.features as Record<string, any>)[fKey] = updatedEntry;
-          }
-        }
+
+    const rechargeDocRefs = await allocatePaidEventDocRefs({
+      tenantId: tenant._id,
+      existingMasterRef: tenant.masterAgreementRef,
+      existingEffectiveDate: tenant.masterAgreementEffectiveDate,
+      action: "recharged",
+      planType: planDoc.tenantPlanType,
+      amountPaid: data.amountPaid,
+    });
+    if (rechargeDocRefs.agreementRef) {
+      tenant.masterAgreementRef = rechargeDocRefs.agreementRef;
+      if (rechargeDocRefs.effectiveDate && !tenant.masterAgreementEffectiveDate) {
+        tenant.masterAgreementEffectiveDate = rechargeDocRefs.effectiveDate;
       }
-      tenant.markModified("features");
     }
-    await tenant.save();
 
     const createdEvent = await SubscriptionEvent.create({
       tenantId: tenant._id,
       action: "recharged",
-      planType: tenant.planType,
+      planType: planDoc.tenantPlanType,
       planKey: planDoc.key,
       previousPlanType,
-      periodStart: new Date(),
+      periodStart: eventPeriodStart,
       periodEnd: nextExpiresAt,
-      durationDays: resolvedDays,
+      durationDays: effectiveEventDays,
       amountPaid: data.amountPaid,
       paymentMode: data.paymentMode,
       paymentNote: data.paymentNote?.trim() || null,
+      agreementRef: rechargeDocRefs.agreementRef,
+      receiptRef: rechargeDocRefs.receiptRef,
+      addonKeys: rechargeAddonSnapshot,
       recordedBy: session.email,
     });
+
+    if (shouldScheduleFuture && startsAtDate && nextExpiresAt) {
+      // ponytail: Single pendingPlan slot assumes at most one queued upcoming plan ahead of the active term; upgrade path: pendingPlans[] FIFO queue.
+      tenant.pendingPlan = {
+        planType: planDoc.tenantPlanType,
+        planKey: planDoc.key,
+        planName: planDoc.name,
+        startsAt: startsAtDate,
+        expiresAt: nextExpiresAt,
+        selectedAddonKeys: hasExplicitAddonUpdate
+          ? data.selectedAddonKeys || []
+          : planDoc.bundledFeatures || [],
+        excludedAddonKeys: hasExplicitAddonUpdate ? data.excludedAddonKeys || [] : [],
+        eventId: createdEvent._id,
+        scheduledBy: session.email,
+        scheduledAt: new Date(),
+      };
+    }
+
+    await tenant.save();
+
+    if (!shouldScheduleFuture && hasExplicitAddonUpdate) {
+      try {
+        const { triggerTenantEvent } = await import("@/lib/realtime/pusher-server");
+        await triggerTenantEvent({
+          tenantId: tenant._id.toString(),
+          event: "features_updated",
+          data: { planKey: planDoc.key },
+        });
+      } catch (pusherErr) {
+        console.warn("[rechargeTenantPlanAction] Pusher notify skipped:", pusherErr);
+      }
+    }
 
     await recordAdminAuditLog({
       adminId: session.adminId,
@@ -2172,31 +2817,55 @@ export async function rechargeTenantPlanAction(rawInput: unknown) {
         planKey: planDoc.key,
         amountPaid: data.amountPaid,
         paymentMode: data.paymentMode,
-        expiresAt: nextExpiresAt ? nextExpiresAt.toISOString() : "lifetime",
+        expiresAt: nextExpiresAt ? nextExpiresAt.toISOString() : null,
       },
     });
 
     if (data.sendEmailNotice && user?.ownerEmail) {
+      const startsLabel = startsAtDate
+        ? startsAtDate.toLocaleDateString("en-IN", {
+            day: "2-digit",
+            month: "short",
+            year: "numeric",
+          })
+        : null;
       const expiryLabel = nextExpiresAt
         ? nextExpiresAt.toLocaleDateString("en-IN", {
             day: "2-digit",
             month: "short",
             year: "numeric",
           })
-        : "Lifetime";
+        : "No expiry";
       const { html, text } = renderNotificationEmail({
         salonName: tenant.name,
-        title: `Subscription Recharged — ${planDoc.name}`,
-        message: `Your Galla subscription for ${tenant.name} has been recharged.\n\nPlan: ${planDoc.name}\nValid Until: ${expiryLabel}\nAmount Recorded: ₹${data.amountPaid.toLocaleString("en-IN")} (${data.paymentMode.replace("_", " ").toUpperCase()})${data.paymentNote ? `\nNote: ${data.paymentNote}` : ""}`,
+        title: shouldScheduleFuture
+          ? `Upcoming Plan Scheduled — ${planDoc.name}`
+          : `Subscription Recharged — ${planDoc.name}`,
+        message: shouldScheduleFuture
+          ? `Your Galla subscription for ${tenant.name} has been scheduled to activate automatically when your current plan finishes.\n\nUpcoming Plan: ${planDoc.name}\nStarts On: ${startsLabel}\nValid Until: ${expiryLabel}\nAmount Recorded: ₹${data.amountPaid.toLocaleString("en-IN")} (${data.paymentMode.replace("_", " ").toUpperCase()})${data.paymentNote ? `\nNote: ${data.paymentNote}` : ""}`
+          : `Your Galla subscription for ${tenant.name} has been recharged.\n\nPlan: ${planDoc.name}\nValid Until: ${expiryLabel}\nAmount Recorded: ₹${data.amountPaid.toLocaleString("en-IN")} (${data.paymentMode.replace("_", " ").toUpperCase()})${data.paymentNote ? `\nNote: ${data.paymentNote}` : ""}`,
       });
       sendBillingEmail({
         to: user.ownerEmail,
-        subject: `Subscription Recharged (${planDoc.name}) — Galla`,
+        subject: shouldScheduleFuture
+          ? `Upcoming Plan Scheduled (${planDoc.name}) — Galla`
+          : `Subscription Recharged (${planDoc.name}) — Galla`,
         html,
         text,
         tags: ["billing", "recharge"],
       }).catch((err) => console.warn("[rechargeTenantPlanAction] Email failed:", err));
     }
+
+    const referralRewardInfo = await grantReferralRewardIfEligible({
+      referredTenantId: tenant._id,
+      referredTenantName: tenant.name,
+      referredTenantCode: tenant.tenantCode || "",
+      referrerTenantId: tenant.referredByTenantId,
+      assignedPlanType: planDoc.tenantPlanType,
+      adminId: session.adminId,
+      adminEmail: session.email,
+      periodStart: new Date(),
+    });
 
     revalidatePath("/hq");
     revalidatePath("/hq/salons");
@@ -2205,7 +2874,13 @@ export async function rechargeTenantPlanAction(rawInput: unknown) {
     return {
       success: true,
       eventId: createdEvent._id.toString(),
+      agreementRef: rechargeDocRefs.agreementRef,
+      receiptRef: rechargeDocRefs.receiptRef,
+      isNewAgreement: rechargeDocRefs.isNewAgreement,
+      scheduled: shouldScheduleFuture,
+      startsAt: startsAtDate ? startsAtDate.toISOString() : null,
       expiresAt: nextExpiresAt ? nextExpiresAt.toISOString() : null,
+      referralRewardInfo,
     };
   } catch (err) {
     console.error("[rechargeTenantPlanAction] Error:", err);
@@ -2242,15 +2917,13 @@ export async function toggleTenantFeatureAction(rawInput: unknown) {
 
     // Mid-plan add-ons inherit the remaining duration of the salon's existing plan only
     let parsedExpiresAt: Date | null = null;
-    if (tenant.planType !== "lifetime") {
-      if (tenant.planExpiresAt) {
-        parsedExpiresAt = new Date(tenant.planExpiresAt);
-      } else if (data.expiresAt) {
-        const d = new Date(data.expiresAt);
-        if (!Number.isNaN(d.getTime())) {
-          d.setHours(23, 59, 59, 999);
-          parsedExpiresAt = d;
-        }
+    if (tenant.planExpiresAt) {
+      parsedExpiresAt = new Date(tenant.planExpiresAt);
+    } else if (data.expiresAt) {
+      const d = new Date(data.expiresAt);
+      if (!Number.isNaN(d.getTime())) {
+        d.setHours(23, 59, 59, 999);
+        parsedExpiresAt = d;
       }
     }
 
@@ -2280,20 +2953,34 @@ export async function toggleTenantFeatureAction(rawInput: unknown) {
     tenant.markModified("features");
     await tenant.save();
 
+    const addonAction = data.enabled ? "addon_enabled" : "addon_disabled";
+    const addonAmount =
+      data.enabled && typeof data.recordBillingAmount === "number"
+        ? data.recordBillingAmount
+        : null;
+    const addonDocRefs = await allocatePaidEventDocRefs({
+      tenantId: tenant._id,
+      existingMasterRef: tenant.masterAgreementRef,
+      existingEffectiveDate: tenant.masterAgreementEffectiveDate,
+      action: addonAction,
+      planType: tenant.planType,
+      amountPaid: addonAmount,
+    });
+
     await SubscriptionEvent.create({
       tenantId: tenant._id,
-      action: data.enabled ? "addon_enabled" : "addon_disabled",
+      action: addonAction,
       planType: tenant.planType,
       planKey: tenant.planKey || null,
       featureKey: data.featureKey,
       periodStart: new Date(),
       periodEnd: parsedExpiresAt || tenant.planExpiresAt || null,
-      amountPaid:
-        data.enabled && typeof data.recordBillingAmount === "number"
-          ? data.recordBillingAmount
-          : null,
+      amountPaid: addonAmount,
       paymentMode: data.enabled ? data.paymentMode || null : null,
       paymentNote: data.note?.trim() || `${featureDoc.name} toggled ${data.enabled ? "ON" : "OFF"}`,
+      agreementRef: addonDocRefs.agreementRef,
+      receiptRef: addonDocRefs.receiptRef,
+      addonKeys: [data.featureKey],
       recordedBy: session.email,
     });
 
@@ -2341,7 +3028,9 @@ export async function getSubscriptionsHubDataAction() {
     await connectToDatabase();
     await ensureCatalogSeeded();
 
-    const [events, plansCatalog, featuresCatalog, tenants] = await Promise.all([
+    const hubTenantSelect =
+      "name tenantCode address gstin status planType planKey planExpiresAt pendingPlan features";
+    const [events, plansCatalog, featuresCatalog, rawHubTenants] = await Promise.all([
       SubscriptionEvent.find()
         .populate("tenantId", "name tenantCode")
         .sort({ createdAt: -1 })
@@ -2349,11 +3038,9 @@ export async function getSubscriptionsHubDataAction() {
         .lean(),
       PlanCatalog.find().sort({ sortOrder: 1 }).lean(),
       FeatureCatalog.find().sort({ sortOrder: 1 }).lean(),
-      Tenant.find()
-        .select("name tenantCode status planType planKey planExpiresAt features")
-        .sort({ createdAt: -1 })
-        .lean(),
+      Tenant.find().select(hubTenantSelect).sort({ createdAt: -1 }).lean(),
     ]);
+    const tenants = await syncDueTenantsList(rawHubTenants, hubTenantSelect);
 
     // Count active salons per feature across catalog & build quick-select targets in single pass
     const activeFeatureCounts = new Map<string, number>();
@@ -2362,15 +3049,25 @@ export async function getSubscriptionsHubDataAction() {
     }
     const planMap = new Map(plansCatalog.map((p) => [p.key, p]));
     const planKeySet = new Set(planMap.keys());
-    const salonsForQuickSelect: Array<{
+    const hubSalonsForQuickSelect: Array<{
       _id: string;
       name: string;
       tenantCode: string;
-      planType: "trial" | "active" | "lifetime";
+      address?: string;
+      gstin?: string;
+      planType: "trial" | "active";
       planKey: string;
       planExpiresAt: string | null;
+      pendingPlan?: {
+        planType: "trial" | "active";
+        planKey: string;
+        planName: string;
+        startsAt: string;
+        expiresAt: string;
+      } | null;
       status: "trial" | "active" | "suspended";
       enabledAddonKeys: string[];
+      allEnabledFeatureKeys?: string[];
     }> = [];
 
     for (const t of tenants) {
@@ -2385,23 +3082,29 @@ export async function getSubscriptionsHubDataAction() {
         planBundledKeys: planMap.get(pKey)?.bundledFeatures ?? [],
       });
       const enabledAddonKeys: string[] = [];
+      const allEnabledFeatureKeys: string[] = [];
       for (const [k, v] of Object.entries(resolved)) {
         if (v.enabled) {
+          allEnabledFeatureKeys.push(k);
           activeFeatureCounts.set(k, (activeFeatureCounts.get(k) || 0) + 1);
           if (v.source === "addon" || v.source === "promo" || v.source === "manual") {
             enabledAddonKeys.push(k);
           }
         }
       }
-      salonsForQuickSelect.push({
+      hubSalonsForQuickSelect.push({
         _id: t._id.toString(),
         name: t.name,
         tenantCode: t.tenantCode || "",
-        planType: (t.planType || "trial") as "trial" | "active" | "lifetime",
+        address: t.address || "",
+        gstin: t.gstin || "",
+        planType: (t.planType || "trial") as "trial" | "active",
         planKey: pKey,
         planExpiresAt: t.planExpiresAt ? new Date(t.planExpiresAt).toISOString() : null,
+        pendingPlan: serializePendingPlan(t.pendingPlan, planMap),
         status: t.status as "trial" | "active" | "suspended",
         enabledAddonKeys,
+        allEnabledFeatureKeys,
       });
     }
 
@@ -2428,6 +3131,9 @@ export async function getSubscriptionsHubDataAction() {
           amountPaid: ev.amountPaid ?? null,
           paymentMode: ev.paymentMode || null,
           paymentNote: ev.paymentNote || null,
+          agreementRef: ev.agreementRef || null,
+          receiptRef: ev.receiptRef || null,
+          addonKeys: ev.addonKeys || [],
           recordedBy: ev.recordedBy,
           createdAt: ev.createdAt ? new Date(ev.createdAt).toISOString() : "",
         };
@@ -2455,7 +3161,7 @@ export async function getSubscriptionsHubDataAction() {
         rolloutStage: f.rolloutStage,
         enabledSalonsCount: activeFeatureCounts.get(f.key) || 0,
       })),
-      salonsForQuickSelect,
+      salonsForQuickSelect: hubSalonsForQuickSelect,
     };
   } catch (err) {
     console.error("[getSubscriptionsHubDataAction] Error:", err);
@@ -2487,7 +3193,7 @@ export async function upsertPlanCatalogAction(rawInput: unknown) {
           name: data.name,
           description: data.description,
           tenantPlanType: data.tenantPlanType,
-          durationDays: data.tenantPlanType === "lifetime" ? null : data.durationDays,
+          durationDays: data.durationDays,
           defaultPriceInr: data.defaultPriceInr,
           bundledFeatures: data.bundledFeatures,
           isActive: data.isActive,
@@ -2590,10 +3296,10 @@ export async function deletePlanCatalogAction(rawKey: string) {
     }
 
     const key = rawKey.trim().toLowerCase();
-    if (["trial", "active", "lifetime"].includes(key)) {
+    if (["trial", "active"].includes(key)) {
       return {
         success: false,
-        error: "Core base plans (trial, active, lifetime) cannot be deleted, only edited.",
+        error: "Core base plans (trial, active) cannot be deleted, only edited.",
       };
     }
 
@@ -2701,9 +3407,14 @@ export async function refundSubscriptionEventAction(rawInput: unknown) {
     if (data.planAction === "suspend_salon") {
       tenant.status = "suspended";
       tenant.suspendedReason = "refunded";
+      if (tenant.pendingPlan?.eventId?.toString() === original._id.toString()) {
+        tenant.pendingPlan = null;
+      }
       suspendedNow = true;
     } else if (data.planAction === "rollback_days") {
-      if (original.durationDays && original.durationDays > 0) {
+      if (tenant.pendingPlan?.eventId?.toString() === original._id.toString()) {
+        tenant.pendingPlan = null;
+      } else if (original.durationDays && original.durationDays > 0) {
         const rollback = calculateRefundExpiryRollback({
           currentExpiresAt: tenant.planExpiresAt,
           rollbackDays: original.durationDays,
@@ -2715,10 +3426,6 @@ export async function refundSubscriptionEventAction(rawInput: unknown) {
           tenant.suspendedReason = "refunded";
           suspendedNow = true;
         }
-      } else if (original.planType === "lifetime") {
-        tenant.status = "suspended";
-        tenant.suspendedReason = "refunded";
-        suspendedNow = true;
       }
     } else if (data.planAction === "disable_addon" && original.featureKey) {
       if (!tenant.features) tenant.features = new Map();
@@ -2771,6 +3478,13 @@ export async function refundSubscriptionEventAction(rawInput: unknown) {
       } catch {}
     }
 
+    const policyLabels = {
+      duplicate_payment: "Duplicate Payment",
+      over_collection: "Over-Collection / Billing Error",
+      unactivated_error: "Technical / Unactivated Error",
+    } as const;
+    const policyPrefix = `[${policyLabels[data.policyExceptionType]}]`;
+
     await SubscriptionEvent.create({
       tenantId: tenant._id,
       action: "refunded",
@@ -2784,7 +3498,7 @@ export async function refundSubscriptionEventAction(rawInput: unknown) {
       durationDays: original.durationDays ?? null,
       amountPaid: data.refundAmount,
       paymentMode: data.paymentMode,
-      paymentNote: data.reason,
+      paymentNote: `${policyPrefix} ${data.reason}`.slice(0, 300),
       recordedBy: session.email,
     });
 
@@ -2795,9 +3509,10 @@ export async function refundSubscriptionEventAction(rawInput: unknown) {
       tenantId: tenant._id.toString(),
       tenantName: tenant.name,
       tenantCode: tenant.tenantCode || null,
-      reason: data.reason,
+      reason: `${policyPrefix} ${data.reason}`,
       metadata: {
         originalEventId: original._id.toString(),
+        policyExceptionType: data.policyExceptionType,
         refundAmount: data.refundAmount,
         planAction: data.planAction,
       },
@@ -2953,7 +3668,7 @@ export async function getHqDocumentGeneratorContextAction(tenantId: string) {
     await ensureCatalogSeeded();
 
     const year = new Date().getFullYear();
-    const [provider, tenant, user, events, plans, features, agrCounter, recCounter] =
+    const [provider, tenant, user, events, plans, features] =
       await Promise.all([
         getProviderLegalSettings(),
         Tenant.findById(tenantId).lean(),
@@ -2964,8 +3679,6 @@ export async function getHqDocumentGeneratorContextAction(tenantId: string) {
           .lean(),
         PlanCatalog.find().lean(),
         FeatureCatalog.find().lean(),
-        Counter.findOne({ tenantId: null, name: `hq_agr_${year}` }).lean(),
-        Counter.findOne({ tenantId: null, name: `hq_rec_${year}` }).lean(),
       ]);
 
     if (!tenant) {
@@ -2994,7 +3707,7 @@ export async function getHqDocumentGeneratorContextAction(tenantId: string) {
     );
 
     const clientPlans = plans
-      .filter((p) => p.isActive && p.tenantPlanType !== "lifetime")
+      .filter((p) => p.isActive)
       .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0))
       .map((p) => ({
         key: p.key,
@@ -3016,8 +3729,45 @@ export async function getHqDocumentGeneratorContextAction(tenantId: string) {
         billingCycle: f.billingCycle,
       }));
 
-    const nextAgrSeq = ((agrCounter as { seq?: number } | null)?.seq ?? 0) + 1;
-    const nextRecSeq = ((recCounter as { seq?: number } | null)?.seq ?? 0) + 1;
+    const eligiblePaidEvents = events.filter((ev) =>
+      isPaidDocumentEligibleEvent({
+        action: ev.action,
+        planType: ev.planType,
+        amountPaid: ev.amountPaid ?? null,
+      }),
+    );
+
+    let masterAgreementRef = tenant.masterAgreementRef || null;
+    let masterAgreementEffectiveDate = tenant.masterAgreementEffectiveDate
+      ? new Date(tenant.masterAgreementEffectiveDate)
+      : null;
+
+    if (eligiblePaidEvents.length > 0) {
+      const oldestPaid = eligiblePaidEvents[eligiblePaidEvents.length - 1];
+      const masterAgr = await ensureSalonMasterAgreementRef({
+        tenantId: tenant._id,
+        existingMasterRef: masterAgreementRef,
+        existingEffectiveDate: masterAgreementEffectiveDate,
+        effectiveDate: oldestPaid.createdAt
+          ? new Date(oldestPaid.createdAt)
+          : new Date(),
+      });
+      masterAgreementRef = masterAgr.agreementRef;
+      masterAgreementEffectiveDate = masterAgr.effectiveDate;
+
+      for (const ev of eligiblePaidEvents) {
+        if (!ev.receiptRef || ev.agreementRef !== masterAgreementRef) {
+          const evYear = ev.createdAt ? new Date(ev.createdAt).getFullYear() : year;
+          const nextRec = ev.receiptRef || (await allocateReceiptRef(evYear));
+          await SubscriptionEvent.updateOne(
+            { _id: ev._id },
+            { $set: { agreementRef: masterAgreementRef, receiptRef: nextRec } },
+          );
+          ev.agreementRef = masterAgreementRef;
+          ev.receiptRef = nextRec;
+        }
+      }
+    }
 
     return {
       success: true,
@@ -3041,15 +3791,19 @@ export async function getHqDocumentGeneratorContextAction(tenantId: string) {
         planExpiresAt: tenant.planExpiresAt
           ? new Date(tenant.planExpiresAt).toISOString()
           : null,
+        masterAgreementRef,
+        masterAgreementEffectiveDate: masterAgreementEffectiveDate
+          ? masterAgreementEffectiveDate.toISOString()
+          : null,
         createdAt: tenant.createdAt
           ? new Date(tenant.createdAt).toISOString()
           : new Date().toISOString(),
         enabledAddonKeys: activeAddonKeys,
         activeAddonsSummary: activeAddons.join(", ") || "None",
       },
-      suggestedAgreementRef: `AGR-${year}-${String(nextAgrSeq).padStart(4, "0")}`,
-      suggestedReceiptRef: `REC-${year}-${String(nextRecSeq).padStart(4, "0")}`,
-      events: events.map((ev) => ({
+      suggestedAgreementRef: masterAgreementRef || "",
+      suggestedReceiptRef: "",
+      events: eligiblePaidEvents.map((ev) => ({
         _id: ev._id.toString(),
         action: ev.action,
         planType: ev.planType,
@@ -3060,6 +3814,10 @@ export async function getHqDocumentGeneratorContextAction(tenantId: string) {
           ev.planKey ||
           ev.planType,
         featureKey: ev.featureKey || null,
+        addonKeys: Array.isArray(ev.addonKeys) ? ev.addonKeys : [],
+        agreementRef: ev.agreementRef || null,
+        receiptRef: ev.receiptRef || null,
+        documentMeta: ev.documentMeta || null,
         periodStart: ev.periodStart ? new Date(ev.periodStart).toISOString() : "",
         periodEnd: ev.periodEnd ? new Date(ev.periodEnd).toISOString() : null,
         amountPaid: typeof ev.amountPaid === "number" ? ev.amountPaid : null,
@@ -3099,14 +3857,6 @@ export async function recordGeneratedDocumentAction(rawInput: unknown) {
       return { success: false, error: "Salon not found." };
     }
 
-    const year = new Date().getFullYear();
-    const counterName = docType === "agreement" ? `hq_agr_${year}` : `hq_rec_${year}`;
-    await Counter.findOneAndUpdate(
-      { tenantId: null, name: counterName },
-      { $inc: { seq: 1 } },
-      { upsert: true, new: true },
-    );
-
     await recordAdminAuditLog({
       adminId: session.adminId,
       adminEmail: session.email,
@@ -3114,7 +3864,7 @@ export async function recordGeneratedDocumentAction(rawInput: unknown) {
       tenantId,
       tenantName: tenant.name,
       tenantCode: tenant.tenantCode || null,
-      reason: `${docType === "agreement" ? "B2B Agreement" : "Commercial Bill"} (${docRef})`,
+      reason: `Downloaded ${docType === "agreement" ? "B2B Agreement" : "Commercial Bill"} (${docRef})`,
       metadata: {
         docType,
         docRef,
@@ -3127,6 +3877,75 @@ export async function recordGeneratedDocumentAction(rawInput: unknown) {
   } catch (err) {
     console.error("[recordGeneratedDocumentAction] Error:", err);
     return { success: false, error: "Failed to log generated document." };
+  }
+}
+
+export async function saveSubscriptionDocumentMetaAction(rawInput: unknown) {
+  try {
+    const session = await getHqSession();
+    if (!session || session.role !== "superadmin") {
+      return { success: false, error: "Unauthorized." };
+    }
+
+    const parsed = hqSaveDocumentMetaSchema.safeParse(rawInput);
+    if (!parsed.success) {
+      return {
+        success: false,
+        error: parsed.error.issues[0]?.message || "Invalid document details.",
+      };
+    }
+
+    const { eventId, agreementRef, receiptRef, addonKeys, documentMeta } = parsed.data;
+    await connectToDatabase();
+
+    const ev = await SubscriptionEvent.findById(eventId);
+    if (!ev) {
+      return { success: false, error: "Subscription transaction not found." };
+    }
+    if (
+      !isPaidDocumentEligibleEvent({
+        action: ev.action,
+        planType: ev.planType,
+        amountPaid: ev.amountPaid ?? null,
+      })
+    ) {
+      return {
+        success: false,
+        error: "Bills and Agreements are only available for paid transactions.",
+      };
+    }
+
+    if (agreementRef) {
+      ev.agreementRef = agreementRef;
+      await Promise.all([
+        Tenant.updateOne(
+          { _id: ev.tenantId },
+          { $set: { masterAgreementRef: agreementRef } },
+        ),
+        SubscriptionEvent.updateMany(
+          { tenantId: ev.tenantId, agreementRef: { $nin: [null, ""] } },
+          { $set: { agreementRef } },
+        ),
+      ]);
+    }
+    if (receiptRef) ev.receiptRef = receiptRef;
+    if (Array.isArray(addonKeys)) {
+      ev.addonKeys = addonKeys;
+      ev.markModified("addonKeys");
+    }
+    ev.documentMeta = {
+      ...(ev.documentMeta && typeof ev.documentMeta === "object"
+        ? ev.documentMeta
+        : {}),
+      ...documentMeta,
+    };
+    ev.markModified("documentMeta");
+    await ev.save();
+
+    return { success: true };
+  } catch (err) {
+    console.error("[saveSubscriptionDocumentMetaAction] Error:", err);
+    return { success: false, error: "Failed to save document edits." };
   }
 }
 

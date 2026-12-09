@@ -23,6 +23,7 @@ import {
 } from "lucide-react";
 import type { DocumentKind } from "@/components/hq/modals/salon-document-generator-modal";
 import { useUiLayer } from "@/lib/ui/layer-stack";
+import { isPaidDocumentEligibleEvent } from "@/lib/subscriptions/recharge-calc";
 import { FieldLabel } from "@/components/hq/field-label";
 import { extractGooglePlaceIdOrUrl } from "@/lib/utils";
 import {
@@ -73,7 +74,17 @@ interface SalonDetails {
     suspendedReason: string | null;
     planType: string;
     planKey: string;
+    planName?: string;
     planExpiresAt: string | null;
+    masterAgreementRef?: string | null;
+    masterAgreementEffectiveDate?: string | null;
+    pendingPlan?: {
+      planType: "trial" | "active";
+      planKey: string;
+      planName: string;
+      startsAt: string;
+      expiresAt: string;
+    } | null;
     expiredDays?: number | null;
     isEligibleForHardDelete?: boolean;
     currency: string;
@@ -91,6 +102,20 @@ interface SalonDetails {
       hasToken: boolean;
       connectedAt: string | null;
     };
+    referralRewardCount?: number;
+    referredBySalon?: {
+      _id: string;
+      name: string;
+      tenantCode: string;
+    } | null;
+    referredSalons?: Array<{
+      _id: string;
+      name: string;
+      tenantCode: string;
+      planKey: string;
+      status: string;
+      createdAt: string;
+    }>;
   };
   usageCounts?: {
     ordersCount: number;
@@ -114,6 +139,8 @@ interface SalonDetails {
     amountPaid: number | null;
     paymentMode: string | null;
     paymentNote: string | null;
+    agreementRef?: string | null;
+    receiptRef?: string | null;
     recordedBy: string;
     createdAt: string;
   }>;
@@ -151,7 +178,7 @@ function formatDateTime(iso: string | null | undefined): string {
 }
 
 function formatShortDate(iso: string | null | undefined): string {
-  if (!iso) return "Lifetime";
+  if (!iso) return "—";
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "—";
   return d.toLocaleDateString("en-IN", {
@@ -410,17 +437,13 @@ export function SalonDetailsDrawer({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end font-sans">
-      <div
-        className="fixed inset-0 bg-galla-ink/40 backdrop-blur-xs"
-        onClick={onClose}
-      />
-      <div className="relative z-10 flex h-full w-full max-w-lg flex-col bg-white shadow-2xl border-l border-galla-line">
-        {/* Sticky Header */}
-        <div className="border-b border-galla-line px-5 pt-4 pb-0 shrink-0">
-          <div className="flex items-start justify-between gap-3 mb-3">
+    <div className="fixed inset-0 z-50 flex flex-col bg-white font-sans animate-in fade-in duration-150">
+      {/* Sticky Header */}
+      <div className="shrink-0 border-b border-galla-line bg-white px-4 pt-3 sm:px-6 sm:pt-4">
+        <div className="mx-auto w-full max-w-6xl">
+          <div className="flex items-start justify-between gap-3 mb-2.5">
             <div className="min-w-0">
-              <h2 className="text-[17px] font-bold text-galla-ink truncate">
+              <h2 className="text-[16px] sm:text-[18px] font-bold text-galla-ink truncate">
                 {details?.salon.name || "Salon Details"}
               </h2>
               {details && (
@@ -429,7 +452,7 @@ export function SalonDetailsDrawer({
                     {details.salon.tenantCode || "NO-CODE"}
                   </span>
                   <span>•</span>
-                  <span className="capitalize">{details.salon.planKey}</span>
+                  <span>{details.salon.planName || details.salon.planKey}</span>
                   <span>•</span>
                   <span className="capitalize font-medium text-galla-ink">
                     {details.salon.status}
@@ -440,13 +463,14 @@ export function SalonDetailsDrawer({
             <button
               type="button"
               onClick={onClose}
-              className="rounded-[6px] p-1.5 text-galla-ink-soft hover:bg-galla-paper hover:text-galla-ink cursor-pointer"
+              aria-label="Close salon details"
+              className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-[6px] border border-galla-line bg-galla-surface text-galla-ink shadow-2xs transition-all hover:bg-galla-paper"
             >
-              <X className="h-5 w-5" />
+              <X className="h-4 w-4" />
             </button>
           </div>
 
-          {/* Drawer Tabs */}
+          {/* Modal Tabs */}
           <div className="flex items-center gap-1 overflow-x-auto">
             {[
               { id: "overview" as const, label: "Overview", icon: Calendar },
@@ -477,9 +501,11 @@ export function SalonDetailsDrawer({
             })}
           </div>
         </div>
+      </div>
 
-        {/* Scrollable Content */}
-        <div className="flex-1 overflow-y-auto p-5 space-y-5">
+      {/* Scrollable Full-Screen Content */}
+      <div className="flex-1 min-h-0 overflow-y-auto bg-galla-paper/40 px-4 py-4 sm:px-6 sm:py-6">
+        <div className="mx-auto w-full max-w-6xl space-y-5">
           {loading && (
             <div className="flex items-center justify-center py-16 text-galla-ink-soft gap-2 text-[13px]">
               <Loader2 className="h-4 w-4 animate-spin" />
@@ -494,12 +520,13 @@ export function SalonDetailsDrawer({
           )}
 
           {details && !loading && activeTab === "overview" && (
-            <>
-              <div className="rounded-[8px] border border-galla-line bg-galla-paper p-4 space-y-3">
-                <h3 className="text-[11px] font-bold uppercase tracking-wider text-galla-ink-soft">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6 items-start">
+              {/* Left: Registration & Account Info */}
+              <div className="lg:col-span-7 rounded-[10px] border border-galla-line bg-white p-4 sm:p-5 space-y-3.5 shadow-2xs">
+                <h3 className="text-[11px] font-bold uppercase tracking-wider text-galla-teal">
                   Registration &amp; Account Info
                 </h3>
-                <dl className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-[12.5px]">
+                <dl className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 text-[12.5px]">
                   <div>
                     <dt className="text-galla-ink-soft text-[11px]">Registered On</dt>
                     <dd className="font-semibold text-galla-ink mt-0.5">
@@ -512,6 +539,18 @@ export function SalonDetailsDrawer({
                       {formatShortDate(details.salon.planExpiresAt)}
                     </dd>
                   </div>
+                  {details.salon.pendingPlan && (
+                    <div className="sm:col-span-2 rounded-[6px] border border-galla-teal/25 bg-galla-teal-soft/50 px-3 py-2">
+                      <dt className="text-[10.5px] font-bold uppercase tracking-wide text-galla-teal">
+                        Scheduled Next Plan
+                      </dt>
+                      <dd className="mt-0.5 text-[12.5px] font-semibold text-galla-ink">
+                        {details.salon.pendingPlan.planName} &middot; Starts{" "}
+                        {formatShortDate(details.salon.pendingPlan.startsAt)} →{" "}
+                        {formatShortDate(details.salon.pendingPlan.expiresAt)}
+                      </dd>
+                    </div>
+                  )}
                   <div>
                     <dt className="text-galla-ink-soft text-[11px]">Owner Email</dt>
                     <dd className="font-medium text-galla-ink mt-0.5 break-all">
@@ -541,14 +580,14 @@ export function SalonDetailsDrawer({
                     <dd className="font-medium text-galla-ink mt-0.5 flex items-center justify-between gap-2 flex-wrap">
                       {details.salon.googleReviewUrl ? (
                         <>
-                          <span className="font-mono text-[12px] truncate max-w-[260px]">
+                          <span className="font-mono text-[12px] break-all min-w-0">
                             {extractGooglePlaceIdOrUrl(details.salon.googleReviewUrl)}
                           </span>
                           <a
                             href={details.salon.googleReviewUrl}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1 text-[11.5px] font-semibold text-galla-teal hover:underline"
+                            className="inline-flex items-center gap-1 text-[11.5px] font-semibold text-galla-teal hover:underline shrink-0"
                           >
                             <span>Test Link</span>
                             <ExternalLink className="h-3 w-3" />
@@ -562,8 +601,39 @@ export function SalonDetailsDrawer({
                     </dd>
                   </div>
                   <div className="sm:col-span-2">
+                    <dt className="text-galla-ink-soft text-[11px]">Referral Program</dt>
+                    <dd className="mt-1 space-y-1 text-[12px] text-galla-ink">
+                      {details.salon.referredBySalon ? (
+                        <p>
+                          Referred by:{" "}
+                          <strong className="text-galla-teal">
+                            {details.salon.referredBySalon.name}
+                            {details.salon.referredBySalon.tenantCode
+                              ? ` (${details.salon.referredBySalon.tenantCode})`
+                              : ""}
+                          </strong>
+                        </p>
+                      ) : (
+                        <p className="text-galla-ink-soft">Direct onboarding (no referrer)</p>
+                      )}
+                      {details.salon.referredSalons && details.salon.referredSalons.length > 0 && (
+                        <p>
+                          Salons referred:{" "}
+                          <strong>{details.salon.referredSalons.length}</strong> (
+                          {(details.salon.referralRewardCount || details.salon.referredSalons.length) * 30}
+                          d free earned) —{" "}
+                          <span className="text-galla-ink-soft">
+                            {details.salon.referredSalons
+                              .map((r) => `${r.name}${r.tenantCode ? ` (${r.tenantCode})` : ""}`)
+                              .join(", ")}
+                          </span>
+                        </p>
+                      )}
+                    </dd>
+                  </div>
+                  <div className="sm:col-span-2">
                     <dt className="text-galla-ink-soft text-[11px]">Active Add-Ons</dt>
-                    <dd className="mt-1 flex flex-wrap gap-1.5">
+                    <dd className="mt-1.5 flex flex-wrap gap-1.5">
                       {details.featuresCatalog.filter(
                         (f) => details.resolvedFeatures[f.key]?.enabled,
                       ).length === 0 ? (
@@ -587,352 +657,384 @@ export function SalonDetailsDrawer({
                 </dl>
               </div>
 
-              {details.usageCounts && (
-                <div className="grid grid-cols-3 gap-2.5">
-                  {[
-                    { label: "Orders", val: details.usageCounts.ordersCount },
-                    { label: "Products", val: details.usageCounts.productsCount },
-                    { label: "Services", val: details.usageCounts.servicesCount },
-                  ].map((stat) => (
-                    <div
-                      key={stat.label}
-                      className="rounded-[8px] border border-galla-line bg-white p-3 text-center"
-                    >
-                      <div className="text-[18px] font-bold font-mono text-galla-ink">
-                        {stat.val.toLocaleString("en-IN")}
-                      </div>
-                      <div className="text-[11px] font-medium text-galla-ink-soft mt-0.5">
-                        {stat.label}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              {/* Data Retention & Permanent Hard Delete (Strict 30+ Days Expired Guard) */}
-              {details.salon.isEligibleForHardDelete ? (
-                <div className="rounded-[8px] border border-red-300 bg-red-50/70 p-4 space-y-3">
-                  <div className="flex items-start gap-2.5">
-                    <ShieldAlert className="h-4 w-4 text-red-700 shrink-0 mt-0.5" />
-                    <div className="min-w-0">
-                      <h4 className="text-[13px] font-bold text-red-900">
-                        Expired {details.salon.expiredDays}+ Days Ago — Eligible for Permanent Purge
-                      </h4>
-                      <p className="text-[11.5px] text-red-800 mt-0.5 leading-relaxed">
-                        Data is never auto-deleted. Since this suspended salon has passed the
-                        30-day retention window, HQ can permanently erase all orders,
-                        customers, inventory, accounts, and history.
-                      </p>
-                    </div>
-                  </div>
-
-                  {!hardDeleteOpen ? (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setHardDeleteConfirmText("");
-                        setHardDeleteOpen(true);
-                      }}
-                      className="inline-flex items-center gap-1.5 rounded-[6px] bg-red-600 px-3 py-2 text-[12px] font-semibold text-white hover:bg-red-700 cursor-pointer"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                      Hard Delete All Salon Data
-                    </button>
-                  ) : (
-                    <div className="rounded-[6px] border border-red-300 bg-white p-3 space-y-2.5">
-                      <p className="text-[11.5px] font-medium text-red-900">
-                        Type <span className="font-mono font-bold">{details.salon.name}</span>
-                        {details.salon.tenantCode
-                          ? <> or <span className="font-mono font-bold">{details.salon.tenantCode}</span></>
-                          : null}{" "}
-                        to permanently delete everything:
-                      </p>
-                      <input
-                        type="text"
-                        value={hardDeleteConfirmText}
-                        onChange={(e) => setHardDeleteConfirmText(e.target.value)}
-                        placeholder={details.salon.name}
-                        className="w-full rounded-[6px] border border-red-300 px-2.5 py-1.5 text-[12.5px] text-galla-ink focus:border-red-600 focus:outline-none"
-                      />
-                      <div className="flex justify-end gap-2">
-                        <button
-                          type="button"
-                          disabled={hardDeleting}
-                          onClick={() => {
-                            setHardDeleteOpen(false);
-                            setHardDeleteConfirmText("");
-                          }}
-                          className="rounded-[5px] border border-galla-line px-2.5 py-1 text-[11.5px] font-medium text-galla-ink-soft cursor-pointer"
-                        >
-                          Cancel
-                        </button>
-                        <button
-                          type="button"
-                          disabled={hardDeleting || !hardDeleteConfirmText.trim()}
-                          onClick={handleHardDelete}
-                          className="inline-flex items-center gap-1 rounded-[5px] bg-red-600 px-3 py-1 text-[11.5px] font-semibold text-white hover:bg-red-700 disabled:opacity-50 cursor-pointer"
-                        >
-                          <Trash2 className="h-3 w-3" />
-                          {hardDeleting ? "Deleting All Data..." : "Confirm Permanent Delete"}
-                        </button>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              ) : details.salon.status === "suspended" &&
-                details.salon.planType !== "lifetime" ? (
-                <div className="rounded-[8px] border border-galla-line bg-galla-paper/70 px-3.5 py-2.5 text-[11.5px] text-galla-ink-soft">
-                  <strong className="text-galla-ink">Data Safely Retained:</strong> Accounts are
-                  never auto-deleted. Manual hard-delete unlocks 30 days after expiry
-                  {typeof details.salon.expiredDays === "number"
-                    ? ` (${Math.max(0, 30 - details.salon.expiredDays)} day(s) remaining).`
-                    : "."}
-                </div>
-              ) : null}
-
-              {/* Action Strip */}
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => onRecharge(details.salon._id)}
-                  className="col-span-2 inline-flex items-center justify-center gap-1.5 rounded-[6px] bg-galla-teal px-3 py-2.5 text-[12.5px] font-semibold text-white hover:bg-galla-teal/90 cursor-pointer shadow-xs"
-                >
-                  <Zap className="h-3.5 w-3.5" />
-                  Recharge / Extend Subscription
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onManagePlan(details.salon._id)}
-                  className="inline-flex items-center justify-center gap-1.5 rounded-[6px] border border-galla-line bg-white px-3 py-2 text-[12px] font-semibold text-galla-ink hover:bg-galla-paper cursor-pointer"
-                >
-                  <SlidersHorizontal className="h-3.5 w-3.5 text-galla-teal" />
-                  Edit Profile / PINs
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onImpersonate(details.salon._id)}
-                  className="inline-flex items-center justify-center gap-1.5 rounded-[6px] border border-galla-line bg-white px-3 py-2 text-[12px] font-semibold text-galla-ink hover:bg-galla-paper cursor-pointer"
-                >
-                  <ExternalLink className="h-3.5 w-3.5 text-galla-teal" />
-                  Support Access
-                </button>
-                {onGenerateDocument && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => onGenerateDocument(details.salon._id, "agreement")}
-                      className="inline-flex items-center justify-center gap-1.5 rounded-[6px] border border-galla-line bg-white px-3 py-2 text-[12px] font-semibold text-galla-ink hover:bg-galla-paper cursor-pointer"
-                    >
-                      <FileSignature className="h-3.5 w-3.5 text-galla-teal" />
-                      Generate Agreement
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onGenerateDocument(details.salon._id, "receipt")}
-                      className="inline-flex items-center justify-center gap-1.5 rounded-[6px] border border-galla-line bg-white px-3 py-2 text-[12px] font-semibold text-galla-ink hover:bg-galla-paper cursor-pointer"
-                    >
-                      <ReceiptIndianRupee className="h-3.5 w-3.5 text-galla-teal" />
-                      Generate Bill
-                    </button>
-                  </>
-                )}
-                <button
-                  type="button"
-                  onClick={handleUnlockRateLimit}
-                  disabled={unlocking}
-                  className="inline-flex items-center justify-center gap-1.5 rounded-[6px] border border-galla-line bg-white px-3 py-2 text-[12px] font-semibold text-galla-ink hover:bg-galla-paper disabled:opacity-60 cursor-pointer"
-                >
-                  <Unlock className="h-3.5 w-3.5 text-galla-ink-soft" />
-                  {unlocking ? "Unlocking..." : "Unlock Login"}
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    onToggleStatus(
-                      details.salon._id,
-                      details.salon.status !== "suspended",
-                    )
-                  }
-                  className={`inline-flex items-center justify-center gap-1.5 rounded-[6px] px-3 py-2 text-[12px] font-semibold cursor-pointer ${
-                    details.salon.status === "suspended"
-                      ? "bg-galla-sage text-white hover:bg-galla-sage/90"
-                      : "border border-galla-brick/30 bg-galla-brick-soft text-galla-brick hover:bg-galla-brick/15"
-                  }`}
-                >
-                  {details.salon.status === "suspended" ? (
-                    <>
-                      <CheckCircle2 className="h-3.5 w-3.5" />
-                      Reactivate
-                    </>
-                  ) : (
-                    <>
-                      <Ban className="h-3.5 w-3.5" />
-                      Suspend
-                    </>
-                  )}
-                </button>
-              </div>
-            </>
-          )}
-
-          {details && !loading && activeTab === "features" && (
-            <div className="space-y-3">
-              <div className="rounded-[8px] border border-galla-line bg-galla-paper/70 p-3 text-[12px] text-galla-ink-soft leading-relaxed">
-                Add-ons enabled on an existing salon run strictly for the{" "}
-                <strong className="text-galla-ink">
-                  remaining duration of its current plan
-                </strong>{" "}
-                (until{" "}
-                <strong className="text-galla-ink">
-                  {formatShortDate(details.salon.planExpiresAt)}
-                </strong>
-                ) at your decided price.
-              </div>
-
-              {details.featuresCatalog.length === 0 ? (
-                <div className="rounded-[8px] border border-dashed border-galla-line bg-galla-paper/50 p-5 text-center">
-                  <p className="text-[12.5px] text-galla-ink-soft">
-                    No add-ons registered yet.
-                  </p>
-                </div>
-              ) : null}
-
-              {details.featuresCatalog.map((feat) => {
-                const state = details.resolvedFeatures[feat.key];
-                const isEnabled = Boolean(state?.enabled);
-                const busy = togglingKey === feat.key;
-                const showBillingPrompt = billingKey === feat.key;
-                const isFreeAddon = (feat.defaultAddonPriceInr || 0) === 0;
-
-                return (
-                  <div
-                    key={feat.key}
-                    className="rounded-[8px] border border-galla-line bg-white p-3.5 space-y-2.5"
-                  >
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <span className="text-[13px] font-bold text-galla-ink">
-                            {feat.name}
-                          </span>
-                          <span
-                            className={`rounded px-1.5 py-0.2 font-mono text-[10.5px] font-semibold ${
-                              isFreeAddon
-                                ? "bg-galla-sage-soft text-galla-sage"
-                                : "bg-galla-paper border border-galla-line text-galla-ink-soft"
-                            }`}
-                          >
-                            {isFreeAddon
-                              ? "Free Add-On"
-                              : `₹${feat.defaultAddonPriceInr.toLocaleString("en-IN")}/${feat.billingCycle === "yearly" ? "yr" : feat.billingCycle === "monthly" ? "mo" : feat.billingCycle}`}
-                          </span>
-                          {feat.rolloutStage === "beta" && (
-                            <span className="rounded bg-galla-brass-soft px-1.5 py-0.2 text-[10px] font-semibold text-galla-brass uppercase">
-                              Beta
-                            </span>
-                          )}
+              {/* Right: Usage KPIs, Retention Guard & Actions */}
+              <div className="lg:col-span-5 space-y-4">
+                {details.usageCounts && (
+                  <div className="grid grid-cols-3 gap-2.5">
+                    {[
+                      { label: "Orders", val: details.usageCounts.ordersCount },
+                      { label: "Products", val: details.usageCounts.productsCount },
+                      { label: "Services", val: details.usageCounts.servicesCount },
+                    ].map((stat) => (
+                      <div
+                        key={stat.label}
+                        className="rounded-[10px] border border-galla-line bg-white p-3.5 text-center shadow-2xs"
+                      >
+                        <div className="text-[18px] sm:text-[20px] font-bold font-mono text-galla-ink">
+                          {stat.val.toLocaleString("en-IN")}
                         </div>
-                        <p className="text-[11.5px] text-galla-ink-soft mt-1">
-                          {feat.description}
-                        </p>
-                        {isEnabled && (
-                          <p className="text-[11px] font-medium text-galla-teal mt-1">
-                            Active until {formatShortDate(state?.expiresAt || details.salon.planExpiresAt)}
-                            {typeof state?.priceOverrideInr === "number"
-                              ? ` · Decided fee: ₹${state.priceOverrideInr.toLocaleString("en-IN")}`
-                              : ""}
-                          </p>
-                        )}
+                        <div className="text-[11px] font-medium text-galla-ink-soft mt-0.5">
+                          {stat.label}
+                        </div>
                       </div>
+                    ))}
+                  </div>
+                )}
 
+                {/* Data Retention & Permanent Hard Delete (Strict 30+ Days Expired Guard) */}
+                {details.salon.isEligibleForHardDelete ? (
+                  <div className="rounded-[10px] border border-red-300 bg-red-50/70 p-4 space-y-3 shadow-2xs">
+                    <div className="flex items-start gap-2.5">
+                      <ShieldAlert className="h-4 w-4 text-red-700 shrink-0 mt-0.5" />
+                      <div className="min-w-0">
+                        <h4 className="text-[13px] font-bold text-red-900">
+                          Expired {details.salon.expiredDays}+ Days Ago — Eligible for Permanent Purge
+                        </h4>
+                        <p className="text-[11.5px] text-red-800 mt-0.5 leading-relaxed">
+                          Data is never auto-deleted. Since this suspended salon has passed the
+                          30-day retention window, HQ can permanently erase all orders,
+                          customers, inventory, accounts, and history.
+                        </p>
+                      </div>
+                    </div>
+
+                    {!hardDeleteOpen ? (
                       <button
                         type="button"
-                        disabled={busy}
-                        onClick={() => handleFeatureSwitch(feat, !isEnabled)}
-                        aria-label={`Toggle ${feat.name}`}
-                        className={`relative inline-flex h-6 w-11 shrink-0 rounded-full border-2 border-transparent transition-colors cursor-pointer disabled:opacity-50 ${
-                          isEnabled ? "bg-galla-teal" : "bg-galla-line"
-                        }`}
+                        onClick={() => {
+                          setHardDeleteConfirmText("");
+                          setHardDeleteOpen(true);
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-[6px] bg-red-600 px-3 py-2 text-[12px] font-semibold text-white hover:bg-red-700 cursor-pointer"
                       >
-                        <span
-                          className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow transition ${
-                            isEnabled ? "translate-x-5" : "translate-x-0"
-                          }`}
-                        />
+                        <Trash2 className="h-3.5 w-3.5" />
+                        Hard Delete All Salon Data
                       </button>
-                    </div>
-
-                    {showBillingPrompt && (
-                      <div className="rounded-[6px] border border-galla-line bg-galla-paper p-3 space-y-2.5">
-                        <div className="flex items-center justify-between gap-2">
-                          <p className="text-[11.5px] font-semibold text-galla-ink">
-                            Decided Fee (₹) for Remaining Plan
-                          </p>
-                          <span className="text-[10.5px] font-mono text-galla-teal font-semibold">
-                            Until {formatShortDate(details.salon.planExpiresAt)}
-                          </span>
-                        </div>
-                        <div className="grid grid-cols-2 gap-2">
-                          <input
-                            type="number"
-                            min={0}
-                            value={addonChargeAmt}
-                            onChange={(e) => setAddonChargeAmt(e.target.value)}
-                            className="rounded-[6px] border border-galla-line bg-white px-2.5 py-1.5 font-mono text-[12.5px] text-galla-ink focus:border-galla-teal focus:outline-none"
-                          />
-                          <select
-                            value={addonChargeMode}
-                            onChange={(e) =>
-                              setAddonChargeMode(
-                                e.target.value as
-                                  | "upi"
-                                  | "bank_transfer"
-                                  | "cash"
-                                  | "card"
-                                  | "complimentary",
-                              )
-                            }
-                            className="rounded-[6px] border border-galla-line bg-white px-2.5 py-1.5 text-[12px] text-galla-ink focus:border-galla-teal focus:outline-none"
-                          >
-                            <option value="upi">UPI</option>
-                            <option value="bank_transfer">Bank</option>
-                            <option value="card">Card</option>
-                            <option value="cash">Cash</option>
-                            <option value="complimentary">Free / Included</option>
-                          </select>
-                        </div>
+                    ) : (
+                      <div className="rounded-[6px] border border-red-300 bg-white p-3 space-y-2.5">
+                        <p className="text-[11.5px] font-medium text-red-900">
+                          Type <span className="font-mono font-bold">{details.salon.name}</span>
+                          {details.salon.tenantCode
+                            ? <> or <span className="font-mono font-bold">{details.salon.tenantCode}</span></>
+                            : null}{" "}
+                          to permanently delete everything:
+                        </p>
                         <input
                           type="text"
-                          value={addonNote}
-                          onChange={(e) => setAddonNote(e.target.value)}
-                          placeholder="Billing note (optional)"
-                          className="w-full rounded-[6px] border border-galla-line bg-white px-2.5 py-1.5 text-[12px] text-galla-ink focus:border-galla-teal focus:outline-none"
+                          value={hardDeleteConfirmText}
+                          onChange={(e) => setHardDeleteConfirmText(e.target.value)}
+                          placeholder={details.salon.name}
+                          className="w-full rounded-[6px] border border-red-300 px-2.5 py-1.5 text-[12.5px] text-galla-ink focus:border-red-600 focus:outline-none"
                         />
                         <div className="flex justify-end gap-2">
                           <button
                             type="button"
-                            onClick={() => setBillingKey(null)}
-                            className="rounded-[5px] border border-galla-line bg-white px-2.5 py-1 text-[11.5px] font-medium text-galla-ink-soft cursor-pointer"
+                            disabled={hardDeleting}
+                            onClick={() => {
+                              setHardDeleteOpen(false);
+                              setHardDeleteConfirmText("");
+                            }}
+                            className="rounded-[5px] border border-galla-line px-2.5 py-1 text-[11.5px] font-medium text-galla-ink-soft cursor-pointer"
                           >
                             Cancel
                           </button>
                           <button
                             type="button"
-                            disabled={busy}
-                            onClick={() => handleFeatureSwitch(feat, true)}
-                            className="rounded-[5px] bg-galla-teal px-3 py-1 text-[11.5px] font-semibold text-white hover:bg-galla-teal/90 cursor-pointer"
+                            disabled={hardDeleting || !hardDeleteConfirmText.trim()}
+                            onClick={handleHardDelete}
+                            className="inline-flex items-center gap-1 rounded-[5px] bg-red-600 px-3 py-1 text-[11.5px] font-semibold text-white hover:bg-red-700 disabled:opacity-50 cursor-pointer"
                           >
-                            {busy ? "Saving..." : "Activate Add-On"}
+                            <Trash2 className="h-3 w-3" />
+                            {hardDeleting ? "Deleting All Data..." : "Confirm Permanent Delete"}
                           </button>
                         </div>
                       </div>
                     )}
                   </div>
-                );
-              })}
+                ) : details.salon.status === "suspended" ? (
+                  <div className="rounded-[10px] border border-galla-line bg-white px-4 py-3 text-[11.5px] text-galla-ink-soft shadow-2xs">
+                    <strong className="text-galla-ink">Data Safely Retained:</strong> Accounts are
+                    never auto-deleted. Manual hard-delete unlocks 30 days after expiry
+                    {typeof details.salon.expiredDays === "number"
+                      ? ` (${Math.max(0, 30 - details.salon.expiredDays)} day(s) remaining).`
+                      : "."}
+                  </div>
+                ) : null}
+
+                {/* Action Strip */}
+                <div className="rounded-[10px] border border-galla-line bg-white p-4 sm:p-5 space-y-2.5 shadow-2xs">
+                  <h3 className="text-[11px] font-bold uppercase tracking-wider text-galla-ink-soft mb-1">
+                    Salon Actions
+                  </h3>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => onRecharge(details.salon._id)}
+                      className="col-span-2 inline-flex items-center justify-center gap-1.5 rounded-[6px] bg-galla-teal px-3 py-2.5 text-[12.5px] font-semibold text-white hover:bg-galla-teal/90 cursor-pointer shadow-xs"
+                    >
+                      <Zap className="h-3.5 w-3.5 shrink-0" />
+                      <span>Recharge / Extend Subscription</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onManagePlan(details.salon._id)}
+                      className="inline-flex items-center justify-center gap-1.5 rounded-[6px] border border-galla-line bg-white px-2.5 py-2 text-[11.5px] sm:text-[12px] font-semibold text-galla-ink hover:bg-galla-paper cursor-pointer"
+                    >
+                      <SlidersHorizontal className="h-3.5 w-3.5 text-galla-teal shrink-0" />
+                      <span className="truncate">Edit Profile / PINs</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onImpersonate(details.salon._id)}
+                      className="inline-flex items-center justify-center gap-1.5 rounded-[6px] border border-galla-line bg-white px-2.5 py-2 text-[11.5px] sm:text-[12px] font-semibold text-galla-ink hover:bg-galla-paper cursor-pointer"
+                    >
+                      <ExternalLink className="h-3.5 w-3.5 text-galla-teal shrink-0" />
+                      <span className="truncate">Support Access</span>
+                    </button>
+                    {(() => {
+                      const latestPaidDocEvent = details.subscriptionEvents.find(
+                        isPaidDocumentEligibleEvent,
+                      );
+                      if (!onGenerateDocument || !latestPaidDocEvent) return null;
+                      return (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onGenerateDocument(
+                                details.salon._id,
+                                "agreement",
+                                latestPaidDocEvent._id,
+                              )
+                            }
+                            className="inline-flex items-center justify-center gap-1.5 rounded-[6px] border border-galla-line bg-white px-2.5 py-2 text-[11.5px] sm:text-[12px] font-semibold text-galla-ink hover:bg-galla-paper cursor-pointer"
+                          >
+                            <FileSignature className="h-3.5 w-3.5 text-galla-teal shrink-0" />
+                            <span className="truncate">
+                              Master Agreement
+                              {details.salon.masterAgreementRef
+                                ? ` (${details.salon.masterAgreementRef})`
+                                : ""}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onGenerateDocument(
+                                details.salon._id,
+                                "receipt",
+                                latestPaidDocEvent._id,
+                              )
+                            }
+                            className="inline-flex items-center justify-center gap-1.5 rounded-[6px] border border-galla-line bg-white px-2.5 py-2 text-[11.5px] sm:text-[12px] font-semibold text-galla-ink hover:bg-galla-paper cursor-pointer"
+                          >
+                            <ReceiptIndianRupee className="h-3.5 w-3.5 text-galla-teal shrink-0" />
+                            <span className="truncate">Latest Bill</span>
+                          </button>
+                        </>
+                      );
+                    })()}
+                    <button
+                      type="button"
+                      onClick={handleUnlockRateLimit}
+                      disabled={unlocking}
+                      className="inline-flex items-center justify-center gap-1.5 rounded-[6px] border border-galla-line bg-white px-2.5 py-2 text-[11.5px] sm:text-[12px] font-semibold text-galla-ink hover:bg-galla-paper disabled:opacity-60 cursor-pointer"
+                    >
+                      <Unlock className="h-3.5 w-3.5 text-galla-ink-soft shrink-0" />
+                      <span className="truncate">{unlocking ? "Unlocking..." : "Unlock Login"}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onToggleStatus(
+                          details.salon._id,
+                          details.salon.status !== "suspended",
+                        )
+                      }
+                      className={`inline-flex items-center justify-center gap-1.5 rounded-[6px] px-2.5 py-2 text-[11.5px] sm:text-[12px] font-semibold cursor-pointer ${
+                        details.salon.status === "suspended"
+                          ? "bg-galla-sage text-white hover:bg-galla-sage/90"
+                          : "border border-galla-brick/30 bg-galla-brick-soft text-galla-brick hover:bg-galla-brick/15"
+                      }`}
+                    >
+                      {details.salon.status === "suspended" ? (
+                        <>
+                          <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                          <span className="truncate">Reactivate</span>
+                        </>
+                      ) : (
+                        <>
+                          <Ban className="h-3.5 w-3.5 shrink-0" />
+                          <span className="truncate">Suspend</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {details && !loading && activeTab === "features" && (
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6 items-start">
+              <div className="lg:col-span-6 space-y-3">
+                <div className="rounded-[10px] border border-galla-line bg-white p-3.5 text-[12px] text-galla-ink-soft leading-relaxed shadow-2xs">
+                  Add-ons enabled on an existing salon run strictly for the{" "}
+                  <strong className="text-galla-ink">
+                    remaining duration of its current plan
+                  </strong>{" "}
+                  (until{" "}
+                  <strong className="text-galla-ink">
+                    {formatShortDate(details.salon.planExpiresAt)}
+                  </strong>
+                  ) at your decided price.
+                </div>
+
+                {details.featuresCatalog.length === 0 ? (
+                  <div className="rounded-[10px] border border-dashed border-galla-line bg-white p-5 text-center">
+                    <p className="text-[12.5px] text-galla-ink-soft">
+                      No add-ons registered yet.
+                    </p>
+                  </div>
+                ) : null}
+
+                {details.featuresCatalog.map((feat) => {
+                  const state = details.resolvedFeatures[feat.key];
+                  const isEnabled = Boolean(state?.enabled);
+                  const busy = togglingKey === feat.key;
+                  const showBillingPrompt = billingKey === feat.key;
+                  const isFreeAddon = (feat.defaultAddonPriceInr || 0) === 0;
+
+                  return (
+                    <div
+                      key={feat.key}
+                      className="rounded-[10px] border border-galla-line bg-white p-4 space-y-2.5 shadow-2xs"
+                    >
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="text-[13px] font-bold text-galla-ink">
+                              {feat.name}
+                            </span>
+                            <span
+                              className={`rounded px-1.5 py-0.2 font-mono text-[10.5px] font-semibold ${
+                                isFreeAddon
+                                  ? "bg-galla-sage-soft text-galla-sage"
+                                  : "bg-galla-paper border border-galla-line text-galla-ink-soft"
+                              }`}
+                            >
+                              {isFreeAddon
+                                ? "Free Add-On"
+                                : `₹${feat.defaultAddonPriceInr.toLocaleString("en-IN")}/${feat.billingCycle === "yearly" ? "yr" : feat.billingCycle === "monthly" ? "mo" : feat.billingCycle}`}
+                            </span>
+                            {feat.rolloutStage === "beta" && (
+                              <span className="rounded bg-galla-brass-soft px-1.5 py-0.2 text-[10px] font-semibold text-galla-brass uppercase">
+                                Beta
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-[11.5px] text-galla-ink-soft mt-1">
+                            {feat.description}
+                          </p>
+                          {isEnabled && (
+                            <p className="text-[11px] font-medium text-galla-teal mt-1">
+                              Active until {formatShortDate(state?.expiresAt || details.salon.planExpiresAt)}
+                              {typeof state?.priceOverrideInr === "number"
+                                ? ` · Decided fee: ₹${state.priceOverrideInr.toLocaleString("en-IN")}`
+                                : ""}
+                            </p>
+                          )}
+                        </div>
+
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => handleFeatureSwitch(feat, !isEnabled)}
+                          aria-label={`Toggle ${feat.name}`}
+                          className={`relative inline-flex h-6 w-11 shrink-0 rounded-full border-2 border-transparent transition-colors cursor-pointer disabled:opacity-50 ${
+                            isEnabled ? "bg-galla-teal" : "bg-galla-line"
+                          }`}
+                        >
+                          <span
+                            className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow transition ${
+                              isEnabled ? "translate-x-5" : "translate-x-0"
+                            }`}
+                          />
+                        </button>
+                      </div>
+
+                      {showBillingPrompt && (
+                        <div className="rounded-[6px] border border-galla-line bg-galla-paper p-3 space-y-2.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <p className="text-[11.5px] font-semibold text-galla-ink">
+                              Decided Fee (₹) for Remaining Plan
+                            </p>
+                            <span className="text-[10.5px] font-mono text-galla-teal font-semibold">
+                              Until {formatShortDate(details.salon.planExpiresAt)}
+                            </span>
+                          </div>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            <input
+                              type="number"
+                              min={0}
+                              value={addonChargeAmt}
+                              onChange={(e) => setAddonChargeAmt(e.target.value)}
+                              className="rounded-[6px] border border-galla-line bg-white px-2.5 py-1.5 font-mono text-[12.5px] text-galla-ink focus:border-galla-teal focus:outline-none"
+                            />
+                            <select
+                              value={addonChargeMode}
+                              onChange={(e) =>
+                                setAddonChargeMode(
+                                  e.target.value as
+                                    | "upi"
+                                    | "bank_transfer"
+                                    | "cash"
+                                    | "card"
+                                    | "complimentary",
+                                )
+                              }
+                              className="rounded-[6px] border border-galla-line bg-white px-2.5 py-1.5 text-[12px] text-galla-ink focus:border-galla-teal focus:outline-none"
+                            >
+                              <option value="upi">UPI</option>
+                              <option value="bank_transfer">Bank</option>
+                              <option value="card">Card</option>
+                              <option value="cash">Cash</option>
+                              <option value="complimentary">Free / Included</option>
+                            </select>
+                          </div>
+                          <input
+                            type="text"
+                            value={addonNote}
+                            onChange={(e) => setAddonNote(e.target.value)}
+                            placeholder="Billing note (optional)"
+                            className="w-full rounded-[6px] border border-galla-line bg-white px-2.5 py-1.5 text-[12px] text-galla-ink focus:border-galla-teal focus:outline-none"
+                          />
+                          <div className="flex justify-end gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setBillingKey(null)}
+                              className="rounded-[5px] border border-galla-line bg-white px-2.5 py-1 text-[11.5px] font-medium text-galla-ink-soft cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => handleFeatureSwitch(feat, true)}
+                              className="rounded-[5px] bg-galla-teal px-3 py-1 text-[11.5px] font-semibold text-white hover:bg-galla-teal/90 cursor-pointer"
+                            >
+                              {busy ? "Saving..." : "Activate Add-On"}
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
 
               {/* Meta WABA Client-Billed Offer Broadcast Credentials */}
-              <div className="rounded-[8px] border border-galla-line bg-galla-paper/60 p-4 space-y-3 mt-4">
+              <div className="lg:col-span-6 rounded-[10px] border border-galla-line bg-white p-4 sm:p-5 space-y-3.5 shadow-2xs">
                 <div className="flex items-start justify-between gap-3">
                   <div>
                     <div className="flex items-center gap-1.5">
@@ -1117,20 +1219,21 @@ export function SalonDetailsDrawer({
           {details && !loading && activeTab === "history" && (
             <div className="space-y-2.5">
               {details.subscriptionEvents.length === 0 ? (
-                <p className="rounded-[8px] border border-dashed border-galla-line p-5 text-[12.5px] text-galla-ink-soft text-center">
+                <p className="rounded-[10px] border border-dashed border-galla-line bg-white p-6 text-[12.5px] text-galla-ink-soft text-center">
                   No subscription events recorded yet for this salon.
                 </p>
               ) : (
                 details.subscriptionEvents.map((ev) => {
                   const paid = Number(ev.amountPaid || 0);
                   const refunded = Number(ev.refundedAmountInr || 0);
+                  const canDownloadDocs = isPaidDocumentEligibleEvent(ev);
                   const canRefund =
                     ev.action !== "refunded" && paid > 0 && paid - refunded > 0;
 
                   return (
                     <div
                       key={ev._id}
-                      className="rounded-[8px] border border-galla-line bg-white p-3 text-[12.5px] space-y-1.5"
+                      className="rounded-[10px] border border-galla-line bg-white p-3.5 sm:p-4 text-[12.5px] space-y-1.5 shadow-2xs"
                     >
                       <div className="flex items-center justify-between gap-2">
                         <span className="font-semibold capitalize text-galla-ink">
@@ -1161,6 +1264,16 @@ export function SalonDetailsDrawer({
                               {ev.paymentMode ? ` (${ev.paymentMode})` : ""}
                             </span>
                           ) : null}
+                          {ev.receiptRef && (
+                            <span className="rounded bg-galla-paper border border-galla-line px-1.5 py-0.2 font-mono text-[10.5px] font-semibold text-galla-ink">
+                              {ev.receiptRef}
+                            </span>
+                          )}
+                          {ev.agreementRef && (
+                            <span className="rounded bg-galla-paper border border-galla-line px-1.5 py-0.2 font-mono text-[10.5px] font-semibold text-galla-ink-soft">
+                              {ev.agreementRef}
+                            </span>
+                          )}
                           {refunded > 0 && (
                             <span className="rounded bg-galla-brick-soft px-1.5 py-0.2 font-mono text-[10.5px] font-semibold text-galla-brick">
                               Refunded ₹{refunded.toLocaleString("en-IN")}
@@ -1169,7 +1282,7 @@ export function SalonDetailsDrawer({
                         </div>
 
                         <div className="flex items-center gap-1.5 shrink-0">
-                          {onGenerateDocument && ev.action !== "refunded" && (
+                          {onGenerateDocument && canDownloadDocs && (
                             <button
                               type="button"
                               onClick={() =>
@@ -1196,6 +1309,7 @@ export function SalonDetailsDrawer({
                                   amountPaid: ev.amountPaid,
                                   refundedAmountInr: ev.refundedAmountInr,
                                   paymentMode: ev.paymentMode,
+                                  createdAt: ev.createdAt,
                                 })
                               }
                               className="inline-flex items-center gap-1 rounded-[5px] border border-galla-brick/30 bg-galla-brick-soft px-2 py-1 text-[11px] font-semibold text-galla-brick hover:bg-galla-brick/15 cursor-pointer"

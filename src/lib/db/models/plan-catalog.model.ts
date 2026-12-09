@@ -5,14 +5,13 @@ export type PlanCatalogKey =
   | "monthly"
   | "quarterly"
   | "yearly"
-  | "lifetime"
   | "active";
 
 export interface IPlanCatalog extends Document {
   key: string;
   name: string;
   description: string;
-  tenantPlanType: "trial" | "active" | "lifetime";
+  tenantPlanType: "trial" | "active";
   durationDays: number | null;
   defaultPriceInr: number;
   bundledFeatures: string[];
@@ -44,7 +43,7 @@ const PlanCatalogSchema = new Schema<IPlanCatalog>(
     },
     tenantPlanType: {
       type: String,
-      enum: ["trial", "active", "lifetime"],
+      enum: ["trial", "active"],
       required: true,
       default: "active",
     },
