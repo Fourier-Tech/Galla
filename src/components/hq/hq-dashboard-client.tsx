@@ -323,9 +323,12 @@ export function HqDashboardClient({ data }: { data: HqDashboardData }) {
                   >
                     <div className="min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
-                        <span className="font-semibold text-[13.5px] text-galla-ink truncate">
+                        <Link
+                          href={`/salons?open=${item._id}`}
+                          className="font-semibold text-[13.5px] text-galla-ink hover:text-galla-teal hover:underline truncate"
+                        >
                           {item.name}
-                        </span>
+                        </Link>
                         {item.tenantCode && (
                           <span className="font-mono text-[11px] bg-galla-paper border border-galla-line px-1.5 py-0.2 rounded text-galla-ink-soft">
                             {item.tenantCode}
@@ -393,9 +396,12 @@ export function HqDashboardClient({ data }: { data: HqDashboardData }) {
                   className="py-2.5 flex items-center justify-between gap-2 text-[12.5px]"
                 >
                   <div className="min-w-0">
-                    <p className="font-semibold text-galla-ink truncate">
+                    <Link
+                      href={`/salons?open=${ev.tenantId}`}
+                      className="font-semibold text-galla-ink hover:text-galla-teal hover:underline truncate block"
+                    >
                       {ev.tenantName}
-                    </p>
+                    </Link>
                     <p className="text-[11.5px] text-galla-ink-soft capitalize truncate">
                       {ev.action.replace(/_/g, " ")} •{" "}
                       {ev.featureKey || ev.planKey || ev.planType}

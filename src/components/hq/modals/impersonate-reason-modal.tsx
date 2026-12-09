@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from "react";
 import { X, Loader2, ExternalLink } from "lucide-react";
 import { createSalonImpersonationUrlAction } from "@/app/hq/actions";
+import { useUiLayer } from "@/lib/ui/layer-stack";
 
 interface Props {
   isOpen: boolean;
@@ -29,16 +30,13 @@ export function ImpersonateReasonModal({
   const [error, setError] = useState<string | null>(null);
   const [blockedUrl, setBlockedUrl] = useState<string | null>(null);
 
+  useUiLayer(isOpen, onClose, { disabled: loading });
+
   useEffect(() => {
     if (!isOpen) return;
     setBlockedUrl(null);
     setError(null);
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [isOpen, onClose]);
+  }, [isOpen]);
 
   if (!isOpen || !salon) return null;
 
@@ -87,7 +85,9 @@ export function ImpersonateReasonModal({
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-galla-ink/50 p-4 backdrop-blur-xs"
-      onClick={onClose}
+      onClick={() => {
+        if (!loading) onClose();
+      }}
     >
       <div
         className="w-full max-w-md rounded-[10px] bg-white p-6 shadow-xl border border-galla-line"

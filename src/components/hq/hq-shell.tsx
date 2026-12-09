@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -16,6 +16,7 @@ import {
   Loader2,
 } from "lucide-react";
 import { hqLogoutAction } from "@/app/hq/actions";
+import { useUiLayer } from "@/lib/ui/layer-stack";
 
 const NAV = [
   { label: "Dashboard", href: "/" as const, icon: LayoutDashboard, exact: true },
@@ -84,7 +85,12 @@ function SidebarContent({
             <Link
               key={href}
               href={href}
-              onClick={onNavigate}
+              onClick={() => {
+                if (typeof window !== "undefined") {
+                  window.scrollTo({ top: 0 });
+                }
+                onNavigate?.();
+              }}
               className={[
                 "flex items-center gap-2.5 px-3 py-2 rounded-[6px] text-[13px] font-medium transition-colors group",
                 active
@@ -125,6 +131,15 @@ export function HqShell({ children }: { children: React.ReactNode }) {
   const [mobileOpen, setMobileOpen] = useState(false);
 
   const isLoginRoute = pathname === "/login" || pathname === "/hq/login";
+
+  useUiLayer(!isLoginRoute && mobileOpen, () => setMobileOpen(false));
+
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      window.scrollTo({ top: 0 });
+    }
+  }, [pathname]);
+
   if (isLoginRoute) {
     return <>{children}</>;
   }

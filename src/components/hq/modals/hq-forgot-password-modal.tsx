@@ -7,6 +7,7 @@ import {
   verifyHqResetOtpAction,
   completeHqResetPasswordAction,
 } from "@/app/hq/actions";
+import { useUiLayer } from "@/lib/ui/layer-stack";
 
 interface Props {
   isOpen: boolean;
@@ -42,26 +43,14 @@ export function HqForgotPasswordModal({
     onClose();
   };
 
+  useUiLayer(isOpen, resetAndClose, { disabled: loading });
+
   useEffect(() => {
     if (!isOpen) return;
     if (initialEmail) {
       setEmail(initialEmail);
     }
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        setStep("email");
-        setOtp("");
-        setVerifiedResetToken("");
-        setNewPassword("");
-        setConfirmPassword("");
-        setError(null);
-        setInfoMsg(null);
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [isOpen, initialEmail, onClose]);
+  }, [isOpen, initialEmail]);
 
   if (!isOpen) return null;
 
@@ -136,7 +125,9 @@ export function HqForgotPasswordModal({
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-galla-ink/50 p-4 backdrop-blur-xs"
-      onClick={resetAndClose}
+      onClick={() => {
+        if (!loading) resetAndClose();
+      }}
     >
       <div
         className="w-full max-w-md rounded-[10px] bg-white p-6 shadow-xl border border-galla-line"

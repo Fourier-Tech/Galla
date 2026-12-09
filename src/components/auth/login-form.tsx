@@ -298,7 +298,7 @@ function LoginFormContent() {
               onClick={() => setIsResetModalOpen(true)}
               className="text-[12px] font-medium text-galla-teal hover:underline transition-colors cursor-pointer disabled:opacity-50"
             >
-              Reset password via email OTP?
+              Forgot password?
             </button>
           </div>
           <div className="relative">

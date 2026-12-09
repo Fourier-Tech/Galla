@@ -724,6 +724,256 @@ export function getWhatsAppRescheduleUrl(options: {
   return getWhatsAppUrl(options.phone, message);
 }
 
+export const GOOGLE_REVIEW_PREFIX =
+  "https://search.google.com/local/writereview?placeid=";
+
+/**
+ * Extracts a bare Google Place ID when pasted as a full writereview URL,
+ * or preserves custom review URLs / plain Place IDs cleanly.
+ */
+export function extractGooglePlaceIdOrUrl(value?: string | null): string {
+  const trimmed = value?.trim() || "";
+  if (!trimmed) return "";
+  if (trimmed.toLowerCase().startsWith(GOOGLE_REVIEW_PREFIX)) {
+    return trimmed.slice(GOOGLE_REVIEW_PREFIX.length);
+  }
+  try {
+    const parsed = new URL(trimmed);
+    const pid = parsed.searchParams.get("placeid");
+    if (pid) return pid;
+  } catch {
+    // plain Place ID string
+  }
+  return trimmed;
+}
+
+/**
+ * Normalizes a Place ID (e.g. ChIJ...) or full URL into a canonical review URL.
+ */
+export function buildGoogleReviewUrl(value?: string | null): string {
+  const trimmed = value?.trim() || "";
+  if (!trimmed) return "";
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  return `${GOOGLE_REVIEW_PREFIX}${trimmed}`;
+}
+
+function formatReviewItemsLabel(options: {
+  lineItems?: { name?: string; quantity?: number; returnedQuantity?: number }[];
+  itemsSummary?: string;
+}): string {
+  const seen = new Set<string>();
+  const names: string[] = [];
+
+  for (const li of options.lineItems || []) {
+    const qty = typeof li.quantity === "number" ? li.quantity : 1;
+    const returned = typeof li.returnedQuantity === "number" ? li.returnedQuantity : 0;
+    if (qty <= returned) continue;
+    const name = li.name?.trim();
+    if (!name) continue;
+    const key = name.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      names.push(name);
+    }
+  }
+
+  if (names.length === 0 && options.itemsSummary?.trim()) {
+    return `*${options.itemsSummary.trim()}*`;
+  }
+  if (names.length === 0) return "recent visit";
+  if (names.length === 1) return `*${names[0]}*`;
+  if (names.length === 2) return `*${names[0]}* & *${names[1]}*`;
+  if (names.length === 3) return `*${names[0]}*, *${names[1]}* & *${names[2]}*`;
+  return `*${names[0]}*, *${names[1]}*, *${names[2]}* & more`;
+}
+
+/**
+ * Generates a WhatsApp deep link asking a customer to review the specific
+ * items/services from a completed order (never mentions star ratings).
+ */
+export function getWhatsAppReviewUrl(options: {
+  phone?: string | null;
+  customerName?: string;
+  salonName?: string;
+  lineItems?: { name?: string; quantity?: number; returnedQuantity?: number }[];
+  itemsSummary?: string;
+  googleReviewUrl?: string | null;
+}): string | null {
+  const cleanName = options.customerName?.trim() || "there";
+  const salon = options.salonName?.trim() || "our salon";
+  const itemsText = formatReviewItemsLabel(options);
+  const reviewLink = options.googleReviewUrl?.trim();
+
+  const message = reviewLink
+    ? `Hi ${cleanName},\n\nThank you for visiting *${salon}*! We hope you loved your ${itemsText}.\n\nIf you have a moment, we'd really appreciate a quick review sharing your experience with ${itemsText} on Google:\n${reviewLink}`
+    : `Hi ${cleanName},\n\nThank you for visiting *${salon}*! We hope you loved your ${itemsText}.\n\nWe'd love to hear how your experience was — feel free to share a quick review right here!`;
+
+  return getWhatsAppUrl(options.phone, message);
+}
+
+function formatOrderBriefBlock(options: {
+  lineItems?: {
+    name?: string;
+    quantity?: number;
+    unitPrice?: number;
+    finalPrice?: number;
+    returnedQuantity?: number;
+  }[];
+  itemsSummary?: string;
+  includeReturned?: boolean;
+}): string {
+  const bullets: string[] = [];
+  const items = Array.isArray(options.lineItems) ? options.lineItems : [];
+
+  for (const li of items) {
+    const rawQty = typeof li.quantity === "number" ? li.quantity : 1;
+    const returned = typeof li.returnedQuantity === "number" ? li.returnedQuantity : 0;
+    const activeQty = options.includeReturned ? rawQty : rawQty - returned;
+    if (activeQty <= 0) continue;
+    const name = li.name?.trim();
+    if (!name) continue;
+    const lineAmount =
+      typeof li.finalPrice === "number" && activeQty === rawQty
+        ? li.finalPrice
+        : typeof li.unitPrice === "number"
+          ? li.unitPrice * activeQty
+          : undefined;
+    const amtSuffix =
+      typeof lineAmount === "number" ? ` — ${formatRupee(lineAmount)}` : "";
+    bullets.push(`• ${name} × ${activeQty}${amtSuffix}`);
+  }
+
+  if (bullets.length > 0) {
+    if (bullets.length <= 6) {
+      return bullets.join("\n");
+    }
+    const extraCount = bullets.length - 6;
+    return `${bullets.slice(0, 6).join("\n")}\n• ...and ${extraCount} more item${extraCount === 1 ? "" : "s"}`;
+  }
+
+  if (options.itemsSummary?.trim()) {
+    return `• ${options.itemsSummary.trim()}`;
+  }
+  return "";
+}
+
+/**
+ * Generates a WhatsApp deep link sharing the customer's live digital receipt/bill link,
+ * always including a concise order brief before the bill link and (when completed)
+ * a review request right below the bill link.
+ */
+export function getWhatsAppBillUrl(options: {
+  phone?: string | null;
+  customerName?: string;
+  salonName?: string;
+  orderId?: string;
+  status?: string;
+  lineItems?: {
+    name?: string;
+    quantity?: number;
+    unitPrice?: number;
+    finalPrice?: number;
+    returnedQuantity?: number;
+  }[];
+  itemsSummary?: string;
+  totalAmount?: number;
+  paidAmount?: number;
+  dueAmount?: number;
+  refundAmount?: number;
+  scheduledFor?: string;
+  scheduledTime?: string;
+  billUrl?: string | null;
+  googleReviewUrl?: string | null;
+}): string | null {
+  const link = options.billUrl?.trim();
+  if (!link) return null;
+
+  const cleanName = options.customerName?.trim() || "there";
+  const salon = options.salonName?.trim() || "our salon";
+  const orderHeader = options.orderId
+    ? `*Order #${formatDisplayNumber(options.orderId)}*`
+    : "*Order Summary*";
+  const status = options.status || "";
+  const isRefundedOrder = status === "cancelled_refunded";
+  const paid = typeof options.paidAmount === "number" ? options.paidAmount : 0;
+  const total = typeof options.totalAmount === "number" ? options.totalAmount : 0;
+  const due =
+    typeof options.dueAmount === "number"
+      ? Math.max(0, options.dueAmount)
+      : Math.max(0, total - paid);
+
+  const briefLines = formatOrderBriefBlock({
+    lineItems: options.lineItems,
+    itemsSummary: options.itemsSummary,
+    includeReturned: isRefundedOrder,
+  });
+
+  let intro: string;
+  let summaryLine: string;
+
+  if (status === "advance_paid") {
+    const slotDate = options.scheduledFor
+      ? formatBookingDate(options.scheduledFor)
+      : "";
+    const slotTime = options.scheduledTime
+      ? ` at ${formatAppointmentTime(options.scheduledTime)}`
+      : "";
+    const slotPart = slotDate ? `\nScheduled: *${slotDate}*${slotTime}` : "";
+    const balancePart =
+      due > 0
+        ? ` | Balance Payable: *${formatRupee(due)}*`
+        : " | Status: *Paid in full*";
+    intro = `Thank you for booking with *${salon}*! Here are your order details & advance receipt:`;
+    summaryLine = `Total: *${formatRupee(total)}* | Advance Paid: *${formatRupee(paid)}*${balancePart}${slotPart}`;
+  } else if (isRefundedOrder) {
+    intro = `Here is your order summary & refund receipt from *${salon}*:`;
+    summaryLine =
+      typeof options.refundAmount === "number" && options.refundAmount > 0
+        ? `Refund Amount: *${formatRupee(options.refundAmount)}*`
+        : "Status: *Cancelled & Refunded*";
+  } else if (status === "cancelled_converted") {
+    intro = `Here is your adjusted booking summary & receipt from *${salon}*:`;
+    summaryLine = "Status: *Converted / Adjusted Booking*";
+  } else if (status === "replacement" || status === "replacement_pending") {
+    const slotDate = options.scheduledFor
+      ? formatBookingDate(options.scheduledFor)
+      : "";
+    intro = `Here is your replacement order summary & receipt from *${salon}*:`;
+    summaryLine = slotDate
+      ? `Status: *Replacement Pending* (Expected: *${slotDate}*)`
+      : "Status: *Replacement Pending*";
+  } else if (due > 0) {
+    intro = `Thank you for visiting *${salon}*! Here is your order summary & bill:`;
+    summaryLine = `Bill Total: *${formatRupee(total)}* | Paid: *${formatRupee(paid)}* | Balance Due: *${formatRupee(due)}*`;
+  } else {
+    intro = `Thank you for visiting *${salon}*! Here is your order summary & payment receipt:`;
+    summaryLine = `Total Paid: *${formatRupee(total)}* (Paid in full)`;
+  }
+
+  const briefSection = briefLines
+    ? `${orderHeader}\n${briefLines}\n${summaryLine}`
+    : `${orderHeader}\n${summaryLine}`;
+
+  let message = `Hi ${cleanName},\n\n${intro}\n\n${briefSection}\n\nView / download your bill:\n${link}`;
+
+  const isCompletedOrder =
+    status === "completed" || status === "replacement_completed";
+  if (isCompletedOrder) {
+    const itemsText = formatReviewItemsLabel({
+      lineItems: options.lineItems,
+      itemsSummary: options.itemsSummary,
+    });
+    const reviewLink = options.googleReviewUrl?.trim();
+    if (reviewLink) {
+      message += `\n\nWe'd love to hear how your ${itemsText} was! Share a quick review on Google:\n${reviewLink}`;
+    } else {
+      message += `\n\nWe'd love to hear how your ${itemsText} was — feel free to share a quick review right here!`;
+    }
+  }
+
+  return getWhatsAppUrl(options.phone, message);
+}
+
 /**
  * Strips tenant sequence prefixes from standard Galla sequence numbers
  * for in-app display (e.g. "0001-S-2609-0014" -> "S-2609-0014", "0001-PO-2609-0004" -> "PO-2609-0004", "0001-EXP-2609-0032" -> "EXP-2609-0032").

@@ -17,6 +17,7 @@ import {
   getProviderLegalSettingsAction,
   updateProviderLegalSettingsAction,
 } from "@/app/hq/actions";
+import { FieldLabel } from "@/components/hq/field-label";
 
 function InputWithToggle({
   label,
@@ -90,6 +91,24 @@ function HqSettingsContent() {
   const [logsLoading, setLogsLoading] = useState(false);
   const [logsError, setLogsError] = useState<string | null>(null);
   const [auditSearch, setAuditSearch] = useState("");
+
+  useEffect(() => {
+    const param = searchParams.get("tab");
+    if (param === "legal" || param === "audit" || param === "security") {
+      setTab(param);
+    }
+  }, [searchParams]);
+
+  const handleSelectTab = (nextTab: "security" | "legal" | "audit") => {
+    setTab(nextTab);
+    if (typeof window !== "undefined") {
+      window.scrollTo({ top: 0 });
+      const url = nextTab === "security" ? "/settings" : `/settings?tab=${nextTab}`;
+      if (window.location.pathname + window.location.search !== url) {
+        window.history.replaceState(window.history.state, "", url);
+      }
+    }
+  };
 
   // Legal & Billing Firm Profile State
   const [legalLoading, setLegalLoading] = useState(false);
@@ -283,7 +302,7 @@ function HqSettingsContent() {
       <div className="flex items-center gap-1.5 border-b border-galla-line overflow-x-auto">
         <button
           type="button"
-          onClick={() => setTab("security")}
+          onClick={() => handleSelectTab("security")}
           className={`inline-flex items-center gap-1.5 px-3.5 py-2.5 text-[13px] font-semibold border-b-2 transition-colors whitespace-nowrap cursor-pointer ${
             tab === "security"
               ? "border-galla-teal text-galla-teal"
@@ -295,7 +314,7 @@ function HqSettingsContent() {
         </button>
         <button
           type="button"
-          onClick={() => setTab("legal")}
+          onClick={() => handleSelectTab("legal")}
           className={`inline-flex items-center gap-1.5 px-3.5 py-2.5 text-[13px] font-semibold border-b-2 transition-colors whitespace-nowrap cursor-pointer ${
             tab === "legal"
               ? "border-galla-teal text-galla-teal"
@@ -307,7 +326,7 @@ function HqSettingsContent() {
         </button>
         <button
           type="button"
-          onClick={() => setTab("audit")}
+          onClick={() => handleSelectTab("audit")}
           className={`inline-flex items-center gap-1.5 px-3.5 py-2.5 text-[13px] font-semibold border-b-2 transition-colors whitespace-nowrap cursor-pointer ${
             tab === "audit"
               ? "border-galla-teal text-galla-teal"
@@ -359,10 +378,15 @@ function HqSettingsContent() {
             <form onSubmit={handleSaveLegalProfile} className="space-y-3.5">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                 <div>
-                  <label className="block text-[11.5px] font-semibold text-galla-ink-soft uppercase tracking-wide mb-1">
-                    Firm / Provider Name
-                  </label>
+                  <FieldLabel
+                    label="Firm / Provider Name"
+                    htmlFor="legal-firm-name"
+                    required
+                    details="Legal business name printed on public Privacy/Terms pages, Agreements, and Commercial Receipts."
+                    className="block text-[11.5px] font-semibold text-galla-ink-soft uppercase tracking-wide mb-1"
+                  />
                   <input
+                    id="legal-firm-name"
                     type="text"
                     required
                     value={firmName}
@@ -371,10 +395,15 @@ function HqSettingsContent() {
                   />
                 </div>
                 <div>
-                  <label className="block text-[11.5px] font-semibold text-galla-ink-soft uppercase tracking-wide mb-1">
-                    MSME Udyam Number
-                  </label>
+                  <FieldLabel
+                    label="MSME Udyam Number"
+                    htmlFor="legal-udyam-num"
+                    required
+                    details="Official MSME Udyam registration number displayed in legal disclosures and B2B client agreements."
+                    className="block text-[11.5px] font-semibold text-galla-ink-soft uppercase tracking-wide mb-1"
+                  />
                   <input
+                    id="legal-udyam-num"
                     type="text"
                     required
                     value={udyamNumber}
@@ -383,10 +412,15 @@ function HqSettingsContent() {
                   />
                 </div>
                 <div className="sm:col-span-2">
-                  <label className="block text-[11.5px] font-semibold text-galla-ink-soft uppercase tracking-wide mb-1">
-                    Legal Entity Form
-                  </label>
+                  <FieldLabel
+                    label="Legal Entity Form"
+                    htmlFor="legal-entity-form"
+                    required
+                    details="Registered constitution type (e.g. Partnership Firm, Sole Proprietorship, Private Limited)."
+                    className="block text-[11.5px] font-semibold text-galla-ink-soft uppercase tracking-wide mb-1"
+                  />
                   <input
+                    id="legal-entity-form"
                     type="text"
                     required
                     value={legalForm}
@@ -395,10 +429,15 @@ function HqSettingsContent() {
                   />
                 </div>
                 <div className="sm:col-span-2">
-                  <label className="block text-[11.5px] font-semibold text-galla-ink-soft uppercase tracking-wide mb-1">
-                    Registered Office Address
-                  </label>
+                  <FieldLabel
+                    label="Registered Office Address"
+                    htmlFor="legal-address"
+                    required
+                    details="Official business address printed at the header/footer of client invoices and agreements."
+                    className="block text-[11.5px] font-semibold text-galla-ink-soft uppercase tracking-wide mb-1"
+                  />
                   <textarea
+                    id="legal-address"
                     rows={2}
                     required
                     value={registeredAddress}
@@ -407,10 +446,15 @@ function HqSettingsContent() {
                   />
                 </div>
                 <div>
-                  <label className="block text-[11.5px] font-semibold text-galla-ink-soft uppercase tracking-wide mb-1">
-                    Authorised Signing Partner Name
-                  </label>
+                  <FieldLabel
+                    label="Authorised Signing Partner Name"
+                    htmlFor="legal-partner-name"
+                    required
+                    details="Person signing B2B SaaS agreements and commercial receipts on behalf of your firm."
+                    className="block text-[11.5px] font-semibold text-galla-ink-soft uppercase tracking-wide mb-1"
+                  />
                   <input
+                    id="legal-partner-name"
                     type="text"
                     required
                     value={authorisedPartnerName}
@@ -419,10 +463,15 @@ function HqSettingsContent() {
                   />
                 </div>
                 <div>
-                  <label className="block text-[11.5px] font-semibold text-galla-ink-soft uppercase tracking-wide mb-1">
-                    Grievance Officer Name
-                  </label>
+                  <FieldLabel
+                    label="Grievance Officer Name"
+                    htmlFor="legal-grievance-name"
+                    required
+                    details="Contact person listed under Indian IT/DPDP privacy compliance on public policy pages."
+                    className="block text-[11.5px] font-semibold text-galla-ink-soft uppercase tracking-wide mb-1"
+                  />
                   <input
+                    id="legal-grievance-name"
                     type="text"
                     required
                     value={grievanceOfficerName}
@@ -431,10 +480,15 @@ function HqSettingsContent() {
                   />
                 </div>
                 <div>
-                  <label className="block text-[11.5px] font-semibold text-galla-ink-soft uppercase tracking-wide mb-1">
-                    Court Jurisdiction City / State
-                  </label>
+                  <FieldLabel
+                    label="Court Jurisdiction City / State"
+                    htmlFor="legal-jurisdiction"
+                    required
+                    details="City/state whose courts govern any legal disputes in your SaaS terms & B2B agreements."
+                    className="block text-[11.5px] font-semibold text-galla-ink-soft uppercase tracking-wide mb-1"
+                  />
                   <input
+                    id="legal-jurisdiction"
                     type="text"
                     required
                     value={jurisdictionCity}
@@ -444,10 +498,15 @@ function HqSettingsContent() {
                   />
                 </div>
                 <div>
-                  <label className="block text-[11.5px] font-semibold text-galla-ink-soft uppercase tracking-wide mb-1">
-                    Support &amp; Legal Contact Email
-                  </label>
+                  <FieldLabel
+                    label="Support & Legal Contact Email"
+                    htmlFor="legal-contact-email"
+                    required
+                    details="Official email displayed for customer support, billing inquiries, and legal notices."
+                    className="block text-[11.5px] font-semibold text-galla-ink-soft uppercase tracking-wide mb-1"
+                  />
                   <input
+                    id="legal-contact-email"
                     type="email"
                     required
                     value={contactEmail}

@@ -16,6 +16,7 @@ import {
   getHqDocumentGeneratorContextAction,
   recordGeneratedDocumentAction,
 } from "@/app/hq/actions";
+import { useUiLayer } from "@/lib/ui/layer-stack";
 import {
   buildSafeDocumentTitle,
   renderClientAgreementHtml,
@@ -315,14 +316,7 @@ export function SalonDocumentGeneratorModal({
     };
   }, [isOpen, tenantId, initialDocType, initialEventId, applyEventFields]);
 
-  useEffect(() => {
-    if (!isOpen) return;
-    const handleKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", handleKey);
-    return () => window.removeEventListener("keydown", handleKey);
-  }, [isOpen, onClose]);
+  useUiLayer(isOpen, onClose);
 
   const handlePlanDropdownChange = (nextKey: string) => {
     setSelectedPlanKey(nextKey);
@@ -545,9 +539,13 @@ export function SalonDocumentGeneratorModal({
       role="dialog"
       aria-modal="true"
       aria-label="Generate Client Agreement or Commercial Bill"
+      onClick={onClose}
       className="fixed inset-0 z-50 flex items-center justify-center bg-galla-ink/55 p-2 sm:p-4 backdrop-blur-xs font-sans"
     >
-      <div className="w-full max-w-6xl h-[92dvh] flex flex-col rounded-[12px] bg-white shadow-2xl border border-galla-line overflow-hidden">
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-6xl h-[92dvh] flex flex-col rounded-[12px] bg-white shadow-2xl border border-galla-line overflow-hidden"
+      >
         {/* Header */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-galla-line px-4 sm:px-5 py-3.5 shrink-0 bg-galla-paper/50">
           <div className="flex items-center gap-3 min-w-0">

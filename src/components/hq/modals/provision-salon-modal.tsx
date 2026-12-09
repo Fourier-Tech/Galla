@@ -25,15 +25,29 @@ import {
   verifyProvisionOtpAndCreateAction,
   type PlanType,
 } from "@/app/hq/actions";
+import { useUiLayer } from "@/lib/ui/layer-stack";
 import { formatCooldownTimer, formatPhoneNumber, formatPhoneInput } from "@/lib/utils";
 import {
   BillingLedgerFields,
   type BillingPaymentMode,
 } from "@/components/hq/billing-ledger-fields";
+import { FieldLabel } from "@/components/hq/field-label";
+import type {
+  FeatureCatalogOption,
+  PlanCatalogOption,
+} from "@/components/hq/modals/recharge-modal";
+import { calculateSuggestedRechargeTotal } from "@/lib/subscriptions/recharge-calc";
+
+export interface ProvisionFeatureOption extends FeatureCatalogOption {
+  description?: string;
+  rolloutStage?: "disabled" | "beta" | "live";
+}
 
 interface Props {
   isOpen: boolean;
   onClose: () => void;
+  plansCatalog?: PlanCatalogOption[];
+  featuresCatalog?: ProvisionFeatureOption[];
   onSuccess?: (message: string, tone?: "success" | "error") => void;
   onGenerateDocument?: (
     tenantId: string,
@@ -79,6 +93,8 @@ function calculateDaysFromDate(dateStr: string): number {
 export function ProvisionSalonModal({
   isOpen,
   onClose,
+  plansCatalog = [],
+  featuresCatalog = [],
   onSuccess,
   onGenerateDocument,
 }: Props) {
@@ -98,6 +114,8 @@ export function ProvisionSalonModal({
 
   // Subscription & Expiry fields
   const [planType, setPlanType] = useState<PlanType>("trial");
+  const [planKey, setPlanKey] = useState<string>("trial");
+  const [selectedAddonKeys, setSelectedAddonKeys] = useState<string[]>([]);
   const [trialDays, setTrialDays] = useState(28);
   const [expiresAt, setExpiresAt] = useState(() => calculateDateFromDays(28));
   const [amountPaid, setAmountPaid] = useState("");
@@ -144,17 +162,69 @@ export function ProvisionSalonModal({
     return () => clearTimeout(timer);
   }, [lockCooldown]);
 
+  const availableAddons = React.useMemo(
+    () => featuresCatalog.filter((f) => f.rolloutStage !== "disabled"),
+    [featuresCatalog],
+  );
+  const activePlans = React.useMemo(
+    () => plansCatalog.filter((p) => p.isActive),
+    [plansCatalog],
+  );
+
+  const recomputeSuggestedAmount = (
+    nextPlanKey: string,
+    nextPlanType: PlanType,
+    nextDays: number,
+    nextAddons: string[],
+  ) => {
+    const matchedPlan = activePlans.find((p) => p.key === nextPlanKey);
+    const planBase = matchedPlan?.defaultPriceInr ?? 0;
+    const pickedAddons = availableAddons.filter((a) => nextAddons.includes(a.key));
+    const total = calculateSuggestedRechargeTotal({
+      planPriceInr: planBase,
+      durationDays: nextPlanType === "lifetime" ? null : nextDays,
+      enabledAddons: pickedAddons.map((a) => ({
+        addonPriceInr: a.defaultAddonPriceInr,
+        billingCycle: a.billingCycle,
+      })),
+    });
+    if (total > 0) {
+      setAmountPaid(String(total));
+      if (!paymentMode || paymentMode === "complimentary") {
+        setPaymentMode("upi");
+      }
+    } else if (nextPlanType === "trial") {
+      setAmountPaid("");
+    }
+  };
+
   // When switching plan types, set reasonable defaults
   const handlePlanChange = (type: PlanType) => {
     setPlanType(type);
-    if (type === "trial") {
-      setTrialDays(28);
-      setExpiresAt(calculateDateFromDays(28));
-    } else if (type === "active") {
-      // Yearly plan default: 365 days
-      setTrialDays(365);
-      setExpiresAt(calculateDateFromDays(365));
+    const matchedPlan =
+      activePlans.find((p) => p.tenantPlanType === type) ||
+      activePlans.find((p) => p.key === type);
+    const nextKey = matchedPlan?.key || type;
+    setPlanKey(nextKey);
+    const nextDays =
+      type === "trial"
+        ? matchedPlan?.durationDays || 28
+        : type === "active"
+          ? matchedPlan?.durationDays || 365
+          : 0;
+    if (type !== "lifetime") {
+      setTrialDays(nextDays);
+      setExpiresAt(calculateDateFromDays(nextDays));
     }
+    recomputeSuggestedAmount(nextKey, type, nextDays, selectedAddonKeys);
+  };
+
+  const toggleAddon = (key: string) => {
+    const next = selectedAddonKeys.includes(key)
+      ? selectedAddonKeys.filter((k) => k !== key)
+      : [...selectedAddonKeys, key];
+    setSelectedAddonKeys(next);
+    recomputeSuggestedAmount(planKey, planType, trialDays, next);
   };
 
   // Synchronized days input handler
@@ -181,8 +251,6 @@ export function ProvisionSalonModal({
     setExpiresAt(calculateDateFromDays(daysCount));
   };
 
-  if (!isOpen) return null;
-
   const reset = () => {
     setName("");
     setOwnerEmail("");
@@ -194,6 +262,8 @@ export function ProvisionSalonModal({
     setStaffPin("567890");
     setShowCredentials(false);
     setPlanType("trial");
+    setPlanKey("trial");
+    setSelectedAddonKeys([]);
     setTrialDays(28);
     setExpiresAt(calculateDateFromDays(28));
     setAmountPaid("");
@@ -211,9 +281,14 @@ export function ProvisionSalonModal({
   };
 
   const handleClose = () => {
+    if (loading) return;
     reset();
     onClose();
   };
+
+  useUiLayer(isOpen, handleClose, { disabled: loading });
+
+  if (!isOpen) return null;
 
   const buildPayload = () => ({
     name: name.trim(),
@@ -225,6 +300,8 @@ export function ProvisionSalonModal({
     ownerPin: ownerPin.trim() || "888888",
     staffPin: staffPin.trim() || "567890",
     planType,
+    planKey,
+    selectedAddonKeys,
     trialDays: planType !== "lifetime" ? trialDays : undefined,
     expiresAt: planType !== "lifetime" ? expiresAt : undefined,
     amountPaid: amountPaid.trim() ? Number(amountPaid) : undefined,
@@ -415,8 +492,14 @@ export function ProvisionSalonModal({
     : null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-galla-ink/40 backdrop-blur-sm font-sans">
-      <div className="bg-white rounded-[12px] shadow-2xl w-full max-w-[560px] flex flex-col max-h-[90dvh] overflow-hidden border border-galla-line animate-in fade-in zoom-in-95 duration-150">
+    <div
+      onClick={handleClose}
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-galla-ink/40 backdrop-blur-sm font-sans"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="bg-white rounded-[12px] shadow-2xl w-full max-w-[560px] flex flex-col max-h-[90dvh] overflow-hidden border border-galla-line animate-in fade-in zoom-in-95 duration-150"
+      >
         {/* Header */}
         <div className="flex items-center justify-between gap-3 px-6 py-4 border-b border-galla-line bg-white shrink-0">
           <div className="flex items-center gap-3">
@@ -751,10 +834,18 @@ export function ProvisionSalonModal({
                   {/* Dual Synchronized Inputs */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
                     <div>
-                      <label className="block text-[11px] font-semibold text-galla-ink-soft uppercase tracking-wide mb-1 flex items-center gap-1">
-                        <Hash className="h-3 w-3 text-galla-teal" /> Duration in Days
-                      </label>
+                      <FieldLabel
+                        label={
+                          <span className="inline-flex items-center gap-1">
+                            <Hash className="h-3 w-3 text-galla-teal" /> Duration in Days
+                          </span>
+                        }
+                        htmlFor="prov-duration-days"
+                        details="Number of days of access from today before this salon's plan expires. Also recalculates the suggested plan amount."
+                        className="block text-[11px] font-semibold text-galla-ink-soft uppercase tracking-wide mb-1"
+                      />
                       <input
+                        id="prov-duration-days"
                         type="number"
                         min={1}
                         value={trialDays || ""}
@@ -765,10 +856,18 @@ export function ProvisionSalonModal({
                     </div>
 
                     <div>
-                      <label className="block text-[11px] font-semibold text-galla-ink-soft uppercase tracking-wide mb-1 flex items-center gap-1">
-                        <Calendar className="h-3 w-3 text-galla-teal" /> Calculated Expiry Date
-                      </label>
+                      <FieldLabel
+                        label={
+                          <span className="inline-flex items-center gap-1">
+                            <Calendar className="h-3 w-3 text-galla-teal" /> Calculated Expiry Date
+                          </span>
+                        }
+                        htmlFor="prov-expiry-date"
+                        details="Exact date when access automatically pauses unless recharged. Editing either Days or Expiry Date updates the other automatically."
+                        className="block text-[11px] font-semibold text-galla-ink-soft uppercase tracking-wide mb-1"
+                      />
                       <input
+                        id="prov-expiry-date"
                         type="date"
                         value={expiresAt}
                         min={toLocalYyyyMmDd(new Date())}
@@ -787,6 +886,68 @@ export function ProvisionSalonModal({
                       </span>
                     </div>
                   )}
+                </div>
+              )}
+
+              {/* Free & Paid Add-Ons Decided at Provisioning */}
+              {availableAddons.length > 0 && (
+                <div className="p-3.5 bg-galla-paper rounded-[8px] border border-galla-line space-y-2.5">
+                  <FieldLabel
+                    label="Include Add-Ons (Free / Paid)"
+                    details="Choose which platform add-ons are turned on for this salon right from Day 1. All add-ons run until the salon's plan expiry date and pre-fill the total amount below."
+                    rightSlot={
+                      <span className="text-[11px] font-normal normal-case text-galla-ink-soft">
+                        Synced with plan expiry
+                      </span>
+                    }
+                    className="text-[11px] font-bold uppercase tracking-wide text-galla-ink"
+                  />
+                  <div className="space-y-1.5">
+                    {availableAddons.map((addon) => {
+                      const checked = selectedAddonKeys.includes(addon.key);
+                      const isFree = (addon.defaultAddonPriceInr || 0) === 0;
+                      return (
+                        <label
+                          key={addon.key}
+                          className={`flex items-start justify-between gap-3 rounded-[6px] border p-2.5 cursor-pointer transition-colors ${
+                            checked
+                              ? "border-galla-teal bg-white"
+                              : "border-galla-line bg-white/70 hover:bg-white"
+                          }`}
+                        >
+                          <div className="flex items-start gap-2 min-w-0">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => toggleAddon(addon.key)}
+                              className="mt-0.5 accent-galla-teal cursor-pointer"
+                            />
+                            <div className="min-w-0">
+                              <div className="text-[12.5px] font-semibold text-galla-ink">
+                                {addon.name}
+                              </div>
+                              {addon.description && (
+                                <p className="text-[11px] text-galla-ink-soft line-clamp-2 mt-0.5">
+                                  {addon.description}
+                                </p>
+                              )}
+                            </div>
+                          </div>
+                          <span
+                            className={`shrink-0 rounded-full px-2 py-0.5 font-mono text-[10.5px] font-semibold ${
+                              isFree
+                                ? "bg-galla-sage-soft text-galla-sage"
+                                : "bg-galla-paper border border-galla-line text-galla-ink"
+                            }`}
+                          >
+                            {isFree
+                              ? "Free (₹0)"
+                              : `₹${addon.defaultAddonPriceInr.toLocaleString("en-IN")}/${addon.billingCycle === "yearly" ? "yr" : addon.billingCycle === "monthly" ? "mo" : addon.billingCycle}`}
+                          </span>
+                        </label>
+                      );
+                    })}
+                  </div>
                 </div>
               )}
 

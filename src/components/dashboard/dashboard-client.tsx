@@ -15,6 +15,7 @@ import {
   DashboardSupplier,
   DashboardPurchaseOrder,
   DashboardCustomerReplacement,
+  DashboardWhatsappOffersConfig,
   OrderStatus,
 } from "@/types/dashboard";
 import { Sidebar } from "@/components/dashboard/sidebar";
@@ -42,6 +43,7 @@ import { formatPhoneNumber, getPhoneDigits, BillStatusKey, formatDisplayNumber, 
 import { useTenantSubscription } from "@/lib/realtime/pusher-client";
 import { markLocalMutation, isRecentLocalMutation } from "@/lib/realtime/mutation-guard";
 import { registerTabPopStateHandler } from "@/lib/ui/layer-stack";
+import { SalonMetaProvider } from "@/lib/ui/salon-meta-context";
 import { MobileBottomNav } from "@/components/dashboard/mobile-bottom-nav";
 import {
   MobileMoreDrawer,
@@ -83,6 +85,8 @@ interface DashboardClientProps {
   planExpiresAt?: string | null;
   isGracePeriodActive?: boolean;
   gracePeriodRemainingMs?: number;
+  whatsappOffersConfig?: DashboardWhatsappOffersConfig;
+  digitalBillsReviewsEnabled?: boolean;
 }
 
 function resolveTabFromPathname(pathname: string): TabId {
@@ -129,6 +133,8 @@ export function DashboardClient({
   planExpiresAt,
   isGracePeriodActive: initialIsGracePeriodActive = false,
   gracePeriodRemainingMs: initialGracePeriodRemainingMs = 0,
+  whatsappOffersConfig,
+  digitalBillsReviewsEnabled = false,
 }: DashboardClientProps) {
   const router = useRouter();
   const [isRefreshing, startRefreshTransition] = useTransition();
@@ -648,6 +654,16 @@ export function DashboardClient({
           router.refresh();
         });
       }, 2000);
+    },
+  });
+
+  useTenantSubscription({
+    tenantId,
+    event: "features_updated",
+    onEvent: () => {
+      startRefreshTransition(() => {
+        router.refresh();
+      });
     },
   });
 
@@ -1644,7 +1660,22 @@ export function DashboardClient({
     return null;
   }, [planExpiresAt, planType]);
 
+  const salonMetaValue = React.useMemo(
+    () => ({
+      salonName: salonProfile.name || salonName,
+      googleReviewUrl: salonProfile.googleReviewUrl || "",
+      digitalBillsReviewsEnabled: Boolean(digitalBillsReviewsEnabled),
+    }),
+    [
+      salonProfile.name,
+      salonName,
+      salonProfile.googleReviewUrl,
+      digitalBillsReviewsEnabled,
+    ],
+  );
+
   return (
+    <SalonMetaProvider value={salonMetaValue}>
     <div className="flex w-full min-h-screen bg-galla-paper text-galla-ink">
       {/* Sidebar Navigation */}
       <Sidebar
@@ -1871,6 +1902,8 @@ export function DashboardClient({
               orders={orders}
               products={products}
               salonName={salonProfile?.name || salonName}
+              isOwner={role === "owner" || role === "admin"}
+              whatsappOffersConfig={whatsappOffersConfig}
               onOpenSettle={(order) => setSettleOrder(order)}
               onOpenRefund={(order) => setRefundOrder(order)}
               onOpenReschedule={handleRescheduleOrder}
@@ -2042,5 +2075,6 @@ export function DashboardClient({
         }}
       />
     </div>
+    </SalonMetaProvider>
   );
 }

@@ -40,6 +40,7 @@ import {
   SalonDocumentGeneratorModal,
   type DocumentKind,
 } from "@/components/hq/modals/salon-document-generator-modal";
+import { useUiLayer } from "@/lib/ui/layer-stack";
 
 interface SalonRow {
   _id: string;
@@ -50,6 +51,7 @@ interface SalonRow {
   address: string;
   gstin: string;
   hasGstin: boolean;
+  googleReviewUrl?: string;
   ownerEmail: string;
   lastRoleLoginAt: string | null;
   status: "active" | "suspended" | "trial";
@@ -57,6 +59,8 @@ interface SalonRow {
   planType: PlanType;
   planKey: string;
   planExpiresAt: string | null;
+  expiredDays?: number | null;
+  isEligibleForHardDelete?: boolean;
   currency: string;
   activeAddonsCount: number;
   enabledAddonKeys: string[];
@@ -64,7 +68,13 @@ interface SalonRow {
   updatedAt: string;
 }
 
-type StatusFilter = "all" | "active" | "trial" | "near_expiry" | "suspended";
+type StatusFilter =
+  | "all"
+  | "active"
+  | "trial"
+  | "near_expiry"
+  | "suspended"
+  | "expired_30d";
 type SortOption = "newest" | "oldest" | "expiring" | "name";
 
 function formatShortDate(iso: string | null | undefined): string {
@@ -162,7 +172,9 @@ function SalonsDirectoryContent() {
 
   const [searchQuery, setSearchQuery] = useState("");
   const [filterStatus, setFilterStatus] = useState<StatusFilter>(
-    ["all", "active", "trial", "near_expiry", "suspended"].includes(initialParam)
+    ["all", "active", "trial", "near_expiry", "suspended", "expired_30d"].includes(
+      initialParam,
+    )
       ? initialParam
       : "all",
   );
@@ -184,6 +196,44 @@ function SalonsDirectoryContent() {
   } | null>(null);
   const [statusReason, setStatusReason] = useState("");
   const [statusUpdating, setStatusUpdating] = useState(false);
+
+  useUiLayer(
+    Boolean(statusDialog),
+    () => {
+      setStatusDialog(null);
+      setStatusReason("");
+    },
+    { disabled: statusUpdating },
+  );
+
+  useEffect(() => {
+    const f = searchParams.get("filter") || searchParams.get("status");
+    if (
+      f &&
+      ["all", "active", "trial", "near_expiry", "suspended", "expired_30d"].includes(
+        f,
+      )
+    ) {
+      setFilterStatus(f as StatusFilter);
+    } else if (!f) {
+      setFilterStatus("all");
+    }
+
+    const openId = searchParams.get("open");
+    if (openId) {
+      setDetailsTenantId(openId);
+    }
+  }, [searchParams]);
+
+  const handleSelectFilter = (nextFilter: StatusFilter) => {
+    setFilterStatus(nextFilter);
+    if (typeof window !== "undefined") {
+      const url = nextFilter === "all" ? "/salons" : `/salons?filter=${nextFilter}`;
+      if (window.location.pathname + window.location.search !== url) {
+        window.history.replaceState(window.history.state, "", url);
+      }
+    }
+  };
 
   const showToast = useCallback(
     (message: string, tone: "success" | "error" = "success") => {
@@ -248,6 +298,11 @@ function SalonsDirectoryContent() {
     [salons],
   );
 
+  const expired30dCount = useMemo(
+    () => salons.filter((s) => Boolean(s.isEligibleForHardDelete)).length,
+    [salons],
+  );
+
   const filteredSalons = useMemo(() => {
     let list = [...salons];
 
@@ -270,6 +325,8 @@ function SalonsDirectoryContent() {
           const days = getDaysRemaining(s.planExpiresAt);
           return days !== null && days > 0 && days <= 10;
         });
+      } else if (filterStatus === "expired_30d") {
+        list = list.filter((s) => Boolean(s.isEligibleForHardDelete));
       } else {
         list = list.filter((s) => s.status === filterStatus);
       }
@@ -427,7 +484,7 @@ function SalonsDirectoryContent() {
           </div>
           <button
             type="button"
-            onClick={() => setFilterStatus("near_expiry")}
+            onClick={() => handleSelectFilter("near_expiry")}
             className="px-3.5 py-1.5 bg-amber-700 hover:bg-amber-800 text-white text-[12px] font-bold rounded-[6px] transition-colors shrink-0 shadow-xs cursor-pointer"
           >
             Filter Near Expiry ({nearExpiryCount})
@@ -444,13 +501,16 @@ function SalonsDirectoryContent() {
             { id: "active" as const, label: "Active" },
             { id: "trial" as const, label: "Trial" },
             { id: "suspended" as const, label: "Suspended" },
+            ...(expired30dCount > 0
+              ? [{ id: "expired_30d" as const, label: `Expired 30d+ (${expired30dCount})` }]
+              : []),
           ].map((tab) => {
             const active = filterStatus === tab.id;
             return (
               <button
                 key={tab.id}
                 type="button"
-                onClick={() => setFilterStatus(tab.id)}
+                onClick={() => handleSelectFilter(tab.id)}
                 className={`px-3 py-1.5 rounded-[6px] text-[12.5px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
                   active
                     ? tab.id === "near_expiry"
@@ -576,10 +636,17 @@ function SalonsDirectoryContent() {
                       </td>
 
                       <td className="px-4 py-3.5">
-                        <StatusBadge
-                          status={salon.status}
-                          suspendedReason={salon.suspendedReason}
-                        />
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <StatusBadge
+                            status={salon.status}
+                            suspendedReason={salon.suspendedReason}
+                          />
+                          {salon.isEligibleForHardDelete && (
+                            <span className="rounded bg-red-100 px-1.5 py-0.5 text-[10px] font-semibold text-red-800">
+                              30d+ Expired
+                            </span>
+                          )}
+                        </div>
                       </td>
 
                       <td className="px-4 py-3.5">
@@ -785,6 +852,8 @@ function SalonsDirectoryContent() {
       {/* Modals & Drawers */}
       <ProvisionSalonModal
         isOpen={showProvisionModal}
+        plansCatalog={plansCatalog}
+        featuresCatalog={featuresCatalog}
         onClose={() => {
           setShowProvisionModal(false);
           fetchSalons();
@@ -879,8 +948,19 @@ function SalonsDirectoryContent() {
       />
 
       {statusDialog && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-galla-ink/50 p-4 backdrop-blur-xs">
-          <div className="w-full max-w-md rounded-[10px] bg-white p-6 shadow-xl border border-galla-line space-y-4">
+        <div
+          onClick={() => {
+            if (!statusUpdating) {
+              setStatusDialog(null);
+              setStatusReason("");
+            }
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-galla-ink/50 p-4 backdrop-blur-xs"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-[10px] bg-white p-6 shadow-xl border border-galla-line space-y-4"
+          >
             <h2 className="text-[17px] font-bold text-galla-ink">
               {statusDialog.suspend
                 ? "Suspend Salon Access?"

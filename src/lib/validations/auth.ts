@@ -128,6 +128,11 @@ export const provisionTenantSchema = z
       .regex(/^\d{6}$/, "Staff PIN must be exactly 6 digits")
       .optional(),
     planType: z.enum(["trial", "active", "lifetime"]),
+    planKey: z.string().trim().toLowerCase().max(40).optional(),
+    selectedAddonKeys: z
+      .array(z.string().trim().toLowerCase().regex(/^[a-z][a-z0-9_]{1,48}$/))
+      .optional()
+      .default([]),
     trialDays: z.number().int().min(1).optional(),
     expiresAt: z.string().trim().optional(),
     amountPaid: z.number().min(0).max(10_000_000).optional(),
@@ -296,6 +301,16 @@ export const hqUpdateTenantSchema = z
     name: z.string().trim().min(2, "Salon name must be at least 2 characters").optional(),
     phone: z.string().trim().optional(),
     address: z.string().trim().optional(),
+    googleReviewUrl: z
+      .string()
+      .trim()
+      .max(500, "Google review link must be under 500 characters")
+      .refine(
+        (val) => !val || /^https?:\/\/.+/i.test(val),
+        "Enter a valid review link starting with https:// or http://",
+      )
+      .optional()
+      .or(z.literal("")),
     ownerEmail: z
       .string()
       .trim()
@@ -414,13 +429,21 @@ export const hqUpsertFeatureSchema = z.object({
   description: z.string().trim().max(240).optional().default(""),
   category: z
     .enum(["operations", "analytics", "automation", "branding", "general"])
-    .default("general"),
-  accessType: z.enum(["core_all", "plan_bundled", "paid_addon"]).default("paid_addon"),
+    .optional(),
+  accessType: z.enum(["core_all", "plan_bundled", "paid_addon"]).optional(),
   defaultAddonPriceInr: z.number().min(0).max(1_000_000),
   billingCycle: z
     .enum(["monthly", "yearly", "one_time", "included"])
-    .default("monthly"),
+    .default("yearly"),
   rolloutStage: z.enum(["disabled", "beta", "live"]).default("live"),
+});
+
+export const hqHardDeleteTenantSchema = z.object({
+  tenantId: z.string().trim().min(1, "Salon ID is required"),
+  confirmationText: z
+    .string()
+    .trim()
+    .min(2, "Please type the salon name or code to confirm deletion"),
 });
 
 // HQ: Subscription Payment Refund
@@ -462,4 +485,34 @@ export const hqGenerateDocumentAuditSchema = z.object({
   docRef: z.string().trim().min(1, "Document reference is required").max(60),
   eventId: z.string().trim().nullable().optional(),
   amount: z.number().min(0).max(10_000_000).nullable().optional(),
+});
+
+// HQ: Salon Meta WhatsApp Business Config
+export const hqSaveWhatsappConfigSchema = z.object({
+  tenantId: z.string().trim().min(1, "Salon ID is required"),
+  enabled: z.boolean(),
+  wabaId: z.string().trim().max(80, "WABA ID is too long").default(""),
+  phoneNumberId: z.string().trim().max(80, "Phone Number ID is too long").default(""),
+  displayPhoneNumber: z.string().trim().max(30, "Display phone number is too long").optional().default(""),
+  accessToken: z.string().trim().max(1000, "Access token is too long").optional().default(""),
+  textTemplateName: z
+    .string()
+    .trim()
+    .max(100, "Template name is too long")
+    .default("salon_offer_text"),
+  imageTemplateName: z
+    .string()
+    .trim()
+    .max(100, "Template name is too long")
+    .default("salon_offer_image"),
+  templateLanguage: z.string().trim().min(2).max(20).optional().default("en"),
+});
+
+export const hqTestWhatsappConfigSchema = z.object({
+  tenantId: z.string().trim().min(1, "Salon ID is required"),
+  testPhone: z.string().trim().min(10, "Enter a valid recipient phone number").max(20),
+  phoneNumberId: z.string().trim().max(80).optional().default(""),
+  accessToken: z.string().trim().max(1000).optional().default(""),
+  templateName: z.string().trim().min(1, "Template name is required").max(100),
+  templateLanguage: z.string().trim().min(2).max(20).optional().default("en"),
 });

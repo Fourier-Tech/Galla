@@ -1,6 +1,7 @@
 "use client";
 
 import React from "react";
+import { FieldLabel } from "@/components/hq/field-label";
 
 export type BillingPaymentMode =
   | ""
@@ -31,15 +32,21 @@ export function BillingLedgerFields({
 }: Props) {
   return (
     <div className="p-3.5 bg-galla-paper/60 rounded-[8px] border border-galla-line space-y-2.5">
-      <p className="text-[11px] font-semibold text-galla-ink-soft uppercase tracking-wide">
-        {title}
-      </p>
+      <FieldLabel
+        label={title}
+        details="Optionally record subscription payment received during provisioning or plan updates so it appears in your Collections Ledger and Receipts."
+        className="text-[11px] font-semibold text-galla-ink-soft uppercase tracking-wide"
+      />
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <div>
-          <label className="block text-[11px] text-galla-ink-soft mb-1">
-            Amount Paid (₹)
-          </label>
+          <FieldLabel
+            label="Amount Paid (₹)"
+            htmlFor="hq-billing-amount"
+            details="Actual ₹ collected from the salon right now. Leave blank if no payment is being logged with this update."
+            className="block text-[11px] text-galla-ink-soft mb-1"
+          />
           <input
+            id="hq-billing-amount"
             type="number"
             min={0}
             step="1"
@@ -50,10 +57,14 @@ export function BillingLedgerFields({
           />
         </div>
         <div>
-          <label className="block text-[11px] text-galla-ink-soft mb-1">
-            Payment Mode
-          </label>
+          <FieldLabel
+            label="Payment Mode"
+            htmlFor="hq-billing-mode"
+            details="Method used by the salon to pay (UPI, Bank Transfer, Card, Cash, or Complimentary)."
+            className="block text-[11px] text-galla-ink-soft mb-1"
+          />
           <select
+            id="hq-billing-mode"
             value={paymentMode}
             onChange={(e) =>
               onPaymentModeChange(e.target.value as BillingPaymentMode)

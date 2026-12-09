@@ -1,19 +1,27 @@
 "use client";
 
 import React, { useState, useMemo } from "react";
-import { Search, ChevronLeft, ChevronRight, AlertCircle, Phone, MessageSquare, Plus, Star } from "lucide-react";
-import { DashboardCustomer, DashboardOrder, DashboardProduct } from "@/types/dashboard";
+import { Search, ChevronLeft, ChevronRight, AlertCircle, Phone, MessageSquare, Plus, Star, Megaphone } from "lucide-react";
+import {
+  DashboardCustomer,
+  DashboardOrder,
+  DashboardProduct,
+  DashboardWhatsappOffersConfig,
+} from "@/types/dashboard";
 import { formatRupee, formatNoteDisplay, getWhatsAppUrl } from "@/lib/utils";
 import { toggleCustomerFavoriteAction } from "@/app/dashboard/actions";
 import { markLocalMutation } from "@/lib/realtime/mutation-guard";
 import { CustomerDetailsView } from "@/components/dashboard/customer-details-view";
 import { CustomerModal } from "@/components/dashboard/modals/customer-modal";
+import { OfferBroadcastModal } from "@/components/dashboard/modals/offer-broadcast-modal";
 
 interface CustomersTabProps {
   customers: DashboardCustomer[];
   orders?: DashboardOrder[];
   products?: DashboardProduct[];
   salonName?: string;
+  isOwner?: boolean;
+  whatsappOffersConfig?: DashboardWhatsappOffersConfig;
   onOpenSettle?: (order: DashboardOrder) => void;
   onOpenRefund?: (order: DashboardOrder) => void;
   onOpenReschedule?: (order: DashboardOrder) => void;
@@ -26,6 +34,8 @@ export function CustomersTab({
   orders,
   products,
   salonName,
+  isOwner = false,
+  whatsappOffersConfig,
   onOpenSettle,
   onOpenRefund,
   onOpenReschedule,
@@ -35,6 +45,7 @@ export function CustomersTab({
   const [selectedCustomer, setSelectedCustomer] = useState<DashboardCustomer | null>(null);
   const [customerToEdit, setCustomerToEdit] = useState<DashboardCustomer | null>(null);
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
+  const [isOfferModalOpen, setIsOfferModalOpen] = useState(false);
   const [search, setSearch] = useState("");
   const [customerFilter, setCustomerFilter] = useState<"all" | "favorites" | "dues">("all");
   const [togglingKey, setTogglingKey] = useState<string | null>(null);
@@ -243,6 +254,17 @@ export function CustomersTab({
               className="w-full bg-transparent font-sans text-[13px] text-galla-ink placeholder:text-galla-ink-soft/50 outline-none"
             />
           </div>
+
+          {isOwner && whatsappOffersConfig?.featureEnabled && (
+            <button
+              type="button"
+              onClick={() => setIsOfferModalOpen(true)}
+              className="inline-flex items-center justify-center gap-1.5 bg-galla-surface hover:bg-galla-paper text-galla-teal border border-galla-teal/40 font-sans text-[14px] font-medium px-[13px] py-[8px] rounded-[5px] shadow-2xs transition-all cursor-pointer shrink-0"
+            >
+              <Megaphone className="h-4 w-4" />
+              <span>Send Offer</span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -574,6 +596,13 @@ export function CustomersTab({
       </div>
     </div>
     {customerModal}
+    <OfferBroadcastModal
+      isOpen={isOfferModalOpen}
+      onClose={() => setIsOfferModalOpen(false)}
+      customers={customers}
+      salonName={salonName}
+      whatsappOffersConfig={whatsappOffersConfig}
+    />
     </>
   );
 }

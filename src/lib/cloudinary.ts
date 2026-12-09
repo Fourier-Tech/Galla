@@ -59,4 +59,38 @@ export async function uploadSalonImage(
   };
 }
 
+/**
+ * Uploads an offer poster to Cloudinary in explicit JPEG format (Meta WhatsApp Cloud API rejects WebP/AVIF).
+ */
+export async function uploadOfferPoster(
+  fileBase64: string,
+): Promise<CloudinaryUploadResult> {
+  const isConfigured = Boolean(
+    process.env.CLOUDINARY_CLOUD_NAME &&
+      process.env.CLOUDINARY_API_KEY &&
+      process.env.CLOUDINARY_API_SECRET
+  );
+
+  if (!isConfigured) {
+    throw new Error(
+      "Cloudinary credentials are not configured (CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, CLOUDINARY_API_SECRET)."
+    );
+  }
+
+  const uploadResponse = await cloudinary.uploader.upload(fileBase64, {
+    folder: "galla/offers",
+    resource_type: "image",
+    format: "jpg",
+    transformation: [
+      { width: 1600, crop: "limit" },
+      { quality: "auto:good" },
+    ],
+  });
+
+  return {
+    url: uploadResponse.secure_url,
+    publicId: uploadResponse.public_id,
+  };
+}
+
 export { cloudinary };

@@ -130,6 +130,7 @@ export interface DashboardOrder {
   recordedBy?: "owner" | "staff";
   isDeleted?: boolean;
   canEditOrDelete?: boolean;
+  billToken?: string;
   clearedDues?: {
     id: string;
     amount: number;
@@ -219,6 +220,7 @@ export interface DashboardSalonProfile {
   stateCode?: string;
   profileImageUrl?: string;
   profileImagePublicId?: string;
+  googleReviewUrl?: string;
   status: string;
   currency: string;
   ownerName: string;
@@ -432,4 +434,11 @@ export interface DashboardSupplier {
   totalPending: number;
   totalCredit?: number;
   isActive: boolean;
+}
+
+export interface DashboardWhatsappOffersConfig {
+  featureEnabled: boolean;
+  wabaConnected: boolean;
+  displayPhoneNumber?: string;
+  supportsImage?: boolean;
 }
