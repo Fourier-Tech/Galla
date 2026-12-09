@@ -1,15 +1,16 @@
 # Galla — Salon & Parlour Management Software
 
-Galla by FourierTech is a cloud-based salon and beauty parlour management software platform designed for daily counter billing, advance booking deposits, customer dues tracking, inventory control, supplier purchase bills, and owner financial analytics.
+Galla by FourierTech is a cloud-based salon and beauty parlour management software platform built for Indian salons to manage daily counter billing, advance booking deposits, customer dues (khata), inventory control, GST supplier purchase bills, and owner financial analytics.
 
 - Website: https://galla.fouriertech.in
 - Contact & Demo Requests: galla.contact@fouriertech.in
+- Legal: https://galla.fouriertech.in/privacy | https://galla.fouriertech.in/terms | https://galla.fouriertech.in/refund-policy
 
 ## Core Capabilities
 - **Counter Billing & Dues Register**: Create itemized service, retail product, and package bills with Cash, UPI, and Card split tracking, partial payments, due dates, refunds, and replacements.
 - **Advance Bookings**: Collect booking deposits with scheduled appointment dates/times and today/overdue alerts.
 - **Sealed vs In-Use Product Tracking**: Separate sellable retail stock from opened backbar units consumed during salon services.
 - **WhatsApp Reminders**: One-tap WhatsApp reminders for upcoming appointments, product pickups, customer dues, and dealer deliveries.
-- **Supplier Purchase Orders**: Track wholesale purchase bills, GST breakdown, dealer credit balances, pending payments, and stock return adjustments.
+- **Supplier Purchase Orders**: Track wholesale purchase bills, CGST/SGST/IGST breakdown, dealer credit balances, pending payments, and stock return adjustments.
 - **Dual-PIN Role Access**: Staff operate counter workflows while analytics, profit margins, and salon profile settings remain protected by an owner PIN.
 - **Responsive Across Devices**: Dedicated mobile, tablet, and desktop layouts with PWA home-screen support.

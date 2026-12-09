@@ -108,6 +108,11 @@ const FAQS = [
       "Yes. Galla adapts cleanly to phones, tablets, and desktops with dedicated touch card layouts and PWA home-screen support.",
   },
   {
+    question: "Does Galla track supplier GST purchase bills and expenses?",
+    answer:
+      "Yes. Record dealer stock-in invoices with CGST, SGST, or IGST breakdowns, manage supplier credit and pending bills, and track salon expenses alongside product margins.",
+  },
+  {
     question: "How do salons get onboarded?",
     answer:
       "Click Book Demo to send your salon details or email galla.contact@fouriertech.in. Our team provisions your workspace directly after a quick walkthrough.",
@@ -117,20 +122,40 @@ const FAQS = [
 const STRUCTURED_DATA = [
   {
     "@context": "https://schema.org",
+    "@type": "WebSite",
+    "@id": `${CANONICAL_LANDING_ORIGIN}/#website`,
+    name: "Galla",
+    alternateName: ["Galla Salon Software", "Galla by FourierTech"],
+    url: CANONICAL_LANDING_ORIGIN,
+    inLanguage: "en-IN",
+  },
+  {
+    "@context": "https://schema.org",
+    "@type": "Organization",
+    "@id": "https://fouriertech.in/#organization",
+    name: "FourierTech",
+    url: "https://fouriertech.in",
+    logo: `${CANONICAL_LANDING_ORIGIN}/logo.png`,
+    email: "galla.contact@fouriertech.in",
+    areaServed: "IN",
+  },
+  {
+    "@context": "https://schema.org",
     "@type": "SoftwareApplication",
+    "@id": `${CANONICAL_LANDING_ORIGIN}/#software`,
     name: "Galla",
     alternateName: "Galla Salon & Parlour Management Software",
     applicationCategory: "BusinessApplication",
+    applicationSubCategory: "Salon & Beauty Parlour Management Software",
     operatingSystem: "Web, Android, iOS, Windows, macOS",
+    inLanguage: "en-IN",
     url: CANONICAL_LANDING_ORIGIN,
+    screenshot: `${CANONICAL_LANDING_ORIGIN}/opengraph-image`,
     description:
-      "Salon and beauty parlour management software for counter billing, advance bookings, customer dues, sealed vs in-use inventory tracking, WhatsApp reminders, supplier bills, and owner financial analytics.",
+      "Salon and beauty parlour management software in India for counter billing, advance bookings, customer khata dues, sealed vs in-use inventory tracking, WhatsApp alerts, supplier GST bills, and owner financial analytics.",
     featureList: MARQUEE_ITEMS,
     publisher: {
-      "@type": "Organization",
-      name: "FourierTech",
-      url: CANONICAL_LANDING_ORIGIN,
-      email: "galla.contact@fouriertech.in",
+      "@id": "https://fouriertech.in/#organization",
     },
     offers: {
       "@type": "Offer",
@@ -231,7 +256,7 @@ export function LandingPage() {
               </h1>
 
               <p className="text-[15px] sm:text-[18px] leading-relaxed text-galla-ink-soft max-w-md">
-                Billing, advance bookings, customer dues, and split inventory—unified in one quiet workspace.
+                Salon &amp; beauty parlour management software for counter billing, advance bookings, customer khata dues, and split inventory.
               </p>
 
               <div className="flex flex-wrap items-center gap-2.5 sm:gap-3 pt-1">

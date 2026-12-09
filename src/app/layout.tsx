@@ -26,32 +26,43 @@ export const viewport: Viewport = {
 
 export const metadata: Metadata = {
   metadataBase: new URL(CANONICAL_LANDING_ORIGIN),
-  title: "Galla — Salon & Parlour Management Software | Billing & Inventory",
+  title: {
+    default: "Galla — Salon & Parlour Management Software | Billing, Bookings & Inventory",
+    template: "%s | Galla by FourierTech",
+  },
   description:
-    "Salon & beauty parlour management software for fast counter billing, advance bookings, customer dues tracking, sealed vs in-use inventory, WhatsApp reminders & owner analytics.",
+    "Salon & beauty parlour management software in India for fast counter billing, advance bookings, customer khata dues, sealed vs in-use inventory, WhatsApp alerts & owner analytics.",
   keywords: [
     "salon management software",
+    "salon management software India",
+    "beauty parlour billing software",
     "parlour billing software",
+    "salon POS software",
     "beauty parlour inventory software",
-    "salon POS India",
+    "salon appointment & khata software",
+    "salon dues ledger app",
+    "GST salon billing software",
     "Galla salon software",
     "FourierTech",
   ],
+  authors: [{ name: "FourierTech", url: "https://fouriertech.in" }],
+  creator: "FourierTech",
+  publisher: "FourierTech",
+  category: "Business Software",
   openGraph: {
     type: "website",
+    locale: "en_IN",
     url: CANONICAL_LANDING_ORIGIN,
     siteName: "Galla",
     title: "Galla — Salon & Parlour Management Software",
     description:
-      "Fast counter billing, advance bookings, customer dues, sealed vs in-use stock control & owner analytics for salons and parlours.",
-    images: [{ url: "/logo.png", width: 512, height: 512, alt: "Galla Salon Management Software" }],
+      "Fast counter billing, advance bookings, customer khata, sealed vs in-use stock control & owner analytics for salons and beauty parlours.",
   },
   twitter: {
-    card: "summary",
+    card: "summary_large_image",
     title: "Galla — Salon & Parlour Management Software",
     description:
       "Salon billing, advance bookings, dues ledger & split retail/service inventory management by FourierTech.",
-    images: ["/logo.png"],
   },
   icons: {
     icon: "/favicon.png",
