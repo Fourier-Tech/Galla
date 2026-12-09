@@ -1829,6 +1829,7 @@ export function NewOrderModal({
             scheduledFor: createdOrderResult.scheduledFor,
             scheduledTime: createdOrderResult.scheduledTime,
             billUrl: createdBillUrl,
+            googleReviewUrl: resolvedGoogleReviewUrl,
           })
         : null;
 

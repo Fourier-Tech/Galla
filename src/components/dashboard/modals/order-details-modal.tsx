@@ -544,6 +544,7 @@ export function OrderDetailsModal({
                         scheduledFor: order.scheduledFor,
                         scheduledTime: order.scheduledTime,
                         billUrl,
+                        googleReviewUrl: salonMeta.googleReviewUrl,
                       });
                       if (!billWaHref) return null;
                       return (
