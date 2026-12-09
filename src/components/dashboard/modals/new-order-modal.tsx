@@ -21,6 +21,9 @@ import {
   Edit2,
   Scissors,
   MessageSquare,
+  Receipt,
+  Copy,
+  ExternalLink,
 } from "lucide-react";
 import {
   DashboardCustomer,
@@ -37,6 +40,7 @@ import {
 import { markLocalMutation } from "@/lib/realtime/mutation-guard";
 import { useUiLayer } from "@/lib/ui/layer-stack";
 import { useSalonMeta } from "@/lib/ui/salon-meta-context";
+import { useOrderBillLink } from "@/lib/ui/use-order-bill-link";
 import {
   formatPhoneNumber,
   formatPhoneInput,
@@ -45,6 +49,7 @@ import {
   getLocalDateString,
   formatDisplayNumber,
   getPhoneDigits,
+  getWhatsAppBillUrl,
   getWhatsAppReviewUrl,
   getOrderPendingDue,
   isFutureTimestamp,
@@ -660,6 +665,11 @@ export function NewOrderModal({
   );
   const [createdOrderResult, setCreatedOrderResult] =
     useState<DashboardOrder | null>(null);
+  const {
+    billUrl: createdBillUrl,
+    copied: createdBillCopied,
+    copyBillUrl: copyCreatedBillUrl,
+  } = useOrderBillLink(createdOrderResult?.id, createdOrderResult?.billToken);
 
   const dropdownRef = useRef<HTMLDivElement>(null);
   const nameInputRef = useRef<HTMLInputElement>(null);
@@ -1800,10 +1810,32 @@ export function NewOrderModal({
   };
 
   if (createdOrderResult) {
+    const resolvedCustomerPhone = createdOrderResult.customerPhone || phone;
+    const createdDueAmount = Math.max(
+      0,
+      (createdOrderResult.amount || 0) - (createdOrderResult.paid || 0),
+    );
+    const billWaUrl =
+      createdBillUrl && resolvedCustomerPhone
+        ? getWhatsAppBillUrl({
+            phone: resolvedCustomerPhone,
+            customerName: createdOrderResult.customer,
+            salonName: resolvedSalonName,
+            orderId: createdOrderResult.id,
+            status: createdOrderResult.status,
+            totalAmount: createdOrderResult.amount,
+            paidAmount: createdOrderResult.paid,
+            dueAmount: createdDueAmount,
+            scheduledFor: createdOrderResult.scheduledFor,
+            scheduledTime: createdOrderResult.scheduledTime,
+            billUrl: createdBillUrl,
+          })
+        : null;
+
     const reviewWaUrl =
       createdOrderResult.status === "completed"
         ? getWhatsAppReviewUrl({
-            phone: createdOrderResult.customerPhone || phone,
+            phone: resolvedCustomerPhone,
             customerName: createdOrderResult.customer,
             salonName: resolvedSalonName,
             lineItems: createdOrderResult.lineItems,
@@ -1883,6 +1915,47 @@ export function NewOrderModal({
           </div>
 
           <div className="space-y-2.5">
+            {billWaUrl && (
+              <a
+                href={billWaUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="w-full py-2.5 px-4 rounded-[5px] bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-[13.5px] transition-all cursor-pointer inline-flex items-center justify-center gap-2 shadow-2xs"
+              >
+                <Receipt className="h-4 w-4" />
+                <span>Send Bill on WhatsApp</span>
+              </a>
+            )}
+            {createdBillUrl && (
+              <div className="grid grid-cols-2 gap-2">
+                <a
+                  href={createdBillUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="py-2 px-3 rounded-[5px] border border-galla-line bg-galla-paper/60 hover:bg-galla-paper text-galla-ink font-medium text-[12.5px] transition-colors inline-flex items-center justify-center gap-1.5"
+                >
+                  <ExternalLink className="h-3.5 w-3.5 text-galla-teal" />
+                  <span>View / Print Bill</span>
+                </a>
+                <button
+                  type="button"
+                  onClick={copyCreatedBillUrl}
+                  className="py-2 px-3 rounded-[5px] border border-galla-line bg-galla-paper/60 hover:bg-galla-paper text-galla-ink font-medium text-[12.5px] transition-colors inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  {createdBillCopied ? (
+                    <>
+                      <Check className="h-3.5 w-3.5 text-emerald-600" />
+                      <span className="text-emerald-700">Link Copied</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="h-3.5 w-3.5 text-galla-teal" />
+                      <span>Copy Bill Link</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            )}
             {reviewWaUrl && (
               <a
                 href={reviewWaUrl}

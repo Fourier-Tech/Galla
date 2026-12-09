@@ -25,6 +25,7 @@ import {
 import { CustomerReplacement } from "@/lib/db/models/customer-replacement.model";
 import { withTransaction } from "@/lib/db/transaction";
 import { triggerLiveRollupSync } from "@/lib/analytics/rollup-service";
+import { signOrderBillToken } from "@/lib/security/bill-token";
 import {
   createOrderSchema,
   completeOrderSchema,
@@ -1725,6 +1726,7 @@ export async function createOrderAction(rawInput: unknown): Promise<{
       updatedProducts: newDoc.affectedProductsList,
       order: {
         id: newOrderDoc.orderNumber,
+        billToken: signOrderBillToken(tenantId, newOrderDoc.orderNumber) || undefined,
         customer: input.customerName,
         type: input.orderType,
         amount: newOrderDoc.totalAmount,
@@ -2295,6 +2297,7 @@ export async function completeOrderAction(rawInput: unknown): Promise<{
       success: true,
       order: {
         id: order.orderNumber,
+        billToken: signOrderBillToken(tenantId, order.orderNumber) || undefined,
         customer: order.customerSnapshot?.name || "Walk-in Customer",
         type: mappedType,
         amount: order.totalAmount,
@@ -2457,6 +2460,7 @@ export async function rescheduleOrderAction(rawInput: unknown): Promise<{
       success: true,
       order: {
         id: order.orderNumber,
+        billToken: signOrderBillToken(tenantId, order.orderNumber) || undefined,
         customer: order.customerSnapshot?.name || "Walk-in Customer",
         customerPhone: order.customerSnapshot?.phone || undefined,
         type: mappedType,
@@ -2920,6 +2924,7 @@ export async function refundOrderAction(rawInput: unknown): Promise<{
       success: true,
       order: {
         id: order.orderNumber,
+        billToken: signOrderBillToken(tenantId, order.orderNumber) || undefined,
         customer: order.customerSnapshot?.name || "Walk-in Customer",
         type: mappedType,
         amount: order.totalAmount,
@@ -3627,6 +3632,7 @@ export async function editOrderAction(rawInput: unknown): Promise<{
     );
     const updatedDashboardOrder: DashboardOrder = {
       id: updatedOrderDoc.orderNumber,
+      billToken: signOrderBillToken(tenantId, updatedOrderDoc.orderNumber) || undefined,
       customer: updatedOrderDoc.customerSnapshot?.name || "Walk-in Guest",
       type: mappedType,
       amount: updatedOrderDoc.totalAmount,
@@ -11440,6 +11446,59 @@ export async function getAdvanceBookingsForMonthAction(year: number, month: numb
       orders: [],
       error: err.message || "Failed to fetch advance bookings",
     };
+  }
+}
+
+const billTokenOrderSchema = z.object({
+  orderId: z.string().trim().min(1, "Order ID is required"),
+});
+
+/**
+ * Generates or retrieves the signed public digital bill token for a verified tenant order.
+ */
+export async function getOrderBillTokenAction(rawInput: unknown): Promise<{
+  success: boolean;
+  billToken?: string;
+  error?: string;
+}> {
+  try {
+    const session = await auth();
+    if (!session?.user) {
+      return { success: false, error: "Unauthorized session" };
+    }
+    await getRoleSession();
+
+    const parsed = billTokenOrderSchema.safeParse(rawInput);
+    if (!parsed.success) {
+      return { success: false, error: parsed.error.issues[0].message };
+    }
+
+    await connectToDatabase();
+    const tenantId = await resolveTenantId(session);
+    if (!tenantId) {
+      return { success: false, error: "Tenant not found for current session" };
+    }
+
+    const orderDoc = await Order.findOne({
+      ...buildOrderLookupQuery(tenantId, parsed.data.orderId),
+      isDeleted: { $ne: true },
+    })
+      .select("orderNumber")
+      .lean();
+
+    if (!orderDoc) {
+      return { success: false, error: "Order not found" };
+    }
+
+    const token = signOrderBillToken(tenantId, orderDoc.orderNumber);
+    if (!token) {
+      return { success: false, error: "Unable to generate bill link" };
+    }
+
+    return { success: true, billToken: token };
+  } catch (error) {
+    console.error("Failed to generate bill token:", error);
+    return { success: false, error: "Failed to generate bill link" };
   }
 }
 

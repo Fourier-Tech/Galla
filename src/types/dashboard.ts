@@ -130,6 +130,7 @@ export interface DashboardOrder {
   recordedBy?: "owner" | "staff";
   isDeleted?: boolean;
   canEditOrDelete?: boolean;
+  billToken?: string;
   clearedDues?: {
     id: string;
     amount: number;

@@ -13,6 +13,7 @@ import { PackageTemplate } from "@/lib/db/models/package-template.model";
 import { CustomerReplacement } from "@/lib/db/models/customer-replacement.model";
 import { connectToDatabase } from "@/lib/db/mongodb";
 import { getOrSyncTodayRollup } from "@/lib/analytics/rollup-service";
+import { signOrderBillToken } from "@/lib/security/bill-token";
 import {
   checkIsToday,
   checkIsLast24Hours,
@@ -411,6 +412,7 @@ export async function getDashboardInitialData(
 
     return {
       id: o.orderNumber,
+      billToken: signOrderBillToken(tenantId, o.orderNumber) || undefined,
       customer: o.customerSnapshot?.name || "Walk-in Customer",
       type: mapOrderType(o.orderType),
       itemsSummary: o.lineItems && Array.isArray(o.lineItems) ? o.lineItems.map((li: any) => li.name).filter(Boolean).join(", ") : undefined,
