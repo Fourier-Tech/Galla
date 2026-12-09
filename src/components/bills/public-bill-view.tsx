@@ -131,10 +131,10 @@ export function PublicBillView({ data }: PublicBillViewProps) {
     : null;
 
   return (
-    <div className="min-h-dvh bg-galla-paper py-6 px-3 sm:py-10 sm:px-6 print:bg-white print:p-0">
-      <article className="mx-auto max-w-[780px] rounded-[10px] border border-galla-line bg-white shadow-sm overflow-hidden print:border-0 print:shadow-none print:rounded-none">
+    <div className="min-h-dvh bg-galla-paper py-6 px-3 sm:py-10 sm:px-6 print:min-h-0 print:bg-white print:p-0">
+      <article className="mx-auto max-w-[780px] rounded-[10px] border border-galla-line bg-white shadow-sm overflow-hidden print:max-w-none print:border print:border-galla-line print:shadow-none print:rounded-[8px]">
         {/* Salon Identity & Status Header */}
-        <header className="bg-galla-paper/80 border-b border-galla-line px-5 py-5 sm:px-7 sm:py-6 flex flex-col sm:flex-row sm:items-start justify-between gap-4 print:bg-white">
+        <header className="bg-galla-paper/80 border-b border-galla-line px-5 py-5 sm:px-7 sm:py-6 flex flex-col sm:flex-row sm:items-start justify-between gap-4 print:bg-galla-paper/60 print:flex-row print:items-start print:px-5 print:py-4">
           <div className="flex items-start gap-3.5 min-w-0">
             {salon.profileImageUrl ? (
               // eslint-disable-next-line @next/next/no-img-element
@@ -165,7 +165,7 @@ export function PublicBillView({ data }: PublicBillViewProps) {
             </div>
           </div>
 
-          <div className="sm:text-right shrink-0 flex flex-row sm:flex-col items-center sm:items-end justify-between gap-2">
+          <div className="sm:text-right print:text-right shrink-0 flex flex-row sm:flex-col print:flex-col items-center sm:items-end print:items-end justify-between gap-2">
             <div className="text-[12px] font-bold uppercase tracking-wider text-galla-ink">
               {stage.docTitle}
             </div>
@@ -179,9 +179,9 @@ export function PublicBillView({ data }: PublicBillViewProps) {
         </header>
 
         {/* Body */}
-        <div className="p-5 sm:p-7 space-y-5">
+        <div className="p-5 sm:p-7 space-y-5 print:p-5 print:space-y-3.5">
           {/* Customer & Order Meta */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 print:grid-cols-2 gap-3.5 print:gap-3">
             <div className="rounded-[8px] border border-galla-line bg-galla-paper/60 p-3.5 space-y-1">
               <div className="text-[10.5px] font-bold uppercase tracking-wider text-galla-ink-soft">
                 Billed To
@@ -385,7 +385,7 @@ export function PublicBillView({ data }: PublicBillViewProps) {
           )}
 
           {/* Bottom Split: Payment Ledger + Bill Summary */}
-          <div className="grid grid-cols-1 md:grid-cols-[1.1fr_1fr] gap-4 items-start">
+          <div className="grid grid-cols-1 md:grid-cols-[1.1fr_1fr] print:grid-cols-[1.1fr_1fr] gap-4 print:gap-3 items-start print:break-inside-avoid">
             {/* Payment & Deposit Ledger */}
             <div className="rounded-[8px] border border-galla-line bg-white p-4 space-y-2.5">
               <div className="text-[10.5px] font-bold uppercase tracking-wider text-galla-ink-soft">
@@ -528,7 +528,7 @@ export function PublicBillView({ data }: PublicBillViewProps) {
         </div>
 
         {/* Clean Footer */}
-        <footer className="bg-galla-paper/80 border-t border-galla-line px-5 py-3.5 sm:px-7 flex flex-col sm:flex-row sm:items-center justify-between gap-3 print:bg-white">
+        <footer className="bg-galla-paper/80 border-t border-galla-line px-5 py-3.5 sm:px-7 flex flex-col sm:flex-row sm:items-center justify-between gap-3 print:bg-galla-paper/60 print:px-5 print:py-2.5 print:flex-row print:items-center">
           <div className="text-[11.5px] text-galla-ink-soft">
             Verified Digital Receipt · Powered by Galla ·{" "}
             <a

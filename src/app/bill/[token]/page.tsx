@@ -2,17 +2,42 @@ import type { Metadata } from "next";
 import { Receipt } from "lucide-react";
 import { getPublicBillData } from "@/lib/bills/get-public-bill";
 import { PublicBillView } from "@/components/bills/public-bill-view";
+import "./public-bill.css";
 
 export const dynamic = "force-dynamic";
 
-export const metadata: Metadata = {
-  title: "Digital Receipt — Galla",
-  description: "Verified digital salon receipt powered by Galla.",
-  robots: {
-    index: false,
-    follow: false,
-  },
-};
+function sanitizePdfTitlePart(value: string): string {
+  return value.replace(/[\\/:*?"<>|]+/g, " ").replace(/\s+/g, " ").trim();
+}
+
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ token: string }>;
+}): Promise<Metadata> {
+  const { token } = await params;
+  const billData = await getPublicBillData(token);
+
+  if (!billData) {
+    return {
+      title: "Digital Receipt — Galla",
+      description: "Verified digital salon receipt powered by Galla.",
+      robots: { index: false, follow: false },
+    };
+  }
+
+  const safeSalon = sanitizePdfTitlePart(billData.salon.name || "Salon");
+  const safeOrder = sanitizePdfTitlePart(billData.order.displayOrderNumber);
+
+  return {
+    title: `${safeSalon} - Order ${safeOrder} Digital Receipt`,
+    description: `Digital receipt for Order ${safeOrder} from ${billData.salon.name}.`,
+    robots: {
+      index: false,
+      follow: false,
+    },
+  };
+}
 
 export default async function PublicBillPage({
   params,
