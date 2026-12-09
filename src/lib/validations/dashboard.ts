@@ -295,16 +295,6 @@ export const updateSalonProfileSchema = z.object({
   gstin: z.string().trim().max(15, "GSTIN cannot exceed 15 characters").optional(),
   stateCode: z.string().trim().max(2).optional(),
   profileImageUrl: z.string().optional(),
-  googleReviewUrl: z
-    .string()
-    .trim()
-    .max(500, "Google review link must be under 500 characters")
-    .refine(
-      (val) => !val || /^https?:\/\/.+/i.test(val),
-      "Enter a valid link starting with https:// or http://",
-    )
-    .optional()
-    .or(z.literal("")),
   ownerName: z.string().optional(),
 });
 

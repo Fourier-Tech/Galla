@@ -724,6 +724,39 @@ export function getWhatsAppRescheduleUrl(options: {
   return getWhatsAppUrl(options.phone, message);
 }
 
+export const GOOGLE_REVIEW_PREFIX =
+  "https://search.google.com/local/writereview?placeid=";
+
+/**
+ * Extracts a bare Google Place ID when pasted as a full writereview URL,
+ * or preserves custom review URLs / plain Place IDs cleanly.
+ */
+export function extractGooglePlaceIdOrUrl(value?: string | null): string {
+  const trimmed = value?.trim() || "";
+  if (!trimmed) return "";
+  if (trimmed.toLowerCase().startsWith(GOOGLE_REVIEW_PREFIX)) {
+    return trimmed.slice(GOOGLE_REVIEW_PREFIX.length);
+  }
+  try {
+    const parsed = new URL(trimmed);
+    const pid = parsed.searchParams.get("placeid");
+    if (pid) return pid;
+  } catch {
+    // plain Place ID string
+  }
+  return trimmed;
+}
+
+/**
+ * Normalizes a Place ID (e.g. ChIJ...) or full URL into a canonical review URL.
+ */
+export function buildGoogleReviewUrl(value?: string | null): string {
+  const trimmed = value?.trim() || "";
+  if (!trimmed) return "";
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  return `${GOOGLE_REVIEW_PREFIX}${trimmed}`;
+}
+
 function formatReviewItemsLabel(options: {
   lineItems?: { name?: string; quantity?: number; returnedQuantity?: number }[];
   itemsSummary?: string;

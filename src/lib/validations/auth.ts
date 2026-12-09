@@ -296,6 +296,16 @@ export const hqUpdateTenantSchema = z
     name: z.string().trim().min(2, "Salon name must be at least 2 characters").optional(),
     phone: z.string().trim().optional(),
     address: z.string().trim().optional(),
+    googleReviewUrl: z
+      .string()
+      .trim()
+      .max(500, "Google review link must be under 500 characters")
+      .refine(
+        (val) => !val || /^https?:\/\/.+/i.test(val),
+        "Enter a valid review link starting with https:// or http://",
+      )
+      .optional()
+      .or(z.literal("")),
     ownerEmail: z
       .string()
       .trim()

@@ -7267,7 +7267,6 @@ export async function updateSalonProfileAction(rawInput: unknown): Promise<{
           gstin: normalizedGstin,
           stateCode: derivedStateCode,
           profileImageUrl: input.profileImageUrl || null,
-          googleReviewUrl: input.googleReviewUrl?.trim() || null,
         },
       },
       { new: true },

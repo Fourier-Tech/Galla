@@ -848,7 +848,7 @@ export async function getSalonsAction(params?: GetSalonsFilterParams) {
     const [salons, plansCatalog, featuresCatalog] = await Promise.all([
       Tenant.find()
         .select(
-          "name slug tenantCode phone address gstin status suspendedReason planType planKey planExpiresAt settings.currency features createdAt updatedAt",
+          "name slug tenantCode phone address gstin googleReviewUrl status suspendedReason planType planKey planExpiresAt settings.currency features createdAt updatedAt",
         )
         .sort({ createdAt: -1 })
         .lean(),
@@ -889,6 +889,7 @@ export async function getSalonsAction(params?: GetSalonsFilterParams) {
         address: salon.address || "",
         gstin: salon.gstin || "",
         hasGstin: Boolean(salon.gstin),
+        googleReviewUrl: salon.googleReviewUrl || "",
         ownerEmail: userDoc?.ownerEmail || "",
         lastRoleLoginAt: userDoc?.lastRoleLoginAt
           ? new Date(userDoc.lastRoleLoginAt).toISOString()
@@ -1042,6 +1043,7 @@ export async function getSalonDetailsAction(tenantId: string) {
           address: tenant.address || "",
           gstin: tenant.gstin || "",
           hasGstin: Boolean(tenant.gstin),
+          googleReviewUrl: tenant.googleReviewUrl || "",
           status: tenant.status,
           suspendedReason: tenant.suspendedReason || null,
           planType: tenant.planType || "trial",
@@ -1431,6 +1433,7 @@ export async function updateTenantAction(
     name?: string;
     phone?: string;
     address?: string;
+    googleReviewUrl?: string;
     ownerEmail?: string;
     planType: PlanType;
     status: "active" | "suspended" | "trial";
@@ -1560,6 +1563,9 @@ export async function updateTenantAction(
     }
     if (typeof validated.address !== "undefined") {
       setFields.address = validated.address.trim() || null;
+    }
+    if (typeof validated.googleReviewUrl !== "undefined") {
+      setFields.googleReviewUrl = validated.googleReviewUrl.trim() || null;
     }
 
     if (planExpiresAt !== undefined) {
@@ -1719,6 +1725,26 @@ export async function updateTenantAction(
       }
     }
 
+    const profileUpdated =
+      typeof validated.name !== "undefined" ||
+      typeof validated.phone !== "undefined" ||
+      typeof validated.address !== "undefined" ||
+      typeof validated.googleReviewUrl !== "undefined";
+
+    if (profileUpdated && validated.status !== "suspended" && !passwordChanged) {
+      try {
+        const { triggerTenantEvent } = await import("@/lib/realtime/pusher-server");
+        await triggerTenantEvent({
+          tenantId: tenantId.toString(),
+          event: "data_updated",
+          data: { action: "profile_updated", timestamp: Date.now() },
+        });
+      } catch (err) {
+        console.warn("Failed to broadcast profile_updated event:", err);
+      }
+    }
+
+    revalidatePath("/dashboard");
     revalidatePath("/hq/salons");
     revalidatePath("/hq");
     return { success: true };

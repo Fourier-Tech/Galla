@@ -46,6 +46,7 @@ interface SalonRow {
   address: string;
   gstin: string;
   hasGstin: boolean;
+  googleReviewUrl?: string;
   ownerEmail: string;
   lastRoleLoginAt: string | null;
   status: "active" | "suspended" | "trial";

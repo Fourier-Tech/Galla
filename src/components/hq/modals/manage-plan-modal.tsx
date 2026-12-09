@@ -13,13 +13,21 @@ import {
   ChevronUp,
   Eye,
   EyeOff,
+  Star,
+  ExternalLink,
 } from "lucide-react";
 import { updateTenantAction, type PlanType } from "@/app/hq/actions";
 import {
   BillingLedgerFields,
   type BillingPaymentMode,
 } from "@/components/hq/billing-ledger-fields";
-import { formatPhoneNumber, formatPhoneInput } from "@/lib/utils";
+import {
+  formatPhoneNumber,
+  formatPhoneInput,
+  GOOGLE_REVIEW_PREFIX,
+  extractGooglePlaceIdOrUrl,
+  buildGoogleReviewUrl,
+} from "@/lib/utils";
 
 type Salon = {
   _id: string;
@@ -28,6 +36,7 @@ type Salon = {
   tenantCode?: string;
   phone?: string;
   address?: string;
+  googleReviewUrl?: string;
   ownerEmail?: string;
   status: "active" | "trial" | "suspended";
   planType: PlanType;
@@ -79,6 +88,9 @@ export function ManagePlanModal({ salon, onClose }: Props) {
   const [name, setName] = useState(salon.name || "");
   const [phone, setPhone] = useState(salon.phone || "");
   const [address, setAddress] = useState(salon.address || "");
+  const [googlePlaceId, setGooglePlaceId] = useState(() =>
+    extractGooglePlaceIdOrUrl(salon.googleReviewUrl),
+  );
   const [ownerEmail, setOwnerEmail] = useState(salon.ownerEmail || "");
 
   // Plan & Status
@@ -203,6 +215,7 @@ export function ManagePlanModal({ salon, onClose }: Props) {
         name: name.trim(),
         phone: phone.trim() ? formatPhoneNumber(phone) || phone.trim() : undefined,
         address: address.trim() || undefined,
+        googleReviewUrl: buildGoogleReviewUrl(googlePlaceId),
         ownerEmail: ownerEmail.trim() || undefined,
         planType,
         status,
@@ -335,6 +348,43 @@ export function ManagePlanModal({ salon, onClose }: Props) {
                   placeholder="e.g. Lila Icon, Nikol, Ahmedabad"
                   className="w-full bg-galla-paper border border-galla-line rounded-[6px] px-3.5 py-2 text-[14px] text-galla-ink focus:outline-none focus:border-galla-teal"
                 />
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between gap-2 mb-1.5">
+                  <label className="block text-[12px] font-semibold text-galla-ink-soft uppercase tracking-wide">
+                    Google Review Place ID / Link
+                  </label>
+                  {buildGoogleReviewUrl(googlePlaceId) && (
+                    <a
+                      href={buildGoogleReviewUrl(googlePlaceId)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 text-[11.5px] font-semibold text-galla-teal hover:underline shrink-0"
+                    >
+                      <span>Test Link</span>
+                      <ExternalLink className="h-3 w-3" />
+                    </a>
+                  )}
+                </div>
+                <div className="flex flex-col sm:flex-row items-stretch rounded-[6px] border border-galla-line bg-galla-paper overflow-hidden focus-within:border-galla-teal">
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-2 bg-white border-b sm:border-b-0 sm:border-r border-galla-line text-[11px] font-mono text-galla-ink-soft shrink-0 overflow-x-auto">
+                    <Star className="h-3.5 w-3.5 text-amber-500 shrink-0" />
+                    <span className="whitespace-nowrap">{GOOGLE_REVIEW_PREFIX}</span>
+                  </span>
+                  <input
+                    type="text"
+                    value={googlePlaceId}
+                    onChange={(e) =>
+                      setGooglePlaceId(extractGooglePlaceIdOrUrl(e.target.value))
+                    }
+                    placeholder="ChIJ... or full review URL"
+                    className="flex-1 min-w-0 bg-transparent px-3 py-2 text-[13px] font-mono text-galla-ink placeholder:font-sans placeholder:text-galla-ink-soft/60 focus:outline-none"
+                  />
+                </div>
+                <p className="text-[11px] text-galla-ink-soft mt-1">
+                  Managed strictly by HQ so salons cannot alter or break completed-order Google review links.
+                </p>
               </div>
             </div>
 
