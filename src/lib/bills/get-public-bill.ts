@@ -1,3 +1,4 @@
+import { cache } from "react";
 import { connectToDatabase } from "@/lib/db/mongodb";
 import Order from "@/lib/db/models/order.model";
 import Tenant from "@/lib/db/models/tenant.model";
@@ -141,7 +142,7 @@ function buildPublicPaymentLabel(
  * Loads sanitized, read-only public bill data for a verified signed order token.
  * Enforces strict tenant isolation from the cryptographically verified payload.
  */
-export async function getPublicBillData(
+export const getPublicBillData = cache(async function getPublicBillData(
   token: string,
 ): Promise<PublicBillData | null> {
   const verified = verifyOrderBillToken(token);
@@ -502,4 +503,4 @@ export async function getPublicBillData(
     },
     termsUrl: `${CANONICAL_LANDING_ORIGIN}/terms`,
   };
-}
+});

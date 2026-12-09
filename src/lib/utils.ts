@@ -828,6 +828,7 @@ export function getWhatsAppBillUrl(options: {
   scheduledFor?: string;
   scheduledTime?: string;
   billUrl?: string | null;
+  googleReviewUrl?: string | null;
 }): string | null {
   const link = options.billUrl?.trim();
   if (!link) return null;
@@ -873,6 +874,13 @@ export function getWhatsAppBillUrl(options: {
     message = `Hi ${cleanName},\n\nThank you for visiting *${salon}*! Here is your bill for ${orderRef}.\n\nBill Total: *${formatRupee(total)}*\nBalance Due: *${formatRupee(due)}*\n\nView / download bill:\n${link}`;
   } else {
     message = `Hi ${cleanName},\n\nThank you for visiting *${salon}*! Here is your payment receipt for ${orderRef} (*${formatRupee(total)}* — Paid in full).\n\nView / download receipt:\n${link}`;
+  }
+
+  const reviewLink = options.googleReviewUrl?.trim();
+  const isCompletedOrder =
+    status === "completed" || status === "replacement_completed";
+  if (isCompletedOrder && reviewLink) {
+    message += `\n\nIf you loved your visit, we'd really appreciate a quick Google review:\n${reviewLink}`;
   }
 
   return getWhatsAppUrl(options.phone, message);
