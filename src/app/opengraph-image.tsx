@@ -72,6 +72,8 @@ export default function OpenGraphImage() {
         <div style={{ display: "flex", flexDirection: "column", gap: "18px", maxWidth: "960px" }}>
           <div
             style={{
+              display: "flex",
+              flexDirection: "column",
               fontSize: "64px",
               fontWeight: 800,
               lineHeight: 1.08,
@@ -79,8 +81,8 @@ export default function OpenGraphImage() {
               color: "#1E1217",
             }}
           >
-            Calm, complete control for your{" "}
-            <span style={{ color: "#8B4A5E", fontStyle: "italic" }}>salon counter.</span>
+            <span>Calm, complete control for</span>
+            <span style={{ color: "#8B4A5E", fontStyle: "italic" }}>your salon counter.</span>
           </div>
           <div
             style={{
