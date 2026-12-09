@@ -13,6 +13,7 @@ export type AdminAuditAction =
   | "reset_tenant_credentials"
   | "unlock_rate_limit"
   | "update_whatsapp_config"
+  | "hard_delete_salon"
   | "change_hq_password"
   | "reset_hq_password"
   | "update_legal_settings"
@@ -59,6 +60,7 @@ const AdminAuditLogSchema = new Schema<IAdminAuditLog>(
         "reset_tenant_credentials",
         "unlock_rate_limit",
         "update_whatsapp_config",
+        "hard_delete_salon",
         "change_hq_password",
         "reset_hq_password",
         "update_legal_settings",

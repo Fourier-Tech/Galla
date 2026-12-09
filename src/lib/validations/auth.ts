@@ -128,6 +128,11 @@ export const provisionTenantSchema = z
       .regex(/^\d{6}$/, "Staff PIN must be exactly 6 digits")
       .optional(),
     planType: z.enum(["trial", "active", "lifetime"]),
+    planKey: z.string().trim().toLowerCase().max(40).optional(),
+    selectedAddonKeys: z
+      .array(z.string().trim().toLowerCase().regex(/^[a-z][a-z0-9_]{1,48}$/))
+      .optional()
+      .default([]),
     trialDays: z.number().int().min(1).optional(),
     expiresAt: z.string().trim().optional(),
     amountPaid: z.number().min(0).max(10_000_000).optional(),
@@ -424,13 +429,21 @@ export const hqUpsertFeatureSchema = z.object({
   description: z.string().trim().max(240).optional().default(""),
   category: z
     .enum(["operations", "analytics", "automation", "branding", "general"])
-    .default("general"),
-  accessType: z.enum(["core_all", "plan_bundled", "paid_addon"]).default("paid_addon"),
+    .optional(),
+  accessType: z.enum(["core_all", "plan_bundled", "paid_addon"]).optional(),
   defaultAddonPriceInr: z.number().min(0).max(1_000_000),
   billingCycle: z
     .enum(["monthly", "yearly", "one_time", "included"])
-    .default("monthly"),
+    .default("yearly"),
   rolloutStage: z.enum(["disabled", "beta", "live"]).default("live"),
+});
+
+export const hqHardDeleteTenantSchema = z.object({
+  tenantId: z.string().trim().min(1, "Salon ID is required"),
+  confirmationText: z
+    .string()
+    .trim()
+    .min(2, "Please type the salon name or code to confirm deletion"),
 });
 
 // HQ: Subscription Payment Refund

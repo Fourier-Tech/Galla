@@ -11,10 +11,12 @@ import {
   ReceiptIndianRupee,
 } from "lucide-react";
 import { rechargeTenantPlanAction } from "@/app/hq/actions";
+import { useUiLayer } from "@/lib/ui/layer-stack";
 import {
   calculateRechargeExpiry,
   calculateSuggestedRechargeTotal,
 } from "@/lib/subscriptions/recharge-calc";
+import { FieldLabel } from "@/components/hq/field-label";
 
 export interface PlanCatalogOption {
   key: string;
@@ -96,6 +98,8 @@ export function RechargeModal({
     eventId: string | null;
   } | null>(null);
 
+  useUiLayer(isOpen, onClose, { disabled: loading });
+
   const activePlans = useMemo(
     () => plansCatalog.filter((p) => p.isActive),
     [plansCatalog],
@@ -114,7 +118,7 @@ export function RechargeModal({
   const enabledAddons = useMemo(() => {
     if (!resolvedSalon?.enabledAddonKeys?.length) return [];
     const keySet = new Set(resolvedSalon.enabledAddonKeys);
-    return featuresCatalog.filter((f) => keySet.has(f.key) && f.defaultAddonPriceInr > 0);
+    return featuresCatalog.filter((f) => keySet.has(f.key));
   }, [resolvedSalon, featuresCatalog]);
 
   // Initialize when modal opens or target salon changes
@@ -242,8 +246,16 @@ export function RechargeModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-galla-ink/50 p-3 sm:p-4 backdrop-blur-xs font-sans">
-      <div className="w-full max-w-lg max-h-[90dvh] flex flex-col rounded-[10px] bg-white shadow-2xl border border-galla-line overflow-hidden">
+    <div
+      onClick={() => {
+        if (!loading) onClose();
+      }}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-galla-ink/50 p-3 sm:p-4 backdrop-blur-xs font-sans"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-lg max-h-[90dvh] flex flex-col rounded-[10px] bg-white shadow-2xl border border-galla-line overflow-hidden"
+      >
         {/* Sticky Header */}
         <div className="flex items-center justify-between gap-3 border-b border-galla-line px-5 py-4 shrink-0">
           <div className="flex items-center gap-2 min-w-0">
@@ -327,10 +339,13 @@ export function RechargeModal({
 
           {!salon && salonsList.length > 0 && (
             <div>
-              <label className="block text-[11px] font-semibold uppercase tracking-wide text-galla-ink-soft mb-1">
-                Select Salon
-              </label>
+              <FieldLabel
+                label="Select Salon"
+                htmlFor="recharge-salon-select"
+                details="Choose the salon whose subscription you want to extend or renew."
+              />
               <select
+                id="recharge-salon-select"
                 value={selectedTenantId}
                 onChange={(e) => {
                   const nextId = e.target.value;
@@ -365,9 +380,11 @@ export function RechargeModal({
 
           {/* Plan Selection */}
           <div>
-            <label className="block text-[11px] font-semibold uppercase tracking-wide text-galla-ink-soft mb-1.5">
-              Select Recharge Tier
-            </label>
+            <FieldLabel
+              label="Select Recharge Tier"
+              details="Pick a plan tier from your Plan Catalog. Duration and total price (including this salon's enabled paid add-ons) auto-fill below."
+              className="block text-[11px] font-semibold uppercase tracking-wide text-galla-ink-soft mb-1.5"
+            />
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
               {activePlans.map((p) => {
                 const active = selectedPlan?.key === p.key;
@@ -396,11 +413,17 @@ export function RechargeModal({
           {/* Custom Days + Expiry Preview */}
           {selectedPlan && selectedPlan.tenantPlanType !== "lifetime" && (
             <div className="rounded-[8px] border border-galla-line bg-galla-paper p-3.5 space-y-2.5">
-              <div className="flex items-center justify-between gap-3">
-                <label className="text-[11.5px] font-semibold text-galla-ink-soft">
-                  Duration (Days)
-                </label>
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex-1 min-w-0">
+                  <FieldLabel
+                    label="Duration (Days)"
+                    htmlFor="recharge-duration-days"
+                    details="Total days added from today (or added onto their existing future expiry date). All active add-ons also renew for the same date."
+                    className="text-[11.5px] font-semibold text-galla-ink-soft"
+                  />
+                </div>
                 <input
+                  id="recharge-duration-days"
                   type="number"
                   min={1}
                   max={3650}
@@ -444,10 +467,13 @@ export function RechargeModal({
           {/* Payment Details */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block text-[11px] font-semibold uppercase tracking-wide text-galla-ink-soft mb-1">
-                Amount Received (₹)
-              </label>
+              <FieldLabel
+                label="Amount Received (₹)"
+                htmlFor="recharge-amount-paid"
+                details="Pre-filled from base plan + any paid add-ons on this salon. Edit to override with a negotiated or custom amount."
+              />
               <input
+                id="recharge-amount-paid"
                 type="number"
                 min={0}
                 required

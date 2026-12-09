@@ -1,6 +1,7 @@
 "use client";
 
 import React, { Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import {
   CreditCard,
@@ -22,7 +23,6 @@ import {
   type DocumentKind,
 } from "@/components/hq/modals/salon-document-generator-modal";
 import {
-  deleteFeatureCatalogAction,
   deletePlanCatalogAction,
   getSubscriptionsHubDataAction,
   upsertFeatureCatalogAction,
@@ -37,6 +37,17 @@ import {
   RefundEventModal,
   type RefundableEventTarget,
 } from "@/components/hq/modals/refund-event-modal";
+import { useUiLayer } from "@/lib/ui/layer-stack";
+import { FieldLabel } from "@/components/hq/field-label";
+
+function generatePlanKeySlug(name: string): string {
+  return name
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "")
+    .slice(0, 40);
+}
 
 type HubTab = "ledger" | "plans" | "features";
 
@@ -148,6 +159,8 @@ function SubscriptionsHubContent() {
   const [planForm, setPlanForm] = useState<{
     isEdit: boolean;
     key: string;
+    keyManuallyEdited?: boolean;
+    showKeyOverride?: boolean;
     name: string;
     description: string;
     tenantPlanType: "trial" | "active" | "lifetime";
@@ -157,14 +170,12 @@ function SubscriptionsHubContent() {
     isActive: boolean;
   } | null>(null);
 
-  // Feature Form Modal State
+  // Feature Edit Modal State (create/delete disabled in HQ UI)
   const [featureForm, setFeatureForm] = useState<{
-    isEdit: boolean;
     key: string;
     name: string;
     description: string;
-    category: FeatureRow["category"];
-    accessType: FeatureRow["accessType"];
+    pricingType: "free" | "paid";
     defaultAddonPriceInr: string;
     billingCycle: FeatureRow["billingCycle"];
     rolloutStage: FeatureRow["rolloutStage"];
@@ -173,10 +184,37 @@ function SubscriptionsHubContent() {
   const [savingCatalog, setSavingCatalog] = useState(false);
   const [deletingKey, setDeletingKey] = useState<string | null>(null);
   const [deleteConfirm, setDeleteConfirm] = useState<{
-    type: "plan" | "feature";
     key: string;
     name: string;
   } | null>(null);
+
+  useUiLayer(Boolean(planForm), () => setPlanForm(null), {
+    disabled: savingCatalog,
+  });
+  useUiLayer(Boolean(featureForm), () => setFeatureForm(null), {
+    disabled: savingCatalog,
+  });
+  useUiLayer(Boolean(deleteConfirm), () => setDeleteConfirm(null), {
+    disabled: Boolean(deletingKey),
+  });
+
+  useEffect(() => {
+    const param = searchParams.get("tab");
+    if (param === "ledger" || param === "plans" || param === "features") {
+      setActiveTab(param);
+    }
+  }, [searchParams]);
+
+  const handleSelectTab = (tabId: HubTab) => {
+    setActiveTab(tabId);
+    if (typeof window !== "undefined") {
+      window.scrollTo({ top: 0 });
+      const url = tabId === "ledger" ? "/subscriptions" : `/subscriptions?tab=${tabId}`;
+      if (window.location.pathname + window.location.search !== url) {
+        window.history.replaceState(window.history.state, "", url);
+      }
+    }
+  };
 
   const showToast = useCallback(
     (message: string, tone: "success" | "error" = "success") => {
@@ -299,46 +337,34 @@ function SubscriptionsHubContent() {
     e.preventDefault();
     if (!featureForm) return;
     setSavingCatalog(true);
+    const isFree = featureForm.pricingType === "free";
     try {
       const res = await upsertFeatureCatalogAction({
         key: featureForm.key,
         name: featureForm.name,
         description: featureForm.description,
-        category: featureForm.category,
-        accessType: featureForm.accessType,
-        defaultAddonPriceInr: Number(featureForm.defaultAddonPriceInr) || 0,
-        billingCycle: featureForm.billingCycle,
+        accessType: "paid_addon",
+        defaultAddonPriceInr: isFree
+          ? 0
+          : Math.max(0, Number(featureForm.defaultAddonPriceInr) || 0),
+        billingCycle: isFree
+          ? "included"
+          : featureForm.billingCycle === "included"
+            ? "yearly"
+            : featureForm.billingCycle,
         rolloutStage: featureForm.rolloutStage,
       });
       if (res.success) {
-        showToast(`Saved feature "${featureForm.name}".`);
+        showToast(`Saved add-on "${featureForm.name}".`);
         setFeatureForm(null);
         fetchHubData();
       } else {
-        showToast(res.error || "Failed to save feature.", "error");
+        showToast(res.error || "Failed to save add-on.", "error");
       }
     } catch {
-      showToast("Network error saving feature.", "error");
+      showToast("Network error saving add-on.", "error");
     } finally {
       setSavingCatalog(false);
-    }
-  };
-
-  const handleDeleteFeature = async (key: string, name: string) => {
-    setDeletingKey(key);
-    try {
-      const res = await deleteFeatureCatalogAction(key);
-      if (res.success) {
-        showToast(`Removed feature "${name}".`);
-        setFeatureForm(null);
-        fetchHubData();
-      } else {
-        showToast(res.error || "Unable to delete feature.", "error");
-      }
-    } catch {
-      showToast("Network error deleting feature.", "error");
-    } finally {
-      setDeletingKey(null);
     }
   };
 
@@ -383,6 +409,8 @@ function SubscriptionsHubContent() {
                 setPlanForm({
                   isEdit: false,
                   key: "",
+                  keyManuallyEdited: false,
+                  showKeyOverride: false,
                   name: "",
                   description: "",
                   tenantPlanType: "active",
@@ -396,28 +424,6 @@ function SubscriptionsHubContent() {
             >
               <Plus className="h-4 w-4" />
               Add Plan Tier
-            </button>
-          )}
-          {activeTab === "features" && (
-            <button
-              type="button"
-              onClick={() =>
-                setFeatureForm({
-                  isEdit: false,
-                  key: "",
-                  name: "",
-                  description: "",
-                  category: "general",
-                  accessType: "paid_addon",
-                  defaultAddonPriceInr: "0",
-                  billingCycle: "monthly",
-                  rolloutStage: "beta",
-                })
-              }
-              className="inline-flex items-center gap-1.5 rounded-[6px] bg-galla-teal px-3.5 py-2 text-[12.5px] font-semibold text-white hover:bg-galla-teal/90 cursor-pointer"
-            >
-              <Plus className="h-4 w-4" />
-              Register Feature
             </button>
           )}
         </div>
@@ -459,7 +465,7 @@ function SubscriptionsHubContent() {
             <button
               key={tab.id}
               type="button"
-              onClick={() => setActiveTab(tab.id)}
+              onClick={() => handleSelectTab(tab.id)}
               className={`inline-flex items-center gap-1.5 px-3.5 py-2.5 text-[13px] font-semibold border-b-2 transition-colors whitespace-nowrap cursor-pointer ${
                 active
                   ? "border-galla-teal text-galla-teal"
@@ -573,7 +579,12 @@ function SubscriptionsHubContent() {
                             {formatDateTime(ev.createdAt)}
                           </td>
                           <td className="px-4 py-3">
-                            <p className="font-semibold text-galla-ink">{ev.tenantName}</p>
+                            <Link
+                              href={`/salons?open=${ev.tenantId}`}
+                              className="font-semibold text-galla-ink hover:text-galla-teal hover:underline"
+                            >
+                              {ev.tenantName}
+                            </Link>
                             <p className="text-[11px] font-mono text-galla-ink-soft">
                               {ev.tenantCode || "—"}
                             </p>
@@ -680,7 +691,12 @@ function SubscriptionsHubContent() {
                       className="rounded-[10px] border border-galla-line bg-white p-3.5 space-y-1.5 text-[12.5px]"
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <span className="font-bold text-galla-ink">{ev.tenantName}</span>
+                        <Link
+                          href={`/salons?open=${ev.tenantId}`}
+                          className="font-bold text-galla-ink hover:text-galla-teal hover:underline truncate"
+                        >
+                          {ev.tenantName}
+                        </Link>
                         <span
                           className={`font-mono font-bold ${
                             ev.action === "refunded"
@@ -771,10 +787,14 @@ function SubscriptionsHubContent() {
                     <div className="flex items-center gap-1">
                       <button
                         type="button"
+                        title="Edit Plan Tier"
+                        aria-label={`Edit ${plan.name}`}
                         onClick={() =>
                           setPlanForm({
                             isEdit: true,
                             key: plan.key,
+                            keyManuallyEdited: true,
+                            showKeyOverride: false,
                             name: plan.name,
                             description: plan.description || "",
                             tenantPlanType: plan.tenantPlanType,
@@ -793,10 +813,11 @@ function SubscriptionsHubContent() {
                       {!isCoreTier && (
                         <button
                           type="button"
+                          title="Delete Plan Tier"
+                          aria-label={`Delete ${plan.name}`}
                           disabled={deletingKey === plan.key}
                           onClick={() =>
                             setDeleteConfirm({
-                              type: "plan",
                               key: plan.key,
                               name: plan.name,
                             })
@@ -846,38 +867,19 @@ function SubscriptionsHubContent() {
           })}
         </div>
       ) : features.length === 0 ? (
-        <div className="rounded-[10px] border border-dashed border-galla-line bg-white p-10 text-center space-y-3">
+        <div className="rounded-[10px] border border-dashed border-galla-line bg-white p-10 text-center space-y-2">
           <p className="text-[14px] font-semibold text-galla-ink">
-            No Feature Add-Ons Registered Yet
+            No Add-Ons Configured Yet
           </p>
           <p className="text-[12.5px] text-galla-ink-soft max-w-md mx-auto">
-            When you build new optional features or paid add-ons for Galla shops,
-            register them here to set pricing, rollout stage, and per-salon toggles.
+            Platform add-ons are registered directly in the codebase and appear here for editing price and rollout status.
           </p>
-          <button
-            type="button"
-            onClick={() =>
-              setFeatureForm({
-                isEdit: false,
-                key: "",
-                name: "",
-                description: "",
-                category: "general",
-                accessType: "paid_addon",
-                defaultAddonPriceInr: "0",
-                billingCycle: "monthly",
-                rolloutStage: "beta",
-              })
-            }
-            className="inline-flex items-center gap-1.5 rounded-[6px] bg-galla-teal px-4 py-2 text-[12.5px] font-semibold text-white hover:bg-galla-teal/90 cursor-pointer"
-          >
-            <Plus className="h-4 w-4" />
-            Register First Feature / Add-On
-          </button>
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {features.map((feat) => (
+          {features.map((feat) => {
+            const isFreeAddon = (feat.defaultAddonPriceInr || 0) === 0;
+            return (
             <div
               key={feat.key}
               className="rounded-[10px] border border-galla-line bg-white p-5 space-y-3"
@@ -899,53 +901,36 @@ function SubscriptionsHubContent() {
                     </span>
                   </div>
                   <p className="font-mono text-[11px] text-galla-ink-soft mt-0.5">
-                    key: {feat.key} • {feat.category}
+                    {feat.key}
                   </p>
                 </div>
 
-                <div className="flex items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setFeatureForm({
-                        isEdit: true,
-                        key: feat.key,
-                        name: feat.name,
-                        description: feat.description || "",
-                        category: feat.category,
-                        accessType: feat.accessType,
-                        defaultAddonPriceInr: String(feat.defaultAddonPriceInr),
-                        billingCycle: feat.billingCycle,
-                        rolloutStage: feat.rolloutStage,
-                      })
-                    }
-                    className="rounded-[6px] border border-galla-line p-1.5 text-galla-ink-soft hover:bg-galla-paper cursor-pointer"
-                  >
-                    <Edit3 className="h-3.5 w-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    disabled={deletingKey === feat.key}
-                    onClick={() =>
-                      setDeleteConfirm({
-                        type: "feature",
-                        key: feat.key,
-                        name: feat.name,
-                      })
-                    }
-                    className="rounded-[6px] border border-galla-brick/30 bg-galla-brick-soft p-1.5 text-galla-brick hover:bg-galla-brick/15 cursor-pointer"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setFeatureForm({
+                      key: feat.key,
+                      name: feat.name,
+                      description: feat.description || "",
+                      pricingType: isFreeAddon ? "free" : "paid",
+                      defaultAddonPriceInr: String(feat.defaultAddonPriceInr),
+                      billingCycle: feat.billingCycle,
+                      rolloutStage: feat.rolloutStage,
+                    })
+                  }
+                  className="inline-flex items-center gap-1 rounded-[6px] border border-galla-line px-2.5 py-1.5 text-[12px] font-medium text-galla-ink-soft hover:bg-galla-paper cursor-pointer"
+                >
+                  <Edit3 className="h-3.5 w-3.5" />
+                  <span>Edit</span>
+                </button>
               </div>
 
               <p className="text-[12.5px] text-galla-ink-soft">{feat.description}</p>
 
               <div className="flex items-center justify-between pt-2 border-t border-galla-line text-[12px]">
                 <span className="font-mono font-semibold text-galla-ink">
-                  {feat.accessType === "core_all"
-                    ? "Core Included"
+                  {isFreeAddon
+                    ? "Free Add-On (₹0)"
                     : `₹${feat.defaultAddonPriceInr.toLocaleString("en-IN")} / ${feat.billingCycle}`}
                 </span>
                 <span className="text-galla-ink-soft">
@@ -955,68 +940,146 @@ function SubscriptionsHubContent() {
                 </span>
               </div>
             </div>
-          ))}
+            );
+          })}
         </div>
       )}
 
       {/* Upsert Plan Modal */}
       {planForm && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-galla-ink/50 p-4 backdrop-blur-xs">
-          <div className="w-full max-w-md max-h-[90dvh] flex flex-col rounded-[10px] bg-white border border-galla-line shadow-xl overflow-hidden">
+        <div
+          onClick={() => {
+            if (!savingCatalog) setPlanForm(null);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-galla-ink/50 p-4 backdrop-blur-xs"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md max-h-[90dvh] flex flex-col rounded-[10px] bg-white border border-galla-line shadow-xl overflow-hidden"
+          >
             <div className="flex items-center justify-between border-b border-galla-line px-5 py-4">
-              <h2 className="text-[16px] font-bold text-galla-ink">
-                {planForm.isEdit ? "Edit Plan Tier" : "Add Plan Tier"}
-              </h2>
+              <div>
+                <h2 className="text-[16px] font-bold text-galla-ink">
+                  {planForm.isEdit ? "Edit Plan Tier" : "Add Plan Tier"}
+                </h2>
+                {planForm.isEdit && (
+                  <p className="font-mono text-[11px] text-galla-ink-soft mt-0.5">
+                    System ID: {planForm.key} (locked)
+                  </p>
+                )}
+              </div>
               <button
                 type="button"
+                disabled={savingCatalog}
                 onClick={() => setPlanForm(null)}
-                className="rounded p-1 text-galla-ink-soft hover:bg-galla-paper"
+                className="rounded p-1 text-galla-ink-soft hover:bg-galla-paper cursor-pointer"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
-            <form onSubmit={handleSavePlan} className="overflow-y-auto p-5 space-y-3">
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-[11px] font-semibold uppercase text-galla-ink-soft mb-1">
-                    Plan Key
-                  </label>
-                  <input
-                    required
-                    readOnly={planForm.isEdit}
-                    value={planForm.key}
-                    onChange={(e) => setPlanForm({ ...planForm, key: e.target.value })}
-                    placeholder="e.g. monthly"
-                    className="w-full rounded-[6px] border border-galla-line bg-galla-paper px-3 py-2 font-mono text-[13px] text-galla-ink read-only:opacity-70"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-semibold uppercase text-galla-ink-soft mb-1">
-                    Display Name
-                  </label>
-                  <input
-                    required
-                    value={planForm.name}
-                    onChange={(e) => setPlanForm({ ...planForm, name: e.target.value })}
-                    className="w-full rounded-[6px] border border-galla-line bg-galla-paper px-3 py-2 text-[13px] text-galla-ink"
-                  />
-                </div>
+            <form onSubmit={handleSavePlan} className="overflow-y-auto p-5 space-y-3.5">
+              <div>
+                <FieldLabel
+                  label="Plan Name"
+                  htmlFor="hq-plan-name"
+                  required
+                  details="Friendly plan name shown when adding or recharging a salon (for example: Monthly, Half Yearly, Yearly). An internal key ID is created automatically from this name."
+                />
+                <input
+                  id="hq-plan-name"
+                  required
+                  value={planForm.name}
+                  placeholder="e.g. Half Yearly"
+                  onChange={(e) => {
+                    const nextName = e.target.value;
+                    setPlanForm({
+                      ...planForm,
+                      name: nextName,
+                      key:
+                        !planForm.isEdit && !planForm.keyManuallyEdited
+                          ? generatePlanKeySlug(nextName)
+                          : planForm.key,
+                    });
+                  }}
+                  className="w-full rounded-[6px] border border-galla-line bg-galla-paper px-3 py-2 text-[13px] text-galla-ink focus:border-galla-teal focus:outline-none"
+                />
+
+                {!planForm.isEdit && (
+                  <div className="mt-1.5 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2 text-[11px] text-galla-ink-soft">
+                      <FieldLabel
+                        label={
+                          <span className="normal-case font-medium">
+                            Auto ID:{" "}
+                            <span className="font-mono font-semibold text-galla-ink">
+                              {planForm.key || "auto_from_name"}
+                            </span>
+                          </span>
+                        }
+                        htmlFor="hq-plan-key"
+                        details="Internal database key generated from Plan Name (lowercase + underscores, like half_yearly). Existing salons stay safely linked to this ID even if you rename the Plan Name later."
+                        className="text-[11px] text-galla-ink-soft"
+                      />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPlanForm({
+                            ...planForm,
+                            showKeyOverride: !planForm.showKeyOverride,
+                          })
+                        }
+                        className="text-[11px] font-semibold text-galla-teal hover:underline cursor-pointer shrink-0"
+                      >
+                        {planForm.showKeyOverride ? "Hide ID" : "Customize ID"}
+                      </button>
+                    </div>
+                    {planForm.showKeyOverride && (
+                      <input
+                        id="hq-plan-key"
+                        required
+                        value={planForm.key}
+                        onChange={(e) =>
+                          setPlanForm({
+                            ...planForm,
+                            keyManuallyEdited: true,
+                            key: generatePlanKeySlug(e.target.value),
+                          })
+                        }
+                        placeholder="e.g. half_yearly"
+                        className="w-full rounded-[6px] border border-galla-line bg-white px-3 py-1.5 font-mono text-[12px] text-galla-ink focus:border-galla-teal focus:outline-none"
+                      />
+                    )}
+                  </div>
+                )}
               </div>
-              <input
-                type="text"
-                value={planForm.description}
-                onChange={(e) =>
-                  setPlanForm({ ...planForm, description: e.target.value })
-                }
-                placeholder="Short description (optional)"
-                className="w-full rounded-[6px] border border-galla-line bg-galla-paper px-3 py-2 text-[12.5px]"
-              />
+
+              <div>
+                <FieldLabel
+                  label="Description (Optional)"
+                  htmlFor="hq-plan-desc"
+                  details="Short note for your internal team explaining when to pitch or use this tier."
+                />
+                <input
+                  id="hq-plan-desc"
+                  type="text"
+                  value={planForm.description}
+                  onChange={(e) =>
+                    setPlanForm({ ...planForm, description: e.target.value })
+                  }
+                  placeholder="Short description (optional)"
+                  className="w-full rounded-[6px] border border-galla-line bg-galla-paper px-3 py-2 text-[12.5px] focus:border-galla-teal focus:outline-none"
+                />
+              </div>
+
               <div className="grid grid-cols-3 gap-2">
                 <div>
-                  <label className="block text-[11px] font-semibold uppercase text-galla-ink-soft mb-1">
-                    Tier Type
-                  </label>
+                  <FieldLabel
+                    label="Plan Type"
+                    htmlFor="hq-plan-type"
+                    details="Trial gives a free starter window; Paid is a normal renewable subscription; Lifetime never expires."
+                  />
                   <select
+                    id="hq-plan-type"
                     value={planForm.tenantPlanType}
                     onChange={(e) =>
                       setPlanForm({
@@ -1032,24 +1095,30 @@ function SubscriptionsHubContent() {
                   </select>
                 </div>
                 <div>
-                  <label className="block text-[11px] font-semibold uppercase text-galla-ink-soft mb-1">
-                    Days
-                  </label>
+                  <FieldLabel
+                    label="Days"
+                    htmlFor="hq-plan-days"
+                    details="How many days are added to the salon's plan when this tier is applied. Disabled for Lifetime plans."
+                  />
                   <input
+                    id="hq-plan-days"
                     type="number"
                     disabled={planForm.tenantPlanType === "lifetime"}
                     value={planForm.durationDays}
                     onChange={(e) =>
                       setPlanForm({ ...planForm, durationDays: e.target.value })
                     }
-                    className="w-full rounded-[6px] border border-galla-line bg-white px-2.5 py-2 font-mono text-[13px]"
+                    className="w-full rounded-[6px] border border-galla-line bg-white px-2.5 py-2 font-mono text-[13px] disabled:opacity-60"
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-semibold uppercase text-galla-ink-soft mb-1">
-                    Price (₹)
-                  </label>
+                  <FieldLabel
+                    label="Price (₹)"
+                    htmlFor="hq-plan-price"
+                    details="Default base plan fee suggested during onboarding or recharge. You can still override it per salon."
+                  />
                   <input
+                    id="hq-plan-price"
                     type="number"
                     min={0}
                     required
@@ -1063,16 +1132,18 @@ function SubscriptionsHubContent() {
               </div>
               {features.length > 0 && (
                 <div>
-                  <p className="text-[11px] font-semibold uppercase text-galla-ink-soft mb-1.5">
-                    Bundled Features
-                  </p>
+                  <FieldLabel
+                    label="Bundled Add-Ons (Optional)"
+                    details="Any add-on ticked here is automatically turned on whenever a salon receives this plan tier."
+                    className="text-[11px] font-semibold uppercase text-galla-ink-soft mb-1.5"
+                  />
                   <div className="space-y-1.5 max-h-36 overflow-y-auto rounded-[6px] border border-galla-line bg-galla-paper p-2.5">
                     {features.map((f) => {
                       const checked = planForm.bundledFeatures.includes(f.key);
                       return (
                         <label
                           key={f.key}
-                          className="flex items-center gap-2 text-[12px] text-galla-ink cursor-pointer"
+                          className="flex items-center gap-2 text-[12px] text-galla-ink cursor-pointer select-none"
                         >
                           <input
                             type="checkbox"
@@ -1092,18 +1163,30 @@ function SubscriptionsHubContent() {
                   </div>
                 </div>
               )}
+              <label className="flex items-center gap-2 text-[12px] font-medium text-galla-ink cursor-pointer select-none pt-0.5">
+                <input
+                  type="checkbox"
+                  checked={planForm.isActive}
+                  onChange={(e) =>
+                    setPlanForm({ ...planForm, isActive: e.target.checked })
+                  }
+                  className="accent-galla-teal h-3.5 w-3.5"
+                />
+                <span>Show this tier in Recharge &amp; Provision selectors</span>
+              </label>
               <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"
+                  disabled={savingCatalog}
                   onClick={() => setPlanForm(null)}
-                  className="rounded-[6px] border border-galla-line px-4 py-2 text-[12.5px]"
+                  className="rounded-[6px] border border-galla-line px-4 py-2 text-[12.5px] cursor-pointer hover:bg-galla-paper"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  disabled={savingCatalog}
-                  className="rounded-[6px] bg-galla-teal px-4 py-2 text-[12.5px] font-semibold text-white cursor-pointer"
+                  disabled={savingCatalog || !planForm.key.trim()}
+                  className="rounded-[6px] bg-galla-teal px-4 py-2 text-[12.5px] font-semibold text-white cursor-pointer disabled:opacity-50"
                 >
                   {savingCatalog ? "Saving..." : "Save Plan"}
                 </button>
@@ -1113,87 +1196,110 @@ function SubscriptionsHubContent() {
         </div>
       )}
 
-      {/* Upsert Feature Modal */}
+      {/* Edit Add-On Modal */}
       {featureForm && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-galla-ink/50 p-4 backdrop-blur-xs">
-          <div className="w-full max-w-md max-h-[90dvh] flex flex-col rounded-[10px] bg-white border border-galla-line shadow-xl overflow-hidden">
+        <div
+          onClick={() => {
+            if (!savingCatalog) setFeatureForm(null);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-galla-ink/50 p-4 backdrop-blur-xs"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md max-h-[90dvh] flex flex-col rounded-[10px] bg-white border border-galla-line shadow-xl overflow-hidden"
+          >
             <div className="flex items-center justify-between border-b border-galla-line px-5 py-4">
-              <h2 className="text-[16px] font-bold text-galla-ink">
-                {featureForm.isEdit ? "Edit Feature Module" : "Register Feature Module"}
-              </h2>
+              <div>
+                <h2 className="text-[16px] font-bold text-galla-ink">
+                  Edit Add-On Details
+                </h2>
+                <p className="font-mono text-[11px] text-galla-ink-soft mt-0.5">
+                  System ID: {featureForm.key} (code-managed)
+                </p>
+              </div>
               <button
                 type="button"
+                disabled={savingCatalog}
                 onClick={() => setFeatureForm(null)}
-                className="rounded p-1 text-galla-ink-soft hover:bg-galla-paper"
+                className="rounded p-1 text-galla-ink-soft hover:bg-galla-paper cursor-pointer"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
-            <form onSubmit={handleSaveFeature} className="overflow-y-auto p-5 space-y-3">
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-[11px] font-semibold uppercase text-galla-ink-soft mb-1">
-                    Feature Key
-                  </label>
-                  <input
-                    required
-                    readOnly={featureForm.isEdit}
-                    value={featureForm.key}
-                    onChange={(e) =>
-                      setFeatureForm({ ...featureForm, key: e.target.value })
-                    }
-                    placeholder="custom_feature_key"
-                    className="w-full rounded-[6px] border border-galla-line bg-galla-paper px-3 py-2 font-mono text-[12.5px] read-only:opacity-70"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-semibold uppercase text-galla-ink-soft mb-1">
-                    Display Name
-                  </label>
-                  <input
-                    required
-                    value={featureForm.name}
-                    onChange={(e) =>
-                      setFeatureForm({ ...featureForm, name: e.target.value })
-                    }
-                    className="w-full rounded-[6px] border border-galla-line bg-galla-paper px-3 py-2 text-[13px]"
-                  />
-                </div>
+            <form onSubmit={handleSaveFeature} className="overflow-y-auto p-5 space-y-3.5">
+              <div>
+                <FieldLabel
+                  label="Display Name"
+                  htmlFor="hq-addon-name"
+                  required
+                  details="Name shown in Provisioning, Salon Details, and Feature Add-Ons."
+                />
+                <input
+                  id="hq-addon-name"
+                  required
+                  value={featureForm.name}
+                  onChange={(e) =>
+                    setFeatureForm({ ...featureForm, name: e.target.value })
+                  }
+                  className="w-full rounded-[6px] border border-galla-line bg-galla-paper px-3 py-2 text-[13px] focus:border-galla-teal focus:outline-none"
+                />
               </div>
-              <textarea
-                rows={2}
-                value={featureForm.description}
-                onChange={(e) =>
-                  setFeatureForm({ ...featureForm, description: e.target.value })
-                }
-                placeholder="Short feature description..."
-                className="w-full rounded-[6px] border border-galla-line bg-galla-paper p-2.5 text-[12.5px]"
-              />
+              <div>
+                <FieldLabel
+                  label="Description"
+                  htmlFor="hq-addon-desc"
+                  details="Short summary of what this add-on unlocks for the salon."
+                />
+                <textarea
+                  id="hq-addon-desc"
+                  rows={2}
+                  value={featureForm.description}
+                  onChange={(e) =>
+                    setFeatureForm({ ...featureForm, description: e.target.value })
+                  }
+                  placeholder="Short description..."
+                  className="w-full rounded-[6px] border border-galla-line bg-galla-paper p-2.5 text-[12.5px] focus:border-galla-teal focus:outline-none"
+                />
+              </div>
               <div className="grid grid-cols-2 gap-2.5">
                 <div>
-                  <label className="block text-[11px] font-semibold uppercase text-galla-ink-soft mb-1">
-                    Access Model
-                  </label>
+                  <FieldLabel
+                    label="Pricing Type"
+                    htmlFor="hq-addon-pricing-type"
+                    details="Free Add-Ons cost ₹0; Paid Add-Ons suggest their default price when added at provisioning or mid-plan."
+                  />
                   <select
-                    value={featureForm.accessType}
-                    onChange={(e) =>
+                    id="hq-addon-pricing-type"
+                    value={featureForm.pricingType}
+                    onChange={(e) => {
+                      const nextType = e.target.value as "free" | "paid";
                       setFeatureForm({
                         ...featureForm,
-                        accessType: e.target.value as FeatureRow["accessType"],
-                      })
-                    }
+                        pricingType: nextType,
+                        defaultAddonPriceInr:
+                          nextType === "free" ? "0" : featureForm.defaultAddonPriceInr,
+                        billingCycle:
+                          nextType === "free"
+                            ? "included"
+                            : featureForm.billingCycle === "included"
+                              ? "yearly"
+                              : featureForm.billingCycle,
+                      });
+                    }}
                     className="w-full rounded-[6px] border border-galla-line bg-white px-2.5 py-2 text-[12.5px]"
                   >
-                    <option value="paid_addon">Paid Add-On</option>
-                    <option value="plan_bundled">Plan Bundled</option>
-                    <option value="core_all">Core (All Shops)</option>
+                    <option value="free">Free Add-On (₹0)</option>
+                    <option value="paid">Paid Add-On</option>
                   </select>
                 </div>
                 <div>
-                  <label className="block text-[11px] font-semibold uppercase text-galla-ink-soft mb-1">
-                    Rollout Stage
-                  </label>
+                  <FieldLabel
+                    label="Status"
+                    htmlFor="hq-addon-status"
+                    details="Live is active for salons; Beta is marked experimental; Disabled temporarily hides access for everyone."
+                  />
                   <select
+                    id="hq-addon-status"
                     value={featureForm.rolloutStage}
                     onChange={(e) =>
                       setFeatureForm({
@@ -1209,69 +1315,59 @@ function SubscriptionsHubContent() {
                   </select>
                 </div>
                 <div>
-                  <label className="block text-[11px] font-semibold uppercase text-galla-ink-soft mb-1">
-                    Add-On Price (₹)
-                  </label>
+                  <FieldLabel
+                    label="Default Price (₹)"
+                    htmlFor="hq-addon-price"
+                    details="Default fee suggested for this add-on. Mid-plan activations still let you type any custom negotiated price."
+                  />
                   <input
+                    id="hq-addon-price"
                     type="number"
                     min={0}
-                    value={featureForm.defaultAddonPriceInr}
+                    disabled={featureForm.pricingType === "free"}
+                    value={featureForm.pricingType === "free" ? "0" : featureForm.defaultAddonPriceInr}
                     onChange={(e) =>
                       setFeatureForm({
                         ...featureForm,
                         defaultAddonPriceInr: e.target.value,
                       })
                     }
-                    className="w-full rounded-[6px] border border-galla-line bg-white px-2.5 py-2 font-mono text-[13px]"
+                    className="w-full rounded-[6px] border border-galla-line bg-white px-2.5 py-2 font-mono text-[13px] disabled:opacity-60"
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-semibold uppercase text-galla-ink-soft mb-1">
-                    Billing Cycle
-                  </label>
+                  <FieldLabel
+                    label="Billing Cycle"
+                    htmlFor="hq-addon-cycle"
+                    details="Determines how this add-on's price adds onto base recharges (Yearly is added once per year, Monthly scales with days)."
+                  />
                   <select
-                    value={featureForm.billingCycle}
+                    id="hq-addon-cycle"
+                    disabled={featureForm.pricingType === "free"}
+                    value={featureForm.pricingType === "free" ? "included" : featureForm.billingCycle}
                     onChange={(e) =>
                       setFeatureForm({
                         ...featureForm,
                         billingCycle: e.target.value as FeatureRow["billingCycle"],
                       })
                     }
-                    className="w-full rounded-[6px] border border-galla-line bg-white px-2.5 py-2 text-[12.5px]"
+                    className="w-full rounded-[6px] border border-galla-line bg-white px-2.5 py-2 text-[12.5px] disabled:opacity-60"
                   >
-                    <option value="monthly">Monthly</option>
                     <option value="yearly">Yearly</option>
+                    <option value="monthly">Monthly</option>
                     <option value="one_time">One Time</option>
-                    <option value="included">Included</option>
-                  </select>
-                </div>
-                <div className="col-span-2">
-                  <label className="block text-[11px] font-semibold uppercase text-galla-ink-soft mb-1">
-                    Category
-                  </label>
-                  <select
-                    value={featureForm.category}
-                    onChange={(e) =>
-                      setFeatureForm({
-                        ...featureForm,
-                        category: e.target.value as FeatureRow["category"],
-                      })
-                    }
-                    className="w-full rounded-[6px] border border-galla-line bg-white px-2.5 py-2 text-[12.5px]"
-                  >
-                    <option value="general">General</option>
-                    <option value="operations">Operations</option>
-                    <option value="analytics">Analytics</option>
-                    <option value="automation">Automation</option>
-                    <option value="branding">Branding</option>
+                    {featureForm.pricingType === "free" && (
+                      <option value="included">Free</option>
+                    )}
                   </select>
                 </div>
               </div>
               <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"
+                  disabled={savingCatalog}
                   onClick={() => setFeatureForm(null)}
-                  className="rounded-[6px] border border-galla-line px-4 py-2 text-[12.5px]"
+                  className="rounded-[6px] border border-galla-line px-4 py-2 text-[12.5px] cursor-pointer hover:bg-galla-paper"
                 >
                   Cancel
                 </button>
@@ -1280,7 +1376,7 @@ function SubscriptionsHubContent() {
                   disabled={savingCatalog}
                   className="rounded-[6px] bg-galla-teal px-4 py-2 text-[12.5px] font-semibold text-white cursor-pointer"
                 >
-                  {savingCatalog ? "Saving..." : "Save Feature"}
+                  {savingCatalog ? "Saving..." : "Save Add-On"}
                 </button>
               </div>
             </form>
@@ -1334,12 +1430,10 @@ function SubscriptionsHubContent() {
             onClick={(e) => e.stopPropagation()}
           >
             <h2 className="text-[16px] font-bold text-galla-ink">
-              Delete {deleteConfirm.type === "plan" ? "Plan Tier" : "Feature Module"}?
+              Delete Plan Tier?
             </h2>
             <p className="text-[12.5px] text-galla-ink-soft leading-relaxed">
-              {deleteConfirm.type === "feature"
-                ? `Removing "${deleteConfirm.name}" will immediately strip it from all plans and disable it across all salons.`
-                : `Deleting "${deleteConfirm.name}" permanently removes this tier from the catalog.`}
+              Deleting &ldquo;{deleteConfirm.name}&rdquo; permanently removes this tier from the catalog.
             </p>
             <div className="flex justify-end gap-2 pt-1">
               <button
@@ -1355,11 +1449,7 @@ function SubscriptionsHubContent() {
                 onClick={async () => {
                   const target = deleteConfirm;
                   setDeleteConfirm(null);
-                  if (target.type === "plan") {
-                    await handleDeletePlan(target.key, target.name);
-                  } else {
-                    await handleDeleteFeature(target.key, target.name);
-                  }
+                  await handleDeletePlan(target.key, target.name);
                 }}
                 className="rounded-[6px] bg-galla-brick px-3.5 py-1.5 text-[12.5px] font-semibold text-white hover:bg-galla-brick/90 cursor-pointer disabled:opacity-60"
               >

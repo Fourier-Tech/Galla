@@ -18,12 +18,16 @@ import {
   ReceiptIndianRupee,
   MessageSquare,
   Send,
+  Trash2,
+  ShieldAlert,
 } from "lucide-react";
 import type { DocumentKind } from "@/components/hq/modals/salon-document-generator-modal";
-import Link from "next/link";
+import { useUiLayer } from "@/lib/ui/layer-stack";
+import { FieldLabel } from "@/components/hq/field-label";
 import { extractGooglePlaceIdOrUrl } from "@/lib/utils";
 import {
   getSalonDetailsAction,
+  hardDeleteExpiredTenantAction,
   saveTenantWhatsappConfigAction,
   testTenantWhatsappConfigAction,
   toggleTenantFeatureAction,
@@ -70,6 +74,8 @@ interface SalonDetails {
     planType: string;
     planKey: string;
     planExpiresAt: string | null;
+    expiredDays?: number | null;
+    isEligibleForHardDelete?: boolean;
     currency: string;
     createdAt: string;
     ownerEmail: string;
@@ -85,6 +91,11 @@ interface SalonDetails {
       hasToken: boolean;
       connectedAt: string | null;
     };
+  };
+  usageCounts?: {
+    ordersCount: number;
+    productsCount: number;
+    servicesCount: number;
   };
   featuresCatalog: FeatureCatalogRow[];
   resolvedFeatures: Record<string, ResolvedFeatureEntry>;
@@ -188,6 +199,22 @@ export function SalonDetailsDrawer({
   const [waTestPhone, setWaTestPhone] = useState("");
   const [waSaving, setWaSaving] = useState(false);
   const [waTesting, setWaTesting] = useState(false);
+  const [hardDeleteOpen, setHardDeleteOpen] = useState(false);
+  const [hardDeleteConfirmText, setHardDeleteConfirmText] = useState("");
+  const [hardDeleting, setHardDeleting] = useState(false);
+
+  useUiLayer(Boolean(tenantId), onClose, {
+    disabled: hardDeleting || unlocking || togglingKey !== null,
+  });
+  useUiLayer(Boolean(tenantId) && hardDeleteOpen, () => {
+    setHardDeleteOpen(false);
+    setHardDeleteConfirmText("");
+  }, {
+    disabled: hardDeleting,
+  });
+  useUiLayer(Boolean(tenantId) && Boolean(billingKey), () => setBillingKey(null), {
+    disabled: togglingKey !== null,
+  });
 
   const loadDetails = useCallback(async (id: string) => {
     setLoading(true);
@@ -223,8 +250,12 @@ export function SalonDetailsDrawer({
       setDetails(null);
       setActiveTab("overview");
       setBillingKey(null);
+      setHardDeleteOpen(false);
+      setHardDeleteConfirmText("");
       return;
     }
+    setHardDeleteOpen(false);
+    setHardDeleteConfirmText("");
     loadDetails(tenantId);
   }, [tenantId, loadDetails]);
 
@@ -247,8 +278,8 @@ export function SalonDetailsDrawer({
   };
 
   const handleFeatureSwitch = async (feat: FeatureCatalogRow, nextEnabled: boolean) => {
-    // If enabling a paid add-on, open inline charge confirm unless already open
-    if (nextEnabled && feat.accessType === "paid_addon" && billingKey !== feat.key) {
+    // When adding an add-on mid-plan onto an existing store, confirm remaining plan duration & decided price
+    if (nextEnabled && billingKey !== feat.key) {
       setBillingKey(feat.key);
       setAddonChargeAmt(String(feat.defaultAddonPriceInr || 0));
       setAddonChargeMode(feat.defaultAddonPriceInr > 0 ? "upi" : "complimentary");
@@ -266,7 +297,12 @@ export function SalonDetailsDrawer({
         tenantId,
         featureKey: feat.key,
         enabled: nextEnabled,
-        source: feat.accessType === "plan_bundled" ? "plan" : "addon",
+        source:
+          typeof chargeNum === "number" && chargeNum > 0
+            ? "addon"
+            : feat.defaultAddonPriceInr > 0
+              ? "addon"
+              : "promo",
         priceOverrideInr:
           typeof chargeNum === "number" && !Number.isNaN(chargeNum)
             ? chargeNum
@@ -276,6 +312,7 @@ export function SalonDetailsDrawer({
             ? chargeNum
             : null,
         paymentMode: billingKey === feat.key ? addonChargeMode : null,
+        expiresAt: details?.salon.planExpiresAt || null,
         note: addonNote.trim() || null,
       });
 
@@ -293,6 +330,30 @@ export function SalonDetailsDrawer({
       onToast("Network error toggling feature.", "error");
     } finally {
       setTogglingKey(null);
+    }
+  };
+
+  const handleHardDelete = async () => {
+    if (!tenantId || !details) return;
+    setHardDeleting(true);
+    try {
+      const res = await hardDeleteExpiredTenantAction({
+        tenantId,
+        confirmationText: hardDeleteConfirmText,
+      });
+      if (res.success) {
+        onToast(
+          `Permanently deleted "${res.deletedSalonName || details.salon.name}" and all its data.`,
+        );
+        onMutated?.();
+        onClose();
+      } else {
+        onToast(res.error || "Unable to permanently delete salon.", "error");
+      }
+    } catch {
+      onToast("Network error deleting salon.", "error");
+    } finally {
+      setHardDeleting(false);
     }
   };
 
@@ -500,8 +561,134 @@ export function SalonDetailsDrawer({
                       )}
                     </dd>
                   </div>
+                  <div className="sm:col-span-2">
+                    <dt className="text-galla-ink-soft text-[11px]">Active Add-Ons</dt>
+                    <dd className="mt-1 flex flex-wrap gap-1.5">
+                      {details.featuresCatalog.filter(
+                        (f) => details.resolvedFeatures[f.key]?.enabled,
+                      ).length === 0 ? (
+                        <span className="text-[12px] text-galla-ink-soft">
+                          Base Plan Only (No Add-Ons)
+                        </span>
+                      ) : (
+                        details.featuresCatalog
+                          .filter((f) => details.resolvedFeatures[f.key]?.enabled)
+                          .map((f) => (
+                            <span
+                              key={f.key}
+                              className="inline-flex items-center rounded-full bg-galla-sage-soft px-2.5 py-0.5 text-[11px] font-semibold text-galla-sage"
+                            >
+                              {f.name}
+                            </span>
+                          ))
+                      )}
+                    </dd>
+                  </div>
                 </dl>
               </div>
+
+              {details.usageCounts && (
+                <div className="grid grid-cols-3 gap-2.5">
+                  {[
+                    { label: "Orders", val: details.usageCounts.ordersCount },
+                    { label: "Products", val: details.usageCounts.productsCount },
+                    { label: "Services", val: details.usageCounts.servicesCount },
+                  ].map((stat) => (
+                    <div
+                      key={stat.label}
+                      className="rounded-[8px] border border-galla-line bg-white p-3 text-center"
+                    >
+                      <div className="text-[18px] font-bold font-mono text-galla-ink">
+                        {stat.val.toLocaleString("en-IN")}
+                      </div>
+                      <div className="text-[11px] font-medium text-galla-ink-soft mt-0.5">
+                        {stat.label}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* Data Retention & Permanent Hard Delete (Strict 30+ Days Expired Guard) */}
+              {details.salon.isEligibleForHardDelete ? (
+                <div className="rounded-[8px] border border-red-300 bg-red-50/70 p-4 space-y-3">
+                  <div className="flex items-start gap-2.5">
+                    <ShieldAlert className="h-4 w-4 text-red-700 shrink-0 mt-0.5" />
+                    <div className="min-w-0">
+                      <h4 className="text-[13px] font-bold text-red-900">
+                        Expired {details.salon.expiredDays}+ Days Ago — Eligible for Permanent Purge
+                      </h4>
+                      <p className="text-[11.5px] text-red-800 mt-0.5 leading-relaxed">
+                        Data is never auto-deleted. Since this suspended salon has passed the
+                        30-day retention window, HQ can permanently erase all orders,
+                        customers, inventory, accounts, and history.
+                      </p>
+                    </div>
+                  </div>
+
+                  {!hardDeleteOpen ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setHardDeleteConfirmText("");
+                        setHardDeleteOpen(true);
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-[6px] bg-red-600 px-3 py-2 text-[12px] font-semibold text-white hover:bg-red-700 cursor-pointer"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      Hard Delete All Salon Data
+                    </button>
+                  ) : (
+                    <div className="rounded-[6px] border border-red-300 bg-white p-3 space-y-2.5">
+                      <p className="text-[11.5px] font-medium text-red-900">
+                        Type <span className="font-mono font-bold">{details.salon.name}</span>
+                        {details.salon.tenantCode
+                          ? <> or <span className="font-mono font-bold">{details.salon.tenantCode}</span></>
+                          : null}{" "}
+                        to permanently delete everything:
+                      </p>
+                      <input
+                        type="text"
+                        value={hardDeleteConfirmText}
+                        onChange={(e) => setHardDeleteConfirmText(e.target.value)}
+                        placeholder={details.salon.name}
+                        className="w-full rounded-[6px] border border-red-300 px-2.5 py-1.5 text-[12.5px] text-galla-ink focus:border-red-600 focus:outline-none"
+                      />
+                      <div className="flex justify-end gap-2">
+                        <button
+                          type="button"
+                          disabled={hardDeleting}
+                          onClick={() => {
+                            setHardDeleteOpen(false);
+                            setHardDeleteConfirmText("");
+                          }}
+                          className="rounded-[5px] border border-galla-line px-2.5 py-1 text-[11.5px] font-medium text-galla-ink-soft cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          disabled={hardDeleting || !hardDeleteConfirmText.trim()}
+                          onClick={handleHardDelete}
+                          className="inline-flex items-center gap-1 rounded-[5px] bg-red-600 px-3 py-1 text-[11.5px] font-semibold text-white hover:bg-red-700 disabled:opacity-50 cursor-pointer"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                          {hardDeleting ? "Deleting All Data..." : "Confirm Permanent Delete"}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              ) : details.salon.status === "suspended" &&
+                details.salon.planType !== "lifetime" ? (
+                <div className="rounded-[8px] border border-galla-line bg-galla-paper/70 px-3.5 py-2.5 text-[11.5px] text-galla-ink-soft">
+                  <strong className="text-galla-ink">Data Safely Retained:</strong> Accounts are
+                  never auto-deleted. Manual hard-delete unlocks 30 days after expiry
+                  {typeof details.salon.expiredDays === "number"
+                    ? ` (${Math.max(0, 30 - details.salon.expiredDays)} day(s) remaining).`
+                    : "."}
+                </div>
+              ) : null}
 
               {/* Action Strip */}
               <div className="grid grid-cols-2 gap-2">
@@ -590,32 +777,32 @@ export function SalonDetailsDrawer({
 
           {details && !loading && activeTab === "features" && (
             <div className="space-y-3">
-              <p className="text-[12px] text-galla-ink-soft">
-                Toggle optional add-ons or beta features for{" "}
-                <strong className="text-galla-ink">{details.salon.name}</strong>.
-                Changes sync to the salon dashboard immediately.
-              </p>
+              <div className="rounded-[8px] border border-galla-line bg-galla-paper/70 p-3 text-[12px] text-galla-ink-soft leading-relaxed">
+                Add-ons enabled on an existing salon run strictly for the{" "}
+                <strong className="text-galla-ink">
+                  remaining duration of its current plan
+                </strong>{" "}
+                (until{" "}
+                <strong className="text-galla-ink">
+                  {formatShortDate(details.salon.planExpiresAt)}
+                </strong>
+                ) at your decided price.
+              </div>
 
               {details.featuresCatalog.length === 0 ? (
-                <div className="rounded-[8px] border border-dashed border-galla-line bg-galla-paper/50 p-5 text-center space-y-2">
+                <div className="rounded-[8px] border border-dashed border-galla-line bg-galla-paper/50 p-5 text-center">
                   <p className="text-[12.5px] text-galla-ink-soft">
-                    No feature toggles or paid add-ons registered yet.
+                    No add-ons registered yet.
                   </p>
-                  <Link
-                    href="/subscriptions?tab=features"
-                    className="inline-block text-[12px] font-semibold text-galla-teal hover:underline"
-                  >
-                    + Register Add-Ons in Subscriptions →
-                  </Link>
                 </div>
               ) : null}
 
               {details.featuresCatalog.map((feat) => {
                 const state = details.resolvedFeatures[feat.key];
                 const isEnabled = Boolean(state?.enabled);
-                const isCore = feat.accessType === "core_all";
                 const busy = togglingKey === feat.key;
                 const showBillingPrompt = billingKey === feat.key;
+                const isFreeAddon = (feat.defaultAddonPriceInr || 0) === 0;
 
                 return (
                   <div
@@ -628,12 +815,16 @@ export function SalonDetailsDrawer({
                           <span className="text-[13px] font-bold text-galla-ink">
                             {feat.name}
                           </span>
-                          <span className="rounded bg-galla-paper border border-galla-line px-1.5 py-0.2 font-mono text-[10.5px] text-galla-ink-soft">
-                            {feat.accessType === "core_all"
-                              ? "Core"
-                              : feat.accessType === "plan_bundled"
-                                ? "Plan Bundled"
-                                : `₹${feat.defaultAddonPriceInr}/${feat.billingCycle}`}
+                          <span
+                            className={`rounded px-1.5 py-0.2 font-mono text-[10.5px] font-semibold ${
+                              isFreeAddon
+                                ? "bg-galla-sage-soft text-galla-sage"
+                                : "bg-galla-paper border border-galla-line text-galla-ink-soft"
+                            }`}
+                          >
+                            {isFreeAddon
+                              ? "Free Add-On"
+                              : `₹${feat.defaultAddonPriceInr.toLocaleString("en-IN")}/${feat.billingCycle === "yearly" ? "yr" : feat.billingCycle === "monthly" ? "mo" : feat.billingCycle}`}
                           </span>
                           {feat.rolloutStage === "beta" && (
                             <span className="rounded bg-galla-brass-soft px-1.5 py-0.2 text-[10px] font-semibold text-galla-brass uppercase">
@@ -644,11 +835,19 @@ export function SalonDetailsDrawer({
                         <p className="text-[11.5px] text-galla-ink-soft mt-1">
                           {feat.description}
                         </p>
+                        {isEnabled && (
+                          <p className="text-[11px] font-medium text-galla-teal mt-1">
+                            Active until {formatShortDate(state?.expiresAt || details.salon.planExpiresAt)}
+                            {typeof state?.priceOverrideInr === "number"
+                              ? ` · Decided fee: ₹${state.priceOverrideInr.toLocaleString("en-IN")}`
+                              : ""}
+                          </p>
+                        )}
                       </div>
 
                       <button
                         type="button"
-                        disabled={isCore || busy}
+                        disabled={busy}
                         onClick={() => handleFeatureSwitch(feat, !isEnabled)}
                         aria-label={`Toggle ${feat.name}`}
                         className={`relative inline-flex h-6 w-11 shrink-0 rounded-full border-2 border-transparent transition-colors cursor-pointer disabled:opacity-50 ${
@@ -665,9 +864,14 @@ export function SalonDetailsDrawer({
 
                     {showBillingPrompt && (
                       <div className="rounded-[6px] border border-galla-line bg-galla-paper p-3 space-y-2.5">
-                        <p className="text-[11.5px] font-semibold text-galla-ink">
-                          Record Add-On Fee (₹)
-                        </p>
+                        <div className="flex items-center justify-between gap-2">
+                          <p className="text-[11.5px] font-semibold text-galla-ink">
+                            Decided Fee (₹) for Remaining Plan
+                          </p>
+                          <span className="text-[10.5px] font-mono text-galla-teal font-semibold">
+                            Until {formatShortDate(details.salon.planExpiresAt)}
+                          </span>
+                        </div>
                         <div className="grid grid-cols-2 gap-2">
                           <input
                             type="number"
@@ -694,7 +898,7 @@ export function SalonDetailsDrawer({
                             <option value="bank_transfer">Bank</option>
                             <option value="card">Card</option>
                             <option value="cash">Cash</option>
-                            <option value="complimentary">Free / Promo</option>
+                            <option value="complimentary">Free / Included</option>
                           </select>
                         </div>
                         <input
@@ -718,7 +922,7 @@ export function SalonDetailsDrawer({
                             onClick={() => handleFeatureSwitch(feat, true)}
                             className="rounded-[5px] bg-galla-teal px-3 py-1 text-[11.5px] font-semibold text-white hover:bg-galla-teal/90 cursor-pointer"
                           >
-                            {busy ? "Saving..." : "Enable Add-On"}
+                            {busy ? "Saving..." : "Activate Add-On"}
                           </button>
                         </div>
                       </div>
@@ -761,10 +965,14 @@ export function SalonDetailsDrawer({
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   <div>
-                    <label className="block text-[10.5px] font-semibold uppercase tracking-wide text-galla-ink-soft mb-1">
-                      WABA ID
-                    </label>
+                    <FieldLabel
+                      label="WABA ID"
+                      htmlFor="wa-waba-id"
+                      details="WhatsApp Business Account ID from Meta Business Suite → WhatsApp Accounts."
+                      className="block text-[10.5px] font-semibold uppercase tracking-wide text-galla-ink-soft mb-1"
+                    />
                     <input
+                      id="wa-waba-id"
                       type="text"
                       value={waWabaId}
                       onChange={(e) => setWaWabaId(e.target.value)}
@@ -773,10 +981,14 @@ export function SalonDetailsDrawer({
                     />
                   </div>
                   <div>
-                    <label className="block text-[10.5px] font-semibold uppercase tracking-wide text-galla-ink-soft mb-1">
-                      Phone Number ID
-                    </label>
+                    <FieldLabel
+                      label="Phone Number ID"
+                      htmlFor="wa-phone-id"
+                      details="Numeric Phone Number ID in Meta WhatsApp Manager API Setup (used to send offers directly from this salon's number)."
+                      className="block text-[10.5px] font-semibold uppercase tracking-wide text-galla-ink-soft mb-1"
+                    />
                     <input
+                      id="wa-phone-id"
                       type="text"
                       value={waPhoneNumberId}
                       onChange={(e) => setWaPhoneNumberId(e.target.value)}
@@ -785,10 +997,14 @@ export function SalonDetailsDrawer({
                     />
                   </div>
                   <div>
-                    <label className="block text-[10.5px] font-semibold uppercase tracking-wide text-galla-ink-soft mb-1">
-                      Display WhatsApp Number
-                    </label>
+                    <FieldLabel
+                      label="Display WhatsApp Number"
+                      htmlFor="wa-display-phone"
+                      details="Public WhatsApp number shown for reference (with country code, e.g. +91...)."
+                      className="block text-[10.5px] font-semibold uppercase tracking-wide text-galla-ink-soft mb-1"
+                    />
                     <input
+                      id="wa-display-phone"
                       type="text"
                       value={waDisplayPhone}
                       onChange={(e) => setWaDisplayPhone(e.target.value)}
@@ -797,10 +1013,14 @@ export function SalonDetailsDrawer({
                     />
                   </div>
                   <div>
-                    <label className="block text-[10.5px] font-semibold uppercase tracking-wide text-galla-ink-soft mb-1">
-                      Template Language Code
-                    </label>
+                    <FieldLabel
+                      label="Template Language Code"
+                      htmlFor="wa-template-lang"
+                      details="Meta template language code approved for your templates (usually 'en' or 'en_US')."
+                      className="block text-[10.5px] font-semibold uppercase tracking-wide text-galla-ink-soft mb-1"
+                    />
                     <input
+                      id="wa-template-lang"
                       type="text"
                       value={waTemplateLang}
                       onChange={(e) => setWaTemplateLang(e.target.value)}
@@ -809,10 +1029,14 @@ export function SalonDetailsDrawer({
                     />
                   </div>
                   <div>
-                    <label className="block text-[10.5px] font-semibold uppercase tracking-wide text-galla-ink-soft mb-1">
-                      Text Offer Template
-                    </label>
+                    <FieldLabel
+                      label="Text Offer Template"
+                      htmlFor="wa-text-template"
+                      details="Exact approved Meta Marketing template name for text-only broadcasts (expects Hi {{1}}, {{2}})."
+                      className="block text-[10.5px] font-semibold uppercase tracking-wide text-galla-ink-soft mb-1"
+                    />
                     <input
+                      id="wa-text-template"
                       type="text"
                       value={waTextTemplate}
                       onChange={(e) => setWaTextTemplate(e.target.value)}
@@ -821,10 +1045,14 @@ export function SalonDetailsDrawer({
                     />
                   </div>
                   <div>
-                    <label className="block text-[10.5px] font-semibold uppercase tracking-wide text-galla-ink-soft mb-1">
-                      Image Offer Template
-                    </label>
+                    <FieldLabel
+                      label="Image Offer Template"
+                      htmlFor="wa-image-template"
+                      details="Exact approved Meta Marketing template name with an Image Header for poster broadcasts."
+                      className="block text-[10.5px] font-semibold uppercase tracking-wide text-galla-ink-soft mb-1"
+                    />
                     <input
+                      id="wa-image-template"
                       type="text"
                       value={waImageTemplate}
                       onChange={(e) => setWaImageTemplate(e.target.value)}
@@ -835,10 +1063,14 @@ export function SalonDetailsDrawer({
                 </div>
 
                 <div>
-                  <label className="block text-[10.5px] font-semibold uppercase tracking-wide text-galla-ink-soft mb-1">
-                    Permanent System User Token {waHasSavedToken ? "(Saved · AES-256-GCM)" : ""}
-                  </label>
+                  <FieldLabel
+                    label={`Permanent System User Token ${waHasSavedToken ? "(Saved · AES-256-GCM)" : ""}`}
+                    htmlFor="wa-system-token"
+                    details="Never-expiring Meta System User Access Token (with whatsapp_business_messaging permission). Stored encrypted and never shown back."
+                    className="block text-[10.5px] font-semibold uppercase tracking-wide text-galla-ink-soft mb-1"
+                  />
                   <input
+                    id="wa-system-token"
                     type="password"
                     autoComplete="off"
                     value={waToken}

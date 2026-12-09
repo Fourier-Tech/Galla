@@ -7,11 +7,20 @@ import crypto from "crypto";
 import { SignJWT, jwtVerify } from "jose";
 import { connectToDatabase } from "@/lib/db/mongodb";
 import SuperAdmin from "@/lib/db/models/super-admin.model";
-import Tenant from "@/lib/db/models/tenant.model";
+import Tenant, { type ITenantFeatureEntitlement } from "@/lib/db/models/tenant.model";
 import User from "@/lib/db/models/user.model";
 import Order from "@/lib/db/models/order.model";
 import Product from "@/lib/db/models/product.model";
 import Service from "@/lib/db/models/service.model";
+import { ProductUnit } from "@/lib/db/models/product-unit.model";
+import { PackageTemplate } from "@/lib/db/models/package-template.model";
+import { Expense } from "@/lib/db/models/expense.model";
+import { Customer } from "@/lib/db/models/customer.model";
+import { Supplier } from "@/lib/db/models/supplier.model";
+import { PurchaseOrder } from "@/lib/db/models/purchase-order.model";
+import { CustomerReplacement } from "@/lib/db/models/customer-replacement.model";
+import { AnalyticsRollup } from "@/lib/db/models/analytics-rollup.model";
+import { WhatsappCampaign } from "@/lib/db/models/whatsapp-campaign.model";
 import { Counter } from "@/lib/db/models/counter.model";
 import { ProviderLegalSettings } from "@/lib/db/models/provider-legal-settings.model";
 import { getProviderLegalSettings } from "@/lib/legal/provider-settings";
@@ -30,7 +39,9 @@ import {
 import {
   calculateRechargeExpiry,
   calculateRefundExpiryRollback,
+  getExpiredDaysCount,
   getSignedEventRevenueInr,
+  isSalonEligibleForHardDelete,
 } from "@/lib/subscriptions/recharge-calc";
 import {
   signHqSession,
@@ -79,6 +90,7 @@ import {
   hqGenerateDocumentAuditSchema,
   hqSaveWhatsappConfigSchema,
   hqTestWhatsappConfigSchema,
+  hqHardDeleteTenantSchema,
   type ProvisionTenantValidatedInput,
 } from "@/lib/validations/auth";
 import { encryptSecretToken, decryptSecretToken } from "@/lib/security/token-crypto";
@@ -451,6 +463,8 @@ function buildProvisionPayloadHash(data: ProvisionTenantValidatedInput): string 
     ownerPin: data.ownerPin?.trim() || "888888",
     staffPin: data.staffPin?.trim() || "567890",
     planType: data.planType,
+    planKey: data.planKey?.trim().toLowerCase() || "",
+    selectedAddonKeys: [...(data.selectedAddonKeys || [])].sort(),
     trialDays: data.planType !== "lifetime" ? (data.trialDays ?? 0) : 0,
     expiresAt: data.planType !== "lifetime" ? (data.expiresAt?.trim() || "") : "",
     amountPaid: typeof data.amountPaid === "number" ? data.amountPaid : null,
@@ -706,17 +720,36 @@ export async function verifyProvisionOtpAndCreateAction(rawInput: unknown): Prom
     const staffPinHash = await bcrypt.hash(rawStaffPin, 10);
 
     await ensureCatalogSeeded();
-    const paidPlanExists =
-      data.planType === "active"
-        ? await PlanCatalog.findOne({ key: { $in: ["yearly", "active"] } })
-            .select("key")
-            .sort({ key: -1 })
+    const requestedPlanKey = data.planKey?.trim().toLowerCase();
+    const [matchedPlanDoc, selectedFeatureDocs] = await Promise.all([
+      requestedPlanKey
+        ? PlanCatalog.findOne({ key: requestedPlanKey }).select("key").lean()
+        : data.planType === "active"
+          ? PlanCatalog.findOne({ key: { $in: ["yearly", "active"] } })
+              .select("key")
+              .sort({ key: -1 })
+              .lean()
+          : Promise.resolve(null),
+      data.selectedAddonKeys && data.selectedAddonKeys.length > 0
+        ? FeatureCatalog.find({ key: { $in: data.selectedAddonKeys } })
+            .select("key name defaultAddonPriceInr")
             .lean()
-        : null;
-    const resolvedPlanKey =
-      data.planType === "active"
-        ? paidPlanExists?.key || "active"
-        : data.planType;
+        : Promise.resolve([]),
+    ]);
+    const resolvedPlanKey = matchedPlanDoc?.key || data.planType;
+
+    const initialFeatures = new Map<string, ITenantFeatureEntitlement>();
+    for (const feat of selectedFeatureDocs) {
+      initialFeatures.set(feat.key, {
+        enabled: true,
+        source: feat.defaultAddonPriceInr > 0 ? "addon" : "promo",
+        priceOverrideInr: feat.defaultAddonPriceInr ?? 0,
+        expiresAt: planExpiresAt,
+        note: "Included at store provisioning",
+        updatedBy: session.email,
+        updatedAt: new Date(),
+      });
+    }
 
     const tenant: any = await Tenant.create({
       name: data.name.trim(),
@@ -730,6 +763,7 @@ export async function verifyProvisionOtpAndCreateAction(rawInput: unknown): Prom
       planType: data.planType,
       planKey: resolvedPlanKey,
       planExpiresAt,
+      features: initialFeatures,
       ownerPinHash,
       staffPinHash,
       settings: {
@@ -770,6 +804,14 @@ export async function verifyProvisionOtpAndCreateAction(rawInput: unknown): Prom
             )
           : data.trialDays ?? null;
 
+    const addonSummaryNote =
+      selectedFeatureDocs.length > 0
+        ? `Add-ons: ${selectedFeatureDocs.map((f) => f.name).join(", ")}`
+        : null;
+    const combinedProvisionNote = [data.paymentNote?.trim(), addonSummaryNote]
+      .filter(Boolean)
+      .join(" | ");
+
     await SubscriptionEvent.create({
       tenantId: tenant._id,
       action: "provisioned",
@@ -781,7 +823,7 @@ export async function verifyProvisionOtpAndCreateAction(rawInput: unknown): Prom
       durationDays: computedDurationDays,
       amountPaid: typeof data.amountPaid === "number" ? data.amountPaid : null,
       paymentMode: data.paymentMode || null,
-      paymentNote: data.paymentNote?.trim() || null,
+      paymentNote: combinedProvisionNote || null,
       recordedBy: session.email,
     });
 
@@ -794,6 +836,8 @@ export async function verifyProvisionOtpAndCreateAction(rawInput: unknown): Prom
       tenantCode,
       metadata: {
         planType: data.planType,
+        planKey: tenant.planKey || data.planType,
+        selectedAddonKeys: selectedFeatureDocs.map((f) => f.key),
         expiresAt: planExpiresAt ? planExpiresAt.toISOString() : null,
       },
     });
@@ -845,7 +889,7 @@ export async function verifyProvisionOtpAndCreateAction(rawInput: unknown): Prom
 
 export interface GetSalonsFilterParams {
   search?: string;
-  status?: "all" | "active" | "trial" | "suspended" | "near_expiry";
+  status?: "all" | "active" | "trial" | "suspended" | "near_expiry" | "expired_30d";
   sort?: "newest" | "oldest" | "expiring" | "name";
 }
 
@@ -910,6 +954,12 @@ export async function getSalonsAction(params?: GetSalonsFilterParams) {
         planType: salon.planType || "trial",
         planKey: effectivePlanKey,
         planExpiresAt: salon.planExpiresAt ? salon.planExpiresAt.toISOString() : null,
+        expiredDays: getExpiredDaysCount(salon.planExpiresAt, salon.planType),
+        isEligibleForHardDelete: isSalonEligibleForHardDelete({
+          status: salon.status,
+          planType: salon.planType,
+          planExpiresAt: salon.planExpiresAt,
+        }),
         currency: salon.settings?.currency || "INR",
         activeAddonsCount: enabledAddonKeys.length,
         enabledAddonKeys,
@@ -939,6 +989,8 @@ export async function getSalonsAction(params?: GetSalonsFilterParams) {
           const expMs = new Date(s.planExpiresAt).getTime();
           return expMs > now && expMs <= tenDaysFromNow;
         });
+      } else if (params.status === "expired_30d") {
+        formattedSalons = formattedSalons.filter((s) => s.isEligibleForHardDelete);
       } else {
         formattedSalons = formattedSalons.filter((s) => s.status === params.status);
       }
@@ -1062,6 +1114,12 @@ export async function getSalonDetailsAction(tenantId: string) {
           planExpiresAt: tenant.planExpiresAt
             ? new Date(tenant.planExpiresAt).toISOString()
             : null,
+          expiredDays: getExpiredDaysCount(tenant.planExpiresAt, tenant.planType),
+          isEligibleForHardDelete: isSalonEligibleForHardDelete({
+            status: tenant.status,
+            planType: tenant.planType,
+            planExpiresAt: tenant.planExpiresAt,
+          }),
           currency: tenant.settings?.currency || "INR",
           createdAt: tenant.createdAt ? new Date(tenant.createdAt).toISOString() : "",
           ownerEmail: user?.ownerEmail || "",
@@ -2065,6 +2123,26 @@ export async function rechargeTenantPlanAction(rawInput: unknown) {
       tenant.status = "active";
     }
     tenant.suspendedReason = null;
+    if (tenant.features) {
+      const featureEntries =
+        tenant.features instanceof Map
+          ? Array.from(tenant.features.entries())
+          : Object.entries(tenant.features as Record<string, any>);
+      for (const [fKey, fVal] of featureEntries) {
+        if (fVal && fVal.enabled) {
+          const updatedEntry = {
+            ...(typeof fVal.toObject === "function" ? fVal.toObject() : fVal),
+            expiresAt: isLifetime ? null : nextExpiresAt,
+          };
+          if (tenant.features instanceof Map) {
+            tenant.features.set(fKey, updatedEntry);
+          } else {
+            (tenant.features as Record<string, any>)[fKey] = updatedEntry;
+          }
+        }
+      }
+      tenant.markModified("features");
+    }
     await tenant.save();
 
     const createdEvent = await SubscriptionEvent.create({
@@ -2162,12 +2240,17 @@ export async function toggleTenantFeatureAction(rawInput: unknown) {
     if (!tenant) return { success: false, error: "Salon not found." };
     if (!featureDoc) return { success: false, error: "Feature not registered in catalog." };
 
+    // Mid-plan add-ons inherit the remaining duration of the salon's existing plan only
     let parsedExpiresAt: Date | null = null;
-    if (data.expiresAt) {
-      const d = new Date(data.expiresAt);
-      if (!Number.isNaN(d.getTime())) {
-        d.setHours(23, 59, 59, 999);
-        parsedExpiresAt = d;
+    if (tenant.planType !== "lifetime") {
+      if (tenant.planExpiresAt) {
+        parsedExpiresAt = new Date(tenant.planExpiresAt);
+      } else if (data.expiresAt) {
+        const d = new Date(data.expiresAt);
+        if (!Number.isNaN(d.getTime())) {
+          d.setHours(23, 59, 59, 999);
+          parsedExpiresAt = d;
+        }
       }
     }
 
@@ -2448,21 +2531,33 @@ export async function upsertFeatureCatalogAction(rawInput: unknown) {
 
     const data = parsed.data;
     await connectToDatabase();
-    await FeatureCatalog.findOneAndUpdate(
+    await ensureCatalogSeeded();
+
+    const existingFeature = await FeatureCatalog.findOne({ key: data.key }).lean();
+    if (!existingFeature) {
+      return {
+        success: false,
+        error:
+          "New add-ons can only be registered via codebase. Only existing add-ons can be edited here.",
+      };
+    }
+
+    const nextCategory = data.category ?? existingFeature.category;
+    const nextAccessType = data.accessType ?? existingFeature.accessType;
+
+    await FeatureCatalog.updateOne(
       { key: data.key },
       {
         $set: {
           name: data.name,
           description: data.description,
-          category: data.category,
-          accessType: data.accessType,
+          category: nextCategory,
+          accessType: nextAccessType,
           defaultAddonPriceInr: data.defaultAddonPriceInr,
           billingCycle: data.billingCycle,
           rolloutStage: data.rolloutStage,
         },
-        $setOnInsert: { sortOrder: 99 },
       },
-      { upsert: true, returnDocument: "after" },
     );
 
     await recordAdminAuditLog({
@@ -2472,7 +2567,7 @@ export async function upsertFeatureCatalogAction(rawInput: unknown) {
       metadata: {
         type: "feature",
         key: data.key,
-        accessType: data.accessType,
+        accessType: nextAccessType,
         defaultAddonPriceInr: data.defaultAddonPriceInr,
       },
     });
@@ -2529,37 +2624,12 @@ export async function deletePlanCatalogAction(rawKey: string) {
   }
 }
 
-export async function deleteFeatureCatalogAction(rawKey: string) {
-  try {
-    const session = await getHqSession();
-    if (!session || session.role !== "superadmin") {
-      return { success: false, error: "Unauthorized." };
-    }
-
-    const key = rawKey.trim().toLowerCase();
-    await connectToDatabase();
-
-    await Promise.all([
-      FeatureCatalog.deleteOne({ key }),
-      PlanCatalog.updateMany({}, { $pull: { bundledFeatures: key } }),
-      Tenant.updateMany({}, { $unset: { [`features.${key}`]: "" } }),
-    ]);
-
-    await recordAdminAuditLog({
-      adminId: session.adminId,
-      adminEmail: session.email,
-      action: "update_catalog",
-      metadata: { type: "feature_deleted", key },
-    });
-
-    revalidatePath("/hq/subscriptions");
-    revalidatePath("/hq/salons");
-    revalidatePath("/hq");
-    return { success: true };
-  } catch (err) {
-    console.error("[deleteFeatureCatalogAction] Error:", err);
-    return { success: false, error: "Failed to delete feature module." };
-  }
+export async function deleteFeatureCatalogAction(_rawKey: string) {
+  return {
+    success: false,
+    error:
+      "Deleting add-ons from HQ Admin Panel is disabled. Set Status to Disabled or edit price instead.",
+  };
 }
 
 export async function refundSubscriptionEventAction(rawInput: unknown) {
@@ -3225,5 +3295,143 @@ export async function testTenantWhatsappConfigAction(rawInput: unknown) {
   } catch (err) {
     console.error("[testTenantWhatsappConfigAction] Error:", err);
     return { success: false, error: "Failed to run Meta WhatsApp connection test." };
+  }
+}
+
+/**
+ * Permanently deletes a salon and ALL associated operational/user records after
+ * confirming the account has been expired & suspended for at least 30 days.
+ */
+export async function hardDeleteExpiredTenantAction(rawInput: unknown): Promise<{
+  success: boolean;
+  deletedSalonName?: string;
+  error?: string;
+}> {
+  try {
+    const session = await getHqSession();
+    if (!session || session.role !== "superadmin") {
+      return { success: false, error: "Unauthorized." };
+    }
+
+    const parsed = hqHardDeleteTenantSchema.safeParse(rawInput);
+    if (!parsed.success) {
+      return {
+        success: false,
+        error: parsed.error.issues[0]?.message || "Invalid deletion request.",
+      };
+    }
+
+    await connectToDatabase();
+    const tenant = await Tenant.findById(parsed.data.tenantId);
+    if (!tenant) {
+      return { success: false, error: "Salon not found." };
+    }
+
+    const eligible = isSalonEligibleForHardDelete({
+      status: tenant.status,
+      planType: tenant.planType,
+      planExpiresAt: tenant.planExpiresAt,
+    });
+    if (!eligible) {
+      const days = getExpiredDaysCount(tenant.planExpiresAt, tenant.planType);
+      return {
+        success: false,
+        error:
+          days === null
+            ? "Only expired and suspended salons past 30 days of expiry can be permanently deleted."
+            : `Account has only been expired for ${days} day(s). Data stays protected until 30 days past expiry.`,
+      };
+    }
+
+    const confirm = parsed.data.confirmationText.trim().toLowerCase();
+    const matchesName = confirm === tenant.name.trim().toLowerCase();
+    const matchesCode =
+      Boolean(tenant.tenantCode) &&
+      confirm === tenant.tenantCode!.trim().toLowerCase();
+    if (!matchesName && !matchesCode) {
+      return {
+        success: false,
+        error: `Confirmation text must exactly match "${tenant.name}"${tenant.tenantCode ? ` or "${tenant.tenantCode}"` : ""}.`,
+      };
+    }
+
+    const tid = tenant._id;
+    const deletedCountsResults = await Promise.all([
+      Order.deleteMany({ tenantId: tid }),
+      Product.deleteMany({ tenantId: tid }),
+      ProductUnit.deleteMany({ tenantId: tid }),
+      Service.deleteMany({ tenantId: tid }),
+      PackageTemplate.deleteMany({ tenantId: tid }),
+      Expense.deleteMany({ tenantId: tid }),
+      Customer.deleteMany({ tenantId: tid }),
+      Supplier.deleteMany({ tenantId: tid }),
+      PurchaseOrder.deleteMany({ tenantId: tid }),
+      CustomerReplacement.deleteMany({ tenantId: tid }),
+      SubscriptionEvent.deleteMany({ tenantId: tid }),
+      WhatsappCampaign.deleteMany({ tenantId: tid }),
+      AnalyticsRollup.deleteMany({ tenantId: tid }),
+      User.deleteMany({ tenantId: tid }),
+    ]);
+
+    await Tenant.deleteOne({ _id: tid });
+
+    const [
+      ordersRes,
+      productsRes,
+      unitsRes,
+      servicesRes,
+      packagesRes,
+      expensesRes,
+      customersRes,
+      suppliersRes,
+      poRes,
+      replRes,
+      subRes,
+      waRes,
+      rollupRes,
+      usersRes,
+    ] = deletedCountsResults;
+
+    await recordAdminAuditLog({
+      adminId: session.adminId,
+      adminEmail: session.email,
+      action: "hard_delete_salon",
+      tenantId: tid.toString(),
+      tenantName: tenant.name,
+      tenantCode: tenant.tenantCode || null,
+      reason: "Manual permanent purge after 30+ days expired",
+      metadata: {
+        expiredAt: tenant.planExpiresAt
+          ? new Date(tenant.planExpiresAt).toISOString()
+          : null,
+        deletedCounts: {
+          orders: ordersRes.deletedCount || 0,
+          products: productsRes.deletedCount || 0,
+          productUnits: unitsRes.deletedCount || 0,
+          services: servicesRes.deletedCount || 0,
+          packages: packagesRes.deletedCount || 0,
+          expenses: expensesRes.deletedCount || 0,
+          customers: customersRes.deletedCount || 0,
+          suppliers: suppliersRes.deletedCount || 0,
+          purchaseOrders: poRes.deletedCount || 0,
+          replacements: replRes.deletedCount || 0,
+          subscriptionEvents: subRes.deletedCount || 0,
+          whatsappCampaigns: waRes.deletedCount || 0,
+          analyticsRollups: rollupRes.deletedCount || 0,
+          users: usersRes.deletedCount || 0,
+        },
+      },
+    });
+
+    revalidatePath("/hq/salons");
+    revalidatePath("/hq/subscriptions");
+    revalidatePath("/hq");
+    return { success: true, deletedSalonName: tenant.name };
+  } catch (err) {
+    console.error("[hardDeleteExpiredTenantAction] Error:", err);
+    return {
+      success: false,
+      error: "Failed to permanently delete expired salon data.",
+    };
   }
 }

@@ -99,3 +99,40 @@ export function calculateRefundExpiryRollback(options: {
   }
   return { nextExpiresAt: rolled, shouldSuspend: false };
 }
+
+export const EXPIRY_DATA_RETENTION_DAYS = 30;
+
+/**
+ * Returns whole days elapsed since planExpiresAt, or null if not yet expired / lifetime.
+ */
+export function getExpiredDaysCount(
+  planExpiresAt?: Date | string | null,
+  planType?: string | null,
+  nowMs = Date.now(),
+): number | null {
+  if (planType === "lifetime" || !planExpiresAt) return null;
+  const expMs = new Date(planExpiresAt).getTime();
+  if (Number.isNaN(expMs) || expMs > nowMs) return null;
+  return Math.floor((nowMs - expMs) / (1000 * 60 * 60 * 24));
+}
+
+/**
+ * Manual permanent purge in HQ unlocks strictly when a non-lifetime salon
+ * has been suspended/expired for 30+ calendar days (never automated).
+ */
+export function isSalonEligibleForHardDelete(options: {
+  status?: string | null;
+  planType?: string | null;
+  planExpiresAt?: Date | string | null;
+  nowMs?: number;
+}): boolean {
+  if (options.status !== "suspended" || options.planType === "lifetime") {
+    return false;
+  }
+  const daysExpired = getExpiredDaysCount(
+    options.planExpiresAt,
+    options.planType,
+    options.nowMs,
+  );
+  return daysExpired !== null && daysExpired >= EXPIRY_DATA_RETENTION_DAYS;
+}

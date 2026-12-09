@@ -3,6 +3,8 @@
 import React, { useEffect, useState } from "react";
 import { X, RotateCcw, Loader2 } from "lucide-react";
 import { refundSubscriptionEventAction } from "@/app/hq/actions";
+import { useUiLayer } from "@/lib/ui/layer-stack";
+import { FieldLabel } from "@/components/hq/field-label";
 
 export interface RefundableEventTarget {
   _id: string;
@@ -52,6 +54,8 @@ export function RefundEventModal({
   const originalPaid = Number(event?.amountPaid || 0);
   const alreadyRefunded = Number(event?.refundedAmountInr || 0);
   const maxRefundable = Math.max(0, originalPaid - alreadyRefunded);
+
+  useUiLayer(isOpen && Boolean(event), onClose, { disabled: loading });
 
   useEffect(() => {
     if (!isOpen || !event) return;
@@ -122,8 +126,16 @@ export function RefundEventModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-galla-ink/50 p-3 sm:p-4 backdrop-blur-xs font-sans">
-      <div className="w-full max-w-md max-h-[90dvh] flex flex-col rounded-[10px] bg-white shadow-2xl border border-galla-line overflow-hidden">
+    <div
+      onClick={() => {
+        if (!loading) onClose();
+      }}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-galla-ink/50 p-3 sm:p-4 backdrop-blur-xs font-sans"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-md max-h-[90dvh] flex flex-col rounded-[10px] bg-white shadow-2xl border border-galla-line overflow-hidden"
+      >
         <div className="flex items-center justify-between gap-3 border-b border-galla-line px-5 py-4 shrink-0">
           <div className="flex items-center gap-2 min-w-0">
             <div className="h-8 w-8 rounded-[6px] bg-galla-brick-soft text-galla-brick flex items-center justify-center shrink-0">
@@ -220,10 +232,13 @@ export function RefundEventModal({
           </div>
 
           <div>
-            <label className="block text-[11px] font-semibold uppercase tracking-wide text-galla-ink-soft mb-1">
-              Subscription Impact
-            </label>
+            <FieldLabel
+              label="What happens to their subscription?"
+              htmlFor="refund-plan-action"
+              details="Keep keeps their expiry unchanged (use for goodwill partial refunds). Deduct Days rolls back the billed days and auto-suspends if now expired. Disable Add-On turns off just that add-on. Suspend immediately locks shop login."
+            />
             <select
+              id="refund-plan-action"
               value={planAction}
               onChange={(e) =>
                 setPlanAction(
