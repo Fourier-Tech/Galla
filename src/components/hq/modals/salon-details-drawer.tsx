@@ -14,11 +14,18 @@ import {
   CheckCircle2,
   Zap,
   RotateCcw,
+  FileSignature,
+  ReceiptIndianRupee,
+  MessageSquare,
+  Send,
 } from "lucide-react";
+import type { DocumentKind } from "@/components/hq/modals/salon-document-generator-modal";
 import Link from "next/link";
 import { extractGooglePlaceIdOrUrl } from "@/lib/utils";
 import {
   getSalonDetailsAction,
+  saveTenantWhatsappConfigAction,
+  testTenantWhatsappConfigAction,
   toggleTenantFeatureAction,
   unlockTenantLoginRateLimitAction,
 } from "@/app/hq/actions";
@@ -67,6 +74,17 @@ interface SalonDetails {
     createdAt: string;
     ownerEmail: string;
     lastRoleLoginAt: string | null;
+    whatsappConfig?: {
+      enabled: boolean;
+      wabaId: string;
+      phoneNumberId: string;
+      displayPhoneNumber: string;
+      textTemplateName: string;
+      imageTemplateName: string;
+      templateLanguage: string;
+      hasToken: boolean;
+      connectedAt: string | null;
+    };
   };
   featuresCatalog: FeatureCatalogRow[];
   resolvedFeatures: Record<string, ResolvedFeatureEntry>;
@@ -97,6 +115,11 @@ interface Props {
   onManagePlan: (tenantId: string) => void;
   onImpersonate: (tenantId: string) => void;
   onToggleStatus: (tenantId: string, suspend: boolean) => void;
+  onGenerateDocument?: (
+    tenantId: string,
+    docType: DocumentKind,
+    eventId?: string | null,
+  ) => void;
   onToast: (message: string, tone?: "success" | "error") => void;
   onMutated?: () => void;
 }
@@ -134,6 +157,7 @@ export function SalonDetailsDrawer({
   onManagePlan,
   onImpersonate,
   onToggleStatus,
+  onGenerateDocument,
   onToast,
   onMutated,
 }: Props) {
@@ -152,6 +176,18 @@ export function SalonDetailsDrawer({
   const [refundTarget, setRefundTarget] = useState<RefundableEventTarget | null>(
     null,
   );
+  const [waEnabled, setWaEnabled] = useState(false);
+  const [waWabaId, setWaWabaId] = useState("");
+  const [waPhoneNumberId, setWaPhoneNumberId] = useState("");
+  const [waDisplayPhone, setWaDisplayPhone] = useState("");
+  const [waToken, setWaToken] = useState("");
+  const [waTextTemplate, setWaTextTemplate] = useState("salon_offer_text");
+  const [waImageTemplate, setWaImageTemplate] = useState("salon_offer_image");
+  const [waTemplateLang, setWaTemplateLang] = useState("en");
+  const [waHasSavedToken, setWaHasSavedToken] = useState(false);
+  const [waTestPhone, setWaTestPhone] = useState("");
+  const [waSaving, setWaSaving] = useState(false);
+  const [waTesting, setWaTesting] = useState(false);
 
   const loadDetails = useCallback(async (id: string) => {
     setLoading(true);
@@ -159,7 +195,19 @@ export function SalonDetailsDrawer({
     try {
       const res = await getSalonDetailsAction(id);
       if (res.success && res.details) {
-        setDetails(res.details as SalonDetails);
+        const loaded = res.details as SalonDetails;
+        setDetails(loaded);
+        const wc = loaded.salon.whatsappConfig;
+        setWaEnabled(Boolean(wc?.enabled));
+        setWaWabaId(wc?.wabaId || "");
+        setWaPhoneNumberId(wc?.phoneNumberId || "");
+        setWaDisplayPhone(wc?.displayPhoneNumber || "");
+        setWaTextTemplate(wc?.textTemplateName || "salon_offer_text");
+        setWaImageTemplate(wc?.imageTemplateName || "salon_offer_image");
+        setWaTemplateLang(wc?.templateLanguage || "en");
+        setWaHasSavedToken(Boolean(wc?.hasToken));
+        setWaToken("");
+        setWaTestPhone(loaded.salon.phone || "");
       } else {
         setError(res.error || "Unable to load salon details.");
       }
@@ -245,6 +293,58 @@ export function SalonDetailsDrawer({
       onToast("Network error toggling feature.", "error");
     } finally {
       setTogglingKey(null);
+    }
+  };
+
+  const handleSaveWhatsappConfig = async () => {
+    setWaSaving(true);
+    try {
+      const res = await saveTenantWhatsappConfigAction({
+        tenantId,
+        enabled: waEnabled,
+        wabaId: waWabaId,
+        phoneNumberId: waPhoneNumberId,
+        displayPhoneNumber: waDisplayPhone,
+        accessToken: waToken,
+        textTemplateName: waTextTemplate,
+        imageTemplateName: waImageTemplate,
+        templateLanguage: waTemplateLang,
+      });
+      if (res.success) {
+        onToast("WhatsApp WABA settings saved cleanly.");
+        setWaToken("");
+        await loadDetails(tenantId);
+        onMutated?.();
+      } else {
+        onToast(res.error || "Failed to save WhatsApp config.", "error");
+      }
+    } catch {
+      onToast("Network error saving WhatsApp config.", "error");
+    } finally {
+      setWaSaving(false);
+    }
+  };
+
+  const handleTestWhatsappConnection = async () => {
+    setWaTesting(true);
+    try {
+      const res = await testTenantWhatsappConfigAction({
+        tenantId,
+        testPhone: waTestPhone,
+        phoneNumberId: waPhoneNumberId,
+        accessToken: waToken,
+        templateName: waTextTemplate,
+        templateLanguage: waTemplateLang,
+      });
+      if (res.success) {
+        onToast(`Test message sent! Meta Message ID: ${res.messageId}`);
+      } else {
+        onToast(res.error || "Meta WhatsApp test failed.", "error");
+      }
+    } catch {
+      onToast("Network error running WhatsApp test.", "error");
+    } finally {
+      setWaTesting(false);
     }
   };
 
@@ -429,6 +529,26 @@ export function SalonDetailsDrawer({
                   <ExternalLink className="h-3.5 w-3.5 text-galla-teal" />
                   Support Access
                 </button>
+                {onGenerateDocument && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => onGenerateDocument(details.salon._id, "agreement")}
+                      className="inline-flex items-center justify-center gap-1.5 rounded-[6px] border border-galla-line bg-white px-3 py-2 text-[12px] font-semibold text-galla-ink hover:bg-galla-paper cursor-pointer"
+                    >
+                      <FileSignature className="h-3.5 w-3.5 text-galla-teal" />
+                      Generate Agreement
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onGenerateDocument(details.salon._id, "receipt")}
+                      className="inline-flex items-center justify-center gap-1.5 rounded-[6px] border border-galla-line bg-white px-3 py-2 text-[12px] font-semibold text-galla-ink hover:bg-galla-paper cursor-pointer"
+                    >
+                      <ReceiptIndianRupee className="h-3.5 w-3.5 text-galla-teal" />
+                      Generate Bill
+                    </button>
+                  </>
+                )}
                 <button
                   type="button"
                   onClick={handleUnlockRateLimit}
@@ -606,6 +726,159 @@ export function SalonDetailsDrawer({
                   </div>
                 );
               })}
+
+              {/* Meta WABA Client-Billed Offer Broadcast Credentials */}
+              <div className="rounded-[8px] border border-galla-line bg-galla-paper/60 p-4 space-y-3 mt-4">
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <div className="flex items-center gap-1.5">
+                      <MessageSquare className="h-4 w-4 text-galla-teal" />
+                      <h4 className="text-[13px] font-bold text-galla-ink">
+                        WhatsApp Offer Broadcasts (Client WABA)
+                      </h4>
+                    </div>
+                    <p className="text-[11px] text-galla-ink-soft mt-0.5">
+                      Uses the salon&apos;s own Meta Business account &amp; billing card. Also enable the{" "}
+                      <span className="font-mono font-semibold text-galla-ink">whatsapp_offers</span>{" "}
+                      ₹1,000/yr add-on above.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setWaEnabled((v) => !v)}
+                    aria-label="Toggle WABA connection enabled"
+                    className={`relative inline-flex h-6 w-11 shrink-0 rounded-full border-2 border-transparent transition-colors cursor-pointer ${
+                      waEnabled ? "bg-galla-teal" : "bg-galla-line"
+                    }`}
+                  >
+                    <span
+                      className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow transition ${
+                        waEnabled ? "translate-x-5" : "translate-x-0"
+                      }`}
+                    />
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block text-[10.5px] font-semibold uppercase tracking-wide text-galla-ink-soft mb-1">
+                      WABA ID
+                    </label>
+                    <input
+                      type="text"
+                      value={waWabaId}
+                      onChange={(e) => setWaWabaId(e.target.value)}
+                      placeholder="e.g. 102938475610"
+                      className="w-full rounded-[6px] border border-galla-line bg-white px-2.5 py-1.5 font-mono text-[12px] text-galla-ink focus:border-galla-teal focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10.5px] font-semibold uppercase tracking-wide text-galla-ink-soft mb-1">
+                      Phone Number ID
+                    </label>
+                    <input
+                      type="text"
+                      value={waPhoneNumberId}
+                      onChange={(e) => setWaPhoneNumberId(e.target.value)}
+                      placeholder="e.g. 412345678901"
+                      className="w-full rounded-[6px] border border-galla-line bg-white px-2.5 py-1.5 font-mono text-[12px] text-galla-ink focus:border-galla-teal focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10.5px] font-semibold uppercase tracking-wide text-galla-ink-soft mb-1">
+                      Display WhatsApp Number
+                    </label>
+                    <input
+                      type="text"
+                      value={waDisplayPhone}
+                      onChange={(e) => setWaDisplayPhone(e.target.value)}
+                      placeholder="+91 98765 43210"
+                      className="w-full rounded-[6px] border border-galla-line bg-white px-2.5 py-1.5 font-mono text-[12px] text-galla-ink focus:border-galla-teal focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10.5px] font-semibold uppercase tracking-wide text-galla-ink-soft mb-1">
+                      Template Language Code
+                    </label>
+                    <input
+                      type="text"
+                      value={waTemplateLang}
+                      onChange={(e) => setWaTemplateLang(e.target.value)}
+                      placeholder="en"
+                      className="w-full rounded-[6px] border border-galla-line bg-white px-2.5 py-1.5 font-mono text-[12px] text-galla-ink focus:border-galla-teal focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10.5px] font-semibold uppercase tracking-wide text-galla-ink-soft mb-1">
+                      Text Offer Template
+                    </label>
+                    <input
+                      type="text"
+                      value={waTextTemplate}
+                      onChange={(e) => setWaTextTemplate(e.target.value)}
+                      placeholder="salon_offer_text"
+                      className="w-full rounded-[6px] border border-galla-line bg-white px-2.5 py-1.5 font-mono text-[12px] text-galla-ink focus:border-galla-teal focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10.5px] font-semibold uppercase tracking-wide text-galla-ink-soft mb-1">
+                      Image Offer Template
+                    </label>
+                    <input
+                      type="text"
+                      value={waImageTemplate}
+                      onChange={(e) => setWaImageTemplate(e.target.value)}
+                      placeholder="salon_offer_image"
+                      className="w-full rounded-[6px] border border-galla-line bg-white px-2.5 py-1.5 font-mono text-[12px] text-galla-ink focus:border-galla-teal focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-[10.5px] font-semibold uppercase tracking-wide text-galla-ink-soft mb-1">
+                    Permanent System User Token {waHasSavedToken ? "(Saved · AES-256-GCM)" : ""}
+                  </label>
+                  <input
+                    type="password"
+                    autoComplete="off"
+                    value={waToken}
+                    onChange={(e) => setWaToken(e.target.value)}
+                    placeholder={
+                      waHasSavedToken
+                        ? "Encrypted token stored — enter new token only to rotate"
+                        : "Paste Meta permanent access token"
+                    }
+                    className="w-full rounded-[6px] border border-galla-line bg-white px-2.5 py-1.5 font-mono text-[12px] text-galla-ink focus:border-galla-teal focus:outline-none"
+                  />
+                </div>
+
+                <div className="flex flex-col sm:flex-row sm:items-center gap-2 pt-1 border-t border-galla-line/70">
+                  <input
+                    type="tel"
+                    value={waTestPhone}
+                    onChange={(e) => setWaTestPhone(e.target.value)}
+                    placeholder="Test recipient phone (+91...)"
+                    className="flex-1 rounded-[6px] border border-galla-line bg-white px-2.5 py-1.5 font-mono text-[12px] text-galla-ink focus:border-galla-teal focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    disabled={waTesting}
+                    onClick={handleTestWhatsappConnection}
+                    className="inline-flex items-center justify-center gap-1 rounded-[6px] border border-galla-line bg-white px-3 py-1.5 text-[12px] font-semibold text-galla-ink hover:bg-galla-paper disabled:opacity-60 cursor-pointer shrink-0"
+                  >
+                    <Send className="h-3.5 w-3.5 text-galla-teal" />
+                    {waTesting ? "Testing..." : "Send Test"}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={waSaving}
+                    onClick={handleSaveWhatsappConfig}
+                    className="inline-flex items-center justify-center gap-1 rounded-[6px] bg-galla-teal px-3.5 py-1.5 text-[12px] font-semibold text-white hover:bg-galla-teal/90 disabled:opacity-60 cursor-pointer shrink-0"
+                  >
+                    {waSaving ? "Saving..." : "Save WABA"}
+                  </button>
+                </div>
+              </div>
             </div>
           )}
 
@@ -663,29 +936,43 @@ export function SalonDetailsDrawer({
                           )}
                         </div>
 
-                        {canRefund && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setRefundTarget({
-                                _id: ev._id,
-                                tenantName: details.salon.name,
-                                action: ev.action,
-                                planType: ev.planType,
-                                planKey: ev.planKey,
-                                featureKey: ev.featureKey,
-                                durationDays: ev.durationDays,
-                                amountPaid: ev.amountPaid,
-                                refundedAmountInr: ev.refundedAmountInr,
-                                paymentMode: ev.paymentMode,
-                              })
-                            }
-                            className="inline-flex items-center gap-1 rounded-[5px] border border-galla-brick/30 bg-galla-brick-soft px-2 py-1 text-[11px] font-semibold text-galla-brick hover:bg-galla-brick/15 cursor-pointer"
-                          >
-                            <RotateCcw className="h-3 w-3" />
-                            Refund
-                          </button>
-                        )}
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {onGenerateDocument && ev.action !== "refunded" && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onGenerateDocument(details.salon._id, "receipt", ev._id)
+                              }
+                              className="inline-flex items-center gap-1 rounded-[5px] border border-galla-line bg-white px-2 py-1 text-[11px] font-semibold text-galla-ink hover:bg-galla-paper cursor-pointer"
+                            >
+                              <ReceiptIndianRupee className="h-3 w-3 text-galla-teal" />
+                              Bill
+                            </button>
+                          )}
+                          {canRefund && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setRefundTarget({
+                                  _id: ev._id,
+                                  tenantName: details.salon.name,
+                                  action: ev.action,
+                                  planType: ev.planType,
+                                  planKey: ev.planKey,
+                                  featureKey: ev.featureKey,
+                                  durationDays: ev.durationDays,
+                                  amountPaid: ev.amountPaid,
+                                  refundedAmountInr: ev.refundedAmountInr,
+                                  paymentMode: ev.paymentMode,
+                                })
+                              }
+                              className="inline-flex items-center gap-1 rounded-[5px] border border-galla-brick/30 bg-galla-brick-soft px-2 py-1 text-[11px] font-semibold text-galla-brick hover:bg-galla-brick/15 cursor-pointer"
+                            >
+                              <RotateCcw className="h-3 w-3" />
+                              Refund
+                            </button>
+                          )}
+                        </div>
                       </div>
                       {ev.paymentNote && (
                         <p className="text-[11.5px] text-galla-ink-soft italic">

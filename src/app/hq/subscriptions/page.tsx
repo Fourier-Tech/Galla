@@ -15,7 +15,12 @@ import {
   Trash2,
   RotateCcw,
   Zap,
+  ReceiptIndianRupee,
 } from "lucide-react";
+import {
+  SalonDocumentGeneratorModal,
+  type DocumentKind,
+} from "@/components/hq/modals/salon-document-generator-modal";
 import {
   deleteFeatureCatalogAction,
   deletePlanCatalogAction,
@@ -133,6 +138,11 @@ function SubscriptionsHubContent() {
   const [refundTarget, setRefundTarget] = useState<RefundableEventTarget | null>(
     null,
   );
+  const [docGeneratorTarget, setDocGeneratorTarget] = useState<{
+    tenantId: string;
+    docType: DocumentKind;
+    eventId?: string | null;
+  } | null>(null);
 
   // Plan Form Modal State
   const [planForm, setPlanForm] = useState<{
@@ -608,31 +618,47 @@ function SubscriptionsHubContent() {
                             )}
                           </td>
                           <td className="px-4 py-3 text-right">
-                            {canRefund ? (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setRefundTarget({
-                                    _id: ev._id,
-                                    tenantName: ev.tenantName,
-                                    action: ev.action,
-                                    planType: ev.planType,
-                                    planKey: ev.planKey,
-                                    featureKey: ev.featureKey,
-                                    durationDays: ev.durationDays,
-                                    amountPaid: ev.amountPaid,
-                                    refundedAmountInr: ev.refundedAmountInr,
-                                    paymentMode: ev.paymentMode,
-                                  })
-                                }
-                                className="inline-flex items-center gap-1 rounded-[5px] border border-galla-brick/30 bg-galla-brick-soft px-2.5 py-1 text-[11px] font-semibold text-galla-brick hover:bg-galla-brick/15 cursor-pointer"
-                              >
-                                <RotateCcw className="h-3 w-3" />
-                                Refund
-                              </button>
-                            ) : (
-                              <span className="text-[11px] text-galla-ink-soft">—</span>
-                            )}
+                            <div className="inline-flex items-center justify-end gap-1.5">
+                              {ev.action !== "refunded" && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setDocGeneratorTarget({
+                                      tenantId: ev.tenantId,
+                                      docType: "receipt",
+                                      eventId: ev._id,
+                                    })
+                                  }
+                                  className="inline-flex items-center gap-1 rounded-[5px] border border-galla-line bg-white px-2.5 py-1 text-[11px] font-semibold text-galla-ink hover:bg-galla-paper cursor-pointer"
+                                >
+                                  <ReceiptIndianRupee className="h-3 w-3 text-galla-teal" />
+                                  Bill
+                                </button>
+                              )}
+                              {canRefund && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setRefundTarget({
+                                      _id: ev._id,
+                                      tenantName: ev.tenantName,
+                                      action: ev.action,
+                                      planType: ev.planType,
+                                      planKey: ev.planKey,
+                                      featureKey: ev.featureKey,
+                                      durationDays: ev.durationDays,
+                                      amountPaid: ev.amountPaid,
+                                      refundedAmountInr: ev.refundedAmountInr,
+                                      paymentMode: ev.paymentMode,
+                                    })
+                                  }
+                                  className="inline-flex items-center gap-1 rounded-[5px] border border-galla-brick/30 bg-galla-brick-soft px-2.5 py-1 text-[11px] font-semibold text-galla-brick hover:bg-galla-brick/15 cursor-pointer"
+                                >
+                                  <RotateCcw className="h-3 w-3" />
+                                  Refund
+                                </button>
+                              )}
+                            </div>
                           </td>
                         </tr>
                       );
@@ -676,29 +702,47 @@ function SubscriptionsHubContent() {
                           {formatDateTime(ev.createdAt)}
                           {ev.paymentMode ? ` • ${ev.paymentMode.toUpperCase()}` : ""}
                         </p>
-                        {canRefund && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setRefundTarget({
-                                _id: ev._id,
-                                tenantName: ev.tenantName,
-                                action: ev.action,
-                                planType: ev.planType,
-                                planKey: ev.planKey,
-                                featureKey: ev.featureKey,
-                                durationDays: ev.durationDays,
-                                amountPaid: ev.amountPaid,
-                                refundedAmountInr: ev.refundedAmountInr,
-                                paymentMode: ev.paymentMode,
-                              })
-                            }
-                            className="inline-flex items-center gap-1 rounded-[5px] border border-galla-brick/30 bg-galla-brick-soft px-2 py-1 text-[11px] font-semibold text-galla-brick"
-                          >
-                            <RotateCcw className="h-3 w-3" />
-                            Refund
-                          </button>
-                        )}
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {ev.action !== "refunded" && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setDocGeneratorTarget({
+                                  tenantId: ev.tenantId,
+                                  docType: "receipt",
+                                  eventId: ev._id,
+                                })
+                              }
+                              className="inline-flex items-center gap-1 rounded-[5px] border border-galla-line bg-white px-2 py-1 text-[11px] font-semibold text-galla-ink"
+                            >
+                              <ReceiptIndianRupee className="h-3 w-3 text-galla-teal" />
+                              Bill
+                            </button>
+                          )}
+                          {canRefund && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setRefundTarget({
+                                  _id: ev._id,
+                                  tenantName: ev.tenantName,
+                                  action: ev.action,
+                                  planType: ev.planType,
+                                  planKey: ev.planKey,
+                                  featureKey: ev.featureKey,
+                                  durationDays: ev.durationDays,
+                                  amountPaid: ev.amountPaid,
+                                  refundedAmountInr: ev.refundedAmountInr,
+                                  paymentMode: ev.paymentMode,
+                                })
+                              }
+                              className="inline-flex items-center gap-1 rounded-[5px] border border-galla-brick/30 bg-galla-brick-soft px-2 py-1 text-[11px] font-semibold text-galla-brick"
+                            >
+                              <RotateCcw className="h-3 w-3" />
+                              Refund
+                            </button>
+                          )}
+                        </div>
                       </div>
                     </div>
                   );
@@ -1244,7 +1288,7 @@ function SubscriptionsHubContent() {
         </div>
       )}
 
-      {/* Recharge & Refund Modals */}
+                      {/* Recharge & Refund Modals */}
       <RechargeModal
         isOpen={rechargeOpen}
         salon={null}
@@ -1256,6 +1300,18 @@ function SubscriptionsHubContent() {
           showToast(msg, "success");
           fetchHubData();
         }}
+        onGenerateDocument={(tenantId, docType, eventId) =>
+          setDocGeneratorTarget({ tenantId, docType, eventId })
+        }
+      />
+
+      <SalonDocumentGeneratorModal
+        isOpen={Boolean(docGeneratorTarget)}
+        tenantId={docGeneratorTarget?.tenantId || null}
+        initialDocType={docGeneratorTarget?.docType}
+        initialEventId={docGeneratorTarget?.eventId}
+        onClose={() => setDocGeneratorTarget(null)}
+        onToast={showToast}
       />
 
       <RefundEventModal

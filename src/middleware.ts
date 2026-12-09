@@ -238,6 +238,9 @@ export function middleware(request: NextRequest) {
 export const config = {
   matcher: [
     "/",
+    "/privacy",
+    "/terms",
+    "/refund-policy",
     "/dashboard/:path*",
     "/login/:path*",
     "/register/:path*",

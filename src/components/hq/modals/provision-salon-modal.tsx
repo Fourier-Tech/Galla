@@ -17,6 +17,8 @@ import {
   Eye,
   EyeOff,
   Clock,
+  CheckCircle2,
+  FileSignature,
 } from "lucide-react";
 import {
   sendProvisionOtpAction,
@@ -33,6 +35,10 @@ interface Props {
   isOpen: boolean;
   onClose: () => void;
   onSuccess?: (message: string, tone?: "success" | "error") => void;
+  onGenerateDocument?: (
+    tenantId: string,
+    docType: "agreement" | "receipt",
+  ) => void;
 }
 
 function toLocalYyyyMmDd(d: Date): string {
@@ -70,7 +76,12 @@ function calculateDaysFromDate(dateStr: string): number {
   return Math.max(0, diffDays);
 }
 
-export function ProvisionSalonModal({ isOpen, onClose, onSuccess }: Props) {
+export function ProvisionSalonModal({
+  isOpen,
+  onClose,
+  onSuccess,
+  onGenerateDocument,
+}: Props) {
   // Profile fields
   const [name, setName] = useState("");
   const [ownerEmail, setOwnerEmail] = useState("");
@@ -92,6 +103,11 @@ export function ProvisionSalonModal({ isOpen, onClose, onSuccess }: Props) {
   const [amountPaid, setAmountPaid] = useState("");
   const [paymentMode, setPaymentMode] = useState<BillingPaymentMode>("");
   const [paymentNote, setPaymentNote] = useState("");
+  const [provisionedTarget, setProvisionedTarget] = useState<{
+    tenantId: string;
+    salonName: string;
+    tenantCode: string;
+  } | null>(null);
 
   const [step, setStep] = useState<"form" | "otp">("form");
   const [verificationToken, setVerificationToken] = useState("");
@@ -183,6 +199,7 @@ export function ProvisionSalonModal({ isOpen, onClose, onSuccess }: Props) {
     setAmountPaid("");
     setPaymentMode("");
     setPaymentNote("");
+    setProvisionedTarget(null);
     setStep("form");
     setVerificationToken("");
     setOtp("");
@@ -363,8 +380,16 @@ export function ProvisionSalonModal({ isOpen, onClose, onSuccess }: Props) {
             "success",
           );
         }
-        reset();
-        onClose();
+        if (planType !== "trial" && res.tenantId && onGenerateDocument) {
+          setProvisionedTarget({
+            tenantId: res.tenantId,
+            salonName: res.salonName || name.trim(),
+            tenantCode: res.tenantCode || "",
+          });
+        } else {
+          reset();
+          onClose();
+        }
       } else {
         if (res.retryAfterSeconds && res.retryAfterSeconds > 0) {
           setLockCooldown(res.retryAfterSeconds);
@@ -412,12 +437,18 @@ export function ProvisionSalonModal({ isOpen, onClose, onSuccess }: Props) {
             )}
             <div>
               <h2 className="text-[16px] font-bold text-galla-ink">
-                {step === "otp" ? "Verify Owner Email" : "Provision New Salon"}
+                {provisionedTarget
+                  ? "Salon Provisioned"
+                  : step === "otp"
+                    ? "Verify Owner Email"
+                    : "Provision New Salon"}
               </h2>
               <p className="text-[12px] text-galla-ink-soft">
-                {step === "otp"
-                  ? "Step 2 of 2 • Salon is created only after email verification"
-                  : "Create full salon profile and access"}
+                {provisionedTarget
+                  ? "Optionally generate Agreement & Bill now or skip for later"
+                  : step === "otp"
+                    ? "Step 2 of 2 • Salon is created only after email verification"
+                    : "Create full salon profile and access"}
               </p>
             </div>
           </div>
@@ -452,7 +483,22 @@ export function ProvisionSalonModal({ isOpen, onClose, onSuccess }: Props) {
             </div>
           )}
 
-          {step === "otp" ? (
+          {provisionedTarget ? (
+            <div className="rounded-[10px] border border-galla-sage/30 bg-galla-sage-soft/50 p-5 space-y-3 text-center">
+              <div className="h-11 w-11 rounded-full bg-galla-sage text-white flex items-center justify-center mx-auto">
+                <CheckCircle2 className="h-5 w-5" />
+              </div>
+              <div>
+                <h3 className="text-[15px] font-bold text-galla-ink">
+                  {provisionedTarget.salonName}
+                  {provisionedTarget.tenantCode ? ` (${provisionedTarget.tenantCode})` : ""} is Live!
+                </h3>
+                <p className="text-[12.5px] text-galla-ink-soft mt-1">
+                  You can generate and print their B2B Agreement &amp; Commercial Bill right now, or skip and generate anytime from Salon Details.
+                </p>
+              </div>
+            </div>
+          ) : step === "otp" ? (
             <form id="provision-otp-form" onSubmit={handleVerifyOtp} className="space-y-4">
               <div className="p-4 bg-galla-paper border border-galla-line rounded-[8px] space-y-2">
                 <div className="flex items-start gap-3">
@@ -861,51 +907,81 @@ export function ProvisionSalonModal({ isOpen, onClose, onSuccess }: Props) {
           </div>
 
           <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={handleClose}
-              disabled={loading}
-              className="px-4 py-2 text-[13px] font-medium text-galla-ink-soft hover:text-galla-ink hover:bg-galla-paper rounded-[6px] transition-colors cursor-pointer disabled:opacity-50"
-            >
-              Cancel
-            </button>
-            {step === "otp" ? (
-              <button
-                type="submit"
-                form="provision-otp-form"
-                disabled={loading || isLockedOut || otp.replace(/\s+/g, "").length !== 6}
-                className="flex items-center gap-2 bg-galla-teal hover:bg-galla-teal/90 text-white px-5 py-2 rounded-[6px] text-[13px] font-semibold transition-all disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer shadow-sm"
-              >
-                {loading ? (
-                  <>
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                    <span>Verifying &amp; Provisioning...</span>
-                  </>
-                ) : isLockedOut ? (
-                  <>
-                    <Clock className="h-4 w-4" />
-                    <span>Locked ({formatCooldownTimer(lockCooldown)})</span>
-                  </>
-                ) : (
-                  "Verify & Provision Salon"
-                )}
-              </button>
+            {provisionedTarget ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    reset();
+                    onClose();
+                  }}
+                  className="px-4 py-2 text-[13px] font-medium text-galla-ink-soft hover:text-galla-ink hover:bg-galla-paper rounded-[6px] transition-colors cursor-pointer"
+                >
+                  Skip for Later
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const id = provisionedTarget.tenantId;
+                    reset();
+                    onClose();
+                    onGenerateDocument?.(id, "agreement");
+                  }}
+                  className="inline-flex items-center gap-1.5 bg-galla-teal hover:bg-galla-teal/90 text-white px-5 py-2 rounded-[6px] text-[13px] font-semibold transition-all cursor-pointer shadow-sm"
+                >
+                  <FileSignature className="h-4 w-4" />
+                  Generate Agreement &amp; Bill
+                </button>
+              </>
             ) : (
-              <button
-                type="submit"
-                form="provision-form"
-                disabled={loading || isLockedOut || !name.trim() || !ownerEmail.trim()}
-                className="flex items-center gap-2 bg-galla-teal hover:bg-galla-teal/90 text-white px-5 py-2 rounded-[6px] text-[13px] font-semibold transition-all disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer shadow-sm"
-              >
-                {loading ? (
-                  <>
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                    <span>Sending OTP...</span>
-                  </>
+              <>
+                <button
+                  type="button"
+                  onClick={handleClose}
+                  disabled={loading}
+                  className="px-4 py-2 text-[13px] font-medium text-galla-ink-soft hover:text-galla-ink hover:bg-galla-paper rounded-[6px] transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  Cancel
+                </button>
+                {step === "otp" ? (
+                  <button
+                    type="submit"
+                    form="provision-otp-form"
+                    disabled={loading || isLockedOut || otp.replace(/\s+/g, "").length !== 6}
+                    className="flex items-center gap-2 bg-galla-teal hover:bg-galla-teal/90 text-white px-5 py-2 rounded-[6px] text-[13px] font-semibold transition-all disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer shadow-sm"
+                  >
+                    {loading ? (
+                      <>
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                        <span>Verifying &amp; Provisioning...</span>
+                      </>
+                    ) : isLockedOut ? (
+                      <>
+                        <Clock className="h-4 w-4" />
+                        <span>Locked ({formatCooldownTimer(lockCooldown)})</span>
+                      </>
+                    ) : (
+                      "Verify & Provision Salon"
+                    )}
+                  </button>
                 ) : (
-                  "Provision Salon"
+                  <button
+                    type="submit"
+                    form="provision-form"
+                    disabled={loading || isLockedOut || !name.trim() || !ownerEmail.trim()}
+                    className="flex items-center gap-2 bg-galla-teal hover:bg-galla-teal/90 text-white px-5 py-2 rounded-[6px] text-[13px] font-semibold transition-all disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer shadow-sm"
+                  >
+                    {loading ? (
+                      <>
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                        <span>Sending OTP...</span>
+                      </>
+                    ) : (
+                      "Provision Salon"
+                    )}
+                  </button>
                 )}
-              </button>
+              </>
             )}
           </div>
         </div>

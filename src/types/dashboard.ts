@@ -435,3 +435,10 @@ export interface DashboardSupplier {
   totalCredit?: number;
   isActive: boolean;
 }
+
+export interface DashboardWhatsappOffersConfig {
+  featureEnabled: boolean;
+  wabaConnected: boolean;
+  displayPhoneNumber?: string;
+  supportsImage?: boolean;
+}

@@ -427,6 +427,42 @@ export const toggleCustomerFavoriteSchema = z
 
 export type ToggleCustomerFavoriteInput = z.infer<typeof toggleCustomerFavoriteSchema>;
 
+const offerImageUrlSchema = z
+  .string()
+  .trim()
+  .url("Poster URL must be valid")
+  .refine((u) => u.startsWith("https://res.cloudinary.com/"), {
+    message: "Poster URL must be hosted on Cloudinary",
+  });
+
+export const whatsappBroadcastSchema = z.discriminatedUnion("action", [
+  z.object({
+    action: z.literal("start"),
+    offerText: z
+      .string()
+      .trim()
+      .min(3, "Offer message must be at least 3 characters")
+      .max(900, "Offer message cannot exceed 900 characters"),
+    imageUrl: offerImageUrlSchema.nullable().optional(),
+    imagePublicId: z.string().trim().max(200).nullable().optional(),
+    targetCount: z.number().int().min(1).max(10_000),
+  }),
+  z.object({
+    action: z.literal("chunk"),
+    campaignId: z.string().trim().min(1, "Campaign ID is required"),
+    customerIds: z
+      .array(z.string().trim().min(1))
+      .min(1, "At least 1 customer is required")
+      .max(50, "Each batch is capped at 50 customers"),
+  }),
+  z.object({
+    action: z.literal("finish"),
+    campaignId: z.string().trim().min(1, "Campaign ID is required"),
+    halted: z.boolean().optional().default(false),
+    haltReason: z.string().trim().max(300).nullable().optional(),
+  }),
+]);
+
 export const openProductUnitSchema = z.object({
   productId: z.string().min(1, "Product ID is required"),
 });

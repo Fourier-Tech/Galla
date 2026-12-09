@@ -100,6 +100,7 @@ export default async function DashboardLayout({
         planExpiresAt={data.planExpiresAt}
         isGracePeriodActive={data.isGracePeriodActive}
         gracePeriodRemainingMs={data.gracePeriodRemainingMs}
+        whatsappOffersConfig={data.whatsappOffersConfig}
       />
       {children}
     </>

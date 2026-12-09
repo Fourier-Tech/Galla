@@ -1,0 +1,340 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Galla by FourierTech — Commercial Bill &amp; Payment Receipt</title>
+    <style>
+      @page {
+        size: A4;
+        margin: 0;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        margin: 0;
+        padding: 0;
+        font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        color: #18141a;
+        background: #ffffff;
+        font-size: 10pt;
+        line-height: 1.44;
+      }
+
+      .print-frame {
+        width: 100%;
+        border-collapse: collapse;
+      }
+
+      .print-head,
+      .print-foot {
+        display: none;
+      }
+
+      .print-body {
+        padding: 18px 22px;
+      }
+
+      .sheet {
+        max-width: 760px;
+        margin: 0 auto;
+        padding: 18px 22px;
+        border: 1px solid #e6dfe4;
+        border-radius: 8px;
+      }
+
+      @media print {
+        .print-head {
+          display: table-header-group;
+        }
+        .print-foot {
+          display: table-footer-group;
+        }
+        .print-head td,
+        .print-foot td {
+          height: 12mm;
+          padding: 0;
+          border: none;
+        }
+        .print-body {
+          padding: 0 15mm;
+        }
+        .sheet {
+          max-width: none;
+          padding: 0;
+          border: none;
+        }
+      }
+
+      .top-bar {
+        display: flex;
+        justify-content: space-between;
+        align-items: flex-start;
+        gap: 16px;
+        border-bottom: 2px solid #0f766e;
+        padding-bottom: 12px;
+        margin-bottom: 14px;
+      }
+
+      .firm-name {
+        font-size: 17pt;
+        font-weight: 700;
+        margin: 0;
+        letter-spacing: -0.02em;
+      }
+
+      .muted {
+        color: #5b535e;
+        font-size: 9pt;
+      }
+
+      .badge {
+        display: inline-block;
+        padding: 3px 9px;
+        border-radius: 999px;
+        background: #f0faf9;
+        border: 1px solid #99d5cf;
+        color: #0f766e;
+        font-size: 8.5pt;
+        font-weight: 700;
+        margin-bottom: 4px;
+      }
+
+      .placeholder {
+        background: #fef3c7;
+        color: #78350f;
+        padding: 0 4px;
+        border-radius: 3px;
+        font-weight: 600;
+      }
+
+      .two-col {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 12px;
+        margin: 12px 0;
+      }
+
+      .info-card {
+        border: 1px solid #e2dade;
+        border-radius: 6px;
+        padding: 10px 12px;
+        background: #faf8f9;
+        font-size: 9.5pt;
+      }
+
+      .info-label {
+        font-size: 8pt;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        color: #6b626e;
+        font-weight: 700;
+        margin-bottom: 4px;
+      }
+
+      .bill-table {
+        width: 100%;
+        border-collapse: collapse;
+        margin: 14px 0;
+        font-size: 9.6pt;
+      }
+
+      .bill-table th,
+      .bill-table td {
+        border: 1px solid #dcd4da;
+        padding: 8px 10px;
+        text-align: left;
+      }
+
+      .bill-table th {
+        background: #f6f3f5;
+        font-weight: 600;
+      }
+
+      .num {
+        text-align: right;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .total-row td {
+        font-weight: 700;
+        background: #f0faf9;
+        font-size: 10.5pt;
+      }
+
+      .notice-box {
+        border: 1px solid #e5d4b3;
+        background: #fffbeb;
+        border-radius: 6px;
+        padding: 10px 12px;
+        font-size: 9pt;
+        color: #5b4312;
+        margin: 12px 0;
+      }
+
+      .ack-box {
+        border: 1px solid #dcd4da;
+        border-radius: 6px;
+        padding: 11px 13px;
+        font-size: 9.2pt;
+        background: #faf8f9;
+        margin-top: 12px;
+      }
+
+      .sig-row {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 18px;
+        margin-top: 22px;
+        break-inside: avoid;
+      }
+
+      .sig-block {
+        border-top: 1px dashed #8a808d;
+        padding-top: 6px;
+        margin-top: 64px;
+        font-size: 8.9pt;
+        color: #5b535e;
+      }
+
+      .footer {
+        margin-top: 16px;
+        padding-top: 8px;
+        border-top: 1px solid #e6dfe4;
+        font-size: 8.5pt;
+        color: #6b626e;
+        text-align: center;
+      }
+    </style>
+  </head>
+  <body>
+    <table class="print-frame">
+      <thead class="print-head"><tr><td></td></tr></thead>
+      <tfoot class="print-foot"><tr><td></td></tr></tfoot>
+      <tbody>
+        <tr>
+          <td class="print-body">
+    <div class="sheet">
+      <div class="top-bar">
+        <div>
+          <p class="firm-name">FourierTech &middot; Galla Software</p>
+          <div class="muted">
+            Partnership Firm &middot; MSME Udyam No: <strong>UDYAM-GJ-01-0703853</strong>
+          </div>
+          <div class="muted">
+            Office: <span class="placeholder">[Registered Office Address, Gujarat, India]</span>
+          </div>
+          <div class="muted">Email: galla.contact@fouriertech.in &middot; Website: galla.fouriertech.in</div>
+        </div>
+
+        <div style="text-align: right">
+          <div class="badge">NON-GST COMMERCIAL RECEIPT</div>
+          <div style="font-size: 10pt"><strong>Receipt No:</strong> <span class="placeholder">[REC-YYYY-0001]</span></div>
+          <div class="muted"><strong>Receipt Date:</strong> <span class="placeholder">[DD/MM/YYYY]</span></div>
+          <div class="muted"><strong>Agreement Ref:</strong> <span class="placeholder">[AGR-YYYY-0001]</span></div>
+        </div>
+      </div>
+
+      <div class="two-col">
+        <div class="info-card">
+          <div class="info-label">Billed To (Client Salon)</div>
+          <strong><span class="placeholder">[Client Salon Name]</span></strong><br />
+          Owner / Signatory: <span class="placeholder">[Client Owner Name]</span><br />
+          Tenant Code: <span class="placeholder">[000X]</span> &middot; Phone:
+          <span class="placeholder">[+91 XXXXX XXXXX]</span><br />
+          Address: <span class="placeholder">[Salon Branch Address]</span>
+        </div>
+
+        <div class="info-card">
+          <div class="info-label">Payment Details</div>
+          <strong>Mode:</strong> <span class="placeholder">[UPI / Bank Transfer / Cash]</span><br />
+          <strong>Transaction / UTR Ref:</strong> <span class="placeholder">[UTR / Reference No.]</span><br />
+          <strong>Payment Date:</strong> <span class="placeholder">[DD/MM/YYYY]</span><br />
+          <strong>Status:</strong> Paid in Full
+        </div>
+      </div>
+
+      <table class="bill-table">
+        <thead>
+          <tr>
+            <th>Description</th>
+            <th>Subscription Period</th>
+            <th class="num">Amount (&#8377;)</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>
+              <strong>Galla Salon Management Software &mdash; <span class="placeholder">[Plan Name]</span></strong><br />
+              <span class="muted">Single-branch salon counter access (<code>app.galla.fouriertech.in</code>)</span>
+            </td>
+            <td>
+              <span class="placeholder">[DD/MM/YYYY]</span> to <span class="placeholder">[DD/MM/YYYY]</span>
+            </td>
+            <td class="num"><span class="placeholder">[0,000.00]</span></td>
+          </tr>
+          <tr>
+            <td>
+              <strong>Feature Add-Ons (Optional)</strong><br />
+              <span class="muted"><span class="placeholder">[None / Add-On Name]</span></span>
+            </td>
+            <td>Aligned with active plan</td>
+            <td class="num"><span class="placeholder">[0.00]</span></td>
+          </tr>
+          <tr class="total-row">
+            <td colspan="2">Total Amount Received (Inclusive &mdash; No GST Charged)</td>
+            <td class="num">&#8377;<span class="placeholder">[0,000.00]</span></td>
+          </tr>
+        </tbody>
+      </table>
+
+      <div class="notice-box">
+        <strong>Tax &amp; Payment Compliance:</strong> FourierTech is currently an unregistered supplier under the Goods and
+        Services Tax (GST) Act (no GST charged; no Input Tax Credit claimable). Per Section 269ST of the Income-tax Act,
+        1961, cash payments are accepted strictly below &#8377;2,00,000; amounts of &#8377;2,00,000+ require UPI/bank transfer.
+      </div>
+
+      <div class="ack-box">
+        <strong>Client Confirmation &amp; Policy Acknowledgement:</strong>
+        <p style="margin: 5px 0 0 0">
+          I confirm activation/renewal of the above <strong>Galla</strong> subscription under the executed B2B
+          Subscription Agreement, Terms of Service (<code>galla.fouriertech.in/terms</code>), Privacy Policy
+          (<code>galla.fouriertech.in/privacy</code>), and Refund Policy
+          (<code>galla.fouriertech.in/refund-policy</code>). I acknowledge that
+          <strong>subscription fees are strictly non-refundable once activated</strong> (except verified duplicate/billing
+          errors) and that upon expiry, access locks and operational data is retained for <strong>30 calendar days</strong>
+          before permanent purge.
+        </p>
+
+        <div class="sig-row">
+          <div>
+            <div class="sig-block">
+              <strong>Client Signature &amp; Stamp</strong><br />
+              Name: <span class="placeholder">[Client Owner Name]</span> &middot; Date:
+              <span class="placeholder">[DD/MM/YYYY]</span>
+            </div>
+          </div>
+          <div>
+            <div class="sig-block">
+              <strong>For FourierTech (Authorised Signatory)</strong><br />
+              Name: <span class="placeholder">[Partner Name]</span> &middot; Date:
+              <span class="placeholder">[DD/MM/YYYY]</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="footer">
+        Thank you for choosing Galla &middot; Support: galla.contact@fouriertech.in &middot; Disputes subject to
+        <span class="placeholder">[City, Gujarat]</span> jurisdiction.
+      </div>
+    </div>
+          </td>
+        </tr>
+      </tbody>
+    </table>
+  </body>
+</html>

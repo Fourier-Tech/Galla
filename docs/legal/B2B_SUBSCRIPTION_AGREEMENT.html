@@ -1,0 +1,415 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Galla by FourierTech — Master B2B Salon Subscription & Service Agreement</title>
+    <style>
+      @page {
+        size: A4;
+        margin: 0;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        margin: 0;
+        padding: 0;
+        font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        color: #18141a;
+        background: #ffffff;
+        font-size: 9.6pt;
+        line-height: 1.4;
+      }
+
+      .print-frame {
+        width: 100%;
+        border-collapse: collapse;
+      }
+
+      .print-head,
+      .print-foot {
+        display: none;
+      }
+
+      .print-body {
+        padding: 18px 22px;
+      }
+
+      .doc-shell {
+        max-width: 780px;
+        margin: 0 auto;
+      }
+
+      @media print {
+        .print-head {
+          display: table-header-group;
+        }
+        .print-foot {
+          display: table-footer-group;
+        }
+        .print-head td,
+        .print-foot td {
+          height: 12mm;
+          padding: 0;
+          border: none;
+        }
+        .print-body {
+          padding: 0 15mm;
+        }
+        .doc-shell {
+          max-width: none;
+        }
+        .no-print {
+          display: none !important;
+        }
+      }
+
+      .header {
+        display: flex;
+        justify-content: space-between;
+        align-items: flex-start;
+        gap: 16px;
+        border-bottom: 2px solid #0f766e;
+        padding-bottom: 12px;
+        margin-bottom: 16px;
+      }
+
+      .brand-title {
+        font-size: 18pt;
+        font-weight: 700;
+        letter-spacing: -0.02em;
+        color: #18141a;
+        margin: 0;
+      }
+
+      .brand-sub {
+        font-size: 9pt;
+        color: #5b535e;
+        margin-top: 2px;
+      }
+
+      .doc-meta {
+        text-align: right;
+        font-size: 9pt;
+        color: #5b535e;
+      }
+
+      .doc-meta strong {
+        color: #18141a;
+      }
+
+      h1 {
+        font-size: 14pt;
+        margin: 0 0 8px 0;
+        color: #18141a;
+      }
+
+      h2 {
+        font-size: 10.5pt;
+        margin: 12px 0 5px 0;
+        padding-bottom: 2px;
+        border-bottom: 1px solid #e6dfe4;
+        color: #0f766e;
+        break-after: avoid;
+        page-break-after: avoid;
+      }
+
+      p {
+        margin: 6px 0;
+      }
+
+      ul,
+      ol {
+        margin: 6px 0 6px 18px;
+        padding: 0;
+      }
+
+      li {
+        margin-bottom: 4px;
+        break-inside: avoid;
+        page-break-inside: avoid;
+      }
+
+      .placeholder {
+        background: #fef3c7;
+        color: #78350f;
+        padding: 0 4px;
+        border-radius: 3px;
+        font-weight: 600;
+      }
+
+      .data-table {
+        width: 100%;
+        border-collapse: collapse;
+        margin: 8px 0;
+        font-size: 9.3pt;
+      }
+
+      .data-table th,
+      .data-table td {
+        border: 1px solid #dcd4da;
+        padding: 6px 8px;
+        text-align: left;
+        vertical-align: top;
+      }
+
+      .data-table th {
+        background: #f6f3f5;
+        font-weight: 600;
+        color: #18141a;
+        width: 28%;
+      }
+
+      .callout {
+        border: 1px solid #99d5cf;
+        background: #f0faf9;
+        border-radius: 6px;
+        padding: 9px 12px;
+        margin: 10px 0;
+        font-size: 9.5pt;
+      }
+
+      .signature-grid {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 18px;
+        margin-top: 16px;
+        break-inside: avoid;
+      }
+
+      .sig-box {
+        border: 1px solid #dcd4da;
+        border-radius: 6px;
+        padding: 11px 13px;
+        min-height: 158px;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+      }
+
+      .sig-heading {
+        font-size: 9.2pt;
+        font-weight: 700;
+        color: #18141a;
+        border-bottom: 1px solid #ede7ec;
+        padding-bottom: 4px;
+      }
+
+      .sig-line {
+        border-top: 1px dashed #8a808d;
+        padding-top: 6px;
+        margin-top: 68px;
+        font-size: 8.8pt;
+        color: #5b535e;
+      }
+
+      .avoid-break {
+        break-inside: avoid;
+      }
+
+      .footer-note {
+        margin-top: 16px;
+        padding-top: 8px;
+        border-top: 1px solid #e6dfe4;
+        font-size: 8.5pt;
+        color: #6b626e;
+        text-align: center;
+      }
+    </style>
+  </head>
+  <body>
+    <table class="print-frame">
+      <thead class="print-head"><tr><td></td></tr></thead>
+      <tfoot class="print-foot"><tr><td></td></tr></tfoot>
+      <tbody>
+        <tr>
+          <td class="print-body">
+    <div class="doc-shell">
+      <header class="header">
+        <div>
+          <p class="brand-title">Galla &mdash; Salon Operating Software</p>
+          <div class="brand-sub">
+            Operated by <strong>FourierTech</strong> &middot; Partnership Firm (MSME Udyam Registered)
+          </div>
+          <div class="brand-sub">
+            Udyam No: <strong>UDYAM-GJ-01-0703853</strong> &middot; Non-GST Registered Commercial Supplier
+          </div>
+        </div>
+        <div class="doc-meta">
+          <div><strong>Agreement Ref:</strong> <span class="placeholder">[AGR-YYYY-0001]</span></div>
+          <div><strong>Effective Date:</strong> <span class="placeholder">[DD/MM/YYYY]</span></div>
+          <div><strong>Support:</strong> galla.contact@fouriertech.in</div>
+        </div>
+      </header>
+
+      <h1>Master B2B Salon Subscription &amp; Service Agreement</h1>
+      <p>
+        This Agreement governs the commercial software subscription, operational use, and data processing between
+        <strong>FourierTech</strong> (&ldquo;Provider&rdquo;, &ldquo;we&rdquo;, &ldquo;us&rdquo;) and the Salon / Parlour
+        Client identified below (&ldquo;Client&rdquo;, &ldquo;Salon&rdquo;, &ldquo;you&rdquo;).
+      </p>
+
+      <h2>1. Contracting Parties &amp; Commercial Schedule</h2>
+      <table class="data-table avoid-break">
+        <tr>
+          <th>Service Provider</th>
+          <td>
+            <strong>FourierTech</strong> (Partnership Firm, MSME Udyam No:
+            <strong>UDYAM-GJ-01-0703853</strong>)<br />
+            Registered Office: <span class="placeholder">[Registered Office Address, Gujarat, India]</span><br />
+            Authorised Partner: <span class="placeholder">[Partner Name]</span> &middot; Email: galla.contact@fouriertech.in
+          </td>
+        </tr>
+        <tr>
+          <th>Client (Salon / Parlour)</th>
+          <td>
+            Business Name: <span class="placeholder">[Client Salon Name]</span> &middot; Tenant Code:
+            <span class="placeholder">[000X]</span><br />
+            Owner / Authorised Signatory: <span class="placeholder">[Client Owner Name]</span> &middot; Phone:
+            <span class="placeholder">[+91 XXXXX XXXXX]</span><br />
+            Salon Email (Login ID): <span class="placeholder">[owner@salon.com]</span><br />
+            Branch Address: <span class="placeholder">[Salon Branch Address]</span> &middot; Salon GSTIN (if any):
+            <span class="placeholder">[Optional / NA]</span>
+          </td>
+        </tr>
+        <tr>
+          <th>Subscription &amp; Scope</th>
+          <td>
+            Plan Tier: <span class="placeholder">[Trial / Monthly / Quarterly / Yearly]</span><br />
+            Enabled Add-Ons: <span class="placeholder">[None / Listed Add-On Keys]</span><br />
+            Term Start: <span class="placeholder">[DD/MM/YYYY]</span> &middot; Term Expiry:
+            <span class="placeholder">[DD/MM/YYYY]</span><br />
+            Fee Agreed: <strong>&#8377;<span class="placeholder">[Amount]</span></strong> (Non-GST Commercial Fee &mdash;
+            FourierTech is not currently GST-registered)
+          </td>
+        </tr>
+      </table>
+
+      <h2>2. Grant of License, Acceptable Use &amp; Single-Branch Scope</h2>
+      <ul>
+        <li>
+          Provider grants Client a non-exclusive, non-transferable, revocable right to access and use the
+          <strong>Galla</strong> counter portal (<code>app.galla.fouriertech.in</code>) for the single physical salon branch
+          listed above during the active subscription term.
+        </li>
+        <li>
+          <strong>Acceptable Use:</strong> Client shall not sublicense, resell, white-label, share login access with
+          unrelated third parties, reverse-engineer, scrape, attempt to bypass tenant isolation boundaries, or upload
+          illegal or unlawful data. Provider reserves the right to immediately suspend or terminate accounts
+          <strong>without refund</strong> for portal abuse, scraping, or unlawful data uploads.
+        </li>
+      </ul>
+
+      <h2>3. Subscription Fees, Refunds &amp; Account Expiry</h2>
+      <ul>
+        <li>
+          <strong>Non-Refundable Activation:</strong> All subscription and add-on fees are strictly
+          <strong>non-refundable once activated</strong>, except verified duplicate payments or billing/technical non-activation
+          errors reported within 7 calendar days with UTR proof.
+        </li>
+        <li>
+          <strong>Non-GST Billing &amp; Cash Limit:</strong> As an unregistered supplier under the GST Act, FourierTech issues
+          commercial bills and payment receipts without GST or Input Tax Credit. Per Section 269ST of the Income-tax Act,
+          1961, cash payments are accepted strictly below &#8377;2,00,000; higher amounts must be paid via UPI or bank transfer.
+        </li>
+        <li>
+          <strong>Renewal Reminders, Expiry &amp; 30-Day Data Retention:</strong> Automated reminder emails are dispatched
+          ahead of plan expiry so Client is alerted before an automatic lockout during peak counter hours. Access suspends
+          automatically upon expiry if not renewed, and operational data is retained safely for <strong>30 calendar days
+          post-expiry</strong> for renewal or export before permanent purge.
+        </li>
+      </ul>
+
+      <h2>4. Counter PIN Hygiene &amp; Financial / Tax Responsibility</h2>
+      <div class="callout avoid-break">
+        <strong>Important Operational &amp; GST Disclaimer:</strong> Galla is a counter management software tool&mdash;not
+        tax, legal, or chartered accounting advice. Client is solely responsible for verifying invoice sequences, HSN/GST
+        rates, expense categories, and statutory filings.
+      </div>
+      <ul>
+        <li>
+          <strong>Owner PIN &amp; Staff PIN:</strong> Client controls its shop password and 6-digit Owner/Staff PINs and must
+          rotate the Staff PIN whenever personnel change. FourierTech is not liable for internal employee misuse, cash drawer
+          discrepancies, discounts, refunds, or stock adjustments recorded via valid PIN access.
+        </li>
+        <li>
+          <strong>Customer WhatsApp Links:</strong> Galla opens client-side <code>wa.me</code> links on Client&rsquo;s device;
+          Client warrants it holds customer consent before sending messages.
+        </li>
+      </ul>
+
+      <h2>5. Annex A &mdash; Data Processing &amp; DPDP Act, 2023 Compliance</h2>
+      <ul>
+        <li>
+          <strong>Roles:</strong> Client is the <strong>Data Fiduciary</strong> for all walk-in customer, supplier, and
+          bill records uploaded to its tenant; FourierTech acts solely as <strong>Data Processor</strong> on Client&rsquo;s
+          behalf.
+        </li>
+        <li>
+          <strong>Tenant Isolation &amp; Sub-Processors:</strong> Data is logically isolated by <code>tenantId</code> on
+          cloud infrastructure (MongoDB Atlas, Vercel, Pusher Channels, Brevo). Provider never sells or shares Client&rsquo;s
+          customer lists with third parties or competing salons.
+        </li>
+        <li>
+          <strong>Audited Support Access:</strong> Upon Client support request, authorised Provider admins may access the
+          account via time-limited (60-second token) support impersonation logged with an explicit support reason.
+        </li>
+      </ul>
+
+      <h2>6. Limitation of Liability, Indemnity &amp; Governing Law</h2>
+      <ul>
+        <li>
+          Software is provided &ldquo;AS IS&rdquo; and &ldquo;AS AVAILABLE&rdquo;. Neither party is liable for indirect,
+          incidental, or consequential lost-profit damages.
+        </li>
+        <li>
+          <strong>Maximum Liability Cap:</strong> FourierTech&rsquo;s total aggregate liability for any claim arising from
+          this Agreement is capped at the subscription fees actually paid by Client in the preceding <strong>three (3)
+          months</strong>.
+        </li>
+        <li>
+          <strong>Indemnity:</strong> Client agrees to indemnify FourierTech against claims by Client&rsquo;s customers,
+          staff, suppliers, or tax authorities arising from Client&rsquo;s entered data, pricing, or statutory filings.
+        </li>
+        <li>
+          <strong>Jurisdiction:</strong> Governed by the laws of India, subject to the exclusive jurisdiction of competent
+          courts at <span class="placeholder">[City, Gujarat]</span>, India. The online Terms of Service
+          (<code>galla.fouriertech.in/terms</code>), Privacy Policy (<code>galla.fouriertech.in/privacy</code>), and Refund Policy
+          (<code>galla.fouriertech.in/refund-policy</code>) are incorporated by reference.
+        </li>
+      </ul>
+
+      <section class="signature-grid">
+        <div class="sig-box">
+          <div class="sig-heading">For Client (Salon / Parlour Owner)</div>
+          <div class="sig-line">
+            Signature &amp; Salon Stamp (if applicable)<br />
+            Name: <span class="placeholder">[Client Owner Name]</span><br />
+            Date: <span class="placeholder">[DD/MM/YYYY]</span>
+          </div>
+        </div>
+
+        <div class="sig-box">
+          <div class="sig-heading">For Provider (FourierTech &mdash; Partnership Firm)</div>
+          <div class="sig-line">
+            Authorised Signatory / Partner<br />
+            Name: <span class="placeholder">[Partner Name]</span><br />
+            Date: <span class="placeholder">[DD/MM/YYYY]</span>
+          </div>
+        </div>
+      </section>
+
+      <div class="footer-note">
+        Galla by FourierTech &middot; Partnership Firm (MSME Udyam Registered) &middot; galla.fouriertech.in &middot;
+        galla.contact@fouriertech.in
+      </div>
+    </div>
+          </td>
+        </tr>
+      </tbody>
+    </table>
+  </body>
+</html>

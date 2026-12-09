@@ -1,4 +1,7 @@
 import { PlanCatalog } from "@/lib/db/models/plan-catalog.model";
+import { FeatureCatalog } from "@/lib/db/models/feature-catalog.model";
+
+export const WHATSAPP_OFFERS_FEATURE_KEY = "whatsapp_offers";
 
 export interface DefaultPlanSeed {
   key: string;
@@ -57,8 +60,9 @@ let catalogChecked = false;
 let catalogSeedPromise: Promise<void> | null = null;
 
 /**
- * Seeds only the 3 base plan definitions if PlanCatalog is completely empty
- * (fresh database). Never overwrites or re-inserts deleted plans/features.
+ * Seeds base plan tiers if PlanCatalog is completely empty and ensures core
+ * add-on catalog definitions (such as ₹1,000/yr WhatsApp Offer Broadcasts) exist once.
+ * Never overwrites admin-customized catalog pricing or rollout settings.
  */
 export async function ensureCatalogSeeded(): Promise<void> {
   if (catalogChecked) return;
@@ -66,11 +70,31 @@ export async function ensureCatalogSeeded(): Promise<void> {
     catalogSeedPromise = (async () => {
       try {
         const existingCount = await PlanCatalog.estimatedDocumentCount();
-        if (existingCount === 0) {
-          await PlanCatalog.insertMany(DEFAULT_PLANS, { ordered: false }).catch(
-            () => {},
-          );
-        }
+        await Promise.all([
+          existingCount === 0
+            ? PlanCatalog.insertMany(DEFAULT_PLANS, { ordered: false }).catch(
+                () => {},
+              )
+            : Promise.resolve(),
+          FeatureCatalog.updateOne(
+            { key: WHATSAPP_OFFERS_FEATURE_KEY },
+            {
+              $setOnInsert: {
+                key: WHATSAPP_OFFERS_FEATURE_KEY,
+                name: "WhatsApp Offer Broadcasts",
+                description:
+                  "Owner-only promo & poster broadcasts from Customers tab via each salon's own Meta WhatsApp Business account (client pays Meta per delivered msg).",
+                category: "automation",
+                accessType: "paid_addon",
+                defaultAddonPriceInr: 1000,
+                billingCycle: "yearly",
+                rolloutStage: "live",
+                sortOrder: 10,
+              },
+            },
+            { upsert: true },
+          ).catch(() => {}),
+        ]);
         catalogChecked = true;
       } catch (err) {
         console.error("[ensureCatalogSeeded] Failed:", err);

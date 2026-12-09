@@ -36,6 +36,10 @@ import {
   type FeatureCatalogOption,
   type PlanCatalogOption,
 } from "@/components/hq/modals/recharge-modal";
+import {
+  SalonDocumentGeneratorModal,
+  type DocumentKind,
+} from "@/components/hq/modals/salon-document-generator-modal";
 
 interface SalonRow {
   _id: string;
@@ -151,6 +155,11 @@ function SalonsDirectoryContent() {
   const [featuresCatalog, setFeaturesCatalog] = useState<FeatureCatalogOption[]>([]);
   const [loading, setLoading] = useState(true);
   const [runningCron, setRunningCron] = useState(false);
+  const [docGeneratorTarget, setDocGeneratorTarget] = useState<{
+    tenantId: string;
+    docType: DocumentKind;
+    eventId?: string | null;
+  } | null>(null);
 
   const [searchQuery, setSearchQuery] = useState("");
   const [filterStatus, setFilterStatus] = useState<StatusFilter>(
@@ -785,6 +794,9 @@ function SalonsDirectoryContent() {
           showToast(msg, tone || "success");
           fetchSalons();
         }}
+        onGenerateDocument={(tenantId, docType) =>
+          setDocGeneratorTarget({ tenantId, docType })
+        }
       />
 
       {editingSalon && (
@@ -807,6 +819,9 @@ function SalonsDirectoryContent() {
           showToast(msg, "success");
           fetchSalons();
         }}
+        onGenerateDocument={(tenantId, docType, eventId) =>
+          setDocGeneratorTarget({ tenantId, docType, eventId })
+        }
       />
 
       <ImpersonateReasonModal
@@ -847,8 +862,21 @@ function SalonsDirectoryContent() {
             setStatusDialog({ salon: found, suspend });
           }
         }}
+        onGenerateDocument={(tenantId, docType, eventId) => {
+          setDetailsTenantId(null);
+          setDocGeneratorTarget({ tenantId, docType, eventId });
+        }}
         onToast={showToast}
         onMutated={fetchSalons}
+      />
+
+      <SalonDocumentGeneratorModal
+        isOpen={Boolean(docGeneratorTarget)}
+        tenantId={docGeneratorTarget?.tenantId || null}
+        initialDocType={docGeneratorTarget?.docType}
+        initialEventId={docGeneratorTarget?.eventId}
+        onClose={() => setDocGeneratorTarget(null)}
+        onToast={showToast}
       />
 
       {statusDialog && (

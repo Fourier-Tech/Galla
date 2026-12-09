@@ -1,4 +1,6 @@
 import Image from "next/image";
+import Link from "next/link";
+import { LEGAL_NAV_LINKS } from "@/lib/legal/policies";
 import {
   ArrowRight,
   ArrowUp,
@@ -587,17 +589,31 @@ export function LandingPage() {
 
           {/* Bottom Bar */}
           <div className="pt-5 sm:pt-6 border-t border-galla-line/80 flex flex-col sm:flex-row items-center justify-between gap-3 sm:gap-4">
-            <span className="text-[12px] text-galla-ink-soft text-center sm:text-left">
-              &copy; {new Date().getFullYear()} GALLA. All rights reserved |{" "}
-              <a
-                href="https://fouriertech.in"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="hover:text-galla-teal hover:underline transition-colors"
-              >
-                Built by FourierTech
-              </a>
-            </span>
+            <div className="flex flex-col sm:flex-row items-center gap-2 sm:gap-4 text-[12px] text-galla-ink-soft text-center sm:text-left">
+              <span>
+                &copy; {new Date().getFullYear()} GALLA. All rights reserved |{" "}
+                <a
+                  href="https://fouriertech.in"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="hover:text-galla-teal hover:underline transition-colors"
+                >
+                  Built by FourierTech
+                </a>
+              </span>
+
+              <nav aria-label="Legal" className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1">
+                {LEGAL_NAV_LINKS.map((link) => (
+                  <Link
+                    key={link.href}
+                    href={link.href}
+                    className="hover:text-galla-ink hover:underline transition-colors"
+                  >
+                    {link.label}
+                  </Link>
+                ))}
+              </nav>
+            </div>
 
             <a
               href="#top"
