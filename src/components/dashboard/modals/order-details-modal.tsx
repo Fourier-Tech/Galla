@@ -92,11 +92,15 @@ export function OrderDetailsModal({
   zIndex = "z-50",
 }: OrderDetailsModalProps) {
   const salonMeta = useSalonMeta();
+  const digitalBillsReviewsEnabled = Boolean(salonMeta.digitalBillsReviewsEnabled);
   const {
     billUrl,
     copied: billCopied,
     copyBillUrl,
-  } = useOrderBillLink(isOpen ? order?.id : null, order?.billToken);
+  } = useOrderBillLink(
+    isOpen && digitalBillsReviewsEnabled ? order?.id : null,
+    digitalBillsReviewsEnabled ? order?.billToken : null,
+  );
   const [returningItemIndex, setReturningItemIndex] = useState<number | null>(null);
   const [expandedPackages, setExpandedPackages] = useState<Record<number, boolean>>({});
 
@@ -299,7 +303,9 @@ export function OrderDetailsModal({
     : null;
 
   const reviewWaUrl =
-    order.status === "completed" && order.customerPhone
+    digitalBillsReviewsEnabled &&
+    order.status === "completed" &&
+    order.customerPhone
       ? getWhatsAppReviewUrl({
           phone: order.customerPhone,
           customerName: order.customer,

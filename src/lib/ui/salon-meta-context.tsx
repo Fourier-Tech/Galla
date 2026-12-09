@@ -5,6 +5,7 @@ import React, { createContext, useContext } from "react";
 export interface SalonMetaContextValue {
   salonName?: string;
   googleReviewUrl?: string;
+  digitalBillsReviewsEnabled?: boolean;
 }
 
 const SalonMetaContext = createContext<SalonMetaContextValue>({});

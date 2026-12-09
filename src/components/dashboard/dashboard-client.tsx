@@ -86,6 +86,7 @@ interface DashboardClientProps {
   isGracePeriodActive?: boolean;
   gracePeriodRemainingMs?: number;
   whatsappOffersConfig?: DashboardWhatsappOffersConfig;
+  digitalBillsReviewsEnabled?: boolean;
 }
 
 function resolveTabFromPathname(pathname: string): TabId {
@@ -133,6 +134,7 @@ export function DashboardClient({
   isGracePeriodActive: initialIsGracePeriodActive = false,
   gracePeriodRemainingMs: initialGracePeriodRemainingMs = 0,
   whatsappOffersConfig,
+  digitalBillsReviewsEnabled = false,
 }: DashboardClientProps) {
   const router = useRouter();
   const [isRefreshing, startRefreshTransition] = useTransition();
@@ -652,6 +654,16 @@ export function DashboardClient({
           router.refresh();
         });
       }, 2000);
+    },
+  });
+
+  useTenantSubscription({
+    tenantId,
+    event: "features_updated",
+    onEvent: () => {
+      startRefreshTransition(() => {
+        router.refresh();
+      });
     },
   });
 
@@ -1652,8 +1664,14 @@ export function DashboardClient({
     () => ({
       salonName: salonProfile.name || salonName,
       googleReviewUrl: salonProfile.googleReviewUrl || "",
+      digitalBillsReviewsEnabled: Boolean(digitalBillsReviewsEnabled),
     }),
-    [salonProfile.name, salonName, salonProfile.googleReviewUrl],
+    [
+      salonProfile.name,
+      salonName,
+      salonProfile.googleReviewUrl,
+      digitalBillsReviewsEnabled,
+    ],
   );
 
   return (

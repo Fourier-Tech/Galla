@@ -26,6 +26,8 @@ import { CustomerReplacement } from "@/lib/db/models/customer-replacement.model"
 import { withTransaction } from "@/lib/db/transaction";
 import { triggerLiveRollupSync } from "@/lib/analytics/rollup-service";
 import { signOrderBillToken } from "@/lib/security/bill-token";
+import { hasTenantFeature } from "@/lib/features/feature-gate";
+import { DIGITAL_BILLS_REVIEWS_FEATURE_KEY } from "@/lib/features/feature-registry";
 import {
   createOrderSchema,
   completeOrderSchema,
@@ -161,6 +163,18 @@ async function broadcastUpdate(
   } catch (err) {
     console.warn("[Realtime] broadcastUpdate warning:", err);
   }
+}
+
+async function resolveOrderBillTokenIfEnabled(
+  tenantId: Types.ObjectId | string,
+  orderNumber: string,
+): Promise<string | undefined> {
+  const enabled = await hasTenantFeature(
+    tenantId.toString(),
+    DIGITAL_BILLS_REVIEWS_FEATURE_KEY,
+  );
+  if (!enabled) return undefined;
+  return signOrderBillToken(tenantId, orderNumber) || undefined;
 }
 
 async function resolveTenantId(
@@ -1720,13 +1734,18 @@ export async function createOrderAction(rawInput: unknown): Promise<{
     const isCreatedOrderToday = checkIsToday(effectiveCreatedOrderDate);
     const createdTodayPaid = computeOrderTodayPaid(newOrderDoc);
 
+    const createdBillToken = await resolveOrderBillTokenIfEnabled(
+      tenantId,
+      newOrderDoc.orderNumber,
+    );
+
     return {
       success: true,
       clearedDueOrderIds: input.clearedDueOrderIds,
       updatedProducts: newDoc.affectedProductsList,
       order: {
         id: newOrderDoc.orderNumber,
-        billToken: signOrderBillToken(tenantId, newOrderDoc.orderNumber) || undefined,
+        billToken: createdBillToken,
         customer: input.customerName,
         type: input.orderType,
         amount: newOrderDoc.totalAmount,
@@ -2293,11 +2312,16 @@ export async function completeOrderAction(rawInput: unknown): Promise<{
       Boolean(order.completedAt && checkIsLast24Hours(order.completedAt)) ||
       hasLast24hPayment;
 
+    const settledBillToken = await resolveOrderBillTokenIfEnabled(
+      tenantId,
+      order.orderNumber,
+    );
+
     return {
       success: true,
       order: {
         id: order.orderNumber,
-        billToken: signOrderBillToken(tenantId, order.orderNumber) || undefined,
+        billToken: settledBillToken,
         customer: order.customerSnapshot?.name || "Walk-in Customer",
         type: mappedType,
         amount: order.totalAmount,
@@ -2455,12 +2479,16 @@ export async function rescheduleOrderAction(rawInput: unknown): Promise<{
     broadcastUpdate(tenantId, "customer_replacement_updated");
 
     const mappedType = mapOrderType(order.orderType);
+    const rescheduledBillToken = await resolveOrderBillTokenIfEnabled(
+      tenantId,
+      order.orderNumber,
+    );
 
     return {
       success: true,
       order: {
         id: order.orderNumber,
-        billToken: signOrderBillToken(tenantId, order.orderNumber) || undefined,
+        billToken: rescheduledBillToken,
         customer: order.customerSnapshot?.name || "Walk-in Customer",
         customerPhone: order.customerSnapshot?.phone || undefined,
         type: mappedType,
@@ -2914,6 +2942,11 @@ export async function refundOrderAction(rawInput: unknown): Promise<{
     const refundedOrderIsLast24h =
       checkIsLast24Hours(order.createdAt) || checkIsLast24Hours(effectiveRefundDate) || hasLast24hPayment;
 
+    const refundedBillToken = await resolveOrderBillTokenIfEnabled(
+      tenantId,
+      order.orderNumber,
+    );
+
     const result: {
       success: boolean;
       order: DashboardOrder;
@@ -2924,7 +2957,7 @@ export async function refundOrderAction(rawInput: unknown): Promise<{
       success: true,
       order: {
         id: order.orderNumber,
-        billToken: signOrderBillToken(tenantId, order.orderNumber) || undefined,
+        billToken: refundedBillToken,
         customer: order.customerSnapshot?.name || "Walk-in Customer",
         type: mappedType,
         amount: order.totalAmount,
@@ -3630,9 +3663,13 @@ export async function editOrderAction(rawInput: unknown): Promise<{
         Array.isArray(updatedOrderDoc.payments) &&
         updatedOrderDoc.payments.some((p: any) => p.recordedAt && checkIsToday(p.recordedAt)),
     );
+    const editedBillToken = await resolveOrderBillTokenIfEnabled(
+      tenantId,
+      updatedOrderDoc.orderNumber,
+    );
     const updatedDashboardOrder: DashboardOrder = {
       id: updatedOrderDoc.orderNumber,
-      billToken: signOrderBillToken(tenantId, updatedOrderDoc.orderNumber) || undefined,
+      billToken: editedBillToken,
       customer: updatedOrderDoc.customerSnapshot?.name || "Walk-in Guest",
       type: mappedType,
       amount: updatedOrderDoc.totalAmount,
@@ -11490,9 +11527,15 @@ export async function getOrderBillTokenAction(rawInput: unknown): Promise<{
       return { success: false, error: "Order not found" };
     }
 
-    const token = signOrderBillToken(tenantId, orderDoc.orderNumber);
+    const token = await resolveOrderBillTokenIfEnabled(
+      tenantId,
+      orderDoc.orderNumber,
+    );
     if (!token) {
-      return { success: false, error: "Unable to generate bill link" };
+      return {
+        success: false,
+        error: "Digital Client Bills & Google Reviews add-on is not enabled for this salon.",
+      };
     }
 
     return { success: true, billToken: token };

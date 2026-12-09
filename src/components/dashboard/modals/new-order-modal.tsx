@@ -565,6 +565,7 @@ export function NewOrderModal({
   const salonMeta = useSalonMeta();
   const resolvedSalonName = propSalonName || salonMeta.salonName;
   const resolvedGoogleReviewUrl = propGoogleReviewUrl ?? salonMeta.googleReviewUrl;
+  const digitalBillsReviewsEnabled = Boolean(salonMeta.digitalBillsReviewsEnabled);
   // Customer State
   const [customer, setCustomer] = useState("");
   const [phone, setPhone] = useState("");
@@ -669,7 +670,10 @@ export function NewOrderModal({
     billUrl: createdBillUrl,
     copied: createdBillCopied,
     copyBillUrl: copyCreatedBillUrl,
-  } = useOrderBillLink(createdOrderResult?.id, createdOrderResult?.billToken);
+  } = useOrderBillLink(
+    digitalBillsReviewsEnabled ? createdOrderResult?.id : null,
+    digitalBillsReviewsEnabled ? createdOrderResult?.billToken : null,
+  );
 
   const dropdownRef = useRef<HTMLDivElement>(null);
   const nameInputRef = useRef<HTMLInputElement>(null);
@@ -1816,7 +1820,7 @@ export function NewOrderModal({
       (createdOrderResult.amount || 0) - (createdOrderResult.paid || 0),
     );
     const billWaUrl =
-      createdBillUrl && resolvedCustomerPhone
+      digitalBillsReviewsEnabled && createdBillUrl && resolvedCustomerPhone
         ? getWhatsAppBillUrl({
             phone: resolvedCustomerPhone,
             customerName: createdOrderResult.customer,
@@ -1834,7 +1838,7 @@ export function NewOrderModal({
         : null;
 
     const reviewWaUrl =
-      createdOrderResult.status === "completed"
+      digitalBillsReviewsEnabled && createdOrderResult.status === "completed"
         ? getWhatsAppReviewUrl({
             phone: resolvedCustomerPhone,
             customerName: createdOrderResult.customer,

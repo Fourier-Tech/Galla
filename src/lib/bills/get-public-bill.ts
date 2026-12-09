@@ -4,6 +4,8 @@ import Order from "@/lib/db/models/order.model";
 import Tenant from "@/lib/db/models/tenant.model";
 import { verifyOrderBillToken } from "@/lib/security/bill-token";
 import { CANONICAL_LANDING_ORIGIN } from "@/lib/auth/hq-host";
+import { hasTenantFeature } from "@/lib/features/feature-gate";
+import { DIGITAL_BILLS_REVIEWS_FEATURE_KEY } from "@/lib/features/feature-registry";
 import {
   buildOrderBillBreakdown,
   formatDisplayNumber,
@@ -150,7 +152,7 @@ export const getPublicBillData = cache(async function getPublicBillData(
 
   await connectToDatabase();
 
-  const [order, tenant] = await Promise.all([
+  const [order, tenant, hasBillReviewsFeature] = await Promise.all([
     Order.findOne({
       tenantId: verified.tenantId,
       orderNumber: verified.orderNumber,
@@ -163,9 +165,10 @@ export const getPublicBillData = cache(async function getPublicBillData(
     Tenant.findById(verified.tenantId)
       .select("name phone address gstin profileImageUrl googleReviewUrl")
       .lean(),
+    hasTenantFeature(verified.tenantId, DIGITAL_BILLS_REVIEWS_FEATURE_KEY),
   ]);
 
-  if (!order || !tenant) return null;
+  if (!order || !tenant || !hasBillReviewsFeature) return null;
 
   const returnEvents = Array.isArray(order.returns) ? order.returns : [];
   const totalReturnRefundAmount = returnEvents

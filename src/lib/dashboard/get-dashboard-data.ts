@@ -31,7 +31,10 @@ import {
 } from "@/lib/utils";
 import type { ActiveRole } from "@/lib/auth/role-session";
 import { hasTenantFeature } from "@/lib/features/feature-gate";
-import { WHATSAPP_OFFERS_FEATURE_KEY } from "@/lib/features/feature-registry";
+import {
+  DIGITAL_BILLS_REVIEWS_FEATURE_KEY,
+  WHATSAPP_OFFERS_FEATURE_KEY,
+} from "@/lib/features/feature-registry";
 import {
   DashboardCustomer,
   DashboardExpense,
@@ -80,6 +83,7 @@ export interface DashboardInitialData {
   isGracePeriodActive: boolean;
   gracePeriodRemainingMs: number;
   whatsappOffersConfig: DashboardWhatsappOffersConfig;
+  digitalBillsReviewsEnabled: boolean;
 }
 
 function formatCustomerVisit(date: Date | string | undefined): string {
@@ -252,6 +256,7 @@ export async function getDashboardInitialData(
         featureEnabled: false,
         wabaConnected: false,
       },
+      digitalBillsReviewsEnabled: false,
     };
   }
 
@@ -285,6 +290,7 @@ export async function getDashboardInitialData(
     rawOpenUnits,
     ownerUser,
     whatsappFeatureEnabled,
+    digitalBillsReviewsEnabled,
   ] = await Promise.all([
     Order.find({ tenantId: tenantObjectId, isDeleted: { $ne: true } }).sort({ createdAt: -1 }).limit(20).lean(),
     Product.find({ tenantId: tenantObjectId }).sort({ createdAt: 1 }).lean(),
@@ -337,6 +343,7 @@ export async function getDashboardInitialData(
     isStaff
       ? Promise.resolve(false)
       : hasTenantFeature(resolvedTenantId, WHATSAPP_OFFERS_FEATURE_KEY),
+    hasTenantFeature(resolvedTenantId, DIGITAL_BILLS_REVIEWS_FEATURE_KEY),
   ]);
 
   // Only scan recent orders with addresses when at least one active customer lacks an address
@@ -428,7 +435,9 @@ export async function getDashboardInitialData(
 
     return {
       id: o.orderNumber,
-      billToken: signOrderBillToken(tenantId, o.orderNumber) || undefined,
+      billToken: digitalBillsReviewsEnabled
+        ? signOrderBillToken(tenantId, o.orderNumber) || undefined
+        : undefined,
       customer: o.customerSnapshot?.name || "Walk-in Customer",
       type: mapOrderType(o.orderType),
       itemsSummary: o.lineItems && Array.isArray(o.lineItems) ? o.lineItems.map((li: any) => li.name).filter(Boolean).join(", ") : undefined,
@@ -876,5 +885,6 @@ export async function getDashboardInitialData(
           displayPhoneNumber: tenant.whatsappConfig?.displayPhoneNumber || undefined,
           supportsImage: Boolean(tenant.whatsappConfig?.imageTemplateName),
         },
+    digitalBillsReviewsEnabled: Boolean(digitalBillsReviewsEnabled),
   };
 }

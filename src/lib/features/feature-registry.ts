@@ -2,6 +2,7 @@ import { PlanCatalog } from "@/lib/db/models/plan-catalog.model";
 import { FeatureCatalog } from "@/lib/db/models/feature-catalog.model";
 
 export const WHATSAPP_OFFERS_FEATURE_KEY = "whatsapp_offers";
+export const DIGITAL_BILLS_REVIEWS_FEATURE_KEY = "digital_bills_reviews";
 
 export interface DefaultPlanSeed {
   key: string;
@@ -90,6 +91,24 @@ export async function ensureCatalogSeeded(): Promise<void> {
                 billingCycle: "yearly",
                 rolloutStage: "live",
                 sortOrder: 10,
+              },
+            },
+            { upsert: true },
+          ).catch(() => {}),
+          FeatureCatalog.updateOne(
+            { key: DIGITAL_BILLS_REVIEWS_FEATURE_KEY },
+            {
+              $setOnInsert: {
+                key: DIGITAL_BILLS_REVIEWS_FEATURE_KEY,
+                name: "Digital Client Bills & Google Reviews",
+                description:
+                  "Live tokenized customer receipts via WhatsApp across all order stages alongside completed-order Google Review requests.",
+                category: "automation",
+                accessType: "paid_addon",
+                defaultAddonPriceInr: 0,
+                billingCycle: "yearly",
+                rolloutStage: "live",
+                sortOrder: 20,
               },
             },
             { upsert: true },
