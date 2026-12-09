@@ -19,6 +19,7 @@ import {
   calculateRechargeExpiry,
   computeRechargeQuoteBreakdown,
   getCalendarDaysRemaining,
+  resolveExtendBaseExpiry,
   validateCashPaymentLimit,
 } from "@/lib/subscriptions/recharge-calc";
 import { FieldLabel } from "@/components/hq/field-label";
@@ -53,6 +54,13 @@ export interface RechargeSalonTarget {
   planType: string;
   planKey?: string;
   planExpiresAt: string | null;
+  pendingPlan?: {
+    planType: "trial" | "active";
+    planKey: string;
+    planName: string;
+    startsAt: string;
+    expiresAt: string;
+  } | null;
   status: string;
   enabledAddonKeys?: string[];
   allEnabledFeatureKeys?: string[];
@@ -127,6 +135,7 @@ export function RechargeModal({
     eventId: string | null;
     agreementRef?: string | null;
     receiptRef?: string | null;
+    isNewAgreement?: boolean;
     address?: string;
     gstin?: string;
     paymentNote?: string;
@@ -251,12 +260,17 @@ export function RechargeModal({
       setSelectedAddonKeys(nextAddons);
 
       const hasFutureExpiry = Boolean(
-        target?.planExpiresAt && new Date(target.planExpiresAt).getTime() > Date.now(),
+        target?.status !== "suspended" &&
+          target?.planExpiresAt &&
+          new Date(target.planExpiresAt).getTime() > Date.now(),
       );
       setExpiryMode(hasFutureExpiry ? "extend" : "from_today");
 
       const nextPreview = calculateRechargeExpiry({
-        currentExpiresAt: target?.planExpiresAt,
+        currentExpiresAt: resolveExtendBaseExpiry(
+          target?.planExpiresAt,
+          target?.pendingPlan?.expiresAt,
+        ),
         durationDays: nextDays,
         mode: hasFutureExpiry ? "extend" : "from_today",
       });
@@ -293,7 +307,9 @@ export function RechargeModal({
       const nextAddons = resolveInitialAddons(nextSalon, selectedPlan);
       setSelectedAddonKeys(nextAddons);
       const hasFuture = Boolean(
-        nextSalon.planExpiresAt && new Date(nextSalon.planExpiresAt).getTime() > Date.now(),
+        nextSalon.status !== "suspended" &&
+          nextSalon.planExpiresAt &&
+          new Date(nextSalon.planExpiresAt).getTime() > Date.now(),
       );
       const nextMode = expiryMode === "custom" ? "custom" : hasFuture ? "extend" : "from_today";
       setExpiryMode(nextMode);
@@ -353,6 +369,11 @@ export function RechargeModal({
     }
   };
 
+  const effectiveExtendBase = resolveExtendBaseExpiry(
+    resolvedSalon?.planExpiresAt,
+    resolvedSalon?.pendingPlan?.expiresAt,
+  );
+
   const newExpiryPreview =
     expiryMode === "custom" && customExpiresAt
       ? (() => {
@@ -361,7 +382,7 @@ export function RechargeModal({
         })()
       : selectedPlan
         ? calculateRechargeExpiry({
-            currentExpiresAt: resolvedSalon?.planExpiresAt,
+            currentExpiresAt: effectiveExtendBase,
             durationDays,
             mode: expiryMode === "from_today" ? "from_today" : "extend",
           })
@@ -369,6 +390,7 @@ export function RechargeModal({
 
   const isExtendingFromFuture = Boolean(
     expiryMode === "extend" &&
+      resolvedSalon?.status !== "suspended" &&
       resolvedSalon?.planExpiresAt &&
       new Date(resolvedSalon.planExpiresAt).getTime() > Date.now(),
   );
@@ -423,8 +445,18 @@ export function RechargeModal({
         const refNote = res.referralRewardInfo
           ? ` +1 month (30d) referral prize credited to ${res.referralRewardInfo.referrerName}.`
           : "";
+        const scheduledPrefix =
+          res.scheduled && res.startsAt
+            ? `Scheduled ${selectedPlan.name} for ${resolvedSalon.name} starting ${new Date(
+                res.startsAt,
+              ).toLocaleDateString("en-IN", {
+                day: "2-digit",
+                month: "short",
+                year: "numeric",
+              })}`
+            : `Applied ${selectedPlan.name} for ${resolvedSalon.name}`;
         onSuccess?.(
-          `Applied ${selectedPlan.name} for ${resolvedSalon.name} (₹${numericAmount.toLocaleString("en-IN")}).${refNote}`,
+          `${scheduledPrefix} (₹${numericAmount.toLocaleString("en-IN")}).${refNote}`,
         );
         if (selectedPlan.tenantPlanType === "active" && res.receiptRef && onGenerateDocument) {
           setCompletedTarget({
@@ -435,6 +467,7 @@ export function RechargeModal({
             eventId: res.eventId || null,
             agreementRef: res.agreementRef || null,
             receiptRef: res.receiptRef || null,
+            isNewAgreement: Boolean(res.isNewAgreement),
             address: resolvedSalon.address || "",
             gstin: resolvedSalon.gstin || "",
             paymentNote: paymentNote.trim(),
@@ -492,11 +525,16 @@ export function RechargeModal({
           {completedTarget ? (
             <PostTransactionDocPrompt
               title={`Subscription Recorded for ${completedTarget.salonName}`}
-              subtitle={`${completedTarget.planName} · ₹${completedTarget.amount.toLocaleString("en-IN")}. Commercial Bill & B2B Agreement have been created for this purchase.`}
+              subtitle={`${completedTarget.planName} · ₹${completedTarget.amount.toLocaleString("en-IN")}. ${
+                completedTarget.isNewAgreement
+                  ? "Master Agreement & Commercial Bill generated for this salon."
+                  : "New Commercial Bill generated under the salon's existing Master Agreement."
+              }`}
               tenantId={completedTarget.tenantId}
               eventId={completedTarget.eventId}
               receiptRef={completedTarget.receiptRef}
               agreementRef={completedTarget.agreementRef}
+              isNewAgreement={completedTarget.isNewAgreement}
               defaultAddress={completedTarget.address}
               defaultGstin={completedTarget.gstin}
               defaultTransactionRef={completedTarget.paymentNote}
@@ -738,13 +776,29 @@ export function RechargeModal({
                           </div>
                         </div>
 
-                        <p className="text-[11px] text-galla-ink-soft">
-                          {isExtendingFromFuture
-                            ? `Adds ${durationDays} days onto existing expiry.`
+                        <p className="text-[11px] text-galla-ink-soft leading-relaxed">
+                          {isExtendingFromFuture && effectiveExtendBase
+                            ? `Keeps current plan active until ${new Date(effectiveExtendBase).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })}; schedules ${selectedPlan.name} to start after that (+${durationDays}d).`
                             : expiryMode === "custom"
-                              ? "Plan & all active add-ons will expire on the selected custom date."
-                              : `Starts ${durationDays} days fresh from today.`}
+                              ? "Activates immediately until the chosen custom date."
+                              : `Activates immediately for ${durationDays} days starting today.`}
                         </p>
+                        {resolvedSalon?.pendingPlan && (
+                          <p className="rounded-[6px] border border-galla-teal/25 bg-galla-teal-soft/50 px-2.5 py-1.5 text-[11px] font-medium text-galla-teal">
+                            Already scheduled: <strong>{resolvedSalon.pendingPlan.planName}</strong> (
+                            {new Date(resolvedSalon.pendingPlan.startsAt).toLocaleDateString("en-IN", {
+                              day: "2-digit",
+                              month: "short",
+                            })}{" "}
+                            →{" "}
+                            {new Date(resolvedSalon.pendingPlan.expiresAt).toLocaleDateString("en-IN", {
+                              day: "2-digit",
+                              month: "short",
+                              year: "numeric",
+                            })}
+                            ). Choosing Start Fresh or Custom replaces it immediately.
+                          </p>
+                        )}
                       </div>
                     )}
                   </div>

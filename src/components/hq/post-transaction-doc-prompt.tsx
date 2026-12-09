@@ -11,6 +11,7 @@ interface Props {
   eventId?: string | null;
   receiptRef?: string | null;
   agreementRef?: string | null;
+  isNewAgreement?: boolean;
   defaultAddress?: string;
   defaultGstin?: string;
   defaultTransactionRef?: string;
@@ -38,6 +39,7 @@ export function PostTransactionDocPrompt({
   eventId,
   receiptRef,
   agreementRef,
+  isNewAgreement = false,
   defaultAddress = "",
   defaultGstin = "",
   defaultTransactionRef = "",
@@ -98,7 +100,8 @@ export function PostTransactionDocPrompt({
             )}
             {agreementRef && (
               <span className="rounded-full border border-galla-line bg-galla-paper px-3 py-0.5 font-mono text-[11.5px] font-semibold text-galla-ink">
-                Agreement: {agreementRef}
+                {isNewAgreement ? "New Master Agreement" : "Under Master Agreement"}:{" "}
+                {agreementRef}
               </span>
             )}
           </div>

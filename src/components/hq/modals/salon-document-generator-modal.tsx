@@ -58,6 +58,7 @@ interface SalonBaselineSnapshot {
   address: string;
   gstin: string;
   enabledAddonKeys: string[];
+  masterAgreementEffectiveYmd?: string;
 }
 
 interface ClientPlanOption {
@@ -264,7 +265,11 @@ export function SalonDocumentGeneratorModal({
       );
       const createdYmd = isoToYyyyMmDd(ev.createdAt) || startYmd;
       setPaymentDate(meta?.paymentDate?.trim() || createdYmd);
-      setEffectiveDate(meta?.effectiveDate?.trim() || createdYmd);
+      const defaultEffectiveYmd =
+        activeDocType === "agreement" && salonSnapshot.masterAgreementEffectiveYmd
+          ? salonSnapshot.masterAgreementEffectiveYmd
+          : createdYmd;
+      setEffectiveDate(meta?.effectiveDate?.trim() || defaultEffectiveYmd);
       setHasUnsavedEdits(false);
     },
     [],
@@ -304,6 +309,9 @@ export function SalonDocumentGeneratorModal({
           address: res.salon.address,
           gstin: res.salon.gstin,
           enabledAddonKeys: (res.salon.enabledAddonKeys || []) as string[],
+          masterAgreementEffectiveYmd: isoToYyyyMmDd(
+            res.salon.masterAgreementEffectiveDate,
+          ),
         };
         setSalonBaseline(baseline);
 
@@ -404,6 +412,14 @@ export function SalonDocumentGeneratorModal({
       );
       if (nextType === "agreement") {
         setAgreementRefLink(selectedEvent.agreementRef || agreementRefLink);
+        if (
+          !selectedEvent.documentMeta?.effectiveDate &&
+          salonBaseline?.masterAgreementEffectiveYmd
+        ) {
+          setEffectiveDate(salonBaseline.masterAgreementEffectiveYmd);
+        }
+      } else if (!selectedEvent.documentMeta?.effectiveDate) {
+        setEffectiveDate(isoToYyyyMmDd(selectedEvent.createdAt) || todayYyyyMmDd());
       }
     }
   };
@@ -759,46 +775,50 @@ export function SalonDocumentGeneratorModal({
                 </div>
               )}
 
-              <div>
-                <label className="block text-[11px] font-semibold uppercase tracking-wide text-galla-ink-soft mb-1">
-                  Paid Purchase Transaction
-                </label>
-                <select
-                  value={selectedEventId}
-                  onChange={(e) => {
-                    const nextId = e.target.value;
-                    setSelectedEventId(nextId);
-                    const found = events.find((ev) => ev._id === nextId);
-                    const fallbackOwner =
-                      events.find((ev) => ev.documentMeta?.ownerName?.trim())
-                        ?.documentMeta?.ownerName?.trim() || "";
-                    if (salonBaseline) {
-                      applyEventFields(
-                        found,
-                        plansCatalog,
-                        salonBaseline,
-                        docType,
-                        false,
-                        fallbackOwner,
-                      );
-                    }
-                  }}
-                  className="w-full rounded-[6px] border border-galla-line bg-galla-paper px-3 py-2 text-[12.5px] text-galla-ink focus:border-galla-teal focus:outline-none cursor-pointer"
-                >
-                  {events.map((ev) => (
-                    <option key={ev._id} value={ev._id}>
-                      {(docType === "receipt" ? ev.receiptRef : ev.agreementRef) ||
-                        ev.receiptRef ||
-                        ev.agreementRef ||
-                        "TXN"}{" "}
-                      • {formatYmdToDisplay(isoToYyyyMmDd(ev.createdAt))} • {ev.planName}
-                      {typeof ev.amountPaid === "number"
-                        ? ` (₹${ev.amountPaid.toLocaleString("en-IN")})`
-                        : ""}
-                    </option>
-                  ))}
-                </select>
-              </div>
+              {docType === "agreement" ? (
+                <div className="rounded-[8px] border border-galla-teal/25 bg-galla-teal-soft/50 p-3 text-[12px] text-galla-ink leading-relaxed">
+                  <strong className="text-galla-teal">Single Continuing Master Agreement:</strong>{" "}
+                  One agreement (<strong>{docRef || "AGR"}</strong>) covers this salon&rsquo;s initial plan as well as all future add-ons, plan changes, and renewals until the salon stops service.
+                </div>
+              ) : (
+                <div>
+                  <label className="block text-[11px] font-semibold uppercase tracking-wide text-galla-ink-soft mb-1">
+                    Paid Purchase Transaction (Bill)
+                  </label>
+                  <select
+                    value={selectedEventId}
+                    onChange={(e) => {
+                      const nextId = e.target.value;
+                      setSelectedEventId(nextId);
+                      const found = events.find((ev) => ev._id === nextId);
+                      const fallbackOwner =
+                        events.find((ev) => ev.documentMeta?.ownerName?.trim())
+                          ?.documentMeta?.ownerName?.trim() || "";
+                      if (salonBaseline) {
+                        applyEventFields(
+                          found,
+                          plansCatalog,
+                          salonBaseline,
+                          docType,
+                          false,
+                          fallbackOwner,
+                        );
+                      }
+                    }}
+                    className="w-full rounded-[6px] border border-galla-line bg-galla-paper px-3 py-2 text-[12.5px] text-galla-ink focus:border-galla-teal focus:outline-none cursor-pointer"
+                  >
+                    {events.map((ev) => (
+                      <option key={ev._id} value={ev._id}>
+                        {ev.receiptRef || "REC"} • {formatYmdToDisplay(isoToYyyyMmDd(ev.createdAt))} •{" "}
+                        {ev.planName}
+                        {typeof ev.amountPaid === "number"
+                          ? ` (₹${ev.amountPaid.toLocaleString("en-IN")})`
+                          : ""}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
 
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-[8px] border border-galla-line bg-galla-paper/60 px-3 py-2">
                 <div className="text-[12px]">
@@ -1011,32 +1031,36 @@ export function SalonDocumentGeneratorModal({
                     </div>
                   )}
 
-                  <div>
-                    <label className="block text-[11.5px] font-medium text-galla-ink mb-1">
-                      Term Start Date
-                    </label>
-                    <input
-                      type="date"
-                      value={periodStart}
-                      onChange={(e) => handlePeriodStartChange(e.target.value)}
-                      className="w-full rounded-[6px] border border-galla-line bg-galla-paper px-2.5 py-1.5 font-mono text-[12px] text-galla-ink focus:border-galla-teal focus:outline-none cursor-pointer"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11.5px] font-medium text-galla-ink mb-1">
-                      Term Expiry Date
-                    </label>
-                    <input
-                      type="date"
-                      value={periodEnd}
-                      min={periodStart || undefined}
-                      onChange={(e) => {
-                        setPeriodEnd(e.target.value);
-                        setHasUnsavedEdits(true);
-                      }}
-                      className="w-full rounded-[6px] border border-galla-line bg-galla-paper px-2.5 py-1.5 font-mono text-[12px] text-galla-ink focus:border-galla-teal focus:outline-none cursor-pointer"
-                    />
-                  </div>
+                  {docType === "receipt" && (
+                    <>
+                      <div>
+                        <label className="block text-[11.5px] font-medium text-galla-ink mb-1">
+                          Term Start Date
+                        </label>
+                        <input
+                          type="date"
+                          value={periodStart}
+                          onChange={(e) => handlePeriodStartChange(e.target.value)}
+                          className="w-full rounded-[6px] border border-galla-line bg-galla-paper px-2.5 py-1.5 font-mono text-[12px] text-galla-ink focus:border-galla-teal focus:outline-none cursor-pointer"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11.5px] font-medium text-galla-ink mb-1">
+                          Term Expiry Date
+                        </label>
+                        <input
+                          type="date"
+                          value={periodEnd}
+                          min={periodStart || undefined}
+                          onChange={(e) => {
+                            setPeriodEnd(e.target.value);
+                            setHasUnsavedEdits(true);
+                          }}
+                          className="w-full rounded-[6px] border border-galla-line bg-galla-paper px-2.5 py-1.5 font-mono text-[12px] text-galla-ink focus:border-galla-teal focus:outline-none cursor-pointer"
+                        />
+                      </div>
+                    </>
+                  )}
                 </div>
 
                 {/* Add-Ons Selector */}

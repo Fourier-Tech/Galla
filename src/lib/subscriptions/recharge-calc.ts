@@ -239,6 +239,35 @@ export function isPaidDocumentEligibleEvent(ev: {
 }
 
 /**
+ * Pure check for whether a scheduled upcoming plan's start timestamp has arrived.
+ */
+export function isPendingPlanDue(
+  pendingPlan?: { startsAt?: Date | string | null } | null,
+  nowMs: number = Date.now(),
+): boolean {
+  if (!pendingPlan?.startsAt) return false;
+  const startsMs = new Date(pendingPlan.startsAt).getTime();
+  return !Number.isNaN(startsMs) && startsMs <= nowMs;
+}
+
+/**
+ * Returns the later valid expiry timestamp when chaining an extension past an active or queued term.
+ */
+export function resolveExtendBaseExpiry(
+  planExpiresAt?: Date | string | null,
+  pendingPlanExpiresAt?: Date | string | null,
+): Date | null {
+  const primary = planExpiresAt ? new Date(planExpiresAt) : null;
+  const queued = pendingPlanExpiresAt ? new Date(pendingPlanExpiresAt) : null;
+  const validPrimary = primary && !Number.isNaN(primary.getTime()) ? primary : null;
+  const validQueued = queued && !Number.isNaN(queued.getTime()) ? queued : null;
+  if (validQueued && (!validPrimary || validQueued.getTime() > validPrimary.getTime())) {
+    return validQueued;
+  }
+  return validPrimary;
+}
+
+/**
  * Returns whole days elapsed since planExpiresAt, or null if not yet expired.
  */
 export function getExpiredDaysCount(

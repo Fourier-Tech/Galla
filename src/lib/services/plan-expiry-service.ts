@@ -5,6 +5,7 @@ import { User } from "@/lib/db/models/user.model";
 import { triggerTenantEvent } from "@/lib/realtime/pusher-server";
 import { sendBillingEmail } from "@/lib/email/email-service";
 import { escapeHtml } from "@/lib/email/templates/base-layout";
+import { activatePendingPlanIfDue, isPendingPlanDue } from "@/lib/subscriptions/pending-plan-service";
 
 export interface PlanExpiryCheckResult {
   totalChecked: number;
@@ -233,6 +234,16 @@ export async function processPlanExpirations(): Promise<PlanExpiryCheckResult> {
     for (const tenant of tenants) {
       try {
         if (!tenant.planExpiresAt) continue;
+
+        if (isPendingPlanDue(tenant.pendingPlan, now)) {
+          await activatePendingPlanIfDue(tenant, now);
+          continue;
+        }
+
+        // Skip expiry warning nag emails & auto-suspension while a renewal is already queued
+        if (tenant.pendingPlan?.startsAt) {
+          continue;
+        }
 
         const expiresAtTime = new Date(tenant.planExpiresAt).getTime();
         const msUntilExpiry = expiresAtTime - now;

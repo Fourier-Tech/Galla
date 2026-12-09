@@ -84,6 +84,12 @@ interface DashboardClientProps {
   initialCustomerDues?: number;
   planType?: "trial" | "active";
   planExpiresAt?: string | null;
+  pendingPlan?: {
+    planKey: string;
+    planName: string;
+    startsAt: string;
+    expiresAt: string;
+  } | null;
   isGracePeriodActive?: boolean;
   gracePeriodRemainingMs?: number;
   whatsappOffersConfig?: DashboardWhatsappOffersConfig;
@@ -132,6 +138,7 @@ export function DashboardClient({
   initialCustomerDues = 0,
   planType = "trial",
   planExpiresAt,
+  pendingPlan = null,
   isGracePeriodActive: initialIsGracePeriodActive = false,
   gracePeriodRemainingMs: initialGracePeriodRemainingMs = 0,
   whatsappOffersConfig,
@@ -1759,22 +1766,41 @@ export function DashboardClient({
         )}
 
 
-        {/* Near Expiry Warning Banner (<= 10 days) */}
-        {expiryBannerData?.type === "near_expiry" && (
-          <div className="mb-4 bg-amber-50 border border-amber-200 text-amber-900 px-4 py-2.5 rounded-[8px] flex items-center justify-between shadow-2xs shrink-0">
+        {/* Upcoming Queued Plan OR Near Expiry Warning Banner (<= 10 days) */}
+        {pendingPlan ? (
+          <div className="mb-4 bg-galla-teal-soft/60 border border-galla-teal/25 text-galla-ink px-4 py-2.5 rounded-[8px] flex items-center justify-between shadow-2xs shrink-0">
             <div className="flex items-center gap-2.5 min-w-0">
-              <Clock className="h-4 w-4 text-amber-700 shrink-0" />
+              <Clock className="h-4 w-4 text-galla-teal shrink-0" />
               <span className="text-[13px]">
-                <strong>Plan Notice:</strong> Your {planType === "trial" ? "free trial" : "subscription plan"}{" "}
-                {expiryBannerData.daysLeft === 0 ? (
-                  <>expires <strong>today</strong></>
-                ) : (
-                  <>expires in <strong>{expiryBannerData.daysLeft} {expiryBannerData.daysLeft === 1 ? "day" : "days"}</strong></>
-                )}
-                . Please coordinate renewal to avoid counter service interruption.
+                <strong>Upcoming Plan Scheduled:</strong> Your <strong>{pendingPlan.planName}</strong> will activate automatically on{" "}
+                <strong>
+                  {new Date(pendingPlan.startsAt).toLocaleDateString("en-IN", {
+                    day: "2-digit",
+                    month: "short",
+                    year: "numeric",
+                  })}
+                </strong>{" "}
+                once your current {planType === "trial" ? "trial" : "plan"} completes.
               </span>
             </div>
           </div>
+        ) : (
+          expiryBannerData?.type === "near_expiry" && (
+            <div className="mb-4 bg-amber-50 border border-amber-200 text-amber-900 px-4 py-2.5 rounded-[8px] flex items-center justify-between shadow-2xs shrink-0">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <Clock className="h-4 w-4 text-amber-700 shrink-0" />
+                <span className="text-[13px]">
+                  <strong>Plan Notice:</strong> Your {planType === "trial" ? "free trial" : "subscription plan"}{" "}
+                  {expiryBannerData.daysLeft === 0 ? (
+                    <>expires <strong>today</strong></>
+                  ) : (
+                    <>expires in <strong>{expiryBannerData.daysLeft} {expiryBannerData.daysLeft === 1 ? "day" : "days"}</strong></>
+                  )}
+                  . Please coordinate renewal to avoid counter service interruption.
+                </span>
+              </div>
+            </div>
+          )
         )}
 
         <div

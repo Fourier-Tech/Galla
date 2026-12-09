@@ -16,7 +16,6 @@ import {
   Trash2,
   RotateCcw,
   Zap,
-  FileSignature,
   ReceiptIndianRupee,
 } from "lucide-react";
 import {
@@ -625,36 +624,20 @@ function SubscriptionsHubContent() {
                           <td className="px-4 py-3 text-right">
                             <div className="inline-flex items-center justify-end gap-1.5">
                               {isPaidDocumentEligibleEvent(ev) && (
-                                <>
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      setDocGeneratorTarget({
-                                        tenantId: ev.tenantId,
-                                        docType: "agreement",
-                                        eventId: ev._id,
-                                      })
-                                    }
-                                    className="inline-flex items-center gap-1 rounded-[5px] border border-galla-line bg-white px-2 py-1 text-[11px] font-semibold text-galla-ink hover:bg-galla-paper cursor-pointer"
-                                  >
-                                    <FileSignature className="h-3 w-3 text-galla-teal" />
-                                    Agreement
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      setDocGeneratorTarget({
-                                        tenantId: ev.tenantId,
-                                        docType: "receipt",
-                                        eventId: ev._id,
-                                      })
-                                    }
-                                    className="inline-flex items-center gap-1 rounded-[5px] border border-galla-line bg-white px-2.5 py-1 text-[11px] font-semibold text-galla-ink hover:bg-galla-paper cursor-pointer"
-                                  >
-                                    <ReceiptIndianRupee className="h-3 w-3 text-galla-teal" />
-                                    Bill
-                                  </button>
-                                </>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setDocGeneratorTarget({
+                                      tenantId: ev.tenantId,
+                                      docType: "receipt",
+                                      eventId: ev._id,
+                                    })
+                                  }
+                                  className="inline-flex items-center gap-1 rounded-[5px] border border-galla-line bg-white px-2.5 py-1 text-[11px] font-semibold text-galla-ink hover:bg-galla-paper cursor-pointer"
+                                >
+                                  <ReceiptIndianRupee className="h-3 w-3 text-galla-teal" />
+                                  Bill
+                                </button>
                               )}
                               {canRefund && (
                                 <button
@@ -731,36 +714,20 @@ function SubscriptionsHubContent() {
                         </p>
                         <div className="flex items-center gap-1.5 shrink-0">
                           {isPaidDocumentEligibleEvent(ev) && (
-                            <>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setDocGeneratorTarget({
-                                    tenantId: ev.tenantId,
-                                    docType: "agreement",
-                                    eventId: ev._id,
-                                  })
-                                }
-                                className="inline-flex items-center gap-1 rounded-[5px] border border-galla-line bg-white px-2 py-1 text-[11px] font-semibold text-galla-ink"
-                              >
-                                <FileSignature className="h-3 w-3 text-galla-teal" />
-                                Agreement
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setDocGeneratorTarget({
-                                    tenantId: ev.tenantId,
-                                    docType: "receipt",
-                                    eventId: ev._id,
-                                  })
-                                }
-                                className="inline-flex items-center gap-1 rounded-[5px] border border-galla-line bg-white px-2 py-1 text-[11px] font-semibold text-galla-ink"
-                              >
-                                <ReceiptIndianRupee className="h-3 w-3 text-galla-teal" />
-                                Bill
-                              </button>
-                            </>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setDocGeneratorTarget({
+                                  tenantId: ev.tenantId,
+                                  docType: "receipt",
+                                  eventId: ev._id,
+                                })
+                              }
+                              className="inline-flex items-center gap-1 rounded-[5px] border border-galla-line bg-white px-2 py-1 text-[11px] font-semibold text-galla-ink"
+                            >
+                              <ReceiptIndianRupee className="h-3 w-3 text-galla-teal" />
+                              Bill
+                            </button>
                           )}
                           {canRefund && (
                             <button

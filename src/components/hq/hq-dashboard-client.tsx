@@ -58,6 +58,7 @@ export interface HqDashboardData {
     suspendedReason: string | null;
     planType: string;
     planKey: string;
+    planName?: string;
     planExpiresAt: string | null;
     daysLeft: number | null;
     enabledAddonKeys: string[];
@@ -362,7 +363,7 @@ export function HqDashboardClient({ data }: { data: HqDashboardData }) {
                       </div>
                       <p className="text-[11.5px] text-galla-ink-soft mt-0.5 truncate">
                         {item.ownerEmail || "No email"} • Plan:{" "}
-                        <span className="capitalize">{item.planKey}</span>
+                        <span>{item.planName || item.planKey}</span>
                       </p>
                     </div>
 

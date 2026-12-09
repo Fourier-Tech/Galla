@@ -29,6 +29,19 @@ export interface ITenantWhatsappConfig {
   connectedAt?: Date | null;
 }
 
+export interface ITenantPendingPlan {
+  planType: "trial" | "active";
+  planKey: string;
+  planName?: string | null;
+  startsAt: Date;
+  expiresAt: Date;
+  selectedAddonKeys?: string[] | null;
+  excludedAddonKeys?: string[] | null;
+  eventId?: mongoose.Types.ObjectId | null;
+  scheduledBy?: string | null;
+  scheduledAt?: Date | null;
+}
+
 export interface ITenant extends Document {
   tenantCode?: string;
   name: string;
@@ -37,6 +50,9 @@ export interface ITenant extends Document {
   planType: "trial" | "active";
   planKey?: string | null;
   planExpiresAt?: Date | null;
+  pendingPlan?: ITenantPendingPlan | null;
+  masterAgreementRef?: string | null;
+  masterAgreementEffectiveDate?: Date | null;
   expiryNotificationStages?: string[];
   suspendedReason?: string | null;
   features?: Map<string, ITenantFeatureEntitlement> | Record<string, ITenantFeatureEntitlement>;
@@ -100,6 +116,37 @@ const TenantSchema = new Schema<ITenant>(
       trim: true,
     },
     planExpiresAt: {
+      type: Date,
+      default: null,
+    },
+    pendingPlan: {
+      type: new Schema<ITenantPendingPlan>(
+        {
+          planType: { type: String, enum: ["trial", "active"], required: true },
+          planKey: { type: String, required: true, lowercase: true, trim: true },
+          planName: { type: String, default: null, trim: true },
+          startsAt: { type: Date, required: true },
+          expiresAt: { type: Date, required: true },
+          selectedAddonKeys: { type: [String], default: undefined },
+          excludedAddonKeys: { type: [String], default: undefined },
+          eventId: {
+            type: Schema.Types.ObjectId,
+            ref: "SubscriptionEvent",
+            default: null,
+          },
+          scheduledBy: { type: String, default: null, trim: true },
+          scheduledAt: { type: Date, default: null },
+        },
+        { _id: false },
+      ),
+      default: null,
+    },
+    masterAgreementRef: {
+      type: String,
+      default: null,
+      trim: true,
+    },
+    masterAgreementEffectiveDate: {
       type: Date,
       default: null,
     },

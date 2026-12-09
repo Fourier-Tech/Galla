@@ -56,7 +56,6 @@ function getGstSummary(provider: ProviderLegalEntityConfig) {
       badgeLabel: "COMMERCIAL TAX RECEIPT",
       agreementTaxBullet: `<strong>GST Billing &amp; Cash Limit:</strong> Applicable GST applies under GSTIN <strong>${escapeHtml(provider.gstin.trim())}</strong>. Per Section 269ST of the Income-tax Act, 1961, cash payments are accepted strictly below &#8377;2,00,000; higher amounts must be paid via UPI or bank transfer.`,
       receiptTotalLabel: "Total Amount Received",
-      receiptNotice: `<strong>Tax &amp; Payment Compliance:</strong> Issued under GSTIN <strong>${escapeHtml(provider.gstin.trim())}</strong>. Per Section 269ST of the Income-tax Act, 1961, cash payments are accepted strictly below &#8377;2,00,000; amounts of &#8377;2,00,000+ require UPI/bank transfer.`,
       feeSuffix: `GSTIN ${escapeHtml(provider.gstin.trim())}`,
     };
   }
@@ -65,7 +64,6 @@ function getGstSummary(provider: ProviderLegalEntityConfig) {
     badgeLabel: "NON-GST COMMERCIAL RECEIPT",
     agreementTaxBullet: `<strong>Non-GST Billing &amp; Cash Limit:</strong> As an unregistered supplier under the GST Act, ${escapeHtml(provider.firmName)} issues commercial bills and payment receipts without GST or Input Tax Credit. Per Section 269ST of the Income-tax Act, 1961, cash payments are accepted strictly below &#8377;2,00,000; higher amounts must be paid via UPI or bank transfer.`,
     receiptTotalLabel: "Total Amount Received (Inclusive &mdash; No GST Charged)",
-    receiptNotice: `<strong>Tax &amp; Payment Compliance:</strong> ${escapeHtml(provider.firmName)} is currently an unregistered supplier under the Goods and Services Tax (GST) Act (no GST charged; no Input Tax Credit claimable). Per Section 269ST of the Income-tax Act, 1961, cash payments are accepted strictly below &#8377;2,00,000; amounts of &#8377;2,00,000+ require UPI/bank transfer.`,
     feeSuffix: `Non-GST Commercial Fee &mdash; ${escapeHtml(provider.firmName)} is not currently GST-registered`,
   };
 }
@@ -219,23 +217,28 @@ export function renderClientAgreementHtml(params: {
           </td>
         </tr>
         <tr>
-          <th>Subscription &amp; Scope</th>
+          <th>Master Agreement Scope</th>
           <td>
-            Plan Tier: <strong>${formatField(commercial.planName, "[Plan Name]")}</strong><br />
-            Enabled Add-Ons: ${escapeHtml(commercial.addonsSummary.trim() || "None")}<br />
-            Term Start: ${formatField(commercial.periodStart, "[DD/MM/YYYY]")} &middot; Term Expiry:
-            ${formatField(commercial.periodEnd, "[DD/MM/YYYY]")}<br />
-            Fee Agreed: <strong>&#8377;${formatAmount(commercial.amountInr)}</strong> (${gst.feeSuffix})
+            Agreement Type: <strong>Continuing B2B Master Agreement</strong> (one agreement covers initial plan, renewals, plan switches &amp; add-ons)<br />
+            Initial / Current Plan: <strong>${formatField(commercial.planName, "[Plan Name]")}</strong> &middot; Add-Ons:
+            ${escapeHtml(commercial.addonsSummary.trim() || "None")}<br />
+            Effective From: <strong>${formatField(commercial.effectiveDate, "[DD/MM/YYYY]")}</strong> &middot; Agreement Term:
+            <strong>Until Client Discontinues Service</strong><br />
+            Initial / Latest Bill Fee: <strong>&#8377;${formatAmount(commercial.amountInr)}</strong> (${gst.feeSuffix}; subsequent charges per each Commercial Bill)
           </td>
         </tr>
       </table>
 
-      <h2>2. Grant of License, Acceptable Use &amp; Single-Branch Scope</h2>
+      <h2>2. Continuing Scope: Plan Changes, Renewals &amp; Add-Ons</h2>
       <ul>
         <li>
           Provider grants Client a non-exclusive, non-transferable, revocable right to access and use the
           <strong>${escapeHtml(provider.brandName)}</strong> counter portal (<code>app.galla.fouriertech.in</code>) for the single physical salon branch
-          listed above during the active subscription term.
+          listed above.
+        </li>
+        <li>
+          <strong>One Master Agreement for All Changes:</strong> This Agreement automatically covers Client&rsquo;s initial subscription as well as all subsequent
+          <strong>plan upgrades/downgrades, subscription renewals, validity extensions, and add-on additions or removals</strong>&mdash;no new Agreement needs to be executed for future bills. Each Commercial Bill / Payment Receipt issued under Agreement Ref <strong>${formatField(commercial.docRef, "[AGR-YYYY-0001]")}</strong> specifies the active plan, add-ons, billing period, and fee paid.
         </li>
         <li>
           <strong>Acceptable Use:</strong> Client shall not sublicense, resell, white-label, share login access with
@@ -245,10 +248,13 @@ export function renderClientAgreementHtml(params: {
         </li>
       </ul>
 
-      <h2>3. Subscription Fees, Refunds &amp; Account Expiry</h2>
+      <h2>3. Term, Discontinuation, Refunds &amp; Account Expiry</h2>
       <ul>
         <li>
-          <strong>Non-Refundable Activation:</strong> All subscription and add-on fees are strictly
+          <strong>Agreement Duration &amp; Ending Service:</strong> This Agreement stays in continuous effect from the Effective Date until Client stops/discontinues the service (either by written notice to <code>${escapeHtml(provider.contactEmail)}</code> or by choosing not to renew after a paid period expires), or upon termination for breach under Section 2.
+        </li>
+        <li>
+          <strong>Non-Refundable Activation:</strong> All plan, renewal, and add-on fees under every Commercial Bill are strictly
           <strong>non-refundable once activated</strong>, except verified duplicate payments or billing/technical non-activation
           errors reported within 7 calendar days with UTR proof.
         </li>
@@ -415,20 +421,16 @@ export function renderCommercialReceiptHtml(params: {
       .bill-table th { background: #f6f3f5; font-weight: 600; }
       .num { text-align: right; font-variant-numeric: tabular-nums; }
       .total-row td { font-weight: 700; background: #f0faf9; font-size: 10.3pt; }
-      .notice-box {
-        border: 1px solid #e5d4b3; background: #fffbeb; border-radius: 6px;
-        padding: 10px 12px; font-size: 9pt; color: #5b4312; margin: 12px 0;
-      }
-      .ack-box {
-        border: 1px solid #dcd4da; border-radius: 6px; padding: 12px 14px;
-        font-size: 9.1pt; background: #faf8f9; margin-top: 12px; break-inside: avoid;
+      .receipt-note {
+        border: 1px solid #e6dfe4; border-radius: 6px; padding: 10px 12px;
+        font-size: 8.8pt; color: #5b535e; background: #faf8f9; margin-top: 12px; break-inside: avoid;
       }
       .sig-row {
-        display: grid; grid-template-columns: 1fr 1fr; gap: 18px;
-        margin-top: 22px; break-inside: avoid;
+        display: flex; justify-content: flex-end;
+        margin-top: 18px; break-inside: avoid;
       }
       .sig-block {
-        border-top: 1px dashed #8a808d; padding-top: 6px; margin-top: 64px;
+        min-width: 240px; border-top: 1px dashed #8a808d; padding-top: 6px; margin-top: 46px;
         font-size: 8.9pt; color: #5b535e;
       }
       .footer {
@@ -517,35 +519,17 @@ export function renderCommercialReceiptHtml(params: {
         </tbody>
       </table>
 
-      <div class="notice-box">${gst.receiptNotice}</div>
+      <div class="receipt-note">
+        Issued under Agreement Ref <strong>${escapeHtml(commercial.agreementRef?.trim() || "Per Terms of Service")}</strong>,
+        Terms of Service (<code>galla.fouriertech.in/terms</code>), and non-refundable Refund Policy
+        (<code>galla.fouriertech.in/refund-policy</code>). Computer-generated commercial receipt &mdash; no client signature required.
+      </div>
 
-      <div class="ack-box">
-        <strong>Client Confirmation &amp; Policy Acknowledgement:</strong>
-        <p style="margin: 5px 0 0 0">
-          I confirm activation/renewal of the above <strong>${escapeHtml(provider.brandName)}</strong> subscription under the executed B2B
-          Subscription Agreement, Terms of Service (<code>galla.fouriertech.in/terms</code>), Privacy Policy
-          (<code>galla.fouriertech.in/privacy</code>), and Refund Policy
-          (<code>galla.fouriertech.in/refund-policy</code>). I acknowledge that
-          <strong>subscription fees are strictly non-refundable once activated</strong> (except verified duplicate/billing
-          errors) and that upon expiry, access locks and operational data is retained for <strong>30 calendar days</strong>
-          before permanent purge.
-        </p>
-
-        <div class="sig-row">
-          <div>
-            <div class="sig-block">
-              <strong>Client Signature &amp; Stamp</strong><br />
-              Name: ${formatField(client.ownerName, "[Client Owner Name]")} &middot; Date:
-              ${formatField(commercial.effectiveDate, "[DD/MM/YYYY]")}
-            </div>
-          </div>
-          <div>
-            <div class="sig-block">
-              <strong>For ${escapeHtml(provider.firmName)} (Authorised Signatory)</strong><br />
-              Name: ${formatField(provider.authorisedPartnerName, "[Partner Name]")} &middot; Date:
-              ${formatField(commercial.effectiveDate, "[DD/MM/YYYY]")}
-            </div>
-          </div>
+      <div class="sig-row">
+        <div class="sig-block">
+          <strong>For ${escapeHtml(provider.firmName)} (Authorised Signatory)</strong><br />
+          Name: ${formatField(provider.authorisedPartnerName, "[Partner Name]")} &middot; Date:
+          ${formatField(commercial.effectiveDate, "[DD/MM/YYYY]")}
         </div>
       </div>
 

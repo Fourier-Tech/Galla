@@ -74,7 +74,17 @@ interface SalonDetails {
     suspendedReason: string | null;
     planType: string;
     planKey: string;
+    planName?: string;
     planExpiresAt: string | null;
+    masterAgreementRef?: string | null;
+    masterAgreementEffectiveDate?: string | null;
+    pendingPlan?: {
+      planType: "trial" | "active";
+      planKey: string;
+      planName: string;
+      startsAt: string;
+      expiresAt: string;
+    } | null;
     expiredDays?: number | null;
     isEligibleForHardDelete?: boolean;
     currency: string;
@@ -442,7 +452,7 @@ export function SalonDetailsDrawer({
                     {details.salon.tenantCode || "NO-CODE"}
                   </span>
                   <span>•</span>
-                  <span className="capitalize">{details.salon.planKey}</span>
+                  <span>{details.salon.planName || details.salon.planKey}</span>
                   <span>•</span>
                   <span className="capitalize font-medium text-galla-ink">
                     {details.salon.status}
@@ -529,6 +539,18 @@ export function SalonDetailsDrawer({
                       {formatShortDate(details.salon.planExpiresAt)}
                     </dd>
                   </div>
+                  {details.salon.pendingPlan && (
+                    <div className="sm:col-span-2 rounded-[6px] border border-galla-teal/25 bg-galla-teal-soft/50 px-3 py-2">
+                      <dt className="text-[10.5px] font-bold uppercase tracking-wide text-galla-teal">
+                        Scheduled Next Plan
+                      </dt>
+                      <dd className="mt-0.5 text-[12.5px] font-semibold text-galla-ink">
+                        {details.salon.pendingPlan.planName} &middot; Starts{" "}
+                        {formatShortDate(details.salon.pendingPlan.startsAt)} →{" "}
+                        {formatShortDate(details.salon.pendingPlan.expiresAt)}
+                      </dd>
+                    </div>
+                  )}
                   <div>
                     <dt className="text-galla-ink-soft text-[11px]">Owner Email</dt>
                     <dd className="font-medium text-galla-ink mt-0.5 break-all">
@@ -788,7 +810,12 @@ export function SalonDetailsDrawer({
                             className="inline-flex items-center justify-center gap-1.5 rounded-[6px] border border-galla-line bg-white px-2.5 py-2 text-[11.5px] sm:text-[12px] font-semibold text-galla-ink hover:bg-galla-paper cursor-pointer"
                           >
                             <FileSignature className="h-3.5 w-3.5 text-galla-teal shrink-0" />
-                            <span className="truncate">Latest Agreement</span>
+                            <span className="truncate">
+                              Master Agreement
+                              {details.salon.masterAgreementRef
+                                ? ` (${details.salon.masterAgreementRef})`
+                                : ""}
+                            </span>
                           </button>
                           <button
                             type="button"
@@ -1256,28 +1283,16 @@ export function SalonDetailsDrawer({
 
                         <div className="flex items-center gap-1.5 shrink-0">
                           {onGenerateDocument && canDownloadDocs && (
-                            <>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  onGenerateDocument(details.salon._id, "agreement", ev._id)
-                                }
-                                className="inline-flex items-center gap-1 rounded-[5px] border border-galla-line bg-white px-2 py-1 text-[11px] font-semibold text-galla-ink hover:bg-galla-paper cursor-pointer"
-                              >
-                                <FileSignature className="h-3 w-3 text-galla-teal" />
-                                Agreement
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  onGenerateDocument(details.salon._id, "receipt", ev._id)
-                                }
-                                className="inline-flex items-center gap-1 rounded-[5px] border border-galla-line bg-white px-2 py-1 text-[11px] font-semibold text-galla-ink hover:bg-galla-paper cursor-pointer"
-                              >
-                                <ReceiptIndianRupee className="h-3 w-3 text-galla-teal" />
-                                Bill
-                              </button>
-                            </>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onGenerateDocument(details.salon._id, "receipt", ev._id)
+                              }
+                              className="inline-flex items-center gap-1 rounded-[5px] border border-galla-line bg-white px-2 py-1 text-[11px] font-semibold text-galla-ink hover:bg-galla-paper cursor-pointer"
+                            >
+                              <ReceiptIndianRupee className="h-3 w-3 text-galla-teal" />
+                              Bill
+                            </button>
                           )}
                           {canRefund && (
                             <button

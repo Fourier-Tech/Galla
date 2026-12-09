@@ -160,6 +160,7 @@ export function ProvisionSalonModal({
     eventId?: string | null;
     agreementRef?: string | null;
     receiptRef?: string | null;
+    isNewAgreement?: boolean;
     address?: string;
     gstin?: string;
     paymentNote?: string;
@@ -610,6 +611,7 @@ export function ProvisionSalonModal({
             eventId: res.eventId || null,
             agreementRef: res.agreementRef || null,
             receiptRef: res.receiptRef || null,
+            isNewAgreement: Boolean(res.isNewAgreement),
             address: address.trim(),
             gstin: gstin.trim().toUpperCase(),
             paymentNote: paymentNote.trim(),
@@ -726,6 +728,7 @@ export function ProvisionSalonModal({
               eventId={provisionedTarget.eventId}
               receiptRef={provisionedTarget.receiptRef}
               agreementRef={provisionedTarget.agreementRef}
+              isNewAgreement={provisionedTarget.isNewAgreement}
               defaultAddress={provisionedTarget.address}
               defaultGstin={provisionedTarget.gstin}
               defaultTransactionRef={provisionedTarget.paymentNote}
