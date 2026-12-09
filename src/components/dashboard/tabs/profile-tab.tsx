@@ -7,12 +7,14 @@ import {
   Building2,
   Camera,
   Check,
+  ExternalLink,
   Loader2,
   Mail,
   MapPin,
   Phone,
   Save,
   ShieldCheck,
+  Star,
   Upload,
   User,
 } from "lucide-react";
@@ -34,6 +36,31 @@ interface ProfileTabProps {
   onUpdateProfile: (profile: DashboardSalonProfile) => void;
 }
 
+const GOOGLE_REVIEW_PREFIX = "https://search.google.com/local/writereview?placeid=";
+
+function extractPlaceIdOrUrl(value?: string): string {
+  const trimmed = value?.trim() || "";
+  if (!trimmed) return "";
+  if (trimmed.toLowerCase().startsWith(GOOGLE_REVIEW_PREFIX)) {
+    return trimmed.slice(GOOGLE_REVIEW_PREFIX.length);
+  }
+  try {
+    const parsed = new URL(trimmed);
+    const pid = parsed.searchParams.get("placeid");
+    if (pid) return pid;
+  } catch {
+    // plain placeId string
+  }
+  return trimmed;
+}
+
+function buildGoogleReviewUrl(value: string): string {
+  const trimmed = value.trim();
+  if (!trimmed) return "";
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  return `${GOOGLE_REVIEW_PREFIX}${trimmed}`;
+}
+
 export function ProfileTab({
   salonProfile,
   onUpdateProfile,
@@ -49,6 +76,9 @@ export function ProfileTab({
   const [currentImageUrl, setCurrentImageUrl] = useState(
     salonProfile.profileImageUrl || ""
   );
+  const [googlePlaceId, setGooglePlaceId] = useState(
+    extractPlaceIdOrUrl(salonProfile.googleReviewUrl)
+  );
 
   const [prevSalonProfile, setPrevSalonProfile] = useState(salonProfile);
   if (salonProfile !== prevSalonProfile) {
@@ -62,6 +92,7 @@ export function ProfileTab({
       salonProfile.stateCode || extractGstStateCode(salonProfile.gstin) || "",
     );
     setCurrentImageUrl(salonProfile.profileImageUrl || "");
+    setGooglePlaceId(extractPlaceIdOrUrl(salonProfile.googleReviewUrl));
   }
 
   const [isUploadingImage, setIsUploadingImage] = useState(false);
@@ -111,7 +142,8 @@ export function ProfileTab({
           phone,
           address,
           gstin: gstin.trim().toUpperCase(),
-          stateCode,
+          stateCode: stateCode,
+          googleReviewUrl: buildGoogleReviewUrl(googlePlaceId),
           profileImageUrl: res.profileImageUrl,
           profileImagePublicId: res.profileImagePublicId,
         });
@@ -157,6 +189,7 @@ export function ProfileTab({
         gstin: gstin.trim().toUpperCase(),
         stateCode: extractGstStateCode(gstin) || stateCode,
         profileImageUrl: currentImageUrl,
+        googleReviewUrl: buildGoogleReviewUrl(googlePlaceId),
       });
 
       if (res.success && res.profile) {
@@ -455,6 +488,42 @@ export function ProfileTab({
                 className="w-full bg-galla-paper/50 border border-galla-line rounded-[5px] pl-9 pr-3 py-[8px] text-[14px] text-galla-ink focus:outline-none focus:border-galla-teal focus:ring-1 focus:ring-galla-teal transition-all"
               />
             </div>
+          </div>
+
+          <div>
+            <div className="flex items-center justify-between gap-2 mb-1">
+              <label className="block font-sans text-[12px] font-medium text-galla-ink-soft">
+                Google Review Place ID{" "}
+                <span className="text-galla-ink-soft/70 font-normal">(Optional · used in completed-order WhatsApp review messages)</span>
+              </label>
+              {buildGoogleReviewUrl(googlePlaceId) && (
+                <a
+                  href={buildGoogleReviewUrl(googlePlaceId)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 text-[11.5px] font-semibold text-galla-teal hover:underline shrink-0"
+                >
+                  <span>Test Link</span>
+                  <ExternalLink className="h-3 w-3" />
+                </a>
+              )}
+            </div>
+            <div className="flex flex-col sm:flex-row items-stretch rounded-[5px] border border-galla-line bg-galla-paper/50 overflow-hidden focus-within:border-galla-teal focus-within:ring-1 focus-within:ring-galla-teal transition-all">
+              <span className="inline-flex items-center gap-1.5 px-3 py-[8px] bg-galla-paper border-b sm:border-b-0 sm:border-r border-galla-line text-[12px] font-mono text-galla-ink-soft shrink-0 overflow-x-auto">
+                <Star className="h-3.5 w-3.5 text-amber-500 shrink-0" />
+                <span className="whitespace-nowrap">{GOOGLE_REVIEW_PREFIX}</span>
+              </span>
+              <input
+                type="text"
+                value={googlePlaceId}
+                onChange={(e) => setGooglePlaceId(extractPlaceIdOrUrl(e.target.value))}
+                placeholder="Paste Place ID (e.g. ChIJ...)"
+                className="flex-1 min-w-0 bg-transparent px-3 py-[8px] text-[13.5px] font-mono text-galla-ink placeholder:font-sans placeholder:text-galla-ink-soft/60 focus:outline-none"
+              />
+            </div>
+            <p className="text-[11px] text-galla-ink-soft/80 font-sans mt-1">
+              Find your Place ID in Google Place ID Finder (starts with <code className="font-mono">ChIJ...</code>) and paste it above.
+            </p>
           </div>
         </div>
 

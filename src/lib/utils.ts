@@ -724,6 +724,60 @@ export function getWhatsAppRescheduleUrl(options: {
   return getWhatsAppUrl(options.phone, message);
 }
 
+function formatReviewItemsLabel(options: {
+  lineItems?: { name?: string; quantity?: number; returnedQuantity?: number }[];
+  itemsSummary?: string;
+}): string {
+  const seen = new Set<string>();
+  const names: string[] = [];
+
+  for (const li of options.lineItems || []) {
+    const qty = typeof li.quantity === "number" ? li.quantity : 1;
+    const returned = typeof li.returnedQuantity === "number" ? li.returnedQuantity : 0;
+    if (qty <= returned) continue;
+    const name = li.name?.trim();
+    if (!name) continue;
+    const key = name.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      names.push(name);
+    }
+  }
+
+  if (names.length === 0 && options.itemsSummary?.trim()) {
+    return `*${options.itemsSummary.trim()}*`;
+  }
+  if (names.length === 0) return "recent visit";
+  if (names.length === 1) return `*${names[0]}*`;
+  if (names.length === 2) return `*${names[0]}* & *${names[1]}*`;
+  if (names.length === 3) return `*${names[0]}*, *${names[1]}* & *${names[2]}*`;
+  return `*${names[0]}*, *${names[1]}*, *${names[2]}* & more`;
+}
+
+/**
+ * Generates a WhatsApp deep link asking a customer to review the specific
+ * items/services from a completed order (never mentions star ratings).
+ */
+export function getWhatsAppReviewUrl(options: {
+  phone?: string | null;
+  customerName?: string;
+  salonName?: string;
+  lineItems?: { name?: string; quantity?: number; returnedQuantity?: number }[];
+  itemsSummary?: string;
+  googleReviewUrl?: string | null;
+}): string | null {
+  const cleanName = options.customerName?.trim() || "there";
+  const salon = options.salonName?.trim() || "our salon";
+  const itemsText = formatReviewItemsLabel(options);
+  const reviewLink = options.googleReviewUrl?.trim();
+
+  const message = reviewLink
+    ? `Hi ${cleanName},\n\nThank you for visiting *${salon}*! We hope you loved your ${itemsText}.\n\nIf you have a moment, we'd really appreciate a quick review sharing your experience with ${itemsText} on Google:\n${reviewLink}`
+    : `Hi ${cleanName},\n\nThank you for visiting *${salon}*! We hope you loved your ${itemsText}.\n\nWe'd love to hear how your experience was — feel free to share a quick review right here!`;
+
+  return getWhatsAppUrl(options.phone, message);
+}
+
 /**
  * Strips tenant sequence prefixes from standard Galla sequence numbers
  * for in-app display (e.g. "0001-S-2609-0014" -> "S-2609-0014", "0001-PO-2609-0004" -> "PO-2609-0004", "0001-EXP-2609-0032" -> "EXP-2609-0032").

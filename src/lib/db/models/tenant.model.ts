@@ -36,6 +36,7 @@ export interface ITenant extends Document {
   stateCode?: string | null;
   profileImageUrl?: string | null;
   profileImagePublicId?: string | null;
+  googleReviewUrl?: string | null;
   staffNames?: string[];
   settings: ITenantSettings;
   createdAt: Date;
@@ -153,6 +154,11 @@ const TenantSchema = new Schema<ITenant>(
       default: null,
     },
     profileImagePublicId: {
+      type: String,
+      trim: true,
+      default: null,
+    },
+    googleReviewUrl: {
       type: String,
       trim: true,
       default: null,

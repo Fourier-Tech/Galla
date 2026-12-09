@@ -20,6 +20,7 @@ import {
   TrendingUp,
   Edit2,
   Scissors,
+  MessageSquare,
 } from "lucide-react";
 import {
   DashboardCustomer,
@@ -35,6 +36,7 @@ import {
 } from "@/app/dashboard/actions";
 import { markLocalMutation } from "@/lib/realtime/mutation-guard";
 import { useUiLayer } from "@/lib/ui/layer-stack";
+import { useSalonMeta } from "@/lib/ui/salon-meta-context";
 import {
   formatPhoneNumber,
   formatPhoneInput,
@@ -43,6 +45,7 @@ import {
   getLocalDateString,
   formatDisplayNumber,
   getPhoneDigits,
+  getWhatsAppReviewUrl,
   getOrderPendingDue,
   isFutureTimestamp,
   toLocalDateTimeInputString,
@@ -533,6 +536,8 @@ interface NewOrderModalProps {
   defaultSettlementMode?: "completed" | "pay_later" | "advance";
   defaultBookingDate?: string;
   onProductsSync?: (updatedProducts: DashboardProduct[]) => void;
+  salonName?: string;
+  googleReviewUrl?: string;
 }
 
 export function NewOrderModal({
@@ -549,7 +554,12 @@ export function NewOrderModal({
   defaultSettlementMode = "completed",
   defaultBookingDate,
   onProductsSync,
+  salonName: propSalonName,
+  googleReviewUrl: propGoogleReviewUrl,
 }: NewOrderModalProps) {
+  const salonMeta = useSalonMeta();
+  const resolvedSalonName = propSalonName || salonMeta.salonName;
+  const resolvedGoogleReviewUrl = propGoogleReviewUrl ?? salonMeta.googleReviewUrl;
   // Customer State
   const [customer, setCustomer] = useState("");
   const [phone, setPhone] = useState("");
@@ -1790,6 +1800,18 @@ export function NewOrderModal({
   };
 
   if (createdOrderResult) {
+    const reviewWaUrl =
+      createdOrderResult.status === "completed"
+        ? getWhatsAppReviewUrl({
+            phone: createdOrderResult.customerPhone || phone,
+            customerName: createdOrderResult.customer,
+            salonName: resolvedSalonName,
+            lineItems: createdOrderResult.lineItems,
+            itemsSummary: createdOrderResult.itemsSummary,
+            googleReviewUrl: resolvedGoogleReviewUrl,
+          })
+        : null;
+
     return (
       <div
         role="region"
@@ -1860,13 +1882,26 @@ export function NewOrderModal({
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={handleClose}
-            className="w-full py-3 rounded-[5px] bg-galla-teal hover:opacity-95 text-white font-semibold text-[14px] transition-all cursor-pointer shadow-sm"
-          >
-            Back to counter
-          </button>
+          <div className="space-y-2.5">
+            {reviewWaUrl && (
+              <a
+                href={reviewWaUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="w-full py-2.5 px-4 rounded-[5px] bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 text-emerald-800 font-semibold text-[13.5px] transition-all cursor-pointer inline-flex items-center justify-center gap-2 shadow-2xs"
+              >
+                <MessageSquare className="h-4 w-4 text-emerald-700" />
+                <span>Send Review Request on WhatsApp</span>
+              </a>
+            )}
+            <button
+              type="button"
+              onClick={handleClose}
+              className="w-full py-3 rounded-[5px] bg-galla-teal hover:opacity-95 text-white font-semibold text-[14px] transition-all cursor-pointer shadow-sm"
+            >
+              Back to counter
+            </button>
+          </div>
         </div>
       </div>
     );

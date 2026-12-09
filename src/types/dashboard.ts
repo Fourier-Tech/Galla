@@ -219,6 +219,7 @@ export interface DashboardSalonProfile {
   stateCode?: string;
   profileImageUrl?: string;
   profileImagePublicId?: string;
+  googleReviewUrl?: string;
   status: string;
   currency: string;
   ownerName: string;

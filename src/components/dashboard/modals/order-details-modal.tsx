@@ -31,6 +31,7 @@ import {
   formatBookingDate,
   formatAppointmentTime,
   getWhatsAppReminderUrl,
+  getWhatsAppReviewUrl,
   getWhatsAppUrl,
   getBookingUrgency,
   checkOrderProductStockAvailability,
@@ -46,6 +47,7 @@ import {
 import { ReturnCustomerOrderItemModal } from "@/components/dashboard/modals/return-customer-order-item-modal";
 import { useState } from "react";
 import { useUiLayer } from "@/lib/ui/layer-stack";
+import { useSalonMeta } from "@/lib/ui/salon-meta-context";
 
 interface OrderDetailsModalProps {
   order: DashboardOrder | null;
@@ -84,6 +86,7 @@ export function OrderDetailsModal({
   products = [],
   zIndex = "z-50",
 }: OrderDetailsModalProps) {
+  const salonMeta = useSalonMeta();
   const [returningItemIndex, setReturningItemIndex] = useState<number | null>(null);
   const [expandedPackages, setExpandedPackages] = useState<Record<number, boolean>>({});
 
@@ -284,6 +287,18 @@ export function OrderDetailsModal({
       })
       : getWhatsAppUrl(order.customerPhone)
     : null;
+
+  const reviewWaUrl =
+    order.status === "completed" && order.customerPhone
+      ? getWhatsAppReviewUrl({
+          phone: order.customerPhone,
+          customerName: order.customer,
+          salonName: salonName || salonMeta.salonName || "our salon",
+          lineItems: order.lineItems,
+          itemsSummary: order.itemsSummary,
+          googleReviewUrl: salonMeta.googleReviewUrl,
+        })
+      : null;
 
   const formatDateTime = (dateStr?: string) => {
     if (!dateStr) return null;
@@ -500,6 +515,18 @@ export function OrderDetailsModal({
                     >
                       <MessageSquare className="h-3.5 w-3.5 text-emerald-700" />
                       <span>{shouldPrefillMsg ? "WhatsApp Msg" : "WhatsApp"}</span>
+                    </a>
+                  )}
+                  {reviewWaUrl && (
+                    <a
+                      href={reviewWaUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[5px] text-[13px] font-medium bg-galla-surface text-galla-teal border border-galla-teal/40 hover:bg-galla-teal/5 transition-all shadow-2xs"
+                      title="Send order review request via WhatsApp"
+                    >
+                      <MessageSquare className="h-3.5 w-3.5 text-galla-teal" />
+                      <span>Ask Review</span>
                     </a>
                   )}
                 </div>
