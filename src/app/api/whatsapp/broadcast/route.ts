@@ -30,7 +30,7 @@ async function authorizeBroadcastTenant() {
   const [hasFeature, tenant] = await Promise.all([
     hasTenantFeature(authRes.tenantId, WHATSAPP_OFFERS_FEATURE_KEY),
     Tenant.findById(authRes.tenantObjectId)
-      .select("+whatsappConfig.encryptedAccessToken whatsappConfig")
+      .select("+whatsappConfig.encryptedAccessToken")
       .lean(),
   ]);
 

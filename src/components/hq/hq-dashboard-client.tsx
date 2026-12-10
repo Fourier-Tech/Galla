@@ -23,7 +23,6 @@ import {
   ArrowRight,
   Plus,
   Layers,
-  X,
 } from "lucide-react";
 import {
   RechargeModal,
@@ -35,6 +34,7 @@ import {
   SalonDocumentGeneratorModal,
   type DocumentKind,
 } from "@/components/hq/modals/salon-document-generator-modal";
+import { HqToast, type HqToastState } from "@/components/hq/hq-toast";
 
 export interface HqDashboardData {
   kpis: {
@@ -120,7 +120,7 @@ export function HqDashboardClient({ data }: { data: HqDashboardData }) {
     docType: DocumentKind;
     eventId?: string | null;
   } | null>(null);
-  const [toast, setToast] = useState<string | null>(null);
+  const [toast, setToast] = useState<HqToastState | null>(null);
 
   useEffect(() => {
     if (!toast) return;
@@ -174,18 +174,7 @@ export function HqDashboardClient({ data }: { data: HqDashboardData }) {
         </div>
       </div>
 
-      {toast && (
-        <div className="flex items-center justify-between gap-3 rounded-[8px] border border-emerald-300 bg-emerald-50 px-4 py-2.5 text-[13px] text-emerald-900">
-          <span>{toast}</span>
-          <button
-            type="button"
-            onClick={() => setToast(null)}
-            className="rounded p-0.5 hover:bg-black/5 cursor-pointer"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-      )}
+      <HqToast toast={toast} onClose={() => setToast(null)} />
 
       {/* 5-Card Executive KPI Strip */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 sm:gap-4">
@@ -585,7 +574,7 @@ export function HqDashboardClient({ data }: { data: HqDashboardData }) {
         featuresCatalog={data.featuresCatalog}
         onClose={() => setRechargeOpen(false)}
         onSuccess={(msg) => {
-          setToast(msg);
+          setToast({ message: msg, tone: "success" });
           router.refresh();
         }}
         onGenerateDocument={(tenantId, docType, eventId) =>
@@ -599,7 +588,7 @@ export function HqDashboardClient({ data }: { data: HqDashboardData }) {
         initialDocType={docGeneratorTarget?.docType}
         initialEventId={docGeneratorTarget?.eventId}
         onClose={() => setDocGeneratorTarget(null)}
-        onToast={(msg) => setToast(msg)}
+        onToast={(msg, tone) => setToast({ message: msg, tone: tone || "success" })}
       />
     </div>
   );

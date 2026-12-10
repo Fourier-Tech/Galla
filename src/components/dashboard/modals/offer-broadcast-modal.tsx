@@ -13,7 +13,6 @@ import {
   History,
   Trash2,
   Sparkles,
-  Info,
   Star,
 } from "lucide-react";
 import {
@@ -21,6 +20,7 @@ import {
   DashboardWhatsappOffersConfig,
 } from "@/types/dashboard";
 import { formatRupee } from "@/lib/utils";
+import { sanitizeMetaTemplateText } from "@/lib/whatsapp/meta-cloud";
 import { useUiLayer } from "@/lib/ui/layer-stack";
 
 interface OfferBroadcastModalProps {
@@ -57,13 +57,6 @@ interface CampaignSummaryItem {
 const CHUNK_SIZE = 50;
 const ESTIMATED_INR_PER_MSG = 1.02;
 const DAY_MS = 24 * 60 * 60 * 1000;
-
-function formatPreviewText(raw: string): string {
-  return raw
-    .replace(/[\r\n\t]+/g, " ")
-    .replace(/\s{2,}/g, " ")
-    .trim();
-}
 
 function getValidBroadcastPhoneDigits(raw: string | undefined): string | null {
   if (!raw) return null;
@@ -191,7 +184,7 @@ export function OfferBroadcastModal({
 
   const wabaConnected = Boolean(whatsappOffersConfig?.wabaConnected);
   const supportsImage = whatsappOffersConfig?.supportsImage ?? true;
-  const cleanedOffer = formatPreviewText(offerText);
+  const cleanedOffer = sanitizeMetaTemplateText(offerText);
   const hasNewlines = /[\r\n]/.test(offerText);
   const selectedCount = selectedIds.size;
   const estimatedCostInr = selectedCount * ESTIMATED_INR_PER_MSG;
@@ -647,7 +640,7 @@ export function OfferBroadcastModal({
                 <div className="lg:col-span-3 space-y-2">
                   <div className="flex items-center justify-between">
                     <label className="text-[12px] font-semibold uppercase tracking-wide text-galla-ink-soft">
-                      Offer Message (maps to {"{{2}}"})
+                      Offer Details (maps to {"{{2}}"})
                     </label>
                     <span className="text-[11px] font-mono text-galla-ink-soft">
                       {cleanedOffer.length}/900
@@ -662,7 +655,7 @@ export function OfferBroadcastModal({
                       setConfirming(false);
                       setOfferText(e.target.value);
                     }}
-                    placeholder="Flat 20% off on Hair Spa & Keratin this weekend! Reply or call us to book your slot."
+                    placeholder="20% off on Hair Spa & Keratin this weekend"
                     className="w-full rounded-[8px] border border-galla-line bg-white p-3 text-[13.5px] text-galla-ink placeholder:text-galla-ink-soft/50 focus:border-galla-teal focus:outline-none disabled:opacity-60"
                   />
                   {hasNewlines && (
@@ -671,19 +664,28 @@ export function OfferBroadcastModal({
                     </p>
                   )}
 
-                  {/* Live Preview */}
-                  <div className="rounded-[8px] border border-emerald-200 bg-emerald-50/70 p-3 text-[12.5px] text-emerald-950 space-y-1">
+                  {/* Live Preview matching finalized Meta template copy */}
+                  <div className="rounded-[8px] border border-emerald-200 bg-emerald-50/70 p-3 text-[12.5px] text-emerald-950 space-y-2">
                     <p className="text-[10.5px] font-bold uppercase tracking-wider text-emerald-800">
                       WhatsApp Preview
                     </p>
-                    <p className="leading-relaxed break-words">
-                      Hi <span className="font-semibold">Aarav</span>,{" "}
-                      {cleanedOffer || (
-                        <span className="text-emerald-800/60 italic">
-                          your offer message will appear here...
-                        </span>
-                      )}
-                    </p>
+                    <div className="space-y-2 leading-relaxed break-words">
+                      <p>
+                        Hello <span className="font-bold">Aarav</span>,
+                        <br />
+                        We have a special offer for you:
+                      </p>
+                      <p className="font-bold">
+                        {cleanedOffer || (
+                          <span className="font-normal text-emerald-800/60 italic">
+                            your offer details...
+                          </span>
+                        )}
+                      </p>
+                      <p>
+                        Visit our salon today to enjoy this offer. Thank you for choosing us!
+                      </p>
+                    </div>
                   </div>
                 </div>
 

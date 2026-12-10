@@ -173,7 +173,7 @@ export function RefundEventModal({
       onClick={() => {
         if (!loading) onClose();
       }}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-galla-ink/50 p-3 sm:p-4 backdrop-blur-xs font-sans"
+      className="fixed inset-0 z-[60] flex items-center justify-center bg-galla-ink/50 p-3 sm:p-4 backdrop-blur-xs font-sans"
     >
       <div
         onClick={(e) => e.stopPropagation()}

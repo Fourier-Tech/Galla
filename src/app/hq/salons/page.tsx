@@ -18,7 +18,6 @@ import {
   Send,
   AlertTriangle,
   Zap,
-  X,
 } from "lucide-react";
 import {
   checkHqSessionAction,
@@ -42,6 +41,7 @@ import {
 } from "@/components/hq/modals/salon-document-generator-modal";
 import { useUiLayer } from "@/lib/ui/layer-stack";
 import { getCalendarDaysRemaining } from "@/lib/subscriptions/recharge-calc";
+import { HqToast } from "@/components/hq/hq-toast";
 
 interface SalonRow {
   _id: string;
@@ -210,6 +210,7 @@ function SalonsDirectoryContent() {
   const [editingSalon, setEditingSalon] = useState<SalonRow | null>(null);
   const [rechargingSalon, setRechargingSalon] = useState<SalonRow | null>(null);
   const [detailsTenantId, setDetailsTenantId] = useState<string | null>(null);
+  const [drawerRefreshKey, setDrawerRefreshKey] = useState(0);
   const [impersonatingSalon, setImpersonatingSalon] = useState<SalonRow | null>(null);
   const [statusDialog, setStatusDialog] = useState<{
     salon: SalonRow;
@@ -409,6 +410,7 @@ function SalonsDirectoryContent() {
         );
         setStatusDialog(null);
         setStatusReason("");
+        setDrawerRefreshKey((k) => k + 1);
         fetchSalons();
       } else {
         showToast(res.error || "Failed to update salon status.", "error");
@@ -461,25 +463,7 @@ function SalonsDirectoryContent() {
         </div>
       </div>
 
-      {/* Inline Toast Notice */}
-      {toast && (
-        <div
-          className={`flex items-center justify-between gap-3 rounded-[8px] border px-4 py-2.5 text-[13px] shadow-2xs ${
-            toast.tone === "error"
-              ? "border-red-300 bg-red-50 text-red-900"
-              : "border-emerald-300 bg-emerald-50 text-emerald-900"
-          }`}
-        >
-          <span>{toast.message}</span>
-          <button
-            type="button"
-            onClick={() => setToast(null)}
-            className="rounded p-0.5 hover:bg-black/5 cursor-pointer"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-      )}
+      <HqToast toast={toast} onClose={() => setToast(null)} />
 
       {/* Near Expiry Alert Banner */}
       {nearExpiryCount > 0 && filterStatus !== "near_expiry" && (
@@ -891,8 +875,10 @@ function SalonsDirectoryContent() {
       {editingSalon && (
         <ManagePlanModal
           salon={editingSalon}
-          onClose={() => {
-            setEditingSalon(null);
+          onClose={() => setEditingSalon(null)}
+          onSaved={(msg) => {
+            showToast(msg, "success");
+            setDrawerRefreshKey((k) => k + 1);
             fetchSalons();
           }}
         />
@@ -906,6 +892,7 @@ function SalonsDirectoryContent() {
         onClose={() => setRechargingSalon(null)}
         onSuccess={(msg) => {
           showToast(msg, "success");
+          setDrawerRefreshKey((k) => k + 1);
           fetchSalons();
         }}
         onGenerateDocument={(tenantId, docType, eventId) =>
@@ -922,39 +909,27 @@ function SalonsDirectoryContent() {
 
       <SalonDetailsDrawer
         tenantId={detailsTenantId}
+        refreshKey={drawerRefreshKey}
         onClose={() => setDetailsTenantId(null)}
         onRecharge={(id) => {
           const found = salons.find((s) => s._id === id);
-          if (found) {
-            setDetailsTenantId(null);
-            setRechargingSalon(found);
-          }
+          if (found) setRechargingSalon(found);
         }}
         onManagePlan={(id) => {
           const found = salons.find((s) => s._id === id);
-          if (found) {
-            setDetailsTenantId(null);
-            setEditingSalon(found);
-          }
+          if (found) setEditingSalon(found);
         }}
         onImpersonate={(id) => {
           const found = salons.find((s) => s._id === id);
-          if (found) {
-            setDetailsTenantId(null);
-            setImpersonatingSalon(found);
-          }
+          if (found) setImpersonatingSalon(found);
         }}
         onToggleStatus={(id, suspend) => {
           const found = salons.find((s) => s._id === id);
-          if (found) {
-            setDetailsTenantId(null);
-            setStatusDialog({ salon: found, suspend });
-          }
+          if (found) setStatusDialog({ salon: found, suspend });
         }}
-        onGenerateDocument={(tenantId, docType, eventId) => {
-          setDetailsTenantId(null);
-          setDocGeneratorTarget({ tenantId, docType, eventId });
-        }}
+        onGenerateDocument={(tenantId, docType, eventId) =>
+          setDocGeneratorTarget({ tenantId, docType, eventId })
+        }
         onToast={showToast}
         onMutated={fetchSalons}
       />
@@ -965,6 +940,10 @@ function SalonsDirectoryContent() {
         initialDocType={docGeneratorTarget?.docType}
         initialEventId={docGeneratorTarget?.eventId}
         onClose={() => setDocGeneratorTarget(null)}
+        onSaved={() => {
+          setDrawerRefreshKey((k) => k + 1);
+          fetchSalons();
+        }}
         onToast={showToast}
       />
 
@@ -976,7 +955,7 @@ function SalonsDirectoryContent() {
               setStatusReason("");
             }
           }}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-galla-ink/50 p-4 backdrop-blur-xs"
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-galla-ink/50 p-4 backdrop-blur-xs"
         >
           <div
             onClick={(e) => e.stopPropagation()}

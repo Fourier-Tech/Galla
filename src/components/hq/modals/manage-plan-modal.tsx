@@ -49,6 +49,7 @@ type Salon = {
 interface Props {
   salon: Salon;
   onClose: () => void;
+  onSaved?: (message: string) => void;
 }
 
 function toLocalYyyyMmDd(d: Date): string {
@@ -86,7 +87,7 @@ function calculateDaysFromDate(dateStr: string): number {
   return Math.max(0, diffDays);
 }
 
-export function ManagePlanModal({ salon, onClose }: Props) {
+export function ManagePlanModal({ salon, onClose, onSaved }: Props) {
   // Salon profile fields
   const [name, setName] = useState(salon.name || "");
   const [phone, setPhone] = useState(salon.phone || "");
@@ -234,6 +235,7 @@ export function ManagePlanModal({ salon, onClose }: Props) {
       });
 
       if (res.success) {
+        onSaved?.(`Updated ${name.trim()} profile & plan settings.`);
         onClose();
       } else {
         setError(res.error ?? "Failed to update salon.");
@@ -256,7 +258,7 @@ export function ManagePlanModal({ salon, onClose }: Props) {
     : null;
 
   return (
-    <div className="fixed inset-0 z-50 flex flex-col bg-white font-sans animate-in fade-in duration-150">
+    <div className="fixed inset-0 z-[60] flex flex-col bg-white font-sans animate-in fade-in duration-150">
       {/* Sticky Header */}
       <div className="shrink-0 border-b border-galla-line bg-white px-4 py-3 sm:px-6 sm:py-4">
         <div className="mx-auto flex w-full max-w-6xl items-center justify-between gap-3">

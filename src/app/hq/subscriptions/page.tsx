@@ -42,6 +42,7 @@ import {
 } from "@/components/hq/modals/refund-event-modal";
 import { useUiLayer } from "@/lib/ui/layer-stack";
 import { FieldLabel } from "@/components/hq/field-label";
+import { HqToast } from "@/components/hq/hq-toast";
 
 function generatePlanKeySlug(name: string): string {
   return name
@@ -421,24 +422,7 @@ function SubscriptionsHubContent() {
         </div>
       </div>
 
-      {toast && (
-        <div
-          className={`flex items-center justify-between gap-3 rounded-[8px] border px-4 py-2.5 text-[13px] ${
-            toast.tone === "error"
-              ? "border-red-300 bg-red-50 text-red-900"
-              : "border-emerald-300 bg-emerald-50 text-emerald-900"
-          }`}
-        >
-          <span>{toast.message}</span>
-          <button
-            type="button"
-            onClick={() => setToast(null)}
-            className="rounded p-0.5 hover:bg-black/5 cursor-pointer"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-      )}
+      <HqToast toast={toast} onClose={() => setToast(null)} />
 
       {/* Navigation Tabs */}
       <div className="flex items-center gap-1.5 border-b border-galla-line overflow-x-auto">
@@ -981,7 +965,7 @@ function SubscriptionsHubContent() {
           onClick={() => {
             if (!savingCatalog) setPlanForm(null);
           }}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-galla-ink/50 p-4 backdrop-blur-xs"
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-galla-ink/50 p-4 backdrop-blur-xs"
         >
           <div
             onClick={(e) => e.stopPropagation()}
@@ -1232,7 +1216,7 @@ function SubscriptionsHubContent() {
           onClick={() => {
             if (!savingCatalog) setFeatureForm(null);
           }}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-galla-ink/50 p-4 backdrop-blur-xs"
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-galla-ink/50 p-4 backdrop-blur-xs"
         >
           <div
             onClick={(e) => e.stopPropagation()}
@@ -1456,7 +1440,7 @@ function SubscriptionsHubContent() {
 
       {deleteConfirm && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-galla-ink/50 p-4 backdrop-blur-xs"
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-galla-ink/50 p-4 backdrop-blur-xs"
           onClick={() => setDeleteConfirm(null)}
         >
           <div

@@ -18,6 +18,7 @@ import {
   updateProviderLegalSettingsAction,
 } from "@/app/hq/actions";
 import { FieldLabel } from "@/components/hq/field-label";
+import { HqToast, type HqToastState } from "@/components/hq/hq-toast";
 
 function InputWithToggle({
   label,
@@ -87,6 +88,13 @@ function HqSettingsContent() {
   const [showConfirm, setShowConfirm] = useState(false);
   const [loading, setLoading] = useState(false);
   const [msg, setMsg] = useState<{ type: "success" | "error"; text: string } | null>(null);
+  const [toast, setToast] = useState<HqToastState | null>(null);
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 5000);
+    return () => clearTimeout(t);
+  }, [toast]);
   const [logs, setLogs] = useState<AuditLogRow[]>([]);
   const [logsLoading, setLogsLoading] = useState(false);
   const [logsError, setLogsError] = useState<string | null>(null);
@@ -180,15 +188,18 @@ function HqSettingsContent() {
         gstin,
       });
       if (res.success) {
-        setLegalMsg({
-          type: "success",
-          text: "Firm legal & billing details saved. Website policies and all client Agreements/Bills now use these values.",
-        });
+        const text = "Firm legal & billing details saved. Website policies and all client Agreements/Bills now use these values.";
+        setLegalMsg({ type: "success", text });
+        setToast({ message: text, tone: "success" });
       } else {
-        setLegalMsg({ type: "error", text: res.error || "Failed to save legal profile." });
+        const text = res.error || "Failed to save legal profile.";
+        setLegalMsg({ type: "error", text });
+        setToast({ message: text, tone: "error" });
       }
     } catch {
-      setLegalMsg({ type: "error", text: "Network error saving legal profile." });
+      const text = "Network error saving legal profile.";
+      setLegalMsg({ type: "error", text });
+      setToast({ message: text, tone: "error" });
     } finally {
       setLegalSaving(false);
     }
@@ -262,15 +273,21 @@ function HqSettingsContent() {
       }
 
       if (data.success) {
-        setMsg({ type: "success", text: "Password updated successfully." });
+        const text = "Password updated successfully.";
+        setMsg({ type: "success", text });
+        setToast({ message: text, tone: "success" });
         setCurrent("");
         setNewPwd("");
         setConfirm("");
       } else {
-        setMsg({ type: "error", text: data.error ?? "Failed to update password." });
+        const text = data.error ?? "Failed to update password.";
+        setMsg({ type: "error", text });
+        setToast({ message: text, tone: "error" });
       }
     } catch {
-      setMsg({ type: "error", text: "Network error. Please try again." });
+      const text = "Network error. Please try again.";
+      setMsg({ type: "error", text });
+      setToast({ message: text, tone: "error" });
     } finally {
       isSubmittingRef.current = false;
       setLoading(false);
@@ -291,6 +308,7 @@ function HqSettingsContent() {
 
   return (
     <div className="p-4 sm:p-6 lg:p-8 max-w-3xl space-y-5">
+      <HqToast toast={toast} onClose={() => setToast(null)} />
       <div>
         <h1 className="text-[24px] font-bold text-galla-ink">Settings</h1>
         <p className="text-[13px] text-galla-ink-soft mt-0.5">
