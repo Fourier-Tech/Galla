@@ -32,6 +32,10 @@ import {
 import type { ActiveRole } from "@/lib/auth/role-session";
 import { hasTenantFeature } from "@/lib/features/feature-gate";
 import {
+  activatePendingPlanIfDue,
+  isPendingPlanDue,
+} from "@/lib/subscriptions/pending-plan-service";
+import {
   DIGITAL_BILLS_REVIEWS_FEATURE_KEY,
   WHATSAPP_OFFERS_FEATURE_KEY,
 } from "@/lib/features/feature-registry";
@@ -78,8 +82,14 @@ export interface DashboardInitialData {
   initialTodayNetProfit: number;
   initialCustomerDues: number;
   tenantStatus: "active" | "suspended" | "trial";
-  planType: "trial" | "active" | "lifetime";
+  planType: "trial" | "active";
   planExpiresAt?: string | null;
+  pendingPlan?: {
+    planKey: string;
+    planName: string;
+    startsAt: string;
+    expiresAt: string;
+  } | null;
   isGracePeriodActive: boolean;
   gracePeriodRemainingMs: number;
   whatsappOffersConfig: DashboardWhatsappOffersConfig;
@@ -166,13 +176,23 @@ export async function getDashboardInitialData(
   const salonName = tenant.name;
   const tenantObjectId = new Types.ObjectId(tenantId);
 
-  // Check plan expiry (auto-suspend immediately once midnight passed / expired)
+  // Promote queued pendingPlan immediately if its start time has arrived;
+  // otherwise auto-suspend once planExpiresAt has passed
   const now = Date.now();
+  if (isPendingPlanDue(tenant.pendingPlan, now)) {
+    const fullTenant = await Tenant.findById(tenant._id).select(
+      "+whatsappConfig.encryptedAccessToken",
+    );
+    if (fullTenant && (await activatePendingPlanIfDue(fullTenant, now))) {
+      tenant = fullTenant.toObject() as typeof tenant;
+    }
+  }
+
   let tenantStatus = tenant.status || "active";
   const isGracePeriodActive = false;
   const gracePeriodRemainingMs = 0;
 
-  if (tenant.planExpiresAt && tenant.planType !== "lifetime") {
+  if (tenant.planExpiresAt && !tenant.pendingPlan?.startsAt) {
     const expiresAtMs = new Date(tenant.planExpiresAt).getTime();
     const msPastExpiry = now - expiresAtMs;
 
@@ -194,6 +214,15 @@ export async function getDashboardInitialData(
       tenantStatus = "suspended";
     }
   }
+
+  const pendingPlanSummary = tenant.pendingPlan?.startsAt
+    ? {
+        planKey: tenant.pendingPlan.planKey,
+        planName: tenant.pendingPlan.planName || tenant.pendingPlan.planKey,
+        startsAt: new Date(tenant.pendingPlan.startsAt).toISOString(),
+        expiresAt: new Date(tenant.pendingPlan.expiresAt).toISOString(),
+      }
+    : null;
 
   // Zero-trust PIN gate: never serialize operational or financial data when counter is locked
   if (!verifiedRole) {
@@ -250,6 +279,7 @@ export async function getDashboardInitialData(
       tenantStatus,
       planType: tenant.planType || "trial",
       planExpiresAt: tenant.planExpiresAt ? new Date(tenant.planExpiresAt).toISOString() : null,
+      pendingPlan: pendingPlanSummary,
       isGracePeriodActive,
       gracePeriodRemainingMs,
       whatsappOffersConfig: {
@@ -870,6 +900,7 @@ export async function getDashboardInitialData(
     tenantStatus,
     planType: tenant.planType || "trial",
     planExpiresAt: tenant.planExpiresAt ? new Date(tenant.planExpiresAt).toISOString() : null,
+    pendingPlan: pendingPlanSummary,
     isGracePeriodActive,
     gracePeriodRemainingMs,
     whatsappOffersConfig: isStaff

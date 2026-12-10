@@ -98,6 +98,7 @@ export default async function DashboardLayout({
         initialCustomerDues={data.initialCustomerDues}
         planType={data.planType}
         planExpiresAt={data.planExpiresAt}
+        pendingPlan={data.pendingPlan}
         isGracePeriodActive={data.isGracePeriodActive}
         gracePeriodRemainingMs={data.gracePeriodRemainingMs}
         whatsappOffersConfig={data.whatsappOffersConfig}

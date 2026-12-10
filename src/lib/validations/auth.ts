@@ -111,6 +111,23 @@ export const provisionTenantSchema = z
       .email("Please enter a valid owner email address"),
     phone: z.string().trim().optional(),
     address: z.string().trim().optional(),
+    gstin: z
+      .string()
+      .trim()
+      .toUpperCase()
+      .max(15, "GSTIN cannot exceed 15 characters")
+      .optional(),
+    googleReviewUrl: z
+      .string()
+      .trim()
+      .max(500, "Google review link must be under 500 characters")
+      .refine(
+        (val) => !val || /^https?:\/\/.+/i.test(val),
+        "Enter a valid review link starting with https:// or http://",
+      )
+      .optional()
+      .or(z.literal("")),
+    referredByTenantId: z.string().trim().max(40).optional().nullable(),
     currency: z.string().trim().min(1).default("INR"),
     password: z
       .string()
@@ -127,9 +144,13 @@ export const provisionTenantSchema = z
       .trim()
       .regex(/^\d{6}$/, "Staff PIN must be exactly 6 digits")
       .optional(),
-    planType: z.enum(["trial", "active", "lifetime"]),
+    planType: z.enum(["trial", "active"]),
     planKey: z.string().trim().toLowerCase().max(40).optional(),
     selectedAddonKeys: z
+      .array(z.string().trim().toLowerCase().regex(/^[a-z][a-z0-9_]{1,48}$/))
+      .optional()
+      .default([]),
+    excludedAddonKeys: z
       .array(z.string().trim().toLowerCase().regex(/^[a-z][a-z0-9_]{1,48}$/))
       .optional()
       .default([]),
@@ -151,12 +172,20 @@ export const provisionTenantSchema = z
   )
   .refine(
     (data) =>
-      data.planType === "lifetime" ||
       Boolean(data.expiresAt) ||
       Boolean(data.trialDays && data.trialDays > 0),
     {
       message: "Please specify duration in days or an expiry date",
       path: ["expiresAt"],
+    },
+  )
+  .refine(
+    (data) =>
+      !(data.paymentMode === "cash" && typeof data.amountPaid === "number" && data.amountPaid >= 200_000),
+    {
+      message:
+        "Cash payments of ₹2,00,000 or more are not allowed (Section 269ST). Use UPI, Bank Transfer, or Card.",
+      path: ["paymentMode"],
     },
   );
 
@@ -301,6 +330,12 @@ export const hqUpdateTenantSchema = z
     name: z.string().trim().min(2, "Salon name must be at least 2 characters").optional(),
     phone: z.string().trim().optional(),
     address: z.string().trim().optional(),
+    gstin: z
+      .string()
+      .trim()
+      .toUpperCase()
+      .max(15, "GSTIN cannot exceed 15 characters")
+      .optional(),
     googleReviewUrl: z
       .string()
       .trim()
@@ -317,7 +352,7 @@ export const hqUpdateTenantSchema = z
       .toLowerCase()
       .email("Please enter a valid owner email address")
       .optional(),
-    planType: z.enum(["trial", "active", "lifetime"]),
+    planType: z.enum(["trial", "active"]),
     status: z.enum(["active", "suspended", "trial"]),
     expiresAt: z.string().trim().nullable().optional(),
     durationDays: z.number().int().min(1).max(3650).optional(),
@@ -371,16 +406,32 @@ export const hqImpersonateSchema = z.object({
 });
 
 // HQ: Fast Salon Recharge / Renewal
-export const hqRechargeTenantSchema = z.object({
-  tenantId: z.string().trim().min(1, "Salon ID is required"),
-  planKey: z.string().trim().toLowerCase().min(1, "Plan is required"),
-  durationDays: z.number().int().min(1).max(3650).nullable().optional(),
-  customExpiresAt: z.string().trim().nullable().optional(),
-  amountPaid: z.number().min(0).max(10_000_000),
-  paymentMode: z.enum(["upi", "bank_transfer", "cash", "card", "complimentary"]),
-  paymentNote: z.string().trim().max(300).nullable().optional(),
-  sendEmailNotice: z.boolean().optional().default(true),
-});
+export const hqRechargeTenantSchema = z
+  .object({
+    tenantId: z.string().trim().min(1, "Salon ID is required"),
+    planKey: z.string().trim().toLowerCase().min(1, "Plan is required"),
+    expiryMode: z.enum(["extend", "from_today", "custom"]).optional().default("extend"),
+    durationDays: z.number().int().min(1).max(3650).nullable().optional(),
+    customExpiresAt: z.string().trim().nullable().optional(),
+    selectedAddonKeys: z
+      .array(z.string().trim().toLowerCase().regex(/^[a-z][a-z0-9_]{1,48}$/))
+      .optional(),
+    excludedAddonKeys: z
+      .array(z.string().trim().toLowerCase().regex(/^[a-z][a-z0-9_]{1,48}$/))
+      .optional(),
+    amountPaid: z.number().min(0).max(10_000_000),
+    paymentMode: z.enum(["upi", "bank_transfer", "cash", "card", "complimentary"]),
+    paymentNote: z.string().trim().max(300).nullable().optional(),
+    sendEmailNotice: z.boolean().optional().default(true),
+  })
+  .refine(
+    (data) => !(data.paymentMode === "cash" && data.amountPaid >= 200_000),
+    {
+      message:
+        "Cash payments of ₹2,00,000 or more are not allowed (Section 269ST). Use UPI, Bank Transfer, or Card.",
+      path: ["paymentMode"],
+    },
+  );
 
 // HQ: Per-Tenant Feature Toggle
 export const hqToggleTenantFeatureSchema = z.object({
@@ -411,8 +462,8 @@ export const hqUpsertPlanSchema = z.object({
     .regex(/^[a-z][a-z0-9_]{1,32}$/, "Plan key must be lowercase alphanumeric/underscores"),
   name: z.string().trim().min(2, "Plan name must be at least 2 characters").max(60),
   description: z.string().trim().max(200).optional().default(""),
-  tenantPlanType: z.enum(["trial", "active", "lifetime"]),
-  durationDays: z.number().int().min(1).max(3650).nullable(),
+  tenantPlanType: z.enum(["trial", "active"]),
+  durationDays: z.number().int().min(1).max(3650),
   defaultPriceInr: z.number().min(0).max(10_000_000),
   bundledFeatures: z.array(z.string().trim().toLowerCase()).optional().default([]),
   isActive: z.boolean().optional().default(true),
@@ -446,24 +497,38 @@ export const hqHardDeleteTenantSchema = z.object({
     .min(2, "Please type the salon name or code to confirm deletion"),
 });
 
-// HQ: Subscription Payment Refund
-export const hqRefundEventSchema = z.object({
-  eventId: z.string().trim().min(1, "Transaction ID is required"),
-  refundAmount: z
-    .number()
-    .positive("Refund amount must be greater than ₹0")
-    .max(10_000_000),
-  paymentMode: z.enum(["upi", "bank_transfer", "cash", "card", "complimentary"]),
-  reason: z
-    .string()
-    .trim()
-    .min(3, "Please provide a refund reason (at least 3 characters)")
-    .max(300),
-  planAction: z
-    .enum(["keep", "rollback_days", "suspend_salon", "disable_addon"])
-    .default("keep"),
-  sendEmailNotice: z.boolean().optional().default(true),
-});
+// HQ: Subscription Payment Refund (Strictly Restricted to Policy Exceptions)
+export const hqRefundEventSchema = z
+  .object({
+    eventId: z.string().trim().min(1, "Transaction ID is required"),
+    policyExceptionType: z.enum([
+      "duplicate_payment",
+      "over_collection",
+      "unactivated_error",
+    ]),
+    refundAmount: z
+      .number()
+      .positive("Refund amount must be greater than ₹0")
+      .max(10_000_000),
+    paymentMode: z.enum(["upi", "bank_transfer", "cash", "card", "complimentary"]),
+    reason: z
+      .string()
+      .trim()
+      .min(3, "Please provide a refund reason (at least 3 characters)")
+      .max(300),
+    planAction: z
+      .enum(["keep", "rollback_days", "suspend_salon", "disable_addon"])
+      .default("keep"),
+    sendEmailNotice: z.boolean().optional().default(true),
+  })
+  .refine(
+    (data) => !(data.paymentMode === "cash" && data.refundAmount >= 200_000),
+    {
+      message:
+        "Cash refunds of ₹2,00,000 or more are not allowed (Section 269ST). Use UPI, Bank Transfer, or Card.",
+      path: ["paymentMode"],
+    },
+  );
 
 // HQ: Provider Legal & Billing Firm Settings
 export const hqLegalSettingsSchema = z.object({
@@ -485,6 +550,29 @@ export const hqGenerateDocumentAuditSchema = z.object({
   docRef: z.string().trim().min(1, "Document reference is required").max(60),
   eventId: z.string().trim().nullable().optional(),
   amount: z.number().min(0).max(10_000_000).nullable().optional(),
+});
+
+export const hqSaveDocumentMetaSchema = z.object({
+  eventId: z.string().trim().min(1, "Transaction ID is required"),
+  agreementRef: z.string().trim().max(60).optional(),
+  receiptRef: z.string().trim().max(60).optional(),
+  addonKeys: z.array(z.string().trim().min(1)).optional(),
+  documentMeta: z.object({
+    ownerName: z.string().trim().max(120).optional().default(""),
+    salonName: z.string().trim().max(120).optional().default(""),
+    phone: z.string().trim().max(30).optional().default(""),
+    branchAddress: z.string().trim().max(300).optional().default(""),
+    salonGstin: z.string().trim().toUpperCase().max(20).optional().default(""),
+    effectiveDate: z.string().trim().max(20).optional().default(""),
+    planName: z.string().trim().max(120).optional().default(""),
+    addonsSummary: z.string().trim().max(400).optional().default(""),
+    periodStart: z.string().trim().max(20).optional().default(""),
+    periodEnd: z.string().trim().max(20).optional().default(""),
+    amountInr: z.number().min(0).max(10_000_000).nullable().optional(),
+    paymentModeLabel: z.string().trim().max(40).optional().default(""),
+    transactionRef: z.string().trim().max(120).optional().default(""),
+    paymentDate: z.string().trim().max(20).optional().default(""),
+  }),
 });
 
 // HQ: Salon Meta WhatsApp Business Config

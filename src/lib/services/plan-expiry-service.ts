@@ -5,6 +5,7 @@ import { User } from "@/lib/db/models/user.model";
 import { triggerTenantEvent } from "@/lib/realtime/pusher-server";
 import { sendBillingEmail } from "@/lib/email/email-service";
 import { escapeHtml } from "@/lib/email/templates/base-layout";
+import { activatePendingPlanIfDue, isPendingPlanDue } from "@/lib/subscriptions/pending-plan-service";
 
 export interface PlanExpiryCheckResult {
   totalChecked: number;
@@ -17,7 +18,7 @@ interface SendExpiryEmailOptions {
   recipientEmail: string;
   adminEmail: string;
   salonName: string;
-  planType: "trial" | "active" | "lifetime";
+  planType: "trial" | "active";
   stage: "10_days" | "3_days" | "1_day" | "auto_suspended";
   expiresAt: Date;
 }
@@ -225,7 +226,6 @@ export async function processPlanExpirations(): Promise<PlanExpiryCheckResult> {
     // ponytail: O(n) sequential scan is sufficient for current tenant volume (<1k salons).
     // At >1k salons, index planExpiresAt, add { planExpiresAt: { $lte: new Date(now + 10 * 86400000) } }, and batch via cursor.
     const tenants = await Tenant.find({
-      planType: { $ne: "lifetime" },
       planExpiresAt: { $ne: null },
     });
 
@@ -234,6 +234,16 @@ export async function processPlanExpirations(): Promise<PlanExpiryCheckResult> {
     for (const tenant of tenants) {
       try {
         if (!tenant.planExpiresAt) continue;
+
+        if (isPendingPlanDue(tenant.pendingPlan, now)) {
+          await activatePendingPlanIfDue(tenant, now);
+          continue;
+        }
+
+        // Skip expiry warning nag emails & auto-suspension while a renewal is already queued
+        if (tenant.pendingPlan?.startsAt) {
+          continue;
+        }
 
         const expiresAtTime = new Date(tenant.planExpiresAt).getTime();
         const msUntilExpiry = expiresAtTime - now;

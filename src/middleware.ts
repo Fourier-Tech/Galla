@@ -43,6 +43,13 @@ export function middleware(request: NextRequest) {
 
   // ── Marketing Landing Host (`galla.fouriertech.in`): Never expose login, dashboard, or HQ ─
   if (isLandingHost) {
+    if (host === "www.galla.fouriertech.in") {
+      const apexUrl = new URL(request.url);
+      apexUrl.protocol = "https:";
+      apexUrl.host = "galla.fouriertech.in";
+      apexUrl.port = "";
+      return NextResponse.redirect(apexUrl, 301);
+    }
     if (pathname === "/hq" || pathname.startsWith("/hq/") || pathname.startsWith("/api/hq/")) {
       return new NextResponse(null, { status: 404 });
     }
@@ -57,7 +64,7 @@ export function middleware(request: NextRequest) {
       const landingRoot = request.nextUrl.clone();
       landingRoot.pathname = "/";
       landingRoot.search = "";
-      return NextResponse.redirect(landingRoot);
+      return NextResponse.redirect(landingRoot, 301);
     }
     return isProductionLandingHostname(hostHeader)
       ? NextResponse.next()

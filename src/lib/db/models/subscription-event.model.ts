@@ -8,6 +8,7 @@ export type SubscriptionEventAction =
   | "modified"
   | "addon_enabled"
   | "addon_disabled"
+  | "referral_reward"
   | "refunded"
   | "suspended"
   | "reactivated";
@@ -22,9 +23,9 @@ export type SubscriptionPaymentMode =
 export interface ISubscriptionEvent extends Document {
   tenantId: mongoose.Types.ObjectId;
   action: SubscriptionEventAction;
-  planType: "trial" | "active" | "lifetime";
+  planType: "trial" | "active";
   planKey?: string | null;
-  previousPlanType?: "trial" | "active" | "lifetime" | null;
+  previousPlanType?: "trial" | "active" | null;
   featureKey?: string | null;
   relatedEventId?: mongoose.Types.ObjectId | null;
   refundedAmountInr?: number;
@@ -34,6 +35,10 @@ export interface ISubscriptionEvent extends Document {
   amountPaid?: number | null;
   paymentMode?: SubscriptionPaymentMode | null;
   paymentNote?: string | null;
+  agreementRef?: string | null;
+  receiptRef?: string | null;
+  addonKeys?: string[];
+  documentMeta?: Record<string, string | number | null> | null;
   recordedBy: string;
   createdAt: Date;
 }
@@ -57,6 +62,7 @@ const SubscriptionEventSchema = new Schema<ISubscriptionEvent>(
         "modified",
         "addon_enabled",
         "addon_disabled",
+        "referral_reward",
         "refunded",
         "suspended",
         "reactivated",
@@ -65,7 +71,7 @@ const SubscriptionEventSchema = new Schema<ISubscriptionEvent>(
     },
     planType: {
       type: String,
-      enum: ["trial", "active", "lifetime"],
+      enum: ["trial", "active"],
       required: true,
     },
     planKey: {
@@ -75,7 +81,7 @@ const SubscriptionEventSchema = new Schema<ISubscriptionEvent>(
     },
     previousPlanType: {
       type: String,
-      enum: ["trial", "active", "lifetime"],
+      enum: ["trial", "active"],
       default: null,
     },
     featureKey: {
@@ -120,6 +126,24 @@ const SubscriptionEventSchema = new Schema<ISubscriptionEvent>(
       default: null,
       trim: true,
       maxlength: 300,
+    },
+    agreementRef: {
+      type: String,
+      default: null,
+      trim: true,
+    },
+    receiptRef: {
+      type: String,
+      default: null,
+      trim: true,
+    },
+    addonKeys: {
+      type: [String],
+      default: [],
+    },
+    documentMeta: {
+      type: Schema.Types.Mixed,
+      default: null,
     },
     recordedBy: {
       type: String,
