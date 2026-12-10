@@ -8,8 +8,6 @@ import {
   Calendar,
   Loader2,
   CheckCircle2,
-  FileSignature,
-  ReceiptIndianRupee,
   ExternalLink,
   ShieldAlert,
 } from "lucide-react";
@@ -486,7 +484,7 @@ export function RechargeModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex flex-col bg-white font-sans animate-in fade-in duration-150">
+    <div className="fixed inset-0 z-[60] flex flex-col bg-white font-sans animate-in fade-in duration-150">
       {/* Sticky Header */}
       <div className="shrink-0 border-b border-galla-line bg-white px-4 py-3 sm:px-6 sm:py-4">
         <div className="mx-auto flex w-full max-w-6xl items-center justify-between gap-3">

@@ -160,6 +160,7 @@ interface Props {
   ) => void;
   onToast: (message: string, tone?: "success" | "error") => void;
   onMutated?: () => void;
+  refreshKey?: number;
 }
 
 type DrawerTab = "overview" | "features" | "history";
@@ -198,6 +199,7 @@ export function SalonDetailsDrawer({
   onGenerateDocument,
   onToast,
   onMutated,
+  refreshKey = 0,
 }: Props) {
   const [activeTab, setActiveTab] = useState<DrawerTab>("overview");
   const [loading, setLoading] = useState(false);
@@ -285,6 +287,12 @@ export function SalonDetailsDrawer({
     setHardDeleteConfirmText("");
     loadDetails(tenantId);
   }, [tenantId, loadDetails]);
+
+  useEffect(() => {
+    if (tenantId && refreshKey > 0) {
+      loadDetails(tenantId);
+    }
+  }, [refreshKey, tenantId, loadDetails]);
 
   if (!tenantId) return null;
 

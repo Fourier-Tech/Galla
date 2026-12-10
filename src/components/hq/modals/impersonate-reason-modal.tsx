@@ -84,7 +84,7 @@ export function ImpersonateReasonModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-galla-ink/50 p-4 backdrop-blur-xs"
+      className="fixed inset-0 z-[60] flex items-center justify-center bg-galla-ink/50 p-4 backdrop-blur-xs"
       onClick={() => {
         if (!loading) onClose();
       }}

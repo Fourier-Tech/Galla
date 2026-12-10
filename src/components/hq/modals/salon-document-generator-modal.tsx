@@ -84,6 +84,7 @@ interface Props {
   initialDocType?: DocumentKind;
   initialEventId?: string | null;
   onClose: () => void;
+  onSaved?: () => void;
   onToast?: (message: string, tone?: "success" | "error") => void;
 }
 
@@ -145,6 +146,7 @@ export function SalonDocumentGeneratorModal({
   initialDocType = "agreement",
   initialEventId = null,
   onClose,
+  onSaved,
   onToast,
 }: Props) {
   const [docType, setDocType] = useState<DocumentKind>(initialDocType);
@@ -568,6 +570,7 @@ export function SalonDocumentGeneratorModal({
         ),
       );
       setHasUnsavedEdits(false);
+      onSaved?.();
       return true;
     } finally {
       setSavingMeta(false);
@@ -665,7 +668,7 @@ export function SalonDocumentGeneratorModal({
       aria-modal="true"
       aria-label="Generate Client Agreement or Commercial Bill"
       onClick={onClose}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-galla-ink/55 p-2 sm:p-4 backdrop-blur-xs font-sans"
+      className="fixed inset-0 z-[70] flex items-center justify-center bg-galla-ink/55 p-2 sm:p-4 backdrop-blur-xs font-sans"
     >
       <div
         onClick={(e) => e.stopPropagation()}

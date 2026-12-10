@@ -53,11 +53,13 @@ export function normalizeWhatsAppPhone(raw: string | null | undefined): string |
 }
 
 /**
- * Meta Cloud API rejects newlines, tabs, or >4 consecutive spaces inside template body parameters.
+ * Meta Cloud API rejects newlines, tabs, or >4 consecutive spaces inside template body parameters,
+ * and stray `*` characters break WhatsApp bold markers around `*{{1}}*` / `*{{2}}*`.
  */
 export function sanitizeMetaTemplateText(raw: string, fallback = ""): string {
   const cleaned = raw
     .replace(/[\r\n\t]+/g, " ")
+    .replace(/\*/g, "")
     .replace(/\s{2,}/g, " ")
     .trim();
   return cleaned || fallback;
