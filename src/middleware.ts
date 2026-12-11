@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import {
+  CANONICAL_LANDING_ORIGIN,
   HQ_COOKIE_NAME,
   getCanonicalAppOrigin,
   getHqCookieName,
@@ -9,6 +10,21 @@ import {
   isProductionLandingHostname,
   isSecureRequestHeaders,
 } from "@/lib/auth/hq-host";
+
+const MARKETING_ONLY_PREFIXES = [
+  "/salon-billing-software",
+  "/beauty-parlour-software",
+  "/salon-inventory-software",
+  "/whatsapp-salon-software",
+  "/free-trial",
+  "/guides",
+];
+
+function isMarketingOnlyPath(pathname: string): boolean {
+  return MARKETING_ONLY_PREFIXES.some(
+    (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),
+  );
+}
 
 const NEXTAUTH_COOKIES = [
   "authjs.session-token",
@@ -166,6 +182,12 @@ export function middleware(request: NextRequest) {
     return new NextResponse(null, { status: 404 });
   }
 
+  // Redirect public SEO pages accessed on app subdomain to canonical landing domain
+  if (isMarketingOnlyPath(pathname)) {
+    const landingUrl = new URL(`${pathname}${request.nextUrl.search}`, CANONICAL_LANDING_ORIGIN);
+    return NextResponse.redirect(landingUrl, 301);
+  }
+
   if (pathname.startsWith("/api/hq/") && pathname !== "/api/hq/impersonate") {
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
@@ -245,6 +267,13 @@ export function middleware(request: NextRequest) {
 export const config = {
   matcher: [
     "/",
+    "/salon-billing-software",
+    "/beauty-parlour-software",
+    "/salon-inventory-software",
+    "/whatsapp-salon-software",
+    "/free-trial",
+    "/guides",
+    "/guides/:path*",
     "/privacy",
     "/terms",
     "/refund-policy",

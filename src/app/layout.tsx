@@ -20,12 +20,14 @@ const instrumentSerif = Instrument_Serif({
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
-  maximumScale: 1,
   themeColor: "#FAF8F9",
 };
 
+const googleVerification = process.env.NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION?.trim();
+
 export const metadata: Metadata = {
   metadataBase: new URL(CANONICAL_LANDING_ORIGIN),
+  ...(googleVerification ? { verification: { google: googleVerification } } : {}),
   title: {
     default: "Galla — Salon & Parlour Management Software | Billing, Bookings & Inventory",
     template: "%s | Galla by FourierTech",

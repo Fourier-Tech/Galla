@@ -1,16 +1,26 @@
 # Galla — Salon & Parlour Management Software
 
-Galla by FourierTech is a cloud-based salon and beauty parlour management software platform built for Indian salons to manage daily counter billing, advance booking deposits, customer dues (khata), inventory control, GST supplier purchase bills, and owner financial analytics.
+> Galla by FourierTech is a cloud-based salon and beauty parlour management software platform built for Indian unisex salons, beauty parlours, barbershops, and studios. Salons can evaluate an isolated trial workspace before full onboarding.
 
 - Website: https://galla.fouriertech.in
+- Onboarding & Guided Trial: https://galla.fouriertech.in/free-trial
 - Contact & Demo Requests: galla.contact@fouriertech.in
-- Legal: https://galla.fouriertech.in/privacy | https://galla.fouriertech.in/terms | https://galla.fouriertech.in/refund-policy
+- Built By: FourierTech (https://fouriertech.in)
 
-## Core Capabilities
-- **Counter Billing & Dues Register**: Create itemized service, retail product, and package bills with Cash, UPI, and Card split tracking, partial payments, due dates, refunds, and replacements.
-- **Advance Bookings**: Collect booking deposits with scheduled appointment dates/times and today/overdue alerts.
-- **Sealed vs In-Use Product Tracking**: Separate sellable retail stock from opened backbar units consumed during salon services.
-- **WhatsApp Reminders**: One-tap WhatsApp reminders for upcoming appointments, product pickups, customer dues, and dealer deliveries.
-- **Supplier Purchase Orders**: Track wholesale purchase bills, CGST/SGST/IGST breakdown, dealer credit balances, pending payments, and stock return adjustments.
-- **Dual-PIN Role Access**: Staff operate counter workflows while analytics, profit margins, and salon profile settings remain protected by an owner PIN.
-- **Responsive Across Devices**: Dedicated mobile, tablet, and desktop layouts with PWA home-screen support.
+## Product & Feature Pages
+- [Salon Billing Software & Khata Register](https://galla.fouriertech.in/salon-billing-software): Service, retail, and custom package billing with Cash/UPI/Card split tracking, advance deposits, dues settlements, refunds, and tokenized digital receipts.
+- [Beauty Parlour Management Software](https://galla.fouriertech.in/beauty-parlour-software): Tailored for bridal deposits, per-order customizable packages, customer favourites/VIP grouping, and Dual-PIN staff vs. owner privacy on phones, tablets, and counter desktops.
+- [Split Inventory & Supplier Management](https://galla.fouriertech.in/salon-inventory-software): Separate sealed retail stock (`sellStock`) from backbar in-use units (`useStock`) with automatic consumption expenses, GST supplier purchase bills, dealer credits, and defective replacement tracking.
+- [WhatsApp Salon Reminders, Digital Bills & Promo Broadcasts](https://galla.fouriertech.in/whatsapp-salon-software): Purpose-specific one-tap WhatsApp messages for appointments, pickup reschedules, dues, digital client receipts with Google Review links, and owner-controlled WhatsApp Business promotional broadcasts.
+- [Free Trial Before Onboarding](https://galla.fouriertech.in/free-trial): Guided walkthrough and isolated salon trial setup before full onboarding.
+
+## Salon Owner Playbooks
+- [All Guides](https://galla.fouriertech.in/guides)
+- [How Indian Salons Stop Backbar Product Leakage with Split Stock](https://galla.fouriertech.in/guides/stop-backbar-salon-product-leakage)
+- [Paper Khata vs. Digital Salon Billing & Customer Dues Tracking](https://galla.fouriertech.in/guides/paper-khata-vs-digital-salon-billing)
+- [How to Get Genuine Google Reviews Automatically After Every Salon Bill](https://galla.fouriertech.in/guides/get-more-salon-google-reviews-whatsapp)
+
+## Legal
+- [Privacy Policy](https://galla.fouriertech.in/privacy)
+- [Terms of Service](https://galla.fouriertech.in/terms)
+- [Refund Policy](https://galla.fouriertech.in/refund-policy)
