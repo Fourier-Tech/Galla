@@ -1,16 +1,11 @@
-import Image from "next/image";
 import Link from "next/link";
-import { LEGAL_NAV_LINKS } from "@/lib/legal/policies";
 import {
   ArrowRight,
-  ArrowUp,
-  ArrowUpRight,
-  BarChart3,
+  BookOpen,
   CalendarClock,
   Check,
   HelpCircle,
   Layers,
-  Mail,
   MessageSquareText,
   PackageCheck,
   ReceiptIndianRupee,
@@ -20,20 +15,32 @@ import {
   Sparkles,
   Truck,
 } from "lucide-react";
-import { CANONICAL_LANDING_ORIGIN } from "@/lib/auth/hq-host";
 import { ContactModalButton } from "@/components/marketing/contact-modal-button";
 import {
   FaqAccordion,
   InteractiveCounterShowcase,
 } from "@/components/marketing/interactive-counter-showcase";
+import {
+  MarketingFooter,
+  MarketingHeader,
+} from "@/components/marketing/marketing-shell";
+import {
+  buildFaqJsonLd,
+  buildSoftwareAppJsonLd,
+  ORGANIZATION_JSONLD,
+  SALON_GUIDES,
+  SOLUTION_LINKS,
+  WEBSITE_JSONLD,
+} from "@/lib/seo/marketing-data";
 
 const MARQUEE_ITEMS = [
   "Counter Billing",
+  "Digital Client Bills",
   "Advance Deposits",
   "Customer Khata",
   "Sealed vs In-Use Stock",
   "GST Purchase Bills",
-  "WhatsApp Alerts",
+  "WhatsApp Alerts & Reviews",
   "Dual-PIN Privacy",
   "Refund & Replacement Ledger",
 ];
@@ -42,26 +49,30 @@ const SECONDARY_CAPABILITIES = [
   {
     num: "01",
     icon: MessageSquareText,
-    title: "WhatsApp Alerts",
-    summary: "One-tap appointment and due reminders ready to send.",
+    title: "WhatsApp, Digital Bills & Reviews",
+    summary:
+      "One-tap booking & pickup alerts, shareable digital receipts with completed-order Google review links, plus optional WABA offer broadcasts.",
   },
   {
     num: "02",
     icon: Truck,
-    title: "Supplier Bills",
-    summary: "Track wholesale POs, GST, deliveries, and dealer dues.",
+    title: "Supplier Bills & Replacements",
+    summary:
+      "Track wholesale POs with CGST/SGST/IGST, dealer credit balances, and defective stock replacement settlements.",
   },
   {
     num: "03",
     icon: ShieldCheck,
     title: "Dual-PIN Access",
-    summary: "Staff bill smoothly while margins stay behind owner PIN.",
+    summary:
+      "Staff run billing smoothly while margins and historical owner analytics stay behind a 6-digit Owner PIN.",
   },
   {
     num: "04",
     icon: Smartphone,
-    title: "Any Screen Size",
-    summary: "Crafted views for phone, tablet, and counter desktop.",
+    title: "Any Screen Size + PWA",
+    summary:
+      "Crafted views for phone, tablet, and counter desktop with instant home-screen app support.",
   },
 ];
 
@@ -69,20 +80,23 @@ const WORKFLOW_STEPS = [
   {
     step: "01",
     icon: SlidersHorizontal,
-    title: "Set Your Menu",
-    summary: "Services, packages, retail boxes & supplier rates.",
+    title: "Try Before Onboarding",
+    summary:
+      "Test services, combo packages, retail stock & PINs inside a guided trial workspace built for your shop.",
   },
   {
     step: "02",
     icon: ReceiptIndianRupee,
     title: "Run the Counter",
-    summary: "Bill splits, advance deposits & one-tap WhatsApp nudges.",
+    summary:
+      "Split Cash/UPI/Card bills, advance deposits, digital client receipts & one-tap WhatsApp nudges.",
   },
   {
     step: "03",
-    icon: BarChart3,
+    icon: MessageSquareText,
     title: "Close With Clarity",
-    summary: "Daily register balance, product cost & client retention.",
+    summary:
+      "Accurate daily cash tally, backbar product cost, dealer dues & repeat client insights.",
   },
 ];
 
@@ -90,91 +104,50 @@ const FAQS = [
   {
     question: "What is Galla salon management software?",
     answer:
-      "Galla by FourierTech is cloud salon and parlour software for counter billing, advance bookings, customer dues tracking, sealed vs in-use inventory, supplier bills, and owner analytics.",
+      "Galla by FourierTech is cloud salon and beauty parlour software built for Indian counters—handling billing, advance bookings, customer khata dues, sealed vs. in-use inventory, digital client receipts, supplier GST bills, WhatsApp alerts, and owner analytics.",
+  },
+  {
+    question: "Can we test Galla on a trial before full onboarding?",
+    answer:
+      "Yes. Request a guided walkthrough via Book Free Trial or email galla.contact@fouriertech.in. We provision an isolated trial workspace so you and your staff can test real counter bills before full onboarding.",
   },
   {
     question: "Can staff run billing without seeing owner profits?",
     answer:
-      "Yes. Dual-PIN access lets staff create bills and manage bookings while analytics, margins, and salon settings remain locked behind the owner PIN.",
+      "Yes. Dual-PIN access lets staff create bills, track customers, and manage stock while historical analytics, margins, and salon settings remain locked behind your 6-digit Owner PIN.",
   },
   {
     question: "How does split retail and backbar stock work?",
     answer:
-      "Galla separates sealed boxes for sale from opened in-use units consumed during services, preventing untracked stock leakage.",
+      "Galla separates sealed retail units (for walk-in sales) from opened in-use backbar units consumed during salon treatments, automatically logging internal usage expenses at purchase cost.",
   },
   {
-    question: "Does Galla work on mobile phones and tablets?",
+    question: "Does Galla generate digital customer bills and Google review links?",
     answer:
-      "Yes. Galla adapts cleanly to phones, tablets, and desktops with dedicated touch card layouts and PWA home-screen support.",
+      "Yes. Salons enabled with the Digital Bills & Reviews add-on can generate tokenized digital receipts for advances or completed orders and send WhatsApp review invites linked straight to Google Maps.",
+  },
+  {
+    question: "How do WhatsApp reminders and Offer Broadcasts work?",
+    answer:
+      "Daily booking reminders, out-of-stock pickup reschedules, and due alerts open prewritten WhatsApp chats in one tap at zero extra API fee. Owner-only promotional broadcasts connect optionally via your salon's own Meta WhatsApp Business Account.",
   },
   {
     question: "Does Galla track supplier GST purchase bills and expenses?",
     answer:
-      "Yes. Record dealer stock-in invoices with CGST, SGST, or IGST breakdowns, manage supplier credit and pending bills, and track salon expenses alongside product margins.",
+      "Yes. Record dealer stock-in invoices with CGST, SGST, or IGST breakdowns, manage supplier credit and pending bills, settle defective replacements, and track salon expenses alongside product margins.",
   },
   {
-    question: "How do salons get onboarded?",
+    question: "Does Galla work on mobile phones and tablets?",
     answer:
-      "Click Book Demo to send your salon details or email galla.contact@fouriertech.in. Our team provisions your workspace directly after a quick walkthrough.",
+      "Yes. Galla adapts cleanly to Android phones, iPhones, iPads, Macs, and Windows PCs with dedicated touch card layouts and PWA home-screen installation.",
   },
 ];
 
 const STRUCTURED_DATA = [
-  {
-    "@context": "https://schema.org",
-    "@type": "WebSite",
-    "@id": `${CANONICAL_LANDING_ORIGIN}/#website`,
-    name: "Galla",
-    alternateName: ["Galla Salon Software", "Galla by FourierTech"],
-    url: CANONICAL_LANDING_ORIGIN,
-    inLanguage: "en-IN",
-  },
-  {
-    "@context": "https://schema.org",
-    "@type": "Organization",
-    "@id": "https://fouriertech.in/#organization",
-    name: "FourierTech",
-    url: "https://fouriertech.in",
-    logo: `${CANONICAL_LANDING_ORIGIN}/logo.png`,
-    email: "galla.contact@fouriertech.in",
-    areaServed: "IN",
-  },
-  {
-    "@context": "https://schema.org",
-    "@type": "SoftwareApplication",
-    "@id": `${CANONICAL_LANDING_ORIGIN}/#software`,
-    name: "Galla",
-    alternateName: "Galla Salon & Parlour Management Software",
-    applicationCategory: "BusinessApplication",
-    applicationSubCategory: "Salon & Beauty Parlour Management Software",
-    operatingSystem: "Web, Android, iOS, Windows, macOS",
-    inLanguage: "en-IN",
-    url: CANONICAL_LANDING_ORIGIN,
-    screenshot: `${CANONICAL_LANDING_ORIGIN}/opengraph-image`,
-    description:
-      "Salon and beauty parlour management software in India for counter billing, advance bookings, customer khata dues, sealed vs in-use inventory tracking, WhatsApp alerts, supplier GST bills, and owner financial analytics.",
-    featureList: MARQUEE_ITEMS,
-    publisher: {
-      "@id": "https://fouriertech.in/#organization",
-    },
-    offers: {
-      "@type": "Offer",
-      priceCurrency: "INR",
-      availability: "https://schema.org/InStock",
-    },
-  },
-  {
-    "@context": "https://schema.org",
-    "@type": "FAQPage",
-    mainEntity: FAQS.map((item) => ({
-      "@type": "Question",
-      name: item.question,
-      acceptedAnswer: {
-        "@type": "Answer",
-        text: item.answer,
-      },
-    })),
-  },
+  WEBSITE_JSONLD,
+  ORGANIZATION_JSONLD,
+  buildSoftwareAppJsonLd(MARQUEE_ITEMS),
+  buildFaqJsonLd(FAQS),
 ];
 
 export function LandingPage() {
@@ -185,53 +158,7 @@ export function LandingPage() {
         dangerouslySetInnerHTML={{ __html: JSON.stringify(STRUCTURED_DATA) }}
       />
 
-      {/* Sticky Editorial Top Bar */}
-      <header className="sticky top-0 z-30 bg-galla-paper/85 backdrop-blur-md border-b border-galla-line">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 h-14 sm:h-16 flex items-center justify-between gap-2 sm:gap-4">
-          <a href="#top" className="flex items-end gap-1.5 sm:gap-2 min-w-0 shrink group">
-            <Image
-              src="/logo.png"
-              alt="Galla Salon Management Software"
-              width={120}
-              height={40}
-              className="h-6 sm:h-8 w-auto object-contain transition-transform duration-300 group-hover:scale-[1.03]"
-              priority
-            />
-            <span className="text-[11px] sm:text-[12px] font-medium text-galla-ink-soft leading-none whitespace-nowrap">
-              by FourierTech
-            </span>
-          </a>
-
-          <nav className="hidden md:flex items-center gap-1 p-1 rounded-full bg-galla-surface/80 border border-galla-line text-[14px] font-medium text-galla-ink-soft">
-            <a
-              href="#features"
-              className="px-3.5 py-1 rounded-full hover:text-galla-ink hover:bg-galla-paper transition-colors"
-            >
-              Capabilities
-            </a>
-            <a
-              href="#workflow"
-              className="px-3.5 py-1 rounded-full hover:text-galla-ink hover:bg-galla-paper transition-colors"
-            >
-              Workflow
-            </a>
-            <a
-              href="#faq"
-              className="px-3.5 py-1 rounded-full hover:text-galla-ink hover:bg-galla-paper transition-colors"
-            >
-              FAQ
-            </a>
-          </nav>
-
-          <ContactModalButton
-            subject="Galla Salon Software Demo Request"
-            className="group inline-flex items-center gap-1 sm:gap-1.5 bg-galla-ink hover:bg-galla-teal text-white text-[12px] sm:text-[14px] font-semibold px-3 py-1.5 sm:px-4 sm:py-2 rounded-full shadow-xs transition-all duration-200 shrink-0 whitespace-nowrap"
-          >
-            <span>Book Demo</span>
-            <ArrowUpRight className="h-3.5 w-3.5 sm:h-4 sm:w-4 transition-transform duration-200 group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
-          </ContactModalButton>
-        </div>
-      </header>
+      <MarketingHeader activeHref="/" />
 
       <main id="top" className="flex-1">
         {/* Breathable Editorial Hero */}
@@ -261,18 +188,18 @@ export function LandingPage() {
 
               <div className="flex flex-wrap items-center gap-2.5 sm:gap-3 pt-1">
                 <ContactModalButton
-                  subject="Get Started with Galla Salon Software"
+                  subject="Start Free Trial Before Onboarding — Galla Salon Software"
                   className="group inline-flex items-center gap-2 bg-galla-teal hover:opacity-95 text-white text-[13px] sm:text-[14px] font-semibold px-5 py-2.5 sm:px-6 sm:py-3 rounded-full shadow-sm transition-all"
                 >
-                  <span>Book Demo</span>
+                  <span>Start Free Trial</span>
                   <ArrowRight className="h-4 w-4 transition-transform duration-200 group-hover:translate-x-0.5" />
                 </ContactModalButton>
-                <a
-                  href="#features"
+                <Link
+                  href="/free-trial"
                   className="inline-flex items-center gap-2 bg-galla-surface hover:bg-galla-paper border border-galla-line text-galla-ink text-[13px] sm:text-[14px] font-semibold px-4 py-2.5 sm:px-5 sm:py-3 rounded-full shadow-2xs transition-colors"
                 >
-                  <span>Explore Platform</span>
-                </a>
+                  <span>Try Before Onboarding</span>
+                </Link>
               </div>
 
               <div className="pt-3 sm:pt-4 border-t border-galla-line/80 flex flex-wrap items-center gap-x-4 sm:gap-x-6 gap-y-1.5 text-[12px] sm:text-[14px] text-galla-ink-soft">
@@ -430,6 +357,39 @@ export function LandingPage() {
                 );
               })}
             </div>
+
+            {/* Dedicated Solution Deep Dives */}
+            <div className="pt-2 space-y-4">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <h3 className="text-[16px] sm:text-[18px] font-bold text-galla-ink">
+                  Explore Galla by workflow
+                </h3>
+                <Link
+                  href="/free-trial"
+                  className="text-[13px] font-semibold text-galla-teal hover:underline inline-flex items-center gap-1"
+                >
+                  <span>Test in a Free Trial</span>
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </Link>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                {SOLUTION_LINKS.map((sol) => (
+                  <Link
+                    key={sol.href}
+                    href={sol.href}
+                    className="group rounded-[10px] border border-galla-line bg-galla-surface p-4 space-y-1.5 hover:border-galla-teal/40 transition-colors shadow-2xs"
+                  >
+                    <div className="flex items-center justify-between gap-2 text-[14px] font-bold text-galla-ink group-hover:text-galla-teal">
+                      <span>{sol.label}</span>
+                      <ArrowRight className="h-3.5 w-3.5 shrink-0 transition-transform group-hover:translate-x-0.5" />
+                    </div>
+                    <p className="text-[12.5px] text-galla-ink-soft leading-relaxed">
+                      {sol.shortDesc}
+                    </p>
+                  </Link>
+                ))}
+              </div>
+            </div>
           </div>
         </section>
 
@@ -499,157 +459,56 @@ export function LandingPage() {
             <FaqAccordion items={FAQS} />
           </div>
         </section>
+
+        {/* Salon Owner Guides */}
+        <section className="border-t border-galla-line bg-galla-surface py-10 sm:py-16">
+          <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6">
+            <div className="flex items-end justify-between gap-3 flex-wrap">
+              <div className="space-y-1">
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-galla-teal">
+                  <BookOpen className="h-3.5 w-3.5" />
+                  <span>Playbooks</span>
+                </span>
+                <h2 className="text-[22px] sm:text-[26px] font-bold tracking-tight text-galla-ink">
+                  Guides for Indian salon &amp; parlour owners
+                </h2>
+              </div>
+              <Link
+                href="/guides"
+                className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-galla-teal hover:underline"
+              >
+                <span>All Guides</span>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </Link>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              {SALON_GUIDES.map((g) => (
+                <Link
+                  key={g.slug}
+                  href={`/guides/${g.slug}`}
+                  className="group rounded-[10px] border border-galla-line bg-galla-paper/50 p-5 flex flex-col justify-between gap-3 hover:border-galla-teal/40 transition-colors"
+                >
+                  <div className="space-y-1.5">
+                    <span className="text-[11px] font-semibold uppercase tracking-wide text-galla-teal">
+                      {g.category}
+                    </span>
+                    <h3 className="text-[15.5px] font-bold text-galla-ink leading-snug group-hover:text-galla-teal transition-colors">
+                      {g.title}
+                    </h3>
+                  </div>
+                  <span className="inline-flex items-center gap-1 text-[12.5px] font-semibold text-galla-ink-soft group-hover:text-galla-teal">
+                    <span>Read {g.readTime}</span>
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  </span>
+                </Link>
+              ))}
+            </div>
+          </div>
+        </section>
       </main>
 
-      {/* Light Editorial Signature Footer */}
-      <footer className="relative overflow-hidden border-t border-galla-line bg-galla-surface">
-        <div
-          aria-hidden="true"
-          className="h-[2px] w-full bg-gradient-to-r from-transparent via-galla-teal/45 to-transparent"
-        />
-        <div
-          aria-hidden="true"
-          className="pointer-events-none -top-24 right-[-10%] absolute h-72 w-72 rounded-full bg-galla-teal/5 blur-3xl"
-        />
-
-        <div className="relative max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-10 pb-7 sm:pt-14 sm:pb-9 space-y-8 sm:space-y-12">
-          {/* Editorial Closing Statement Row */}
-          <div className="pb-7 sm:pb-10 border-b border-galla-line flex flex-col md:flex-row md:items-end justify-between gap-4 sm:gap-6">
-            <div className="space-y-1.5 sm:space-y-2 max-w-xl">
-              <span className="text-[11px] sm:text-[12px] font-semibold text-galla-teal">
-                Ready for a walkthrough?
-              </span>
-              <h2 className="text-[22px] sm:text-[30px] font-bold tracking-tight leading-tight text-galla-ink">
-                Give your salon counter{" "}
-                <span className="font-display italic font-normal text-galla-teal">
-                  effortless clarity.
-                </span>
-              </h2>
-            </div>
-
-            <ContactModalButton
-              subject="Galla Salon Software Demo Request"
-              className="group inline-flex items-center gap-2 bg-galla-ink hover:bg-galla-teal text-white text-[13px] sm:text-[14px] font-semibold px-5 py-2.5 sm:px-6 sm:py-3.5 rounded-full shadow-xs transition-all duration-300 shrink-0 self-start md:self-auto"
-            >
-              <span>Book Demo</span>
-              <ArrowUpRight className="h-4 w-4 transition-transform duration-200 group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
-            </ContactModalButton>
-          </div>
-
-          {/* Architectural Footer Grid */}
-          <div className="grid grid-cols-1 md:grid-cols-[1.4fr_0.85fr_1.15fr] gap-6 md:gap-10 items-start">
-            {/* Brand Column */}
-            <div className="space-y-2 sm:space-y-3.5">
-              <a href="#top" className="inline-flex items-end gap-1.5 sm:gap-2 group">
-                <Image
-                  src="/logo.png"
-                  alt="Galla Salon Management Software"
-                  width={120}
-                  height={40}
-                  className="h-6 sm:h-8 w-auto object-contain transition-transform duration-300 group-hover:scale-[1.03]"
-                />
-                <span className="text-[11px] sm:text-[12px] font-medium text-galla-ink-soft leading-none">
-                  by FourierTech
-                </span>
-              </a>
-
-              <p className="text-[13px] sm:text-[14px] leading-relaxed text-galla-ink-soft max-w-xs">
-                Built for modern salons &amp; beauty parlours.
-              </p>
-            </div>
-
-            {/* Minimal Navigation */}
-            <div className="space-y-2 sm:space-y-3">
-              <span className="text-[12px] font-semibold text-galla-ink block">
-                Navigate
-              </span>
-              <ul className="flex flex-wrap gap-x-5 gap-y-2 md:block md:space-y-2.5 text-[13px] sm:text-[14px] text-galla-ink-soft">
-                {[
-                  { href: "#features", label: "Capabilities" },
-                  { href: "#workflow", label: "Workflow" },
-                  { href: "#faq", label: "FAQ" },
-                ].map((link) => (
-                  <li key={link.href}>
-                    <a
-                      href={link.href}
-                      className="group inline-flex items-center gap-1.5 hover:text-galla-ink transition-colors"
-                    >
-                      <span className="transition-transform duration-200 group-hover:translate-x-1">
-                        {link.label}
-                      </span>
-                      <ArrowUpRight className="hidden md:inline-block h-3.5 w-3.5 text-galla-teal opacity-0 -translate-x-1 transition-all duration-200 group-hover:opacity-100 group-hover:translate-x-0" />
-                    </a>
-                  </li>
-                ))}
-              </ul>
-            </div>
-
-            {/* Direct Contact */}
-            <div className="space-y-2 sm:space-y-3">
-              <span className="text-[12px] font-semibold text-galla-ink block">
-                Connect
-              </span>
-
-              <ContactModalButton
-                subject="Galla Salon Software Inquiry"
-                className="group w-full text-left flex items-center justify-between gap-3 p-3 sm:p-3.5 rounded-[12px] bg-galla-paper/70 border border-galla-line hover:border-galla-teal/40 hover:bg-galla-teal-soft/45 hover:-translate-y-0.5 hover:shadow-xs transition-all duration-200"
-              >
-                <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
-                  <span className="h-8 w-8 sm:h-9 sm:w-9 rounded-[8px] bg-galla-teal text-white flex items-center justify-center shrink-0 transition-transform duration-200 group-hover:scale-105">
-                    <Mail className="h-4 w-4" />
-                  </span>
-                  <div className="min-w-0">
-                    <div className="text-[13px] sm:text-[14px] font-semibold text-galla-ink truncate">
-                      galla.contact@fouriertech.in
-                    </div>
-                    <div className="text-[11px] sm:text-[12px] text-galla-ink-soft">
-                      Direct team &amp; demo inquiries
-                    </div>
-                  </div>
-                </div>
-                <ArrowRight className="h-4 w-4 text-galla-teal shrink-0 transition-transform duration-200 group-hover:translate-x-1" />
-              </ContactModalButton>
-            </div>
-          </div>
-
-          {/* Bottom Bar */}
-          <div className="pt-5 sm:pt-6 border-t border-galla-line/80 flex flex-col sm:flex-row items-center justify-between gap-3 sm:gap-4">
-            <div className="flex flex-col sm:flex-row items-center gap-2 sm:gap-4 text-[12px] text-galla-ink-soft text-center sm:text-left">
-              <span>
-                &copy; {new Date().getFullYear()} GALLA. All rights reserved |{" "}
-                <a
-                  href="https://fouriertech.in"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="hover:text-galla-teal hover:underline transition-colors"
-                >
-                  Built by FourierTech
-                </a>
-              </span>
-
-              <nav aria-label="Legal" className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1">
-                {LEGAL_NAV_LINKS.map((link) => (
-                  <Link
-                    key={link.href}
-                    href={link.href}
-                    className="hover:text-galla-ink hover:underline transition-colors"
-                  >
-                    {link.label}
-                  </Link>
-                ))}
-              </nav>
-            </div>
-
-            <a
-              href="#top"
-              className="group inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-galla-paper border border-galla-line text-[12px] text-galla-ink-soft hover:text-galla-ink hover:border-galla-teal/40 transition-all duration-200"
-            >
-              <span>Back to top</span>
-              <ArrowUp className="h-3.5 w-3.5 text-galla-teal transition-transform duration-200 group-hover:-translate-y-0.5" />
-            </a>
-          </div>
-        </div>
-      </footer>
+      <MarketingFooter />
     </div>
   );
 }

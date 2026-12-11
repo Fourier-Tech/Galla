@@ -1,4 +1,12 @@
+import type { Metadata } from "next";
 import type { ReactNode } from "react";
+
+export const metadata: Metadata = {
+  robots: {
+    index: false,
+    follow: false,
+  },
+};
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { getCachedAuth } from "@/auth";
