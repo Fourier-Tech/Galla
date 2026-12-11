@@ -683,7 +683,7 @@ export function OfferBroadcastModal({
                         )}
                       </p>
                       <p>
-                        Visit our salon today to enjoy this offer. Thank you for choosing us!
+                        Visit our salon to enjoy this offer. Thank you for choosing us!
                       </p>
                     </div>
                   </div>
