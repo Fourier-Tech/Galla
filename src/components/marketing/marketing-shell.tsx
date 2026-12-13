@@ -1,6 +1,7 @@
 import React from "react";
 import Image from "next/image";
 import Link from "next/link";
+import Script from "next/script";
 import { ArrowUp, ArrowUpRight, Mail } from "lucide-react";
 import { LEGAL_NAV_LINKS } from "@/lib/legal/policies";
 import { SOLUTION_LINKS } from "@/lib/seo/marketing-data";
@@ -12,7 +13,19 @@ export function MarketingHeader({
   activeHref?: string;
 }) {
   return (
-    <header className="sticky top-0 z-30 bg-galla-paper/85 backdrop-blur-md border-b border-galla-line">
+    <>
+      <Script
+        id="gtm-datalayer"
+        strategy="afterInteractive"
+      >{`window.dataLayer = window.dataLayer || [];
+function gtag(){dataLayer.push(arguments);}
+gtag('js', new Date());`}</Script>
+      <Script
+        id="gtm-script"
+        src="https://www.googletagmanager.com/gtm.js?id=GTM-PC57PP3J"
+        strategy="afterInteractive"
+      />
+      <header className="sticky top-0 z-30 bg-galla-paper/85 backdrop-blur-md border-b border-galla-line">
       <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 h-14 sm:h-16 flex items-center justify-between gap-2 sm:gap-4">
         <Link href="/" className="flex items-end gap-1.5 sm:gap-2 min-w-0 shrink group">
           <Image
@@ -66,6 +79,7 @@ export function MarketingHeader({
         </ContactModalButton>
       </div>
     </header>
+    </>
   );
 }
 
