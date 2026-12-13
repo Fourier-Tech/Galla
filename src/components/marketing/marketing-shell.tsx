@@ -18,8 +18,8 @@ export function MarketingHeader({
         id="gtm-datalayer"
         strategy="afterInteractive"
       >{`window.dataLayer = window.dataLayer || [];
-function gtag(){dataLayer.push(arguments);}
-gtag('js', new Date());`}</Script>
+window.dataLayer.push({ 'gtm.start': new Date().getTime(), event: 'gtm.js' });
+function gtag(){dataLayer.push(arguments);}`}</Script>
       <Script
         id="gtm-script"
         src="https://www.googletagmanager.com/gtm.js?id=GTM-PC57PP3J"
