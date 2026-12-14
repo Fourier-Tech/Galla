@@ -102,9 +102,9 @@ const WORKFLOW_STEPS = [
 
 const FAQS = [
   {
-    question: "What is Galla salon management software?",
+    question: "Why choose Galla as your salon management software?",
     answer:
-      "Galla by FourierTech is cloud salon and beauty parlour software built for Indian counters—handling billing, advance bookings, customer khata dues, sealed vs. in-use inventory, digital client receipts, supplier GST bills, WhatsApp alerts, and owner analytics.",
+      "Built as the best salon management software workflow for busy Indian beauty parlours and unisex salons, Galla by FourierTech handles counter billing, advance bookings, customer khata dues, sealed vs. in-use inventory, digital client receipts, supplier GST bills, WhatsApp alerts, and Dual-PIN owner analytics in one place.",
   },
   {
     question: "Can we test Galla on a trial before full onboarding?",

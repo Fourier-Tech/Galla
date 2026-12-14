@@ -29,12 +29,14 @@ export const metadata: Metadata = {
   metadataBase: new URL(CANONICAL_LANDING_ORIGIN),
   ...(googleVerification ? { verification: { google: googleVerification } } : {}),
   title: {
-    default: "Galla — Salon & Parlour Management Software | Billing, Bookings & Inventory",
+    default: "Galla — Best Salon & Parlour Management Software | Billing, Bookings & Inventory",
     template: "%s | Galla by FourierTech",
   },
   description:
-    "Salon & beauty parlour management software in India for fast counter billing, advance bookings, customer khata dues, sealed vs in-use inventory, WhatsApp alerts & owner analytics.",
+    "Best salon & beauty parlour management software in India for fast counter billing, advance bookings, customer khata dues, sealed vs in-use inventory, WhatsApp alerts & owner analytics.",
   keywords: [
+    "best salon management software",
+    "best salon management software in India",
     "salon management software",
     "salon management software India",
     "beauty parlour billing software",
@@ -56,13 +58,13 @@ export const metadata: Metadata = {
     locale: "en_IN",
     url: CANONICAL_LANDING_ORIGIN,
     siteName: "Galla",
-    title: "Galla — Salon & Parlour Management Software",
+    title: "Galla — Best Salon & Parlour Management Software",
     description:
       "Fast counter billing, advance bookings, customer khata, sealed vs in-use stock control & owner analytics for salons and beauty parlours.",
   },
   twitter: {
     card: "summary_large_image",
-    title: "Galla — Salon & Parlour Management Software",
+    title: "Galla — Best Salon & Parlour Management Software",
     description:
       "Salon billing, advance bookings, dues ledger & split retail/service inventory management by FourierTech.",
   },
