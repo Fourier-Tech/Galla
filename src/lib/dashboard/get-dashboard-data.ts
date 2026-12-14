@@ -35,6 +35,7 @@ import {
   activatePendingPlanIfDue,
   isPendingPlanDue,
 } from "@/lib/subscriptions/pending-plan-service";
+import { resolveQueuedPlanStartDate } from "@/lib/subscriptions/recharge-calc";
 import {
   DIGITAL_BILLS_REVIEWS_FEATURE_KEY,
   WHATSAPP_OFFERS_FEATURE_KEY,
@@ -219,7 +220,10 @@ export async function getDashboardInitialData(
     ? {
         planKey: tenant.pendingPlan.planKey,
         planName: tenant.pendingPlan.planName || tenant.pendingPlan.planKey,
-        startsAt: new Date(tenant.pendingPlan.startsAt).toISOString(),
+        startsAt: (
+          resolveQueuedPlanStartDate(tenant.pendingPlan.startsAt) ||
+          new Date(tenant.pendingPlan.startsAt)
+        ).toISOString(),
         expiresAt: new Date(tenant.pendingPlan.expiresAt).toISOString(),
       }
     : null;

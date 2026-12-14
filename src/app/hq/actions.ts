@@ -46,6 +46,7 @@ import {
   isPaidDocumentEligibleEvent,
   isSalonEligibleForHardDelete,
   resolveExtendBaseExpiry,
+  resolveQueuedPlanStartDate,
 } from "@/lib/subscriptions/recharge-calc";
 import {
   applyPlanEntitlementsToTenant,
@@ -141,11 +142,13 @@ function serializePendingPlan(
   planMap?: Map<string, { name?: string }>,
 ) {
   if (!pending?.startsAt || !pending?.expiresAt || !pending?.planKey) return null;
+  const displayStart =
+    resolveQueuedPlanStartDate(pending.startsAt) || new Date(pending.startsAt);
   return {
     planType: (pending.planType === "trial" ? "trial" : "active") as "trial" | "active",
     planKey: pending.planKey,
     planName: planMap?.get(pending.planKey)?.name || pending.planName || pending.planKey,
-    startsAt: new Date(pending.startsAt).toISOString(),
+    startsAt: displayStart.toISOString(),
     expiresAt: new Date(pending.expiresAt).toISOString(),
   };
 }
@@ -2670,15 +2673,16 @@ export async function rechargeTenantPlanAction(rawInput: unknown) {
     let startsAtDate: Date | null = null;
 
     if (shouldScheduleFuture && existingExpiryDate) {
-      startsAtDate =
+      const rawStarts =
         tenant.pendingPlan?.startsAt &&
         new Date(tenant.pendingPlan.startsAt).getTime() > nowMs
           ? new Date(tenant.pendingPlan.startsAt)
           : existingExpiryDate;
+      startsAtDate = resolveQueuedPlanStartDate(rawStarts) || rawStarts;
       const baseForEnd =
         resolveExtendBaseExpiry(existingExpiryDate, tenant.pendingPlan?.expiresAt) ||
         existingExpiryDate;
-      eventPeriodStart = baseForEnd;
+      eventPeriodStart = resolveQueuedPlanStartDate(baseForEnd) || baseForEnd;
       nextExpiresAt = calculateRechargeExpiry({
         currentExpiresAt: baseForEnd,
         durationDays: resolvedDays,

@@ -251,6 +251,30 @@ export function isPendingPlanDue(
 }
 
 /**
+ * Converts an end-of-day expiry handover (`23:59:xx` IST) into exact next-day midnight
+ * (`00:00:00.000` IST) so queued plan start dates show the first full day they take effect.
+ */
+export function resolveQueuedPlanStartDate(
+  startsAt?: Date | string | null,
+): Date | null {
+  if (!startsAt) return null;
+  const d = new Date(startsAt);
+  if (Number.isNaN(d.getTime())) return null;
+  const hhmm = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Kolkata",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).format(d);
+  if (hhmm === "23:59") {
+    return new Date(
+      d.getTime() + (60 - d.getSeconds()) * 1000 - d.getMilliseconds(),
+    );
+  }
+  return d;
+}
+
+/**
  * Returns the later valid expiry timestamp when chaining an extension past an active or queued term.
  */
 export function resolveExtendBaseExpiry(
