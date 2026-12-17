@@ -29,6 +29,7 @@ interface OfferBroadcastModalProps {
   customers: DashboardCustomer[];
   salonName?: string;
   whatsappOffersConfig?: DashboardWhatsappOffersConfig;
+  audienceType?: "customers" | "students";
 }
 
 type AudienceFilter = "all" | "favorites" | "30d" | "90d" | "top_spenders";
@@ -75,6 +76,7 @@ export function OfferBroadcastModal({
   customers,
   salonName = "Our Salon",
   whatsappOffersConfig,
+  audienceType = "customers",
 }: OfferBroadcastModalProps) {
   const [view, setView] = useState<"compose" | "history">("compose");
   const [offerText, setOfferText] = useState("");
@@ -257,7 +259,9 @@ export function OfferBroadcastModal({
       return;
     }
     if (selectedCount === 0) {
-      setErrorMsg("Select at least one customer.");
+      setErrorMsg(
+        `Select at least one ${audienceType === "students" ? "student" : "customer"}.`,
+      );
       return;
     }
 
@@ -317,6 +321,7 @@ export function OfferBroadcastModal({
           body: JSON.stringify({
             action: "chunk",
             campaignId,
+            audienceType,
             customerIds: chunkIds,
           }),
         });
@@ -757,13 +762,16 @@ export function OfferBroadcastModal({
               <div className="rounded-[8px] border border-galla-line bg-white p-3.5 space-y-3">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5 flex-wrap">
-                    {[
-                      { id: "all" as const, label: "All Customers" },
-                      { id: "favorites" as const, label: "Favourites", hasStar: true },
-                      { id: "30d" as const, label: "Last 30 Days" },
-                      { id: "90d" as const, label: "Last 90 Days" },
-                      { id: "top_spenders" as const, label: "Top Spenders" },
-                    ].map((chip) => {
+                    {(audienceType === "students"
+                      ? ([{ id: "all" as const, label: "All Students" }] as const)
+                      : ([
+                          { id: "all" as const, label: "All Customers" },
+                          { id: "favorites" as const, label: "Favourites", hasStar: true },
+                          { id: "30d" as const, label: "Last 30 Days" },
+                          { id: "90d" as const, label: "Last 90 Days" },
+                          { id: "top_spenders" as const, label: "Top Spenders" },
+                        ] as const)
+                    ).map((chip) => {
                       const active = audienceFilter === chip.id;
                       return (
                         <button
@@ -825,7 +833,7 @@ export function OfferBroadcastModal({
                 <div className="max-h-52 overflow-y-auto divide-y divide-galla-line border border-galla-line rounded-[6px]">
                   {filteredCustomers.length === 0 ? (
                     <div className="p-6 text-center text-[12.5px] text-galla-ink-soft">
-                      No customers with valid phone numbers match this filter.
+                      No {audienceType === "students" ? "students" : "customers"} with valid phone numbers match this filter.
                     </div>
                   ) : (
                     filteredCustomers.map((c) => {
@@ -894,7 +902,8 @@ export function OfferBroadcastModal({
           ) : view === "history" ? (
             <>
               <span className="text-[12px] text-galla-ink-soft">
-                Showing last 10 promotional campaigns for this salon.
+                Showing last 10 promotional campaigns for this{" "}
+                {audienceType === "students" ? "academy" : "salon"}.
               </span>
               <button
                 type="button"

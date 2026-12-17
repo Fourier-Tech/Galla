@@ -450,6 +450,7 @@ export const whatsappBroadcastSchema = z.discriminatedUnion("action", [
   z.object({
     action: z.literal("chunk"),
     campaignId: z.string().trim().min(1, "Campaign ID is required"),
+    audienceType: z.enum(["customers", "students"]).optional().default("customers"),
     customerIds: z
       .array(z.string().trim().min(1))
       .min(1, "At least 1 customer is required")

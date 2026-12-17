@@ -100,6 +100,8 @@ interface SalonDetails {
       displayPhoneNumber: string;
       textTemplateName: string;
       imageTemplateName: string;
+      academyRescheduleTemplateName?: string;
+      academyHolidayTemplateName?: string;
       templateLanguage: string;
       hasToken: boolean;
       connectedAt: string | null;
@@ -225,6 +227,15 @@ export function SalonDetailsDrawer({
   const [waToken, setWaToken] = useState("");
   const [waTextTemplate, setWaTextTemplate] = useState("salon_offer_text");
   const [waImageTemplate, setWaImageTemplate] = useState("salon_offer_image");
+  const [waAcademyRescheduleTemplate, setWaAcademyRescheduleTemplate] = useState(
+    "academy_batch_reschedule",
+  );
+  const [waAcademyHolidayTemplate, setWaAcademyHolidayTemplate] = useState(
+    "academy_holiday_notice",
+  );
+  const [waTestTemplateChoice, setWaTestTemplateChoice] = useState<
+    "offer_text" | "academy_reschedule" | "academy_holiday"
+  >("offer_text");
   const [waTemplateLang, setWaTemplateLang] = useState("en");
   const [waHasSavedToken, setWaHasSavedToken] = useState(false);
   const [waTestPhone, setWaTestPhone] = useState("");
@@ -263,6 +274,12 @@ export function SalonDetailsDrawer({
         setWaDisplayPhone(wc?.displayPhoneNumber || "");
         setWaTextTemplate(wc?.textTemplateName || "salon_offer_text");
         setWaImageTemplate(wc?.imageTemplateName || "salon_offer_image");
+        setWaAcademyRescheduleTemplate(
+          wc?.academyRescheduleTemplateName || "academy_batch_reschedule",
+        );
+        setWaAcademyHolidayTemplate(
+          wc?.academyHolidayTemplateName || "academy_holiday_notice",
+        );
         setWaTemplateLang(wc?.templateLanguage || "en");
         setWaHasSavedToken(Boolean(wc?.hasToken));
         setWaToken("");
@@ -407,6 +424,8 @@ export function SalonDetailsDrawer({
         accessToken: waToken,
         textTemplateName: waTextTemplate,
         imageTemplateName: waImageTemplate,
+        academyRescheduleTemplateName: waAcademyRescheduleTemplate,
+        academyHolidayTemplateName: waAcademyHolidayTemplate,
         templateLanguage: waTemplateLang,
       });
       if (res.success) {
@@ -427,13 +446,43 @@ export function SalonDetailsDrawer({
   const handleTestWhatsappConnection = async () => {
     setWaTesting(true);
     try {
+      const academyTitle = details?.salon.name || "Galla Academy";
+      const testTargets = {
+        offer_text: {
+          templateName: waTextTemplate,
+          bodyParams: undefined,
+        },
+        academy_reschedule: {
+          templateName: waAcademyRescheduleTemplate,
+          bodyParams: [
+            "Diya Panchal",
+            academyTitle,
+            "Thu, 17 Dec",
+            "Bridal Morning Batch (Makeup Mastery)",
+            "10:00 AM - 12:00 PM",
+            "2:00 PM - 4:00 PM (Test alert)",
+          ],
+        },
+        academy_holiday: {
+          templateName: waAcademyHolidayTemplate,
+          bodyParams: [
+            "Diya Panchal",
+            academyTitle,
+            "Thu, 17 Dec",
+            "all Academy classes",
+            "Public Holiday (Test alert)",
+          ],
+        },
+      }[waTestTemplateChoice];
+
       const res = await testTenantWhatsappConfigAction({
         tenantId,
         testPhone: waTestPhone,
         phoneNumberId: waPhoneNumberId,
         accessToken: waToken,
-        templateName: waTextTemplate,
+        templateName: testTargets.templateName,
         templateLanguage: waTemplateLang,
+        bodyParams: testTargets.bodyParams,
       });
       if (res.success) {
         onToast(`Test message sent! Meta Message ID: ${res.messageId}`);
@@ -1230,6 +1279,38 @@ export function SalonDetailsDrawer({
                       className="w-full rounded-[6px] border border-galla-line bg-white px-2.5 py-1.5 font-mono text-[12px] text-galla-ink focus:border-galla-teal focus:outline-none"
                     />
                   </div>
+                  <div>
+                    <FieldLabel
+                      label="Academy Reschedule Template"
+                      htmlFor="wa-academy-reschedule-template"
+                      details="Approved Meta Utility template for batch time changes (6 params: {{1}} Student, {{2}} Academy, {{3}} Date, {{4}} Batch/Course, {{5}} Old Slot, {{6}} New Slot & Reason)."
+                      className="block text-[10.5px] font-semibold uppercase tracking-wide text-galla-ink-soft mb-1"
+                    />
+                    <input
+                      id="wa-academy-reschedule-template"
+                      type="text"
+                      value={waAcademyRescheduleTemplate}
+                      onChange={(e) => setWaAcademyRescheduleTemplate(e.target.value)}
+                      placeholder="academy_batch_reschedule"
+                      className="w-full rounded-[6px] border border-galla-line bg-white px-2.5 py-1.5 font-mono text-[12px] text-galla-ink focus:border-galla-teal focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <FieldLabel
+                      label="Academy Holiday Template"
+                      htmlFor="wa-academy-holiday-template"
+                      details="Approved Meta Utility template for academy holiday notices (5 params: {{1}} Student, {{2}} Academy, {{3}} Date, {{4}} Scope/Batches, {{5}} Reason)."
+                      className="block text-[10.5px] font-semibold uppercase tracking-wide text-galla-ink-soft mb-1"
+                    />
+                    <input
+                      id="wa-academy-holiday-template"
+                      type="text"
+                      value={waAcademyHolidayTemplate}
+                      onChange={(e) => setWaAcademyHolidayTemplate(e.target.value)}
+                      placeholder="academy_holiday_notice"
+                      className="w-full rounded-[6px] border border-galla-line bg-white px-2.5 py-1.5 font-mono text-[12px] text-galla-ink focus:border-galla-teal focus:outline-none"
+                    />
+                  </div>
                 </div>
 
                 <div>
@@ -1255,6 +1336,23 @@ export function SalonDetailsDrawer({
                 </div>
 
                 <div className="flex flex-col sm:flex-row sm:items-center gap-2 pt-1 border-t border-galla-line/70">
+                  <select
+                    aria-label="Template to test"
+                    value={waTestTemplateChoice}
+                    onChange={(e) =>
+                      setWaTestTemplateChoice(
+                        e.target.value as
+                          | "offer_text"
+                          | "academy_reschedule"
+                          | "academy_holiday",
+                      )
+                    }
+                    className="rounded-[6px] border border-galla-line bg-white px-2 py-1.5 text-[12px] font-medium text-galla-ink focus:border-galla-teal focus:outline-none"
+                  >
+                    <option value="offer_text">Text Offer</option>
+                    <option value="academy_reschedule">Academy Reschedule</option>
+                    <option value="academy_holiday">Academy Holiday</option>
+                  </select>
                   <input
                     type="tel"
                     value={waTestPhone}

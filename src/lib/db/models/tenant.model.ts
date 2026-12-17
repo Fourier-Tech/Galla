@@ -25,6 +25,8 @@ export interface ITenantWhatsappConfig {
   encryptedAccessToken?: string | null;
   textTemplateName?: string | null;
   imageTemplateName?: string | null;
+  academyRescheduleTemplateName?: string | null;
+  academyHolidayTemplateName?: string | null;
   templateLanguage?: string | null;
   connectedAt?: Date | null;
 }
@@ -294,6 +296,16 @@ const TenantSchema = new Schema<ITenant>(
         default: null,
       },
       imageTemplateName: {
+        type: String,
+        trim: true,
+        default: null,
+      },
+      academyRescheduleTemplateName: {
+        type: String,
+        trim: true,
+        default: null,
+      },
+      academyHolidayTemplateName: {
         type: String,
         trim: true,
         default: null,

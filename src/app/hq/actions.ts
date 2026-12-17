@@ -1633,6 +1633,12 @@ export async function getSalonDetailsAction(tenantId: string) {
               tenant.whatsappConfig?.textTemplateName || "salon_offer_text",
             imageTemplateName:
               tenant.whatsappConfig?.imageTemplateName || "salon_offer_image",
+            academyRescheduleTemplateName:
+              tenant.whatsappConfig?.academyRescheduleTemplateName ||
+              "academy_batch_reschedule",
+            academyHolidayTemplateName:
+              tenant.whatsappConfig?.academyHolidayTemplateName ||
+              "academy_holiday_notice",
             templateLanguage: tenant.whatsappConfig?.templateLanguage || "en",
             hasToken: Boolean(tenant.whatsappConfig?.encryptedAccessToken),
             connectedAt: tenant.whatsappConfig?.connectedAt
@@ -4040,6 +4046,10 @@ export async function saveTenantWhatsappConfigAction(rawInput: unknown) {
       encryptedAccessToken: nextEncryptedToken,
       textTemplateName: data.textTemplateName.trim() || "salon_offer_text",
       imageTemplateName: data.imageTemplateName.trim() || "salon_offer_image",
+      academyRescheduleTemplateName:
+        data.academyRescheduleTemplateName.trim() || "academy_batch_reschedule",
+      academyHolidayTemplateName:
+        data.academyHolidayTemplateName.trim() || "academy_holiday_notice",
       templateLanguage: data.templateLanguage.trim() || "en",
       connectedAt:
         data.enabled && !tenant.whatsappConfig?.connectedAt
@@ -4065,6 +4075,7 @@ export async function saveTenantWhatsappConfigAction(rawInput: unknown) {
 
     revalidatePath("/hq/salons");
     revalidatePath("/dashboard");
+    revalidatePath("/academy");
     return { success: true };
   } catch (err) {
     console.error("[saveTenantWhatsappConfigAction] Error:", err);
@@ -4135,6 +4146,7 @@ export async function testTenantWhatsappConfigAction(rawInput: unknown) {
         "en",
       customerName: tenant.name || "Salon Owner",
       offerText: "Your Meta WhatsApp offer broadcast setup is verified and ready in Galla.",
+      bodyParams: data.bodyParams,
     });
 
     if (!sendRes.ok) {

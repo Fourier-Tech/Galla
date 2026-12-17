@@ -635,6 +635,16 @@ export const hqSaveWhatsappConfigSchema = z.object({
     .trim()
     .max(100, "Template name is too long")
     .default("salon_offer_image"),
+  academyRescheduleTemplateName: z
+    .string()
+    .trim()
+    .max(100, "Template name is too long")
+    .default("academy_batch_reschedule"),
+  academyHolidayTemplateName: z
+    .string()
+    .trim()
+    .max(100, "Template name is too long")
+    .default("academy_holiday_notice"),
   templateLanguage: z.string().trim().min(2).max(20).optional().default("en"),
 });
 
@@ -645,4 +655,5 @@ export const hqTestWhatsappConfigSchema = z.object({
   accessToken: z.string().trim().max(1000).optional().default(""),
   templateName: z.string().trim().min(1, "Template name is required").max(100),
   templateLanguage: z.string().trim().min(2).max(20).optional().default("en"),
+  bodyParams: z.array(z.string().trim().min(1).max(950)).max(10).optional(),
 });

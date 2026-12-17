@@ -409,8 +409,8 @@ export function TodayScheduleModal({
                   </div>
                   <p className="text-galla-ink-soft mt-0.5">
                     {whatsappAutomated
-                      ? "Meta WhatsApp Business API is connected — students will be messaged automatically."
-                      : "Meta WhatsApp Business API is not active on this account, so 1-click WhatsApp links will be shown after saving."}
+                      ? "WhatsApp add-on & Meta Business API are active — students will be messaged automatically."
+                      : "Automated bulk WhatsApp requires the WhatsApp Offer Broadcasts add-on + Meta WABA setup — 1-click WhatsApp links will be shown after saving."}
                   </p>
                 </div>
               </label>

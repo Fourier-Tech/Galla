@@ -4,6 +4,7 @@ import { requireRoleSession } from "@/lib/auth/role-session";
 import { connectToDatabase } from "@/lib/db/mongodb";
 import Tenant from "@/lib/db/models/tenant.model";
 import { Customer } from "@/lib/db/models/customer.model";
+import { AcademyStudent } from "@/lib/db/models/academy-student.model";
 import {
   WhatsappCampaign,
   type IWhatsappFailedRecipient,
@@ -236,15 +237,22 @@ export async function POST(req: Request) {
       .map((id) => new Types.ObjectId(id));
 
     const customers =
-      validIds.length > 0
-        ? await Customer.find({
-            _id: { $in: validIds },
-            tenantId: authCtx.tenantObjectId,
-            isActive: true,
-          })
-            .select("name phone")
-            .lean()
-        : [];
+      validIds.length === 0
+        ? []
+        : data.audienceType === "students"
+          ? await AcademyStudent.find({
+              _id: { $in: validIds },
+              tenantId: authCtx.tenantObjectId,
+            })
+              .select("name phone")
+              .lean()
+          : await Customer.find({
+              _id: { $in: validIds },
+              tenantId: authCtx.tenantObjectId,
+              isActive: true,
+            })
+              .select("name phone")
+              .lean();
 
     const seenPhones = new Set<string>(campaign.attemptedPhones || []);
     const deliverables: Array<{ customerId: string; name: string; phoneDigits: string }> = [];

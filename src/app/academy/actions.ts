@@ -23,9 +23,10 @@ import {
   getTodayISTBounds,
 } from "@/lib/utils";
 import { decryptSecretToken } from "@/lib/security/token-crypto";
+import { hasTenantFeature } from "@/lib/features/feature-gate";
+import { WHATSAPP_OFFERS_FEATURE_KEY } from "@/lib/features/feature-registry";
 import {
   normalizeWhatsAppPhone,
-  sanitizeMetaTemplateText,
   sendMetaTemplateMessage,
 } from "@/lib/whatsapp/meta-cloud";
 import {
@@ -579,7 +580,9 @@ async function notifyBatchStudentsWhatsApp(params: {
   tenantId: Types.ObjectId;
   academyName: string;
   batchIds: Types.ObjectId[];
+  alertType: "reschedule" | "holiday";
   buildMessage: (studentName: string) => string;
+  buildBodyParams: (studentName: string) => string[];
   autoSendWhatsapp: boolean;
 }) {
   const activeEnrollments = await AcademyEnrollment.find({
@@ -628,12 +631,15 @@ async function notifyBatchStudentsWhatsApp(params: {
     };
   }
 
-  const tenant = await Tenant.findById(params.tenantId)
-    .select("+whatsappConfig.encryptedAccessToken whatsappConfig.enabled whatsappConfig.phoneNumberId whatsappConfig.textTemplateName whatsappConfig.templateLanguage")
-    .lean();
+  const [hasWhatsappAddon, tenant] = await Promise.all([
+    hasTenantFeature(params.tenantId.toString(), WHATSAPP_OFFERS_FEATURE_KEY),
+    Tenant.findById(params.tenantId)
+      .select("+whatsappConfig.encryptedAccessToken whatsappConfig.enabled whatsappConfig.phoneNumberId whatsappConfig.academyRescheduleTemplateName whatsappConfig.academyHolidayTemplateName whatsappConfig.templateLanguage")
+      .lean(),
+  ]);
 
   const wc = tenant?.whatsappConfig;
-  if (!wc?.enabled || !wc.phoneNumberId || !wc.encryptedAccessToken) {
+  if (!hasWhatsappAddon || !wc?.enabled || !wc.phoneNumberId || !wc.encryptedAccessToken) {
     return {
       automated: false,
       totalStudents: uniqueStudents.size,
@@ -659,7 +665,10 @@ async function notifyBatchStudentsWhatsApp(params: {
     };
   }
 
-  const templateName = wc.textTemplateName || "salon_offer_text";
+  const templateName =
+    params.alertType === "holiday"
+      ? wc.academyHolidayTemplateName || "academy_holiday_notice"
+      : wc.academyRescheduleTemplateName || "academy_batch_reschedule";
   const templateLanguage = wc.templateLanguage || "en";
 
   let sentCount = 0;
@@ -684,8 +693,7 @@ async function notifyBatchStudentsWhatsApp(params: {
           toPhoneDigits,
           templateName,
           templateLanguage,
-          customerName: rec.studentName,
-          offerText: sanitizeMetaTemplateText(rec.message, "Class schedule update"),
+          bodyParams: params.buildBodyParams(rec.studentName),
         });
         return { rec, res };
       }),
@@ -856,13 +864,27 @@ export async function updateTodayBatchScheduleAction(rawInput: unknown) {
       { $set: { dateOverrides: remainingOverrides, updatedAt: new Date() } },
     );
 
+    const trimmedReason = d.reason?.trim();
+    const newSlotSummary = trimmedReason
+      ? `${newTimeText} (Reason: ${trimmedReason})`
+      : newTimeText;
+
     const notifyResult = await notifyBatchStudentsWhatsApp({
       tenantId: ctx.tenantId,
       academyName: ctx.tenantName,
       batchIds: [batch._id],
+      alertType: "reschedule",
       autoSendWhatsapp: d.autoSendWhatsapp,
+      buildBodyParams: (studentName) => [
+        studentName,
+        ctx.tenantName,
+        todayLabel,
+        `${batch.name} (${batch.courseName})`,
+        oldTimeText,
+        newSlotSummary,
+      ],
       buildMessage: (studentName) =>
-        `Hi ${studentName}, update from ${ctx.tenantName}: Today (${todayLabel}), your "${batch.name}" (${batch.courseName}) class timing has changed from ${oldTimeText} to ${newTimeText}.${d.reason?.trim() ? ` Reason: ${d.reason.trim()}.` : ""} Please join accordingly.`,
+        `Hello *${studentName}*,\nUpdate from *${ctx.tenantName}*\n\nToday (*${todayLabel}*), your *${batch.name} (${batch.courseName})* class timing has been changed from *${oldTimeText}* to *${newSlotSummary}*.\n\nPlease join accordingly. Thank you!`,
     });
 
     revalidateAcademyPaths();
@@ -955,9 +977,17 @@ export async function declareTodayHolidayAction(rawInput: unknown) {
       tenantId: ctx.tenantId,
       academyName: ctx.tenantName,
       batchIds: targetBatches.map((b) => b._id),
+      alertType: "holiday",
       autoSendWhatsapp: d.autoSendWhatsapp,
+      buildBodyParams: (studentName) => [
+        studentName,
+        ctx.tenantName,
+        todayLabel,
+        scopeLabel,
+        reasonText,
+      ],
       buildMessage: (studentName) =>
-        `Hi ${studentName}, Holiday Notice from ${ctx.tenantName}: Today (${todayLabel}), ${scopeLabel} will remain closed (${reasonText}). Normal class schedule resumes from the next session.`,
+        `Hello *${studentName}*,\nHoliday Notice from *${ctx.tenantName}*\n\nToday *${todayLabel}*, *${scopeLabel}* will remain closed (*${reasonText}*).\n\nNormal class schedule will resume from the next session. Thank you!`,
     });
 
     revalidateAcademyPaths();
