@@ -12,7 +12,11 @@ import {
 } from "lucide-react";
 import { useUiLayer } from "@/lib/ui/layer-stack";
 import { enrollStudentInBatchAction } from "@/app/academy/actions";
-import { formatMinutesTo12h, schedulesOverlap } from "@/lib/academy/schedule";
+import {
+  formatMinutesTo12h,
+  isAcademyBatchFull,
+  schedulesOverlap,
+} from "@/lib/academy/schedule";
 import { formatPhoneInput, formatRupee } from "@/lib/utils";
 import type {
   AcademyBatchRow,
@@ -81,7 +85,9 @@ export function EnrollModal({
     setStudentAddress("");
 
     const initialBatch =
-      openBatches.find((b) => b.id === defaultBatchId) || openBatches[0];
+      openBatches.find((b) => b.id === defaultBatchId) ||
+      openBatches.find((b) => !isAcademyBatchFull(b)) ||
+      openBatches[0];
     setBatchId(initialBatch?.id || "");
     setAgreedFee(initialBatch ? String(initialBatch.batchFee) : "0");
     setDiscount("0");
@@ -148,10 +154,7 @@ export function EnrollModal({
     return { duplicate: false, clash: null };
   })();
 
-  const seatFull =
-    selectedBatch !== null &&
-    selectedBatch.maxSeats !== null &&
-    selectedBatch.enrolledCount >= selectedBatch.maxSeats;
+  const seatFull = isAcademyBatchFull(selectedBatch);
 
   const feeNum = Math.max(0, Number(agreedFee) || 0);
   const discNum = Math.max(0, Number(discount) || 0);

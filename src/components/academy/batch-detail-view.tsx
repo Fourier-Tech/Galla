@@ -13,7 +13,7 @@ import {
   BookOpen,
   UserCheck,
 } from "lucide-react";
-import { formatMinutesTo12h } from "@/lib/academy/schedule";
+import { formatMinutesTo12h, isAcademyBatchFull } from "@/lib/academy/schedule";
 import { formatDisplayDate, formatRupee } from "@/lib/utils";
 import type {
   AcademyBatchRow,
@@ -51,8 +51,12 @@ export function BatchDetailView({
   onSendWhatsAppReminder,
   onOpenStudent,
 }: BatchDetailViewProps) {
-  const canEnroll = batch.status === "upcoming" || batch.status === "ongoing";
   const activeCount = enrollments.filter((e) => e.status === "active").length;
+  const isFull = isAcademyBatchFull({
+    maxSeats: batch.maxSeats,
+    enrolledCount: activeCount,
+  });
+  const canEnroll = (batch.status === "upcoming" || batch.status === "ongoing") && !isFull;
   const totalCollected = enrollments.reduce((s, e) => s + e.amountPaid, 0);
   const totalPending = enrollments.reduce(
     (s, e) => (e.status === "active" ? s + e.amountPending : s),

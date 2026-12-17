@@ -15,10 +15,8 @@ import {
   IndianRupee,
   Clock,
   MessageCircle,
-  Lock,
+  Megaphone,
   Menu,
-  ArrowRightLeft,
-  CheckCircle2,
   Loader2,
   Home,
   MoreHorizontal,
@@ -26,8 +24,6 @@ import {
   CalendarOff,
   RotateCcw,
   Ban,
-  KeyRound,
-  Save,
   ShieldAlert,
   ChevronRight,
   X,
@@ -46,9 +42,13 @@ import { AcademyExpenseModal } from "@/components/academy/modals/academy-expense
 import { TodayScheduleModal } from "@/components/academy/modals/today-schedule-modal";
 import { StudentDetailView } from "@/components/academy/student-detail-view";
 import { BatchDetailView } from "@/components/academy/batch-detail-view";
+import { CourseDetailView } from "@/components/academy/course-detail-view";
 import { AcademyAnalyticsPanel } from "@/components/academy/academy-analytics-panel";
 import { RoleKeypadModal } from "@/components/auth/role-keypad-modal";
 import { ChangePinModal } from "@/components/dashboard/modals/change-pin-modal";
+import { ProfileTab } from "@/components/dashboard/tabs/profile-tab";
+import { OfferBroadcastModal } from "@/components/dashboard/modals/offer-broadcast-modal";
+import type { DashboardCustomer, DashboardSalonProfile } from "@/types/dashboard";
 import { lockRoleSessionAction } from "@/app/actions/auth-actions";
 import {
   deleteAcademyBatchAction,
@@ -58,12 +58,11 @@ import {
   saveAcademyStudentAction,
   toggleAcademyBatchCancelAction,
 } from "@/app/academy/actions";
-import { updateSalonProfileAction } from "@/app/dashboard/actions";
-import { switchWorkspaceModule } from "@/lib/ui/switch-module-client";
 import { useUiLayer } from "@/lib/ui/layer-stack";
 import {
   formatMinutesTo12h,
   getEffectiveBatchSlotForDate,
+  isAcademyBatchFull,
 } from "@/lib/academy/schedule";
 import {
   formatDisplayDate,
@@ -123,7 +122,6 @@ export function AcademyClient({
   const [activeTab, setActiveTab] = useState<AcademyTabId>(initialTab);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [changePinOpen, setChangePinOpen] = useState(false);
-  const [isSwitchingModule, setIsSwitchingModule] = useState(false);
 
   // Filters & search states per tab
   const [courseSearch, setCourseSearch] = useState("");
@@ -143,6 +141,7 @@ export function AcademyClient({
   } | null>(null);
   const [selectedStudentId, setSelectedStudentId] = useState<string | null>(null);
   const [selectedBatchId, setSelectedBatchId] = useState<string | null>(null);
+  const [selectedCourseId, setSelectedCourseId] = useState<string | null>(null);
 
   // Modal states
   const [tutorModalOpen, setTutorModalOpen] = useState(false);
@@ -161,6 +160,7 @@ export function AcademyClient({
 
   const [activeEnrollment, setActiveEnrollment] = useState<AcademyEnrollmentRow | null>(null);
   const [expenseModalOpen, setExpenseModalOpen] = useState(false);
+  const [isOfferModalOpen, setIsOfferModalOpen] = useState(false);
 
   // Inline Edit Student Modal
   const [studentToEdit, setStudentToEdit] = useState<AcademyStudentRow | null>(null);
@@ -177,22 +177,16 @@ export function AcademyClient({
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
 
-  // Profile form state (Owner/Admin)
-  const [profileName, setProfileName] = useState(initialData.profile.name);
-  const [profilePhone, setProfilePhone] = useState(initialData.profile.phone);
-  const [profileAddress, setProfileAddress] = useState(initialData.profile.address);
-  const [profileGstin, setProfileGstin] = useState(initialData.profile.gstin);
-  const [profileSaving, setProfileSaving] = useState(false);
-  const [profileStatusMsg, setProfileStatusMsg] = useState<string | null>(null);
+  // Profile state (Owner/Admin)
+  const [academyProfile, setAcademyProfile] = useState<DashboardSalonProfile>(
+    initialData.profile,
+  );
 
   const isOwnerOrAdmin = role === "owner" || role === "admin";
   const hasShopAccess = initialData.enabledModules.shop;
 
   useEffect(() => {
-    setProfileName(initialData.profile.name);
-    setProfilePhone(initialData.profile.phone);
-    setProfileAddress(initialData.profile.address);
-    setProfileGstin(initialData.profile.gstin);
+    setAcademyProfile(initialData.profile);
   }, [initialData.profile]);
 
   useEffect(() => {
@@ -227,6 +221,7 @@ export function AcademyClient({
       setActiveTab(targetTab);
       setSelectedStudentId(null);
       setSelectedBatchId(null);
+      setSelectedCourseId(null);
       if (typeof window !== "undefined") {
         const nextUrl = buildTabUrl(isAcademySubdomain, targetTab);
         if (window.location.pathname !== nextUrl) {
@@ -266,16 +261,6 @@ export function AcademyClient({
     await lockRoleSessionAction().catch(() => {});
     setShowPinGate(true);
     setPinEvicted(false);
-  };
-
-  const handleQuickSwitchToShop = async () => {
-    if (isSwitchingModule) return;
-    setIsSwitchingModule(true);
-    const ok = await switchWorkspaceModule("shop");
-    if (!ok) {
-      setIsSwitchingModule(false);
-      showToast("Could not switch to Salon Shop workspace. Try again.");
-    }
   };
 
   const openEditStudent = (s: AcademyStudentRow) => {
@@ -335,6 +320,7 @@ export function AcademyClient({
       showToast(res.error || "Cannot delete course");
       return;
     }
+    if (selectedCourseId === c.id) setSelectedCourseId(null);
     showToast("Course removed.");
     refreshData();
   };
@@ -382,25 +368,6 @@ export function AcademyClient({
       return;
     }
     showToast(hasStockTransfer ? "Expense deleted & Salon stock restored." : "Expense deleted.");
-    refreshData();
-  };
-
-  const handleSaveProfile = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setProfileSaving(true);
-    setProfileStatusMsg(null);
-    const res = await updateSalonProfileAction({
-      name: profileName.trim(),
-      phone: profilePhone.trim(),
-      address: profileAddress.trim(),
-      gstin: profileGstin.trim().toUpperCase(),
-    });
-    setProfileSaving(false);
-    if (!res.success) {
-      setProfileStatusMsg(res.error || "Failed to update academy profile");
-      return;
-    }
-    setProfileStatusMsg("Academy profile saved.");
     refreshData();
   };
 
@@ -471,7 +438,6 @@ export function AcademyClient({
         return {
           student,
           enrollments: list,
-          totalCoursesCount: list.length,
           activeCoursesCount: activeCount,
           completedCoursesCount: completedCount,
           droppedCoursesCount: droppedCount,
@@ -514,6 +480,14 @@ export function AcademyClient({
         ? initialData.batches.find((b) => b.id === selectedBatchId) || null
         : null,
     [initialData.batches, selectedBatchId],
+  );
+
+  const selectedCourseObj = useMemo(
+    () =>
+      selectedCourseId
+        ? initialData.courses.find((c) => c.id === selectedCourseId) || null
+        : null,
+    [initialData.courses, selectedCourseId],
   );
 
   const visibleExpenses = useMemo(() => {
@@ -591,8 +565,8 @@ export function AcademyClient({
         activeTab={activeTab}
         onSelectTab={selectTab}
         role={role}
-        academyName={initialData.academyName}
-        profileImageUrl={initialData.profile.profileImageUrl}
+        academyName={academyProfile.name || initialData.academyName}
+        profileImageUrl={academyProfile.profileImageUrl}
         hasShopAccess={hasShopAccess}
         isAcademySubdomain={isAcademySubdomain}
         onLockCounter={handleLockCounter}
@@ -632,36 +606,9 @@ export function AcademyClient({
                   </span>
                 </div>
                 <p className="text-xs text-galla-ink-soft truncate hidden sm:block">
-                  {initialData.academyName} · Separate Academy Workspace
+                  {academyProfile.name || initialData.academyName} · Separate Academy Workspace
                 </p>
               </div>
-            </div>
-
-            <div className="flex items-center gap-2">
-              {hasShopAccess && (
-                <button
-                  type="button"
-                  onClick={handleQuickSwitchToShop}
-                  disabled={isSwitchingModule}
-                  className="hidden sm:inline-flex items-center gap-1.5 rounded-xl border border-galla-teal/30 bg-galla-teal-soft px-3 py-2 text-xs font-semibold text-galla-teal hover:bg-galla-teal/15 cursor-pointer disabled:opacity-60"
-                >
-                  {isSwitchingModule ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <ArrowRightLeft className="h-3.5 w-3.5" />
-                  )}
-                  Salon Shop
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={handleLockCounter}
-                title="Switch PIN / Lock Session"
-                className="inline-flex items-center gap-1.5 rounded-xl border border-galla-line bg-galla-surface px-3 py-2 text-xs font-semibold text-galla-ink-soft hover:bg-galla-paper hover:text-galla-ink cursor-pointer"
-              >
-                <Lock className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">Lock</span>
-              </button>
             </div>
           </div>
 
@@ -1003,17 +950,23 @@ export function AcademyClient({
                                       </button>
                                     </>
                                   )}
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setDefaultEnrollBatchId(b.id);
-                                      setDefaultEnrollStudentId(undefined);
-                                      setEnrollModalOpen(true);
-                                    }}
-                                    className="rounded-xl bg-galla-teal px-3 py-1.5 text-xs font-semibold text-white hover:opacity-95 cursor-pointer"
-                                  >
-                                    Enroll
-                                  </button>
+                                  {!isAcademyBatchFull(b) ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setDefaultEnrollBatchId(b.id);
+                                        setDefaultEnrollStudentId(undefined);
+                                        setEnrollModalOpen(true);
+                                      }}
+                                      className="rounded-xl bg-galla-teal px-3 py-1.5 text-xs font-semibold text-white hover:opacity-95 cursor-pointer"
+                                    >
+                                      Enroll
+                                    </button>
+                                  ) : (
+                                    <span className="rounded-xl border border-red-200 bg-red-50 px-2.5 py-1 text-[11px] font-semibold text-red-600">
+                                      Batch Full
+                                    </span>
+                                  )}
                                 </div>
                               </div>
                             </div>
@@ -1084,8 +1037,54 @@ export function AcademyClient({
           )}
 
           {/* ─── TAB 2: COURSES ──────────────────────────────────────────── */}
-          {activeTab === "courses" && (
-            <div className="space-y-5">
+          {activeTab === "courses" &&
+            (selectedCourseObj ? (
+              <CourseDetailView
+                course={selectedCourseObj}
+                defaultTutor={
+                  initialData.tutors.find(
+                    (t) => t.id === selectedCourseObj.defaultTutorId,
+                  ) || null
+                }
+                batches={initialData.batches.filter(
+                  (b) => b.courseId === selectedCourseObj.id,
+                )}
+                enrollments={initialData.enrollments.filter(
+                  (e) => e.courseId === selectedCourseObj.id,
+                )}
+                busyDelete={busyId === selectedCourseObj.id}
+                onBack={() => setSelectedCourseId(null)}
+                onNewBatch={(courseId) => {
+                  setBatchToEdit(null);
+                  setDefaultBatchCourseId(courseId);
+                  setBatchModalOpen(true);
+                }}
+                onEditCourse={(c) => {
+                  setCourseToEdit(c);
+                  setCourseModalOpen(true);
+                }}
+                onDeleteCourse={handleDeleteCourse}
+                onOpenBatch={(bId) => {
+                  setActiveTab("batches");
+                  setSelectedCourseId(null);
+                  setSelectedBatchId(bId);
+                  if (typeof window !== "undefined") {
+                    const nextUrl = buildTabUrl(isAcademySubdomain, "batches");
+                    window.history.pushState({ tab: "batches" }, "", nextUrl);
+                  }
+                }}
+                onEditBatch={(b) => {
+                  setBatchToEdit(b);
+                  setBatchModalOpen(true);
+                }}
+                onEnrollStudent={(bId) => {
+                  setDefaultEnrollBatchId(bId);
+                  setDefaultEnrollStudentId(undefined);
+                  setEnrollModalOpen(true);
+                }}
+              />
+            ) : (
+              <div className="space-y-5">
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <div className="relative flex-1 max-w-md">
                   <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-galla-ink-soft" />
@@ -1142,7 +1141,11 @@ export function AcademyClient({
                           );
                           const isMenuOpen = openCourseMenuId === c.id;
                           return (
-                            <tr key={c.id} className="hover:bg-galla-paper/40 transition">
+                            <tr
+                              key={c.id}
+                              onClick={() => setSelectedCourseId(c.id)}
+                              className="hover:bg-galla-paper/40 transition cursor-pointer"
+                            >
                               <td className="px-4 py-3.5 min-w-[220px]">
                                 <div className="font-heading font-bold text-galla-ink">
                                   {c.name}
@@ -1173,11 +1176,11 @@ export function AcademyClient({
                               <td className="px-4 py-3.5 whitespace-nowrap text-center text-xs font-semibold text-galla-ink">
                                 {courseBatches.length}
                               </td>
-                              <td className="px-4 py-3.5 whitespace-nowrap text-right relative">
-                                <div
-                                  className="inline-block text-left"
-                                  onClick={(e) => e.stopPropagation()}
-                                >
+                              <td
+                                className="px-4 py-3.5 whitespace-nowrap text-right relative"
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                <div className="inline-block text-left">
                                   <button
                                     type="button"
                                     onClick={() =>
@@ -1240,7 +1243,7 @@ export function AcademyClient({
                 </div>
               )}
             </div>
-          )}
+            ))}
 
           {/* ─── TAB 3: BATCHES & SLOTS ──────────────────────────────────── */}
           {activeTab === "batches" &&
@@ -1430,18 +1433,22 @@ export function AcademyClient({
                           onClick={(e) => e.stopPropagation()}
                         >
                           {(b.status === "upcoming" || b.status === "ongoing") ? (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setDefaultEnrollBatchId(b.id);
-                                setDefaultEnrollStudentId(undefined);
-                                setEnrollModalOpen(true);
-                              }}
-                              className="inline-flex items-center gap-1.5 rounded-lg bg-galla-teal px-3 py-1.5 text-xs font-semibold text-white hover:opacity-95 cursor-pointer"
-                            >
-                              <GraduationCap className="h-3.5 w-3.5" />
-                              Enroll Student
-                            </button>
+                            !isAcademyBatchFull(b) ? (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setDefaultEnrollBatchId(b.id);
+                                  setDefaultEnrollStudentId(undefined);
+                                  setEnrollModalOpen(true);
+                                }}
+                                className="inline-flex items-center gap-1.5 rounded-lg bg-galla-teal px-3 py-1.5 text-xs font-semibold text-white hover:opacity-95 cursor-pointer"
+                              >
+                                <GraduationCap className="h-3.5 w-3.5" />
+                                Enroll Student
+                              </button>
+                            ) : (
+                              <span className="text-xs font-semibold text-red-600">Batch Full</span>
+                            )
                           ) : (
                             <span className="text-xs text-galla-ink-soft">Enrollment closed</span>
                           )}
@@ -1537,18 +1544,31 @@ export function AcademyClient({
                     />
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setDefaultEnrollBatchId(undefined);
-                      setDefaultEnrollStudentId(undefined);
-                      setEnrollModalOpen(true);
-                    }}
-                    className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-galla-teal px-4 py-2.5 text-sm font-semibold text-white hover:opacity-95 cursor-pointer"
-                  >
-                    <Plus className="h-4 w-4" />
-                    Enroll Student
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    {isOwnerOrAdmin && initialData.whatsappOffersConfig.featureEnabled && (
+                      <button
+                        type="button"
+                        onClick={() => setIsOfferModalOpen(true)}
+                        className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-galla-teal/40 bg-galla-surface px-4 py-2.5 text-sm font-semibold text-galla-teal hover:bg-galla-paper cursor-pointer"
+                      >
+                        <Megaphone className="h-4 w-4" />
+                        Send Offer
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDefaultEnrollBatchId(undefined);
+                        setDefaultEnrollStudentId(undefined);
+                        setEnrollModalOpen(true);
+                      }}
+                      className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-galla-teal px-4 py-2.5 text-sm font-semibold text-white hover:opacity-95 cursor-pointer"
+                    >
+                      <Plus className="h-4 w-4" />
+                      Enroll Student
+                    </button>
+                  </div>
                 </div>
 
                 <div className="flex flex-wrap gap-1.5">
@@ -1611,15 +1631,15 @@ export function AcademyClient({
                                 </div>
                               </td>
                               <td className="px-4 py-3.5 whitespace-nowrap text-center">
-                                <span className="inline-flex items-center gap-1 rounded-full bg-galla-teal-soft px-3 py-1 text-xs font-bold text-galla-teal">
-                                  {row.totalCoursesCount}{" "}
-                                  {row.totalCoursesCount === 1 ? "Course" : "Courses"}
-                                  {row.activeCoursesCount > 0 &&
-                                    row.activeCoursesCount !== row.totalCoursesCount && (
-                                      <span className="text-[10.5px] font-medium text-galla-ink-soft">
-                                        ({row.activeCoursesCount} active)
-                                      </span>
-                                    )}
+                                <span
+                                  className={`inline-flex items-center rounded-full px-3 py-1 text-xs font-bold ${
+                                    row.activeCoursesCount > 0
+                                      ? "bg-galla-teal-soft text-galla-teal"
+                                      : "border border-galla-line bg-galla-paper text-galla-ink-soft"
+                                  }`}
+                                >
+                                  {row.activeCoursesCount}{" "}
+                                  {row.activeCoursesCount === 1 ? "Course" : "Courses"}
                                 </span>
                               </td>
                               <td className="px-4 py-3.5 whitespace-nowrap text-right font-semibold text-galla-ink">
@@ -1925,182 +1945,14 @@ export function AcademyClient({
 
           {/* ─── TAB 8: PROFILE & SETTINGS (Owner / Admin Only) ──────────── */}
           {activeTab === "profile" && isOwnerOrAdmin && (
-            <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-              <div className="lg:col-span-2 rounded-2xl border border-galla-line bg-galla-surface p-6 space-y-5">
-                <div>
-                  <h2 className="font-heading text-lg font-bold text-galla-ink">
-                    Academy Details &amp; Billing Identity
-                  </h2>
-                  <p className="text-xs text-galla-ink-soft">
-                    Shared account identity across your Galla workspace.
-                  </p>
-                </div>
-
-                {profileStatusMsg && (
-                  <div className="flex items-center gap-2 rounded-xl border border-galla-line bg-galla-paper px-3.5 py-2.5 text-xs font-semibold text-galla-ink">
-                    <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
-                    <span>{profileStatusMsg}</span>
-                  </div>
-                )}
-
-                <form onSubmit={handleSaveProfile} className="space-y-4">
-                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                    <div>
-                      <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-galla-ink-soft">
-                        Academy / Business Name
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        value={profileName}
-                        onChange={(e) => setProfileName(e.target.value)}
-                        className="w-full rounded-xl border border-galla-line bg-galla-paper px-3.5 py-2.5 text-sm text-galla-ink outline-none focus:border-galla-teal"
-                      />
-                    </div>
-                    <div>
-                      <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-galla-ink-soft">
-                        Contact Phone
-                      </label>
-                      <input
-                        type="tel"
-                        value={profilePhone}
-                        onChange={(e) => setProfilePhone(formatPhoneInput(e.target.value))}
-                        className="w-full rounded-xl border border-galla-line bg-galla-paper px-3.5 py-2.5 text-sm text-galla-ink outline-none focus:border-galla-teal"
-                      />
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-galla-ink-soft">
-                      Address
-                    </label>
-                    <input
-                      type="text"
-                      value={profileAddress}
-                      onChange={(e) => setProfileAddress(e.target.value)}
-                      className="w-full rounded-xl border border-galla-line bg-galla-paper px-3.5 py-2.5 text-sm text-galla-ink outline-none focus:border-galla-teal"
-                    />
-                  </div>
-
-                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                    <div>
-                      <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-galla-ink-soft">
-                        GSTIN (Optional)
-                      </label>
-                      <input
-                        type="text"
-                        maxLength={15}
-                        value={profileGstin}
-                        onChange={(e) => setProfileGstin(e.target.value.toUpperCase())}
-                        placeholder="24AAAAA0000A1Z5"
-                        className="w-full rounded-xl border border-galla-line bg-galla-paper px-3.5 py-2.5 text-sm font-mono text-galla-ink outline-none focus:border-galla-teal"
-                      />
-                    </div>
-                    <div>
-                      <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-galla-ink-soft">
-                        Account Email
-                      </label>
-                      <input
-                        type="text"
-                        disabled
-                        value={initialData.profile.email}
-                        className="w-full rounded-xl border border-galla-line bg-galla-paper/60 px-3.5 py-2.5 text-sm text-galla-ink-soft"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="flex justify-end pt-2">
-                    <button
-                      type="submit"
-                      disabled={profileSaving}
-                      className="inline-flex items-center gap-2 rounded-xl bg-galla-teal px-5 py-2.5 text-sm font-semibold text-white hover:opacity-95 cursor-pointer disabled:opacity-50"
-                    >
-                      {profileSaving ? (
-                        <Loader2 className="h-4 w-4 animate-spin" />
-                      ) : (
-                        <Save className="h-4 w-4" />
-                      )}
-                      Save Details
-                    </button>
-                  </div>
-                </form>
-              </div>
-
-              {/* Subscription & Security Sidebar Card */}
-              <div className="space-y-4">
-                <div className="rounded-2xl border border-galla-line bg-galla-surface p-5 space-y-3">
-                  <h3 className="font-heading text-base font-bold text-galla-ink">
-                    Workspace &amp; Subscription
-                  </h3>
-                  <div className="space-y-2 text-xs">
-                    <div className="flex justify-between">
-                      <span className="text-galla-ink-soft">Tenant Code</span>
-                      <span className="font-mono font-bold text-galla-ink">
-                        {initialData.profile.tenantCode || "—"}
-                      </span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-galla-ink-soft">Plan Status</span>
-                      <span className="font-bold capitalize text-emerald-700">
-                        {initialData.tenantStatus}
-                      </span>
-                    </div>
-                    {initialData.planExpiresAt && (
-                      <div className="flex justify-between">
-                        <span className="text-galla-ink-soft">Valid Until</span>
-                        <span className="font-semibold text-galla-ink">
-                          {formatDisplayDate(initialData.planExpiresAt.slice(0, 10))}
-                        </span>
-                      </div>
-                    )}
-                    <div className="flex items-center justify-between pt-1">
-                      <span className="text-galla-ink-soft">Active Modules</span>
-                      <div className="flex gap-1.5">
-                        {initialData.enabledModules.shop && (
-                          <span className="rounded bg-galla-paper px-2 py-0.5 font-semibold text-galla-ink">
-                            Shop
-                          </span>
-                        )}
-                        {initialData.enabledModules.academy && (
-                          <span className="rounded bg-galla-teal-soft px-2 py-0.5 font-semibold text-galla-teal">
-                            Academy
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-
-                  {hasShopAccess && (
-                    <button
-                      type="button"
-                      onClick={handleQuickSwitchToShop}
-                      disabled={isSwitchingModule}
-                      className="mt-2 flex w-full items-center justify-center gap-2 rounded-xl border border-galla-teal/30 bg-galla-teal-soft px-4 py-2 text-xs font-semibold text-galla-teal hover:bg-galla-teal/15 cursor-pointer"
-                    >
-                      <ArrowRightLeft className="h-4 w-4" />
-                      Switch to Salon Shop
-                    </button>
-                  )}
-                </div>
-
-                <div className="rounded-2xl border border-galla-line bg-galla-surface p-5 space-y-3">
-                  <h3 className="font-heading text-base font-bold text-galla-ink">
-                    Security &amp; Access PINs
-                  </h3>
-                  <p className="text-xs text-galla-ink-soft">
-                    Manage your Owner &amp; Staff keypad PINs or update your account password.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => setChangePinOpen(true)}
-                    className="flex w-full items-center justify-center gap-2 rounded-xl border border-galla-line bg-galla-paper px-4 py-2.5 text-xs font-semibold text-galla-ink hover:border-galla-teal cursor-pointer"
-                  >
-                    <KeyRound className="h-4 w-4 text-galla-teal" />
-                    Change Owner / Staff PIN
-                  </button>
-                </div>
-              </div>
-            </div>
+            <ProfileTab
+              salonProfile={academyProfile}
+              variant="academy"
+              onUpdateProfile={(updated) => {
+                setAcademyProfile(updated);
+                refreshData();
+              }}
+            />
           )}
         </div>
       </main>
@@ -2236,6 +2088,30 @@ export function AcademyClient({
         }}
       />
 
+      {isOwnerOrAdmin && initialData.whatsappOffersConfig.featureEnabled && (
+        <OfferBroadcastModal
+          isOpen={isOfferModalOpen}
+          onClose={() => setIsOfferModalOpen(false)}
+          audienceType="students"
+          salonName={academyProfile.name || initialData.academyName}
+          whatsappOffersConfig={initialData.whatsappOffersConfig}
+          customers={studentSummaryRows.map(
+            (row): DashboardCustomer => ({
+              id: row.student.id,
+              name: row.student.name,
+              phone: row.student.phone,
+              visits: row.enrollments.length,
+              totalSpent: row.totalPaid,
+              outstandingDue: row.totalPending,
+              lastVisit:
+                row.activeCoursesCount > 0
+                  ? `${row.activeCoursesCount} active`
+                  : "Completed",
+            }),
+          )}
+        />
+      )}
+
       {/* Edit Student Profile Modal */}
       {studentToEdit && (
         <div
@@ -2362,8 +2238,8 @@ export function AcademyClient({
       {/* Dual-PIN Security Gate */}
       <RoleKeypadModal
         isOpen={showPinGate}
-        salonName={initialData.academyName}
-        profileImageUrl={initialData.profile.profileImageUrl}
+        salonName={academyProfile.name || initialData.academyName}
+        profileImageUrl={academyProfile.profileImageUrl}
         isEvicted={pinEvicted}
         onRoleVerified={(verifiedRole) => {
           setRole(verifiedRole);

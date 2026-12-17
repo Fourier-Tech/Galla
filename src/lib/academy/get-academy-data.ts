@@ -10,6 +10,8 @@ import { AcademyEnrollment } from "@/lib/db/models/academy-enrollment.model";
 import { AcademyExpense } from "@/lib/db/models/academy-expense.model";
 import { Product } from "@/lib/db/models/product.model";
 import { getTodayISTBounds } from "@/lib/utils";
+import { hasTenantFeature } from "@/lib/features/feature-gate";
+import { WHATSAPP_OFFERS_FEATURE_KEY } from "@/lib/features/feature-registry";
 import { computeBatchStatus, getIstTodayContext } from "@/lib/academy/schedule";
 import type { ActiveRole } from "@/lib/auth/role-session";
 import type {
@@ -21,6 +23,10 @@ import type {
   AcademyStudentRow,
   AcademyTutorRow,
 } from "@/types/academy";
+import type {
+  DashboardSalonProfile,
+  DashboardWhatsappOffersConfig,
+} from "@/types/dashboard";
 
 export interface AcademyInitialData {
   resolvedTenantId: string;
@@ -30,16 +36,7 @@ export interface AcademyInitialData {
   planType: "trial" | "active";
   planExpiresAt: string | null;
   currency: string;
-  profile: {
-    id: string;
-    tenantCode: string;
-    name: string;
-    email: string;
-    phone: string;
-    address: string;
-    gstin: string;
-    profileImageUrl: string;
-  };
+  profile: DashboardSalonProfile;
   tutors: AcademyTutorRow[];
   courses: AcademyCourseRow[];
   batches: AcademyBatchRow[];
@@ -51,6 +48,7 @@ export interface AcademyInitialData {
   todayExpensesTotal: number;
   pendingFeesTotal: number;
   whatsappAutomated: boolean;
+  whatsappOffersConfig: DashboardWhatsappOffersConfig;
 }
 
 export async function getAcademyInitialData(
@@ -70,16 +68,27 @@ export async function getAcademyInitialData(
   if (!tenant) return null;
 
   const { todayYmd } = getIstTodayContext();
-  const whatsappAutomated = Boolean(
-    tenant.whatsappConfig?.enabled &&
-      tenant.whatsappConfig?.phoneNumberId &&
-      tenant.whatsappConfig?.encryptedAccessToken,
-  );
-
   const enabledModules = resolveTenantModules(tenant);
   const { start: todayStart, end: todayEnd } = getTodayISTBounds();
   const isOwnerOrAdmin = role === "owner" || role === "admin";
   const isStaff = role === "staff";
+
+  const whatsappFeatureEnabled = isStaff
+    ? false
+    : await hasTenantFeature(tenantId, WHATSAPP_OFFERS_FEATURE_KEY);
+  const wc = tenant.whatsappConfig;
+  const hasCoreWaba = Boolean(
+    wc?.enabled && wc?.phoneNumberId && wc?.encryptedAccessToken,
+  );
+  const whatsappAutomated = Boolean(whatsappFeatureEnabled && hasCoreWaba);
+  const whatsappOffersConfig: DashboardWhatsappOffersConfig = isStaff
+    ? { featureEnabled: false, wabaConnected: false }
+    : {
+        featureEnabled: Boolean(whatsappFeatureEnabled),
+        wabaConnected: Boolean(hasCoreWaba && wc?.textTemplateName),
+        displayPhoneNumber: wc?.displayPhoneNumber || undefined,
+        supportsImage: Boolean(wc?.imageTemplateName),
+      };
 
   const [
     ownerUser,
@@ -176,11 +185,18 @@ export async function getAcademyInitialData(
       id: tenant._id.toString(),
       tenantCode: tenant.tenantCode || "",
       name: tenant.name || "",
+      slug: tenant.slug || "",
       email: isOwnerOrAdmin ? ownerUser?.ownerEmail || userEmail || "" : "",
       phone: tenant.phone || "",
       address: tenant.address || "",
       gstin: tenant.gstin || "",
+      stateCode: tenant.stateCode || "",
       profileImageUrl: tenant.profileImageUrl || "",
+      profileImagePublicId: isOwnerOrAdmin ? tenant.profileImagePublicId || "" : "",
+      googleReviewUrl: tenant.googleReviewUrl || "",
+      status: tenant.status || "active",
+      currency: tenant.settings?.currency || "INR",
+      ownerName: tenant.name || "Owner",
     },
     tutors: rawTutors.map((t) => ({
       id: t._id.toString(),
@@ -311,5 +327,6 @@ export async function getAcademyInitialData(
     todayExpensesTotal,
     pendingFeesTotal,
     whatsappAutomated,
+    whatsappOffersConfig,
   };
 }

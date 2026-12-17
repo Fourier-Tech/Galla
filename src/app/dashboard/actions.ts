@@ -7333,6 +7333,7 @@ export async function updateSalonProfileAction(rawInput: unknown): Promise<{
     }
 
     revalidatePath("/dashboard");
+    revalidatePath("/academy");
     broadcastUpdate(tenantId, "profile_updated");
 
     return {
@@ -7434,6 +7435,7 @@ export async function uploadSalonProfileImageAction(
     await tenant.save();
 
     revalidatePath("/dashboard");
+    revalidatePath("/academy");
 
     return {
       success: true,

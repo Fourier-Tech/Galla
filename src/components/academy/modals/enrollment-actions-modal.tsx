@@ -18,7 +18,11 @@ import {
   transferStudentBatchAction,
   updateEnrollmentStatusAction,
 } from "@/app/academy/actions";
-import { formatMinutesTo12h, schedulesOverlap } from "@/lib/academy/schedule";
+import {
+  formatMinutesTo12h,
+  isAcademyBatchFull,
+  schedulesOverlap,
+} from "@/lib/academy/schedule";
 import { formatDisplayDate, formatRupee, getPhoneDigits } from "@/lib/utils";
 import type { AcademyBatchRow, AcademyEnrollmentRow } from "@/types/academy";
 
@@ -143,10 +147,7 @@ export function EnrollmentActionsModal({
 
   if (!isOpen || !enrollment) return null;
 
-  const targetSeatFull =
-    targetBatch !== null &&
-    targetBatch.maxSeats !== null &&
-    targetBatch.enrolledCount >= targetBatch.maxSeats;
+  const targetSeatFull = isAcademyBatchFull(targetBatch);
 
   const handleCollectFee = async (e: React.FormEvent) => {
     e.preventDefault();

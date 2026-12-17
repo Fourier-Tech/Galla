@@ -237,3 +237,14 @@ export function getEffectiveBatchSlotForDate(
     reason: "",
   };
 }
+
+export function isAcademyBatchFull(
+  batch?: { maxSeats?: number | null; enrolledCount: number } | null,
+): boolean {
+  return Boolean(
+    batch &&
+      typeof batch.maxSeats === "number" &&
+      batch.maxSeats > 0 &&
+      batch.enrolledCount >= batch.maxSeats,
+  );
+}
