@@ -33,6 +33,7 @@ import {
   testTenantWhatsappConfigAction,
   toggleTenantFeatureAction,
   unlockTenantLoginRateLimitAction,
+  updateTenantModulesAction,
 } from "@/app/hq/actions";
 import {
   RefundEventModal,
@@ -76,6 +77,7 @@ interface SalonDetails {
     planKey: string;
     planName?: string;
     planExpiresAt: string | null;
+    enabledModules?: { shop: boolean; academy: boolean };
     masterAgreementRef?: string | null;
     masterAgreementEffectiveDate?: string | null;
     pendingPlan?: {
@@ -231,6 +233,7 @@ export function SalonDetailsDrawer({
   const [hardDeleteOpen, setHardDeleteOpen] = useState(false);
   const [hardDeleteConfirmText, setHardDeleteConfirmText] = useState("");
   const [hardDeleting, setHardDeleting] = useState(false);
+  const [savingModules, setSavingModules] = useState(false);
 
   useUiLayer(Boolean(tenantId), onClose, {
     disabled: hardDeleting || unlocking || togglingKey !== null,
@@ -770,8 +773,64 @@ export function SalonDetailsDrawer({
                 ) : null}
 
                 {/* Action Strip */}
-                <div className="rounded-[10px] border border-galla-line bg-white p-4 sm:p-5 space-y-2.5 shadow-2xs">
-                  <h3 className="text-[11px] font-bold uppercase tracking-wider text-galla-ink-soft mb-1">
+                <div className="rounded-[10px] border border-galla-line bg-white p-4 sm:p-5 space-y-3 shadow-2xs">
+                  <div>
+                    <div className="flex items-center justify-between gap-2 mb-1.5">
+                      <h3 className="text-[11px] font-bold uppercase tracking-wider text-galla-teal">
+                        Workspace Access (Shop &amp; Academy)
+                      </h3>
+                      {savingModules && (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin text-galla-teal" />
+                      )}
+                    </div>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {(
+                        [
+                          { id: "shop", label: "Salon Shop", shop: true, academy: false },
+                          { id: "academy", label: "Academy Only", shop: false, academy: true },
+                          { id: "both", label: "Shop + Academy", shop: true, academy: true },
+                        ] as const
+                      ).map((opt) => {
+                        const curShop = details.salon.enabledModules?.shop !== false;
+                        const curAcad = Boolean(details.salon.enabledModules?.academy);
+                        const curMode =
+                          curShop && curAcad ? "both" : !curShop && curAcad ? "academy" : "shop";
+                        const active = curMode === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            disabled={savingModules}
+                            onClick={async () => {
+                              if (active) return;
+                              setSavingModules(true);
+                              const res = await updateTenantModulesAction({
+                                tenantId: details.salon._id,
+                                enabledModules: { shop: opt.shop, academy: opt.academy },
+                              });
+                              setSavingModules(false);
+                              if (res.success && res.enabledModules) {
+                                onToast?.(`Workspace updated to ${opt.label}.`);
+                                onMutated?.();
+                                loadDetails(details.salon._id);
+                              } else {
+                                onToast?.(res.error || "Failed to update workspace modules.", "error");
+                              }
+                            }}
+                            className={`rounded-[6px] border px-2 py-2 text-[11.5px] font-semibold cursor-pointer transition-colors disabled:opacity-60 ${
+                              active
+                                ? "border-galla-ink bg-galla-ink text-white shadow-xs"
+                                : "border-galla-line bg-galla-paper/60 text-galla-ink-soft hover:bg-galla-paper"
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                  <div className="border-t border-galla-line pt-3">
+                  <h3 className="text-[11px] font-bold uppercase tracking-wider text-galla-ink-soft mb-2">
                     Salon Actions
                   </h3>
                   <div className="grid grid-cols-2 gap-2">
@@ -877,6 +936,7 @@ export function SalonDetailsDrawer({
                         </>
                       )}
                     </button>
+                  </div>
                   </div>
                 </div>
               </div>

@@ -144,6 +144,7 @@ export function ProvisionSalonModal({
   const [staffPin, setStaffPin] = useState("567890");
 
   // Subscription & Expiry fields
+  const [moduleMode, setModuleMode] = useState<"shop" | "academy" | "both">("shop");
   const [planType, setPlanType] = useState<PlanType>("trial");
   const [planKey, setPlanKey] = useState<string>("trial");
   const [selectedAddonKeys, setSelectedAddonKeys] = useState<string[]>([]);
@@ -310,6 +311,15 @@ export function ProvisionSalonModal({
     );
     setPlanType(starterPlan.tenantPlanType);
     setPlanKey(starterPlan.key);
+    if (starterPlan.enabledModules) {
+      setModuleMode(
+        starterPlan.enabledModules.academy && starterPlan.enabledModules.shop !== false
+          ? "both"
+          : starterPlan.enabledModules.academy
+            ? "academy"
+            : "shop",
+      );
+    }
     setTrialDays(nextDays);
     setExpiresAt(calculateDateFromDays(nextDays));
     setSelectedAddonKeys(bundled);
@@ -321,6 +331,15 @@ export function ProvisionSalonModal({
   const handleSelectPlan = (plan: PlanCatalogOption) => {
     setPlanType(plan.tenantPlanType);
     setPlanKey(plan.key);
+    if (plan.enabledModules) {
+      setModuleMode(
+        plan.enabledModules.academy && plan.enabledModules.shop !== false
+          ? "both"
+          : plan.enabledModules.academy
+            ? "academy"
+            : "shop",
+      );
+    }
     const nextDays = plan.durationDays || (plan.tenantPlanType === "trial" ? 28 : 365);
     const bundledSet = new Set(
       (plan.bundledFeatures || []).filter((k) => availableAddons.some((a) => a.key === k)),
@@ -394,6 +413,7 @@ export function ProvisionSalonModal({
     setOwnerPin("888888");
     setStaffPin("567890");
     setShowCredentials(false);
+    setModuleMode("shop");
     setPlanType("trial");
     setPlanKey("trial");
     setSelectedAddonKeys([]);
@@ -445,6 +465,10 @@ export function ProvisionSalonModal({
     amountPaid: amountPaid.trim() ? Number(amountPaid) : undefined,
     paymentMode: paymentMode || undefined,
     paymentNote: paymentNote.trim() || undefined,
+    enabledModules: {
+      shop: moduleMode === "shop" || moduleMode === "both",
+      academy: moduleMode === "academy" || moduleMode === "both",
+    },
   });
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -1111,6 +1135,35 @@ export function ProvisionSalonModal({
                     <span>Manage Plans</span>
                     <ExternalLink className="h-3 w-3" />
                   </Link>
+                </div>
+
+                {/* Standalone / Bundle Module Access */}
+                <div>
+                  <FieldLabel
+                    label="Workspace Access"
+                    details="Choose whether this client gets Salon Shop Only (app), Academy Only (academy), or Both with instant workspace switching."
+                    className="block text-[11px] font-semibold text-galla-ink-soft uppercase tracking-wide mb-1.5"
+                  />
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {[
+                      { id: "shop" as const, label: "Salon Shop" },
+                      { id: "academy" as const, label: "Academy Only" },
+                      { id: "both" as const, label: "Shop + Academy" },
+                    ].map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setModuleMode(opt.id)}
+                        className={`rounded-[6px] border px-2 py-2 text-[11.5px] font-semibold cursor-pointer transition-colors ${
+                          moduleMode === opt.id
+                            ? "border-galla-ink bg-galla-ink text-white shadow-xs"
+                            : "border-galla-line bg-galla-paper/60 text-galla-ink-soft hover:bg-galla-paper"
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
 
                 {/* Full Plan Catalog Tier Dropdown */}

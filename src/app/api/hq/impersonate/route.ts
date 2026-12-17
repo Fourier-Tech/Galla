@@ -3,13 +3,14 @@ import { encode } from "next-auth/jwt";
 import { SignJWT } from "jose";
 import crypto from "crypto";
 import { connectToDatabase } from "@/lib/db/mongodb";
-import Tenant from "@/lib/db/models/tenant.model";
+import Tenant, { resolveTenantModules } from "@/lib/db/models/tenant.model";
 import User from "@/lib/db/models/user.model";
 import { verifyHqImpersonationToken } from "@/lib/auth/admin-auth";
 import {
   isHqHostname,
   isSecureRequestHeaders,
   normalizeHost,
+  resolveModuleOriginFromHost,
 } from "@/lib/auth/hq-host";
 import { ImpersonationNonce } from "@/lib/db/models/impersonation-nonce.model";
 import { ROLE_SESSION_COOKIE, getJwtSecret } from "@/lib/auth/role-session";
@@ -136,9 +137,21 @@ export async function GET(request: NextRequest) {
       .setExpirationTime("1h")
       .sign(getJwtSecret());
 
-    // Redirect on the exact incoming Host so session cookies stay attached
-    const dashboardUrl = buildSameHostUrl(request, "/dashboard?support=1");
-    const response = NextResponse.redirect(dashboardUrl);
+    const modules = resolveTenantModules(tenant);
+    const redirectPath =
+      !modules.shop && modules.academy ? "/?support=1" : "/dashboard?support=1";
+    const destinationUrl =
+      !modules.shop && modules.academy
+        ? new URL(
+            redirectPath,
+            resolveModuleOriginFromHost(
+              request.headers.get("host"),
+              request.headers.get("x-forwarded-proto"),
+              "academy",
+            ),
+          )
+        : buildSameHostUrl(request, redirectPath);
+    const response = NextResponse.redirect(destinationUrl);
 
     const cookieOpts = {
       httpOnly: true,

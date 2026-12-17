@@ -44,6 +44,7 @@ type Salon = {
   status: "active" | "trial" | "suspended";
   planType: PlanType;
   planExpiresAt?: string | null;
+  enabledModules?: { shop: boolean; academy: boolean };
 };
 
 interface Props {
@@ -99,6 +100,13 @@ export function ManagePlanModal({ salon, onClose, onSaved }: Props) {
   const [ownerEmail, setOwnerEmail] = useState(salon.ownerEmail || "");
 
   // Plan & Status
+  const [moduleMode, setModuleMode] = useState<"shop" | "academy" | "both">(() => {
+    const shop = salon.enabledModules?.shop !== false;
+    const acad = Boolean(salon.enabledModules?.academy);
+    if (shop && acad) return "both";
+    if (!shop && acad) return "academy";
+    return "shop";
+  });
   const [planType, setPlanType] = useState<PlanType>(salon.planType || "trial");
   const [status, setStatus] = useState<"active" | "suspended" | "trial">(
     salon.status || "active"
@@ -232,6 +240,10 @@ export function ManagePlanModal({ salon, onClose, onSaved }: Props) {
         resetPassword: resetPassword.trim() || undefined,
         resetOwnerPin: resetOwnerPin || undefined,
         resetStaffPin: resetStaffPin || undefined,
+        enabledModules: {
+          shop: moduleMode === "shop" || moduleMode === "both",
+          academy: moduleMode === "academy" || moduleMode === "both",
+        },
       });
 
       if (res.success) {
@@ -540,6 +552,35 @@ export function ManagePlanModal({ salon, onClose, onSaved }: Props) {
                       ].join(" ")}
                     >
                       <span className="capitalize">{p === "active" ? "Yearly (Paid)" : p}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Status Switcher */}
+              <div>
+                <FieldLabel
+                  label="Workspace Modules"
+                  details="Salon Shop Only (app.*), Academy Only (academy.*), or Both with Quick Switch."
+                  className="block text-[11px] font-semibold text-galla-ink-soft uppercase tracking-wide mb-1.5"
+                />
+                <div className="grid grid-cols-3 gap-1.5 mb-3">
+                  {[
+                    { id: "shop" as const, label: "Salon Shop" },
+                    { id: "academy" as const, label: "Academy Only" },
+                    { id: "both" as const, label: "Shop + Academy" },
+                  ].map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setModuleMode(opt.id)}
+                      className={`px-1.5 py-2 rounded-[6px] text-[11.5px] font-semibold border transition-all cursor-pointer truncate ${
+                        moduleMode === opt.id
+                          ? "bg-galla-ink text-white border-galla-ink shadow-xs"
+                          : "bg-white text-galla-ink-soft border-galla-line hover:bg-galla-paper"
+                      }`}
+                    >
+                      {opt.label}
                     </button>
                   ))}
                 </div>

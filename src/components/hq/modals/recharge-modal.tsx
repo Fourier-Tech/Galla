@@ -31,6 +31,7 @@ export interface PlanCatalogOption {
   durationDays: number | null;
   defaultPriceInr: number;
   bundledFeatures: string[];
+  enabledModules?: { shop: boolean; academy: boolean };
   isActive: boolean;
 }
 
@@ -60,6 +61,7 @@ export interface RechargeSalonTarget {
     expiresAt: string;
   } | null;
   status: string;
+  enabledModules?: { shop: boolean; academy: boolean };
   enabledAddonKeys?: string[];
   allEnabledFeatureKeys?: string[];
 }
@@ -116,6 +118,7 @@ export function RechargeModal({
     return toLocalYyyyMmDd(d);
   });
   const [selectedAddonKeys, setSelectedAddonKeys] = useState<string[]>([]);
+  const [moduleMode, setModuleMode] = useState<"shop" | "academy" | "both">("shop");
   const [amountPaid, setAmountPaid] = useState("4999");
   const [amountOverridden, setAmountOverridden] = useState(false);
   const [paymentMode, setPaymentMode] = useState<
@@ -256,6 +259,14 @@ export function RechargeModal({
       setPlanKey(planObj.key);
       setDurationDays(nextDays);
       setSelectedAddonKeys(nextAddons);
+      const initMods = planObj.enabledModules || target?.enabledModules;
+      setModuleMode(
+        initMods?.academy && initMods?.shop !== false
+          ? "both"
+          : initMods?.academy
+            ? "academy"
+            : "shop",
+      );
 
       const hasFutureExpiry = Boolean(
         target?.status !== "suspended" &&
@@ -333,6 +344,15 @@ export function RechargeModal({
     const nextAddons = Array.from(new Set([...bundledSet, ...extraKeep]));
     setSelectedAddonKeys(nextAddons);
     setDurationDays(nextDays);
+    if (planObj.enabledModules) {
+      setModuleMode(
+        planObj.enabledModules.academy && planObj.enabledModules.shop !== false
+          ? "both"
+          : planObj.enabledModules.academy
+            ? "academy"
+            : "shop",
+      );
+    }
     setAmountOverridden(false);
     if (expiryMode === "custom") {
       const d = calculateRechargeExpiry({
@@ -436,6 +456,10 @@ export function RechargeModal({
         amountPaid: numericAmount,
         paymentMode,
         paymentNote: paymentNote.trim() || undefined,
+        enabledModules: {
+          shop: moduleMode === "shop" || moduleMode === "both",
+          academy: moduleMode === "academy" || moduleMode === "both",
+        },
         sendEmailNotice,
       });
 
@@ -693,6 +717,35 @@ export function RechargeModal({
                           </span>
                         </div>
                       )}
+                    </div>
+
+                    {/* Workspace Access */}
+                    <div>
+                      <FieldLabel
+                        label="Workspace Modules"
+                        details="Set whether this account can use Salon Shop (app.*), Academy Only (academy.*), or Both with 1-click Quick Switch."
+                        className="block text-[11px] font-semibold uppercase tracking-wide text-galla-ink-soft mb-1.5"
+                      />
+                      <div className="grid grid-cols-3 gap-1.5">
+                        {[
+                          { id: "shop" as const, label: "Salon Shop" },
+                          { id: "academy" as const, label: "Academy Only" },
+                          { id: "both" as const, label: "Shop + Academy" },
+                        ].map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => setModuleMode(opt.id)}
+                            className={`rounded-[6px] border px-2 py-2 text-[11.5px] font-semibold cursor-pointer transition-colors ${
+                              moduleMode === opt.id
+                                ? "border-galla-ink bg-galla-ink text-white shadow-xs"
+                                : "border-galla-line bg-galla-paper/60 text-galla-ink-soft hover:bg-galla-paper"
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
                     </div>
 
                     {/* Expiry Mode & Duration Controls */}

@@ -27,6 +27,12 @@ export function isHqHostname(hostHeader: string | null | undefined): boolean {
   return hostname === "hq.localhost" || hostname.startsWith("hq.");
 }
 
+export function isAcademyHostname(hostHeader: string | null | undefined): boolean {
+  const hostname = stripPort(hostHeader);
+  if (!hostname) return false;
+  return hostname === "academy.localhost" || hostname.startsWith("academy.");
+}
+
 export function isProductionLandingHostname(
   hostHeader: string | null | undefined,
 ): boolean {
@@ -94,18 +100,91 @@ export function getHqCookieName(isSecure: boolean): string {
 export function resolveSalonOriginFromHost(
   hostHeader: string | null | undefined,
   protoHeader?: string | null | undefined,
+  targetModule: "shop" | "academy" = "shop",
 ): string {
   const host = normalizeHost(hostHeader);
   const proto = isSecureRequestHeaders(hostHeader, protoHeader) ? "https" : "http";
 
   if (host.startsWith("hq.")) {
     const stripped = host.slice(3);
-    const salonHost = LANDING_TO_APP_HOST[stripPort(stripped)] || stripped;
-    const salonProto = isLocalHost(salonHost) ? "http" : proto;
-    return `${salonProto}://${salonHost}`;
+    const baseAppHost = LANDING_TO_APP_HOST[stripPort(stripped)] || stripped;
+    if (targetModule === "academy") {
+      if (isLocalHost(baseAppHost)) {
+        const portPart = host.includes(":") ? `:${host.split(":")[1]}` : "";
+        const localDomain = stripPort(baseAppHost).replace(/^app\./, "");
+        return `http://academy.${localDomain}${portPart}`;
+      }
+      const acadHost = baseAppHost.startsWith("app.")
+        ? `academy.${baseAppHost.slice(4)}`
+        : `academy.${baseAppHost}`;
+      return `${proto}://${acadHost}`;
+    }
+    const salonProto = isLocalHost(baseAppHost) ? "http" : proto;
+    return `${salonProto}://${baseAppHost}`;
   }
 
-  return getCanonicalAppOrigin();
+  return resolveModuleOriginFromHost(hostHeader, protoHeader, targetModule);
+}
+
+/**
+ * Resolves the target subdomain origin (`shop` = app.* or localhost, `academy` = academy.* or academy.localhost)
+ * preserving ports in local dev and environment prefixes (`development.`) in preview.
+ */
+export function resolveModuleOriginFromHost(
+  hostHeader: string | null | undefined,
+  protoHeader: string | null | undefined,
+  targetModule: "shop" | "academy",
+): string {
+  const normalized = normalizeHost(hostHeader);
+  if (!normalized) {
+    return targetModule === "academy"
+      ? getCanonicalAppOrigin().replace("://app.", "://academy.")
+      : getCanonicalAppOrigin();
+  }
+
+  const [rawHostname, port] = normalized.split(":");
+  const portSuffix = port ? `:${port}` : "";
+  const proto = isLocalHost(rawHostname)
+    ? "http"
+    : isSecureRequestHeaders(hostHeader, protoHeader)
+      ? "https"
+      : "http";
+
+  let cleanBase = rawHostname
+    .replace(/^academy\./, "")
+    .replace(/^app\./, "")
+    .replace(/^hq\./, "")
+    .replace(/^landing\./, "");
+
+  if (LANDING_TO_APP_HOST[cleanBase]) {
+    cleanBase = LANDING_TO_APP_HOST[cleanBase].replace(/^app\./, "");
+  }
+
+  if (targetModule === "academy") {
+    return `${proto}://academy.${cleanBase}${portSuffix}`;
+  }
+
+  if (isLocalHost(cleanBase)) {
+    return `${proto}://${cleanBase}${portSuffix}`;
+  }
+
+  return `${proto}://app.${cleanBase}${portSuffix}`;
+}
+
+export function academyExternalPath(
+  path: string,
+  hostHeader?: string | null,
+): string {
+  const normalized = path.startsWith("/") ? path : `/${path}`;
+  if (isAcademyHostname(hostHeader)) {
+    if (normalized === "/academy") return "/";
+    if (normalized.startsWith("/academy/")) return normalized.slice(8);
+    return normalized;
+  }
+  if (normalized === "/academy" || normalized.startsWith("/academy/")) {
+    return normalized;
+  }
+  return normalized === "/" ? "/academy" : `/academy${normalized}`;
 }
 
 /**

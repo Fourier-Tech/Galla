@@ -1,5 +1,5 @@
 import { Types } from "mongoose";
-import { Tenant } from "@/lib/db/models/tenant.model";
+import { Tenant, resolveTenantModules } from "@/lib/db/models/tenant.model";
 import { User } from "@/lib/db/models/user.model";
 import { Order } from "@/lib/db/models/order.model";
 import { Product } from "@/lib/db/models/product.model";
@@ -95,6 +95,7 @@ export interface DashboardInitialData {
   gracePeriodRemainingMs: number;
   whatsappOffersConfig: DashboardWhatsappOffersConfig;
   digitalBillsReviewsEnabled: boolean;
+  enabledModules: { shop: boolean; academy: boolean };
 }
 
 function formatCustomerVisit(date: Date | string | undefined): string {
@@ -284,6 +285,7 @@ export async function getDashboardInitialData(
       planType: tenant.planType || "trial",
       planExpiresAt: tenant.planExpiresAt ? new Date(tenant.planExpiresAt).toISOString() : null,
       pendingPlan: pendingPlanSummary,
+      enabledModules: resolveTenantModules(tenant),
       isGracePeriodActive,
       gracePeriodRemainingMs,
       whatsappOffersConfig: {
@@ -921,5 +923,6 @@ export async function getDashboardInitialData(
           supportsImage: Boolean(tenant.whatsappConfig?.imageTemplateName),
         },
     digitalBillsReviewsEnabled: Boolean(digitalBillsReviewsEnabled),
+    enabledModules: resolveTenantModules(tenant),
   };
 }
