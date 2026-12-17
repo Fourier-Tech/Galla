@@ -2791,6 +2791,12 @@ export function performShopSignOut(): void {
   window.location.assign("/api/auth/logout");
 }
 
+export function forceRedirectToLogin(reason: "password_changed=1" | "suspended=1"): void {
+  if (typeof window === "undefined") return;
+  sessionStorage.removeItem("galla_role_session");
+  window.location.assign(`/login?${reason}`);
+}
+
 /**
  * Escapes special RegExp characters in user-supplied search strings (prevents ReDoS).
  */

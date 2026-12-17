@@ -36,6 +36,8 @@ import {
   clearRoleSessionCookie,
   getRoleSession,
   getJwtSecret,
+  getActiveSessionField,
+  resolveRequestWorkspace,
 } from "@/lib/auth/role-session";
 import {
   sendForgotPinOtpEmail,
@@ -182,12 +184,14 @@ export async function verifyRolePinAction(rawPin: unknown): Promise<{
       };
     }
 
-    // Concurrency control: Generate new activeSessionId for this role to displace old sessions
+    // Concurrency control: Generate new activeSessionId for this role+workspace to displace old sessions in the same workspace
+    const workspace = await resolveRequestWorkspace();
     const activeSessionId = crypto.randomUUID();
-    const updateField =
-      resolvedRole === "owner"
-        ? { ownerActiveSessionId: activeSessionId, lastRoleLoginAt: new Date() }
-        : { staffActiveSessionId: activeSessionId, lastRoleLoginAt: new Date() };
+    const sessionField = getActiveSessionField(resolvedRole, workspace);
+    const updateField = {
+      [sessionField]: activeSessionId,
+      lastRoleLoginAt: new Date(),
+    };
 
     // Parallelize DB update, rate-limit reset, and cookie setting
     await Promise.all([
@@ -197,6 +201,7 @@ export async function verifyRolePinAction(rawPin: unknown): Promise<{
         tenantId: user.tenantId.toString(),
         userId: user._id.toString(),
         role: resolvedRole,
+        workspace,
         activeSessionId,
       }),
     ]);
@@ -207,6 +212,7 @@ export async function verifyRolePinAction(rawPin: unknown): Promise<{
       event: "role_session_displaced",
       data: {
         role: resolvedRole,
+        workspace,
         newSessionId: activeSessionId,
       },
     }).catch((err) =>
@@ -337,6 +343,8 @@ export async function changeRolePinsAction(rawInput: unknown): Promise<{
       updates.passwordChangedAt = new Date();
       updates.ownerActiveSessionId = null;
       updates.staffActiveSessionId = null;
+      updates.academyOwnerActiveSessionId = null;
+      updates.academyStaffActiveSessionId = null;
     }
 
     if (newOwnerPin) {
@@ -587,11 +595,13 @@ export async function verifyOtpAndResetPinsAction(rawInput: unknown): Promise<{
 
     await resetForgotPinRateLimitAsync(forgotVerifyKey);
 
-    // Generate new activeSessionId for Owner to unlock counter
+    // Generate new activeSessionId for Owner to unlock the current workspace
+    const workspace = await resolveRequestWorkspace();
     const activeSessionId = crypto.randomUUID();
+    const ownerSessionField = getActiveSessionField("owner", workspace);
 
     const userUpdates: Record<string, unknown> = {
-      ownerActiveSessionId: activeSessionId,
+      [ownerSessionField]: activeSessionId,
       lastRoleLoginAt: new Date(),
       resetOtpHash: null,
       resetOtpExpiresAt: null,
@@ -621,15 +631,17 @@ export async function verifyOtpAndResetPinsAction(rawInput: unknown): Promise<{
       tenantId: user.tenantId.toString(),
       userId: user._id.toString(),
       role: "owner",
+      workspace,
       activeSessionId,
     });
 
-    // Broadcast instant displacement event to any other device currently open as Owner
+    // Broadcast instant displacement event to any other device currently open as Owner in the same workspace
     await triggerTenantEvent({
       tenantId: user.tenantId.toString(),
       event: "role_session_displaced",
       data: {
         role: "owner",
+        workspace,
         newSessionId: activeSessionId,
       },
     });
@@ -1100,6 +1112,8 @@ export async function completeMainPasswordResetAction(rawInput: unknown): Promis
       passwordChangedAt: new Date(),
       ownerActiveSessionId: null,
       staffActiveSessionId: null,
+      academyOwnerActiveSessionId: null,
+      academyStaffActiveSessionId: null,
       resetOtpHash: null,
       resetOtpExpiresAt: null,
     };

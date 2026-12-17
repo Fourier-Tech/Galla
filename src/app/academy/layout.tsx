@@ -120,6 +120,7 @@ export default async function AcademyLayout({
       <AcademyClient
         initialData={data}
         initialRole={initialRole}
+        initialActiveSessionId={roleSessionResult?.activeSessionId}
         isRoleLocked={isRoleLocked}
         isEvicted={isEvicted}
         initialTab={initialTab}

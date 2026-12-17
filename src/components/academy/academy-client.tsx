@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   BookOpen,
@@ -50,6 +50,7 @@ import { ProfileTab } from "@/components/dashboard/tabs/profile-tab";
 import { OfferBroadcastModal } from "@/components/dashboard/modals/offer-broadcast-modal";
 import type { DashboardCustomer, DashboardSalonProfile } from "@/types/dashboard";
 import { lockRoleSessionAction } from "@/app/actions/auth-actions";
+import { useTenantSubscription } from "@/lib/realtime/pusher-client";
 import {
   deleteAcademyBatchAction,
   deleteAcademyCourseAction,
@@ -65,6 +66,7 @@ import {
   isAcademyBatchFull,
 } from "@/lib/academy/schedule";
 import {
+  forceRedirectToLogin,
   formatDisplayDate,
   formatPhoneInput,
   formatRupee,
@@ -83,6 +85,7 @@ import type {
 interface AcademyClientProps {
   initialData: AcademyInitialData;
   initialRole: AcademyRole;
+  initialActiveSessionId?: string;
   isRoleLocked: boolean;
   isEvicted: boolean;
   initialTab: AcademyTabId;
@@ -110,6 +113,7 @@ function buildTabUrl(isAcademySubdomain: boolean, tab: AcademyTabId): string {
 export function AcademyClient({
   initialData,
   initialRole,
+  initialActiveSessionId,
   isRoleLocked,
   isEvicted,
   initialTab,
@@ -119,6 +123,173 @@ export function AcademyClient({
   const [role, setRole] = useState<AcademyRole>(initialRole);
   const [showPinGate, setShowPinGate] = useState<boolean>(isRoleLocked);
   const [pinEvicted, setPinEvicted] = useState<boolean>(isEvicted);
+  const [currentSessionId, setCurrentSessionId] = useState<string | undefined>(
+    initialActiveSessionId,
+  );
+  const roleRef = useRef(role);
+  useEffect(() => {
+    roleRef.current = role;
+  }, [role]);
+  const currentSessionIdRef = useRef(currentSessionId);
+  useEffect(() => {
+    currentSessionIdRef.current = currentSessionId;
+  }, [currentSessionId]);
+  const showPinGateRef = useRef(showPinGate);
+  useEffect(() => {
+    showPinGateRef.current = showPinGate;
+  }, [showPinGate]);
+
+  // Keep local lock/eviction/session state aligned with server-verified props on refresh
+  useEffect(() => {
+    setRole(initialRole);
+    roleRef.current = initialRole;
+
+    if (initialRole === "admin") {
+      setShowPinGate(false);
+      showPinGateRef.current = false;
+      setPinEvicted(false);
+      const adminSessionId = initialActiveSessionId || "admin_session";
+      setCurrentSessionId(adminSessionId);
+      currentSessionIdRef.current = adminSessionId;
+      return;
+    }
+
+    if (isEvicted) {
+      if (typeof window !== "undefined") {
+        sessionStorage.removeItem("galla_role_session");
+      }
+      setShowPinGate(true);
+      showPinGateRef.current = true;
+      setPinEvicted(true);
+      return;
+    }
+
+    if (isRoleLocked) {
+      if (typeof window !== "undefined") {
+        sessionStorage.removeItem("galla_role_session");
+      }
+      setShowPinGate(true);
+      showPinGateRef.current = true;
+      return;
+    }
+
+    setShowPinGate(false);
+    showPinGateRef.current = false;
+    setPinEvicted(false);
+    if (initialActiveSessionId) {
+      setCurrentSessionId(initialActiveSessionId);
+      currentSessionIdRef.current = initialActiveSessionId;
+    }
+  }, [initialRole, isRoleLocked, isEvicted, initialActiveSessionId]);
+
+  const tenantId = initialData.resolvedTenantId;
+
+  // Real-time instant displacement: only lock Academy if another device unlocks this role on Academy
+  useTenantSubscription<{ role: AcademyRole; workspace?: "shop" | "academy"; newSessionId: string }>({
+    tenantId,
+    event: "role_session_displaced",
+    onEvent: (data) => {
+      if (roleRef.current === "admin") return;
+      if (!data || !data.role || !data.newSessionId) return;
+      if (data.workspace && data.workspace !== "academy") return;
+      if (
+        !showPinGateRef.current &&
+        data.role === roleRef.current &&
+        Boolean(currentSessionIdRef.current) &&
+        data.newSessionId !== currentSessionIdRef.current
+      ) {
+        if (typeof window !== "undefined") {
+          sessionStorage.removeItem("galla_role_session");
+        }
+        setShowPinGate(true);
+        showPinGateRef.current = true;
+        setPinEvicted(true);
+        lockRoleSessionAction().catch(() => {});
+      }
+    },
+  });
+
+  useTenantSubscription<{ message?: string }>({
+    tenantId,
+    event: "shop_password_changed",
+    onEvent: () => {
+      if (typeof window === "undefined") return;
+      try {
+        const bc = new BroadcastChannel("galla_role_channel");
+        bc.postMessage({ type: "PASSWORD_CHANGED" });
+        bc.close();
+      } catch {}
+      forceRedirectToLogin("password_changed=1");
+    },
+  });
+
+  useTenantSubscription<{ reason?: string; message?: string }>({
+    tenantId,
+    event: "tenant_suspended",
+    onEvent: () => {
+      if (roleRef.current === "admin" || typeof window === "undefined") return;
+      try {
+        const bc = new BroadcastChannel("galla_role_channel");
+        bc.postMessage({ type: "TENANT_SUSPENDED" });
+        bc.close();
+      } catch {}
+      forceRedirectToLogin("suspended=1");
+    },
+  });
+
+  useTenantSubscription({
+    tenantId,
+    event: "features_updated",
+    onEvent: () => {
+      router.refresh();
+    },
+  });
+
+  // Cross-tab BroadcastChannel listener for instant same-browser displacement/lock/logout
+  useEffect(() => {
+    if (typeof window === "undefined" || !("BroadcastChannel" in window)) return;
+    const bc = new BroadcastChannel("galla_role_channel");
+    bc.onmessage = (event) => {
+      if (roleRef.current === "admin") return;
+      const data = event.data;
+
+      if (data?.type === "TENANT_SUSPENDED") {
+        forceRedirectToLogin("suspended=1");
+        return;
+      }
+
+      if (data?.type === "PASSWORD_CHANGED") {
+        forceRedirectToLogin("password_changed=1");
+        return;
+      }
+
+      if (data?.type === "ROLE_LOCK" || data?.type === "ROLE_LOGOUT") {
+        sessionStorage.removeItem("galla_role_session");
+        setShowPinGate(true);
+        showPinGateRef.current = true;
+        return;
+      }
+
+      if (
+        !showPinGateRef.current &&
+        data?.type === "ROLE_LOGIN" &&
+        (!data.workspace || data.workspace === "academy") &&
+        data.role === roleRef.current &&
+        Boolean(currentSessionIdRef.current) &&
+        Boolean(data.newSessionId) &&
+        data.newSessionId !== currentSessionIdRef.current
+      ) {
+        sessionStorage.removeItem("galla_role_session");
+        setShowPinGate(true);
+        showPinGateRef.current = true;
+        setPinEvicted(true);
+        lockRoleSessionAction().catch(() => {});
+      }
+    };
+    return () => {
+      bc.close();
+    };
+  }, []);
   const [activeTab, setActiveTab] = useState<AcademyTabId>(initialTab);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [changePinOpen, setChangePinOpen] = useState(false);
@@ -258,8 +429,17 @@ export function AcademyClient({
   });
 
   const handleLockCounter = async () => {
+    if (typeof window !== "undefined") {
+      sessionStorage.removeItem("galla_role_session");
+      try {
+        const bc = new BroadcastChannel("galla_role_channel");
+        bc.postMessage({ type: "ROLE_LOCK" });
+        bc.close();
+      } catch {}
+    }
     await lockRoleSessionAction().catch(() => {});
     setShowPinGate(true);
+    showPinGateRef.current = true;
     setPinEvicted(false);
   };
 
@@ -2241,10 +2421,37 @@ export function AcademyClient({
         salonName={academyProfile.name || initialData.academyName}
         profileImageUrl={academyProfile.profileImageUrl}
         isEvicted={pinEvicted}
-        onRoleVerified={(verifiedRole) => {
+        onRoleVerified={(verifiedRole, newActiveSessionId) => {
           setRole(verifiedRole);
+          roleRef.current = verifiedRole;
+          if (newActiveSessionId) {
+            setCurrentSessionId(newActiveSessionId);
+            currentSessionIdRef.current = newActiveSessionId;
+          }
           setShowPinGate(false);
+          showPinGateRef.current = false;
           setPinEvicted(false);
+          if (typeof window !== "undefined") {
+            try {
+              sessionStorage.setItem(
+                "galla_role_session",
+                JSON.stringify({
+                  role: verifiedRole,
+                  activeSessionId: newActiveSessionId,
+                }),
+              );
+              if ("BroadcastChannel" in window) {
+                const bc = new BroadcastChannel("galla_role_channel");
+                bc.postMessage({
+                  type: "ROLE_LOGIN",
+                  role: verifiedRole,
+                  workspace: "academy",
+                  newSessionId: newActiveSessionId,
+                });
+                bc.close();
+              }
+            } catch {}
+          }
           if (
             verifiedRole === "staff" &&
             (activeTab === "analytics" || activeTab === "profile")

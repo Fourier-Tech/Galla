@@ -341,6 +341,7 @@ export function DashboardClient({
         bc.postMessage({
           type: "ROLE_LOGIN",
           role: newRole,
+          workspace: "shop",
           newSessionId: newActiveSessionId,
         });
         bc.close();
@@ -677,14 +678,15 @@ export function DashboardClient({
     },
   });
 
-  // Real-time instant displacement: instantly lock and evict if another device logs into this role
-  useTenantSubscription<{ role: UserRole; newSessionId: string }>({
+  // Real-time instant displacement: only lock Shop if another device logs into this role on Shop
+  useTenantSubscription<{ role: UserRole; workspace?: "shop" | "academy"; newSessionId: string }>({
     tenantId,
     event: "role_session_displaced",
     onEvent: (data) => {
       // HQ Admin impersonation sessions have full access without concurrency displacement
       if (roleRef.current === "admin") return;
       if (!data || !data.role || !data.newSessionId) return;
+      if (data.workspace && data.workspace !== "shop") return;
       if (
         !isRoleLockedRef.current &&
         data.role === roleRef.current &&
@@ -779,6 +781,7 @@ export function DashboardClient({
       if (
         !isRoleLockedRef.current &&
         data?.type === "ROLE_LOGIN" &&
+        (!data.workspace || data.workspace === "shop") &&
         data.role === roleRef.current &&
         Boolean(currentSessionIdRef.current) &&
         Boolean(data.newSessionId) &&

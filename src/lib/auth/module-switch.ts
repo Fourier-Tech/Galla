@@ -3,7 +3,7 @@ import { encode } from "next-auth/jwt";
 import { SignJWT, jwtVerify } from "jose";
 import type { NextResponse } from "next/server";
 import { ImpersonationNonce } from "@/lib/db/models/impersonation-nonce.model";
-import { ROLE_SESSION_COOKIE, getJwtSecret } from "@/lib/auth/role-session";
+import { ROLE_SESSION_COOKIE, WorkspaceModule, getJwtSecret } from "@/lib/auth/role-session";
 
 export interface ModuleSwitchTokenPayload {
   purpose: "module_switch";
@@ -80,6 +80,7 @@ export async function attachHostSessionCookies(params: {
   tenantId: string;
   email: string;
   role: "owner" | "staff" | "admin" | null;
+  workspace?: WorkspaceModule;
   activeSessionId?: string;
   maxAgeSeconds?: number;
 }) {
@@ -144,6 +145,7 @@ export async function attachHostSessionCookies(params: {
       tenantId: params.tenantId,
       userId: params.userId,
       role: params.role,
+      workspace: params.workspace || "shop",
       activeSessionId:
         params.activeSessionId ||
         (isAdmin

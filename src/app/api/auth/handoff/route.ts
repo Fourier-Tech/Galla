@@ -1,3 +1,4 @@
+import crypto from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { connectToDatabase } from "@/lib/db/mongodb";
 import Tenant, { resolveTenantModules } from "@/lib/db/models/tenant.model";
@@ -13,6 +14,8 @@ import {
   attachHostSessionCookies,
   verifyModuleSwitchToken,
 } from "@/lib/auth/module-switch";
+import { getActiveSessionField } from "@/lib/auth/role-session";
+import { triggerTenantEvent } from "@/lib/realtime/pusher-server";
 
 function buildSameHostUrl(request: NextRequest, pathAndQuery: string): URL {
   const hostHeader = normalizeHost(request.headers.get("host"));
@@ -110,6 +113,25 @@ export async function GET(request: NextRequest) {
       request.headers.get("x-forwarded-proto"),
     );
 
+    let targetSessionId = payload.activeSessionId;
+    if (payload.role === "owner" || payload.role === "staff") {
+      targetSessionId = crypto.randomUUID();
+      const sessionField = getActiveSessionField(payload.role, payload.targetModule);
+      await User.updateOne(
+        { _id: user._id },
+        { $set: { [sessionField]: targetSessionId, lastRoleLoginAt: new Date() } },
+      );
+      triggerTenantEvent({
+        tenantId: tenant._id.toString(),
+        event: "role_session_displaced",
+        data: {
+          role: payload.role,
+          workspace: payload.targetModule,
+          newSessionId: targetSessionId,
+        },
+      }).catch(() => {});
+    }
+
     const response = NextResponse.redirect(buildSameHostUrl(request, safePath));
     await attachHostSessionCookies({
       response,
@@ -118,7 +140,8 @@ export async function GET(request: NextRequest) {
       tenantId: tenant._id.toString(),
       email: user.ownerEmail,
       role: payload.role,
-      activeSessionId: payload.activeSessionId,
+      workspace: payload.targetModule,
+      activeSessionId: targetSessionId,
     });
 
     return response;

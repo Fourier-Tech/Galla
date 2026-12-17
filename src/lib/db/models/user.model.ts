@@ -9,6 +9,8 @@ export interface IUser extends Document {
   staffPinHash?: string;
   ownerActiveSessionId?: string | null;
   staffActiveSessionId?: string | null;
+  academyOwnerActiveSessionId?: string | null;
+  academyStaffActiveSessionId?: string | null;
   lastRoleLoginAt?: Date | null;
   resetOtpHash?: string | null;
   resetOtpExpiresAt?: Date | null;
@@ -55,6 +57,14 @@ const UserSchema = new Schema<IUser>(
       default: null,
     },
     staffActiveSessionId: {
+      type: String,
+      default: null,
+    },
+    academyOwnerActiveSessionId: {
+      type: String,
+      default: null,
+    },
+    academyStaffActiveSessionId: {
       type: String,
       default: null,
     },
