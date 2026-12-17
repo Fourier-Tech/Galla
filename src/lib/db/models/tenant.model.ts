@@ -42,6 +42,22 @@ export interface ITenantPendingPlan {
   scheduledAt?: Date | null;
 }
 
+export interface ITenantModuleAccess {
+  shop: boolean;
+  academy: boolean;
+}
+
+export function resolveTenantModules(
+  tenant?: { enabledModules?: Partial<ITenantModuleAccess> | null } | null,
+): ITenantModuleAccess {
+  const shop = tenant?.enabledModules?.shop !== false;
+  const academy = Boolean(tenant?.enabledModules?.academy);
+  if (!shop && !academy) {
+    return { shop: true, academy: false };
+  }
+  return { shop, academy };
+}
+
 export interface ITenant extends Document {
   tenantCode?: string;
   name: string;
@@ -51,6 +67,7 @@ export interface ITenant extends Document {
   planKey?: string | null;
   planExpiresAt?: Date | null;
   pendingPlan?: ITenantPendingPlan | null;
+  enabledModules?: ITenantModuleAccess;
   masterAgreementRef?: string | null;
   masterAgreementEffectiveDate?: Date | null;
   expiryNotificationStages?: string[];
@@ -303,6 +320,16 @@ const TenantSchema = new Schema<ITenant>(
       currency: {
         type: String,
         default: "INR",
+      },
+    },
+    enabledModules: {
+      shop: {
+        type: Boolean,
+        default: true,
+      },
+      academy: {
+        type: Boolean,
+        default: false,
       },
     },
   },

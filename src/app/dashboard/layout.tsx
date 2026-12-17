@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
 
+import { getDashboardInitialData } from "@/lib/dashboard/get-dashboard-data";
+
 export const metadata: Metadata = {
   robots: {
     index: false,
@@ -11,7 +13,10 @@ import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { getCachedAuth } from "@/auth";
 import { getRoleSession } from "@/lib/auth/role-session";
-import { getDashboardInitialData } from "@/lib/dashboard/get-dashboard-data";
+import { connectToDatabase } from "@/lib/db/mongodb";
+import Tenant, { resolveTenantModules } from "@/lib/db/models/tenant.model";
+import { resolveModuleOriginFromHost } from "@/lib/auth/hq-host";
+import { createModuleSwitchToken } from "@/lib/auth/module-switch";
 import { DashboardClient } from "@/components/dashboard/dashboard-client";
 import { TabId, UserRole } from "@/types/dashboard";
 
@@ -33,8 +38,9 @@ export default async function DashboardLayout({
   children: ReactNode;
 }) {
   const session = await getCachedAuth();
+  const userTenantId = session?.user?.tenantId;
 
-  if (!session?.user) {
+  if (!session?.user || !userTenantId) {
     redirect("/login?error=session_expired");
   }
 
@@ -54,6 +60,29 @@ export default async function DashboardLayout({
   // Role gating: staff and locked sessions cannot view owner-only tabs
   if (initialRole !== "owner" && initialRole !== "admin" && (initialTab === "analytics" || initialTab === "profile")) {
     redirect("/dashboard/orders");
+  }
+
+  // Enforce Shop module access: Academy-only tenants are routed straight to academy.*
+  await connectToDatabase();
+  const tenantModuleDoc = await Tenant.findById(userTenantId)
+    .select("enabledModules status")
+    .lean();
+  const tenantModules = resolveTenantModules(tenantModuleDoc);
+  if (!tenantModules.shop && tenantModules.academy) {
+    const switchToken = await createModuleSwitchToken({
+      tenantId: userTenantId,
+      userId: session.user.id || "",
+      role: isRoleLocked || isEvicted ? null : initialRole,
+      activeSessionId: roleSessionResult?.activeSessionId,
+      targetModule: "academy",
+      targetPath: "/",
+    });
+    const academyOrigin = resolveModuleOriginFromHost(
+      headerList.get("host"),
+      headerList.get("x-forwarded-proto"),
+      "academy",
+    );
+    redirect(`${academyOrigin}/api/auth/handoff?token=${encodeURIComponent(switchToken)}`);
   }
 
   const data = await getDashboardInitialData(
@@ -107,6 +136,7 @@ export default async function DashboardLayout({
         planType={data.planType}
         planExpiresAt={data.planExpiresAt}
         pendingPlan={data.pendingPlan}
+        enabledModules={data.enabledModules}
         isGracePeriodActive={data.isGracePeriodActive}
         gracePeriodRemainingMs={data.gracePeriodRemainingMs}
         whatsappOffersConfig={data.whatsappOffersConfig}

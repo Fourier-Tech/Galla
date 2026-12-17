@@ -71,6 +71,7 @@ interface SalonRow {
   expiredDays?: number | null;
   isEligibleForHardDelete?: boolean;
   currency: string;
+  enabledModules?: { shop: boolean; academy: boolean };
   activeAddonsCount: number;
   enabledAddonKeys: string[];
   createdAt: string;
@@ -596,6 +597,11 @@ function SalonsDirectoryContent() {
                           {salon.tenantCode && (
                             <span className="rounded-[4px] bg-galla-paper border border-galla-line px-1.5 py-0.5 font-mono text-[11px] font-semibold text-galla-ink-soft">
                               {salon.tenantCode}
+                            </span>
+                          )}
+                          {salon.enabledModules?.academy && (
+                            <span className="rounded-[4px] bg-galla-teal-soft border border-galla-teal/20 px-1.5 py-0.5 text-[10px] font-semibold text-galla-teal">
+                              {salon.enabledModules.shop ? "Shop + Academy" : "Academy Only"}
                             </span>
                           )}
                         </div>

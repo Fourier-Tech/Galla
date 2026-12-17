@@ -87,6 +87,7 @@ interface PlanRow {
   durationDays: number | null;
   defaultPriceInr: number;
   bundledFeatures: string[];
+  enabledModules?: { shop: boolean; academy: boolean };
   isActive: boolean;
 }
 
@@ -174,6 +175,7 @@ function SubscriptionsHubContent() {
     durationDays: string;
     defaultPriceInr: string;
     bundledFeatures: string[];
+    moduleMode: "shop" | "academy" | "both";
     isActive: boolean;
   } | null>(null);
 
@@ -303,6 +305,10 @@ function SubscriptionsHubContent() {
         durationDays: parseInt(planForm.durationDays) || 30,
         defaultPriceInr: Number(planForm.defaultPriceInr) || 0,
         bundledFeatures: planForm.bundledFeatures,
+        enabledModules: {
+          shop: planForm.moduleMode === "shop" || planForm.moduleMode === "both",
+          academy: planForm.moduleMode === "academy" || planForm.moduleMode === "both",
+        },
         isActive: planForm.isActive,
       });
       if (res.success) {
@@ -410,6 +416,7 @@ function SubscriptionsHubContent() {
                   durationDays: "30",
                   defaultPriceInr: "0",
                   bundledFeatures: [],
+                  moduleMode: "shop",
                   isActive: true,
                 })
               }
@@ -771,6 +778,19 @@ function SubscriptionsHubContent() {
                         >
                           {plan.tenantPlanType === "trial" ? "Trial" : "Paid"}
                         </span>
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase ${
+                            plan.enabledModules?.academy
+                              ? "bg-galla-teal-soft text-galla-teal border border-galla-teal/20"
+                              : "bg-galla-paper text-galla-ink-soft border border-galla-line"
+                          }`}
+                        >
+                          {plan.enabledModules?.academy
+                            ? plan.enabledModules.shop
+                              ? "Shop + Academy"
+                              : "Academy Only"
+                            : "Salon Shop"}
+                        </span>
                         {!plan.isActive && (
                           <span className="rounded-full bg-galla-paper border border-galla-line px-2 py-0.5 text-[10px] font-semibold text-galla-ink-soft uppercase">
                             Hidden
@@ -800,6 +820,12 @@ function SubscriptionsHubContent() {
                               : "",
                             defaultPriceInr: String(plan.defaultPriceInr),
                             bundledFeatures: plan.bundledFeatures || [],
+                            moduleMode:
+                              plan.enabledModules?.academy && plan.enabledModules?.shop !== false
+                                ? "both"
+                                : plan.enabledModules?.academy
+                                  ? "academy"
+                                  : "shop",
                             isActive: plan.isActive,
                           })
                         }
@@ -1142,6 +1168,35 @@ function SubscriptionsHubContent() {
                     }
                     className="w-full rounded-[6px] border border-galla-line bg-white px-2.5 py-2 font-mono text-[13px]"
                   />
+                </div>
+              </div>
+              <div>
+                <FieldLabel
+                  label="Workspace Access"
+                  details="Choose whether this plan activates Salon Shop only, Academy Only (academy.*), or Both with 1-click Quick Switch."
+                  className="text-[11px] font-semibold uppercase text-galla-ink-soft mb-1.5"
+                />
+                <div className="grid grid-cols-3 gap-1.5">
+                  {[
+                    { id: "shop" as const, label: "Salon Shop" },
+                    { id: "academy" as const, label: "Academy Only" },
+                    { id: "both" as const, label: "Shop + Academy" },
+                  ].map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() =>
+                        setPlanForm({ ...planForm, moduleMode: opt.id })
+                      }
+                      className={`rounded-[6px] border px-2 py-2 text-[11.5px] font-semibold cursor-pointer transition-colors ${
+                        planForm.moduleMode === opt.id
+                          ? "border-galla-ink bg-galla-ink text-white shadow-xs"
+                          : "border-galla-line bg-galla-paper/60 text-galla-ink-soft hover:bg-galla-paper"
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
                 </div>
               </div>
               {features.length > 0 && (

@@ -15,6 +15,10 @@ export interface IPlanCatalog extends Document {
   durationDays: number | null;
   defaultPriceInr: number;
   bundledFeatures: string[];
+  enabledModules: {
+    shop: boolean;
+    academy: boolean;
+  };
   sortOrder: number;
   isActive: boolean;
   createdAt: Date;
@@ -59,6 +63,10 @@ const PlanCatalogSchema = new Schema<IPlanCatalog>(
     bundledFeatures: {
       type: [String],
       default: [],
+    },
+    enabledModules: {
+      shop: { type: Boolean, default: true },
+      academy: { type: Boolean, default: false },
     },
     sortOrder: {
       type: Number,

@@ -94,6 +94,7 @@ interface DashboardClientProps {
   gracePeriodRemainingMs?: number;
   whatsappOffersConfig?: DashboardWhatsappOffersConfig;
   digitalBillsReviewsEnabled?: boolean;
+  enabledModules?: { shop: boolean; academy: boolean };
 }
 
 function resolveTabFromPathname(pathname: string): TabId {
@@ -143,6 +144,7 @@ export function DashboardClient({
   gracePeriodRemainingMs: initialGracePeriodRemainingMs = 0,
   whatsappOffersConfig,
   digitalBillsReviewsEnabled = false,
+  enabledModules = { shop: true, academy: false },
 }: DashboardClientProps) {
   const router = useRouter();
   const [isRefreshing, startRefreshTransition] = useTransition();
@@ -1694,6 +1696,7 @@ export function DashboardClient({
         onOpenChangePins={() => setIsChangePinOpen(true)}
         isOpenMobile={isMobileNavOpen}
         onCloseMobile={() => setIsMobileNavOpen(false)}
+        hasAcademyAccess={Boolean(enabledModules.academy)}
       />
 
       {/* Main Tab Canvas (Full screen on mobile, table scrollable on overview, full scroll on other tabs) */}
@@ -2092,6 +2095,7 @@ export function DashboardClient({
         onOpenChangePins={() => setIsChangePinOpen(true)}
         onSignOut={handleSignOut}
         isSigningOut={isSigningOut}
+        hasAcademyAccess={Boolean(enabledModules.academy)}
       />
 
       {/* Mobile Context-Aware Speed Dial FAB */}

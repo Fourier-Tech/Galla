@@ -161,6 +161,15 @@ export const provisionTenantSchema = z
       .enum(["upi", "bank_transfer", "cash", "card", "complimentary"])
       .optional(),
     paymentNote: z.string().trim().max(300).optional(),
+    enabledModules: z
+      .object({
+        shop: z.boolean(),
+        academy: z.boolean(),
+      })
+      .refine((m) => m.shop || m.academy, {
+        message: "Select at least one module: Salon Shop or Academy",
+      })
+      .optional(),
   })
   .refine(
     (data) =>
@@ -374,6 +383,15 @@ export const hqUpdateTenantSchema = z
       .pipe(z.string().regex(/^\d{6}$/, "Owner PIN must be exactly 6 digits"))
       .optional()
       .or(z.literal("")),
+    enabledModules: z
+      .object({
+        shop: z.boolean(),
+        academy: z.boolean(),
+      })
+      .refine((m) => m.shop || m.academy, {
+        message: "Select at least one module: Salon Shop or Academy",
+      })
+      .optional(),
     resetStaffPin: z
       .string()
       .transform((val) => val.replace(/\s+/g, ""))
@@ -422,6 +440,13 @@ export const hqRechargeTenantSchema = z
     amountPaid: z.number().min(0).max(10_000_000),
     paymentMode: z.enum(["upi", "bank_transfer", "cash", "card", "complimentary"]),
     paymentNote: z.string().trim().max(300).nullable().optional(),
+    enabledModules: z
+      .object({
+        shop: z.boolean(),
+        academy: z.boolean(),
+      })
+      .refine((m) => m.shop || m.academy, "At least one workspace module must be enabled")
+      .optional(),
     sendEmailNotice: z.boolean().optional().default(true),
   })
   .refine(
@@ -466,7 +491,24 @@ export const hqUpsertPlanSchema = z.object({
   durationDays: z.number().int().min(1).max(3650),
   defaultPriceInr: z.number().min(0).max(10_000_000),
   bundledFeatures: z.array(z.string().trim().toLowerCase()).optional().default([]),
+  enabledModules: z
+    .object({
+      shop: z.boolean(),
+      academy: z.boolean(),
+    })
+    .refine((m) => m.shop || m.academy, "At least one workspace module must be enabled")
+    .optional(),
   isActive: z.boolean().optional().default(true),
+});
+
+export const hqUpdateTenantModulesSchema = z.object({
+  tenantId: z.string().trim().min(1, "Salon ID is required"),
+  enabledModules: z
+    .object({
+      shop: z.boolean(),
+      academy: z.boolean(),
+    })
+    .refine((m) => m.shop || m.academy, "At least one workspace module must be enabled"),
 });
 
 // HQ: Upsert Feature Add-On Registry Item
