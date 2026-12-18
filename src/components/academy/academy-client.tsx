@@ -638,6 +638,24 @@ export function AcademyClient({
       .sort((a, b) => a.name.localeCompare(b.name));
   }, [initialData.courses, initialData.batches]);
 
+  const expenseCategoryOptions = useMemo(() => {
+    const set = new Set<string>();
+    if (isOwnerOrAdmin) set.add("Tutor Salary");
+    if (hasShopAccess) set.add("Salon Product Usage");
+    for (const ex of initialData.expenses) {
+      if (!ex.category) continue;
+      if (
+        !isOwnerOrAdmin &&
+        (ex.category === "Tutor Salary" || ex.category === "Tutor Commission")
+      ) {
+        continue;
+      }
+      if (!hasShopAccess && ex.category === "Salon Product Usage") continue;
+      set.add(ex.category);
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [initialData.expenses, isOwnerOrAdmin, hasShopAccess]);
+
   const filteredBatches = useMemo(() => {
     const q = batchSearch.trim().toLowerCase();
     return initialData.batches.filter((b) => {
@@ -2205,25 +2223,11 @@ export function AcademyClient({
                     className="rounded-xl border border-galla-line bg-galla-surface px-3.5 py-2.5 text-xs font-semibold text-galla-ink outline-none focus:border-galla-teal"
                   >
                     <option value="all">All Categories</option>
-                    {isOwnerOrAdmin && (
-                      <>
-                        <option value="Tutor Salary">Tutor Salary</option>
-                        <option value="Tutor Commission">
-                          Tutor Commission
-                        </option>
-                      </>
-                    )}
-                    {hasShopAccess && (
-                      <option value="Salon Product Usage">
-                        Salon Product Usage
+                    {expenseCategoryOptions.map((cat) => (
+                      <option key={cat} value={cat}>
+                        {cat}
                       </option>
-                    )}
-                    <option value="Academy Supplies">Academy Supplies</option>
-                    <option value="Marketing">Marketing</option>
-                    <option value="Rent & Utilities">
-                      Rent &amp; Utilities
-                    </option>
-                    <option value="Miscellaneous">Miscellaneous</option>
+                    ))}
                   </select>
                 </div>
 
