@@ -419,20 +419,14 @@ export function OfferBroadcastModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-[2px] p-3 sm:p-4 font-sans"
-      onClick={() => {
-        if (!isSending && !isUploading) onClose();
-      }}
+      role="dialog"
+      aria-modal="true"
+      aria-label="WhatsApp Broadcast"
+      className="fixed inset-0 z-50 flex flex-col bg-galla-surface font-sans"
     >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label="WhatsApp Offer Broadcast"
-        onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-3xl max-h-[92vh] bg-galla-surface border border-galla-line rounded-[12px] shadow-2xl flex flex-col overflow-hidden"
-      >
-        {/* Header */}
-        <div className="px-5 py-4 border-b border-galla-line bg-galla-paper/60 flex items-center justify-between gap-3 shrink-0">
+      {/* Top Full-Screen Header */}
+      <div className="shrink-0 border-b border-galla-line bg-galla-paper/70 px-4 sm:px-8 py-3.5">
+        <div className="mx-auto flex w-full max-w-7xl items-center justify-between gap-3">
           <div>
             <div className="flex items-center gap-2">
               <Sparkles className="h-4 w-4 text-galla-teal" />
@@ -447,13 +441,13 @@ export function OfferBroadcastModal({
             </p>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2.5">
             <div className="flex rounded-[6px] border border-galla-line bg-white p-0.5 text-[12px]">
               <button
                 type="button"
                 disabled={isSending}
                 onClick={() => setView("compose")}
-                className={`px-2.5 py-1 rounded-[4px] font-medium transition-colors cursor-pointer ${
+                className={`px-3 py-1 rounded-[4px] font-medium transition-colors cursor-pointer ${
                   view === "compose"
                     ? "bg-galla-teal text-white"
                     : "text-galla-ink-soft hover:text-galla-ink"
@@ -465,7 +459,7 @@ export function OfferBroadcastModal({
                 type="button"
                 disabled={isSending}
                 onClick={() => setView("history")}
-                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-[4px] font-medium transition-colors cursor-pointer ${
+                className={`inline-flex items-center gap-1 px-3 py-1 rounded-[4px] font-medium transition-colors cursor-pointer ${
                   view === "history"
                     ? "bg-galla-teal text-white"
                     : "text-galla-ink-soft hover:text-galla-ink"
@@ -480,38 +474,43 @@ export function OfferBroadcastModal({
               disabled={isSending || isUploading}
               onClick={onClose}
               aria-label="Close modal"
-              className="rounded-[6px] p-1.5 text-galla-ink-soft hover:bg-galla-paper hover:text-galla-ink cursor-pointer disabled:opacity-40"
+              className="inline-flex items-center gap-1.5 rounded-[6px] border border-galla-line bg-white px-2.5 py-1.5 text-[12px] font-medium text-galla-ink-soft hover:bg-galla-paper hover:text-galla-ink cursor-pointer disabled:opacity-40"
             >
               <X className="h-4 w-4" />
+              <span className="hidden sm:inline">Close</span>
             </button>
           </div>
         </div>
+      </div>
 
-        {/* Body */}
-        <div className="flex-1 overflow-y-auto p-5 space-y-4">
-          {/* Meta Billing Transparency Notice */}
-
-          {!wabaConnected && view === "compose" && (
-            <div className="rounded-[8px] border border-amber-300 bg-amber-50 p-4 text-[13px] text-amber-950 flex items-start gap-2.5">
-              <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
-              <div>
-                <p className="font-semibold">Meta WhatsApp Account Not Linked Yet</p>
-                <p className="text-[12px] mt-1">
-                  Your WhatsApp Offer Broadcasts add-on is active, but your Meta WABA credentials have not been configured in HQ yet. Contact FourierTech support with your Meta Phone Number ID, WABA ID, and permanent token to finish setup.
-                </p>
+      {/* Main Content */}
+      <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+        {((!wabaConnected && view === "compose") || errorMsg) && (
+          <div className="mx-auto w-full max-w-7xl px-4 sm:px-8 pt-4 space-y-3 shrink-0">
+            {!wabaConnected && view === "compose" && (
+              <div className="rounded-[8px] border border-amber-300 bg-amber-50 p-3.5 text-[13px] text-amber-950 flex items-start gap-2.5">
+                <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
+                <div>
+                  <p className="font-semibold">Meta WhatsApp Account Not Linked Yet</p>
+                  <p className="text-[12px] mt-0.5">
+                    Your WhatsApp Offer Broadcasts add-on is active, but your Meta WABA credentials have not been configured in HQ yet. Contact FourierTech support with your Meta Phone Number ID, WABA ID, and permanent token to finish setup.
+                  </p>
+                </div>
               </div>
-            </div>
-          )}
+            )}
 
-          {errorMsg && (
-            <div className="rounded-[8px] border border-red-300 bg-red-50 px-3.5 py-2.5 text-[12.5px] text-red-900 flex items-start gap-2">
-              <AlertTriangle className="h-4 w-4 text-red-600 shrink-0 mt-0.5" />
-              <span>{errorMsg}</span>
-            </div>
-          )}
+            {errorMsg && (
+              <div className="rounded-[8px] border border-red-300 bg-red-50 px-3.5 py-2.5 text-[12.5px] text-red-900 flex items-start gap-2">
+                <AlertTriangle className="h-4 w-4 text-red-600 shrink-0 mt-0.5" />
+                <span>{errorMsg}</span>
+              </div>
+            )}
+          </div>
+        )}
 
-          {view === "history" ? (
-            <div className="space-y-2.5">
+        {view === "history" ? (
+          <div className="flex-1 overflow-y-auto px-4 sm:px-8 py-5">
+            <div className="mx-auto max-w-4xl space-y-2.5">
               {historyLoading ? (
                 <div className="py-12 flex items-center justify-center gap-2 text-[13px] text-galla-ink-soft">
                   <Loader2 className="h-4 w-4 animate-spin" />
@@ -519,13 +518,13 @@ export function OfferBroadcastModal({
                 </div>
               ) : campaigns.length === 0 ? (
                 <div className="rounded-[8px] border border-dashed border-galla-line p-8 text-center text-[13px] text-galla-ink-soft">
-                  No offer broadcasts sent yet for {salonName}.
+                  No broadcasts sent yet for {salonName}.
                 </div>
               ) : (
                 campaigns.map((camp) => (
                   <div
                     key={camp.id}
-                    className="rounded-[8px] border border-galla-line bg-white p-3.5 space-y-2"
+                    className="rounded-[8px] border border-galla-line bg-white p-4 space-y-2"
                   >
                     <div className="flex items-center justify-between gap-2 flex-wrap">
                       <div className="flex items-center gap-2">
@@ -581,9 +580,11 @@ export function OfferBroadcastModal({
                 ))
               )}
             </div>
-          ) : progress ? (
-            <div className="space-y-4">
-              <div className="rounded-[10px] border border-galla-line bg-white p-5 space-y-3">
+          </div>
+        ) : progress ? (
+          <div className="flex-1 overflow-y-auto px-4 sm:px-8 py-6">
+            <div className="mx-auto max-w-2xl space-y-4">
+              <div className="rounded-[10px] border border-galla-line bg-white p-6 space-y-4">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
                     {progress.done ? (
@@ -659,7 +660,7 @@ export function OfferBroadcastModal({
                     <p className="text-[12px] font-semibold text-galla-ink">
                       Failed Recipients ({progress.failures.length})
                     </p>
-                    <div className="max-h-40 overflow-y-auto divide-y divide-galla-line border border-galla-line rounded-[6px] bg-galla-paper/40">
+                    <div className="max-h-56 overflow-y-auto divide-y divide-galla-line border border-galla-line rounded-[6px] bg-galla-paper/40">
                       {progress.failures.slice(0, 50).map((f, idx) => (
                         <div key={`${f.phone}-${idx}`} className="px-3 py-2 text-[12px]">
                           <span className="font-semibold text-galla-ink">{f.name}</span>{" "}
@@ -672,97 +673,102 @@ export function OfferBroadcastModal({
                 )}
               </div>
             </div>
-          ) : (
-            <>
-              {/* Campaign Template Selector (Offer vs Festival Greeting) */}
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-[8px] border border-galla-line bg-galla-paper/50 px-3 py-2">
-                <span className="text-[11.5px] font-semibold uppercase tracking-wide text-galla-ink-soft">
-                  Message Template
-                </span>
-                <div className="inline-flex rounded-[6px] border border-galla-line bg-white p-0.5 text-[12px]">
-                  <button
-                    type="button"
-                    disabled={isSending}
-                    onClick={() => {
-                      setConfirming(false);
-                      setErrorMsg(null);
-                      setCampaignType("offer");
-                    }}
-                    className={`px-3 py-1 rounded-[4px] font-semibold transition-colors cursor-pointer ${
-                      campaignType === "offer"
-                        ? "bg-galla-teal text-white"
-                        : "text-galla-ink-soft hover:text-galla-ink"
-                    }`}
-                  >
-                    Special Offer
-                  </button>
-                  <button
-                    type="button"
-                    disabled={isSending || whatsappOffersConfig?.supportsFestival === false}
-                    onClick={() => {
-                      setConfirming(false);
-                      setErrorMsg(null);
-                      setCampaignType("festival");
-                    }}
-                    className={`px-3 py-1 rounded-[4px] font-semibold transition-colors cursor-pointer disabled:opacity-40 ${
-                      campaignType === "festival"
-                        ? "bg-galla-teal text-white"
-                        : "text-galla-ink-soft hover:text-galla-ink"
-                    }`}
-                  >
-                    Festival Greeting
-                  </button>
+          </div>
+        ) : (
+          <div className="flex-1 min-h-0 overflow-y-auto lg:overflow-hidden">
+            <div className="mx-auto grid w-full max-w-7xl grid-cols-1 lg:grid-cols-12 lg:h-full gap-5 px-4 sm:px-8 py-5">
+              {/* Left Pane: Template, Message, Poster & Live Preview */}
+              <div className="lg:col-span-5 lg:h-full lg:overflow-y-auto lg:pr-1 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-[8px] border border-galla-line bg-galla-paper/50 px-3.5 py-2.5">
+                  <span className="text-[11.5px] font-semibold uppercase tracking-wide text-galla-ink-soft">
+                    Message Template
+                  </span>
+                  <div className="inline-flex rounded-[6px] border border-galla-line bg-white p-0.5 text-[12px]">
+                    <button
+                      type="button"
+                      disabled={isSending}
+                      onClick={() => {
+                        setConfirming(false);
+                        setErrorMsg(null);
+                        setCampaignType("offer");
+                        if (whatsappOffersConfig?.supportsImage === false) {
+                          setImageUrl(null);
+                          setImagePublicId(null);
+                        }
+                      }}
+                      className={`px-3 py-1 rounded-[4px] font-semibold transition-colors cursor-pointer ${
+                        campaignType === "offer"
+                          ? "bg-galla-teal text-white"
+                          : "text-galla-ink-soft hover:text-galla-ink"
+                      }`}
+                    >
+                      Special Offer
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isSending || whatsappOffersConfig?.supportsFestival === false}
+                      onClick={() => {
+                        setConfirming(false);
+                        setErrorMsg(null);
+                        setCampaignType("festival");
+                      }}
+                      className={`px-3 py-1 rounded-[4px] font-semibold transition-colors cursor-pointer disabled:opacity-40 ${
+                        campaignType === "festival"
+                          ? "bg-galla-teal text-white"
+                          : "text-galla-ink-soft hover:text-galla-ink"
+                      }`}
+                    >
+                      Festival Greeting
+                    </button>
+                  </div>
                 </div>
-              </div>
 
-              {/* Compose Message + Optional Poster */}
-              <div className="grid grid-cols-1 lg:grid-cols-5 gap-4">
-                <div className="lg:col-span-3 space-y-2">
-                  {campaignType === "festival" && (
-                    <div className="space-y-1.5">
-                      <div className="flex items-center justify-between">
-                        <label className="text-[12px] font-semibold uppercase tracking-wide text-galla-ink-soft">
-                          Festival Greeting (maps to {"{{2}}"})
-                        </label>
-                        <span className="text-[11px] font-mono text-galla-ink-soft">
-                          {cleanedFestivalGreeting.length}/120
-                        </span>
-                      </div>
-                      <input
-                        type="text"
-                        maxLength={120}
-                        disabled={!wabaConnected || isSending}
-                        value={festivalGreeting}
-                        onChange={(e) => {
-                          setConfirming(false);
-                          setFestivalGreeting(e.target.value);
-                        }}
-                        placeholder="Happy Diwali / Eid Mubarak / Merry Christmas"
-                        className="w-full rounded-[8px] border border-galla-line bg-white px-3 py-2 text-[13px] text-galla-ink placeholder:text-galla-ink-soft/50 focus:border-galla-teal focus:outline-none disabled:opacity-60"
-                      />
-                      <div className="flex flex-wrap gap-1.5">
-                        {FESTIVAL_GREETING_PRESETS.map((preset) => (
-                          <button
-                            key={preset}
-                            type="button"
-                            disabled={!wabaConnected || isSending}
-                            onClick={() => {
-                              setConfirming(false);
-                              setFestivalGreeting(preset);
-                            }}
-                            className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition cursor-pointer ${
-                              festivalGreeting === preset
-                                ? "border-galla-teal bg-galla-teal/10 text-galla-teal"
-                                : "border-galla-line bg-white text-galla-ink-soft hover:text-galla-ink"
-                            }`}
-                          >
-                            {preset}
-                          </button>
-                        ))}
-                      </div>
+                {campaignType === "festival" && (
+                  <div className="space-y-2 rounded-[8px] border border-galla-line bg-white p-3.5">
+                    <div className="flex items-center justify-between">
+                      <label className="text-[12px] font-semibold uppercase tracking-wide text-galla-ink-soft">
+                        Festival Greeting (maps to {"{{2}}"})
+                      </label>
+                      <span className="text-[11px] font-mono text-galla-ink-soft">
+                        {cleanedFestivalGreeting.length}/120
+                      </span>
                     </div>
-                  )}
+                    <input
+                      type="text"
+                      maxLength={120}
+                      disabled={!wabaConnected || isSending}
+                      value={festivalGreeting}
+                      onChange={(e) => {
+                        setConfirming(false);
+                        setFestivalGreeting(e.target.value);
+                      }}
+                      placeholder="Happy Diwali / Eid Mubarak / Merry Christmas"
+                      className="w-full rounded-[8px] border border-galla-line bg-galla-paper/30 px-3 py-2 text-[13px] text-galla-ink placeholder:text-galla-ink-soft/50 focus:border-galla-teal focus:bg-white focus:outline-none disabled:opacity-60"
+                    />
+                    <div className="flex flex-wrap gap-1.5">
+                      {FESTIVAL_GREETING_PRESETS.map((preset) => (
+                        <button
+                          key={preset}
+                          type="button"
+                          disabled={!wabaConnected || isSending}
+                          onClick={() => {
+                            setConfirming(false);
+                            setFestivalGreeting(preset);
+                          }}
+                          className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition cursor-pointer ${
+                            festivalGreeting === preset
+                              ? "border-galla-teal bg-galla-teal/10 text-galla-teal"
+                              : "border-galla-line bg-white text-galla-ink-soft hover:text-galla-ink"
+                          }`}
+                        >
+                          {preset}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
 
+                <div className="space-y-2 rounded-[8px] border border-galla-line bg-white p-3.5">
                   <div className="flex items-center justify-between">
                     <label className="text-[12px] font-semibold uppercase tracking-wide text-galla-ink-soft">
                       {campaignType === "festival"
@@ -774,7 +780,7 @@ export function OfferBroadcastModal({
                     </span>
                   </div>
                   <textarea
-                    rows={campaignType === "festival" ? 3 : 4}
+                    rows={3}
                     maxLength={900}
                     disabled={!wabaConnected || isSending}
                     value={offerText}
@@ -787,64 +793,17 @@ export function OfferBroadcastModal({
                         ? "May this celebration bring brightness, positivity, and new beginnings to your life."
                         : "20% off on Hair Spa & Keratin this weekend"
                     }
-                    className="w-full rounded-[8px] border border-galla-line bg-white p-3 text-[13.5px] text-galla-ink placeholder:text-galla-ink-soft/50 focus:border-galla-teal focus:outline-none disabled:opacity-60"
+                    className="w-full rounded-[8px] border border-galla-line bg-galla-paper/30 p-3 text-[13.5px] text-galla-ink placeholder:text-galla-ink-soft/50 focus:border-galla-teal focus:bg-white focus:outline-none disabled:opacity-60"
                   />
                   {hasNewlines && (
                     <p className="text-[11px] text-amber-700">
                       Note: Line breaks automatically collapse to spaces because Meta rejects newlines in template parameters.
                     </p>
                   )}
-
-                  {/* Live Preview matching finalized Meta template copy */}
-                  <div className="rounded-[8px] border border-emerald-200 bg-emerald-50/70 p-3 text-[12.5px] text-emerald-950 space-y-2">
-                    <p className="text-[10.5px] font-bold uppercase tracking-wider text-emerald-800">
-                      WhatsApp Preview
-                    </p>
-                    {campaignType === "festival" ? (
-                      <div className="space-y-2 leading-relaxed break-words">
-                        <p>
-                          Hello <span className="font-bold">Aarav</span>,
-                          <br />
-                          <span className="font-bold">
-                            {cleanedFestivalGreeting || "Happy Diwali"}
-                          </span>{" "}
-                          from <span className="font-bold">{salonName}</span>!
-                        </p>
-                        <p>
-                          {cleanedOffer || (
-                            <span className="text-emerald-800/60 italic">
-                              your festival wish message...
-                            </span>
-                          )}
-                        </p>
-                        <p>
-                          Wishing you and your loved ones happiness, peace, and wonderful moments ahead. Thank you for choosing us!
-                        </p>
-                      </div>
-                    ) : (
-                      <div className="space-y-2 leading-relaxed break-words">
-                        <p>
-                          Hello <span className="font-bold">Aarav</span>,
-                          <br />
-                          We have a special offer for you:
-                        </p>
-                        <p className="font-bold">
-                          {cleanedOffer || (
-                            <span className="font-normal text-emerald-800/60 italic">
-                              your offer details...
-                            </span>
-                          )}
-                        </p>
-                        <p>
-                          Visit our salon to enjoy this offer. Thank you for choosing us!
-                        </p>
-                      </div>
-                    )}
-                  </div>
                 </div>
 
                 {/* Optional Poster Uploader */}
-                <div className="lg:col-span-2 space-y-2">
+                <div className="space-y-2 rounded-[8px] border border-galla-line bg-white p-3.5">
                   <label className="block text-[12px] font-semibold uppercase tracking-wide text-galla-ink-soft">
                     {campaignType === "festival"
                       ? "Festival Poster (Optional · ≤ 5 MB)"
@@ -859,12 +818,12 @@ export function OfferBroadcastModal({
                   />
 
                   {imageUrl ? (
-                    <div className="relative rounded-[8px] border border-galla-line bg-white overflow-hidden">
+                    <div className="relative rounded-[8px] border border-galla-line bg-galla-paper overflow-hidden">
                       {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img
                         src={imageUrl}
-                        alt="Offer poster preview"
-                        className="w-full h-40 object-contain bg-galla-paper"
+                        alt="Poster preview"
+                        className="w-full h-36 object-contain"
                       />
                       <button
                         type="button"
@@ -884,106 +843,157 @@ export function OfferBroadcastModal({
                       type="button"
                       disabled={!wabaConnected || !supportsImage || isUploading || isSending}
                       onClick={() => fileInputRef.current?.click()}
-                      className="w-full h-40 rounded-[8px] border border-dashed border-galla-line bg-galla-paper/50 hover:bg-galla-paper flex flex-col items-center justify-center gap-1.5 p-4 text-center cursor-pointer transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                      className="w-full h-24 rounded-[8px] border border-dashed border-galla-line bg-galla-paper/50 hover:bg-galla-paper flex items-center justify-center gap-3 px-4 text-left cursor-pointer transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                     >
                       {isUploading ? (
                         <>
-                          <Loader2 className="h-5 w-5 animate-spin text-galla-teal" />
-                          <span className="text-[12px] font-medium text-galla-ink">
+                          <Loader2 className="h-5 w-5 animate-spin text-galla-teal shrink-0" />
+                          <span className="text-[12.5px] font-medium text-galla-ink">
                             Uploading poster...
                           </span>
                         </>
                       ) : (
                         <>
-                          <ImageIcon className="h-6 w-6 text-galla-teal" />
-                          <span className="text-[12.5px] font-semibold text-galla-ink">
-                            {supportsImage ? "Upload Poster Image" : "Image Template Not Configured"}
-                          </span>
-                          <span className="text-[11px] text-galla-ink-soft">
-                            JPEG or PNG up to 5 MB (no extra Meta fee)
-                          </span>
+                          <ImageIcon className="h-5 w-5 text-galla-teal shrink-0" />
+                          <div>
+                            <div className="text-[12.5px] font-semibold text-galla-ink">
+                              {supportsImage ? "Upload Poster Image" : "Image Template Not Configured"}
+                            </div>
+                            <div className="text-[11px] text-galla-ink-soft">
+                              JPEG or PNG up to 5 MB (no extra Meta fee)
+                            </div>
+                          </div>
                         </>
                       )}
                     </button>
                   )}
                 </div>
+
+                {/* Live WhatsApp Preview */}
+                <div className="rounded-[8px] border border-emerald-200 bg-emerald-50/70 p-3.5 text-[12.5px] text-emerald-950 space-y-2">
+                  <p className="text-[10.5px] font-bold uppercase tracking-wider text-emerald-800">
+                    WhatsApp Preview
+                  </p>
+                  {campaignType === "festival" ? (
+                    <div className="space-y-2 leading-relaxed break-words">
+                      <p>
+                        Hello <span className="font-bold">Aarav</span>,
+                        <br />
+                        <span className="font-bold">
+                          {cleanedFestivalGreeting || "Happy Diwali"}
+                        </span>{" "}
+                        from <span className="font-bold">{salonName}</span>!
+                      </p>
+                      <p>
+                        {cleanedOffer || (
+                          <span className="text-emerald-800/60 italic">
+                            your festival wish message...
+                          </span>
+                        )}
+                      </p>
+                      <p>
+                        Wishing you and your loved ones happiness, peace, and wonderful moments ahead. Thank you for choosing us!
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="space-y-2 leading-relaxed break-words">
+                      <p>
+                        Hello <span className="font-bold">Aarav</span>,
+                        <br />
+                        We have a special offer for you:
+                      </p>
+                      <p className="font-bold">
+                        {cleanedOffer || (
+                          <span className="font-normal text-emerald-800/60 italic">
+                            your offer details...
+                          </span>
+                        )}
+                      </p>
+                      <p>
+                        Visit our salon to enjoy this offer. Thank you for choosing us!
+                      </p>
+                    </div>
+                  )}
+                </div>
               </div>
 
-              {/* Audience Picker */}
-              <div className="rounded-[8px] border border-galla-line bg-white p-3.5 space-y-3">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    {(audienceType === "students"
-                      ? ([{ id: "all" as const, label: "All Students" }] as const)
-                      : ([
-                          { id: "all" as const, label: "All Customers" },
-                          { id: "favorites" as const, label: "Favourites", hasStar: true },
-                          { id: "30d" as const, label: "Last 30 Days" },
-                          { id: "90d" as const, label: "Last 90 Days" },
-                          { id: "top_spenders" as const, label: "Top Spenders" },
-                        ] as const)
-                    ).map((chip) => {
-                      const active = audienceFilter === chip.id;
-                      return (
-                        <button
-                          key={chip.id}
-                          type="button"
-                          onClick={() => setAudienceFilter(chip.id)}
-                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-[5px] text-[11.5px] font-semibold border transition-colors cursor-pointer ${
-                            active
-                              ? "bg-galla-teal text-white border-galla-teal"
-                              : "bg-galla-paper text-galla-ink-soft border-galla-line hover:text-galla-ink"
-                          }`}
-                        >
-                          {"hasStar" in chip && chip.hasStar && (
-                            <Star
-                              className={`h-3 w-3 ${
-                                active ? "fill-white text-white" : "fill-amber-400 text-amber-500"
-                              }`}
-                            />
-                          )}
-                          <span>{chip.label}</span>
-                        </button>
-                      );
-                    })}
+              {/* Right Pane: Full-Height Audience Picker */}
+              <div className="lg:col-span-7 max-h-[60vh] lg:max-h-none lg:h-full flex flex-col min-h-[380px] rounded-[10px] border border-galla-line bg-white overflow-hidden">
+                <div className="p-4 border-b border-galla-line bg-galla-paper/40 space-y-3 shrink-0">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      {(audienceType === "students"
+                        ? ([{ id: "all" as const, label: "All Students" }] as const)
+                        : ([
+                            { id: "all" as const, label: "All Customers" },
+                            { id: "favorites" as const, label: "Favourites", hasStar: true },
+                            { id: "30d" as const, label: "Last 30 Days" },
+                            { id: "90d" as const, label: "Last 90 Days" },
+                            { id: "top_spenders" as const, label: "Top Spenders" },
+                          ] as const)
+                      ).map((chip) => {
+                        const active = audienceFilter === chip.id;
+                        return (
+                          <button
+                            key={chip.id}
+                            type="button"
+                            onClick={() => setAudienceFilter(chip.id)}
+                            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-[5px] text-[11.5px] font-semibold border transition-colors cursor-pointer ${
+                              active
+                                ? "bg-galla-teal text-white border-galla-teal"
+                                : "bg-white text-galla-ink-soft border-galla-line hover:text-galla-ink"
+                            }`}
+                          >
+                            {"hasStar" in chip && chip.hasStar && (
+                              <Star
+                                className={`h-3 w-3 ${
+                                  active ? "fill-white text-white" : "fill-amber-400 text-amber-500"
+                                }`}
+                              />
+                            )}
+                            <span>{chip.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="flex items-center gap-2 text-[11.5px]">
+                      <button
+                        type="button"
+                        onClick={handleSelectAllFiltered}
+                        className="font-semibold text-galla-teal hover:underline cursor-pointer"
+                      >
+                        Select Shown ({filteredCustomers.length})
+                      </button>
+                      <span className="text-galla-line">|</span>
+                      <button
+                        type="button"
+                        onClick={handleClearSelection}
+                        className="font-medium text-galla-ink-soft hover:text-galla-ink cursor-pointer"
+                      >
+                        Clear
+                      </button>
+                    </div>
                   </div>
 
-                  <div className="flex items-center gap-2 text-[11.5px]">
-                    <button
-                      type="button"
-                      onClick={handleSelectAllFiltered}
-                      className="font-semibold text-galla-teal hover:underline cursor-pointer"
-                    >
-                      Select Shown ({filteredCustomers.length})
-                    </button>
-                    <span className="text-galla-line">|</span>
-                    <button
-                      type="button"
-                      onClick={handleClearSelection}
-                      className="font-medium text-galla-ink-soft hover:text-galla-ink cursor-pointer"
-                    >
-                      Clear
-                    </button>
+                  <div className="flex items-center gap-2 px-3 py-2 rounded-[6px] border border-galla-line bg-white">
+                    <Search className="h-3.5 w-3.5 text-galla-ink-soft shrink-0" />
+                    <input
+                      type="text"
+                      value={search}
+                      onChange={(e) => setSearch(e.target.value)}
+                      placeholder="Filter recipients by name or phone..."
+                      className="w-full bg-transparent text-[13px] text-galla-ink placeholder:text-galla-ink-soft/60 outline-none"
+                    />
+                    <span className="rounded-full bg-galla-paper px-2.5 py-0.5 text-[11px] font-mono font-semibold text-galla-teal shrink-0">
+                      {selectedCount} selected
+                    </span>
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2 px-3 py-1.5 rounded-[6px] border border-galla-line bg-galla-paper/50">
-                  <Search className="h-3.5 w-3.5 text-galla-ink-soft shrink-0" />
-                  <input
-                    type="text"
-                    value={search}
-                    onChange={(e) => setSearch(e.target.value)}
-                    placeholder="Filter recipients by name or phone..."
-                    className="w-full bg-transparent text-[12.5px] text-galla-ink placeholder:text-galla-ink-soft/60 outline-none"
-                  />
-                  <span className="text-[11px] font-mono text-galla-ink-soft shrink-0">
-                    {selectedCount} selected
-                  </span>
-                </div>
-
-                <div className="max-h-52 overflow-y-auto divide-y divide-galla-line border border-galla-line rounded-[6px]">
+                <div className="flex-1 min-h-0 overflow-y-auto divide-y divide-galla-line">
                   {filteredCustomers.length === 0 ? (
-                    <div className="p-6 text-center text-[12.5px] text-galla-ink-soft">
+                    <div className="p-10 text-center text-[13px] text-galla-ink-soft">
                       No {audienceType === "students" ? "students" : "customers"} with valid phone numbers match this filter.
                     </div>
                   ) : (
@@ -992,9 +1002,11 @@ export function OfferBroadcastModal({
                       return (
                         <label
                           key={c.id}
-                          className="flex items-center justify-between gap-3 px-3 py-2 hover:bg-galla-paper/50 cursor-pointer text-[12.5px]"
+                          className={`flex items-center justify-between gap-3 px-4 py-2.5 cursor-pointer text-[13px] transition-colors ${
+                            checked ? "bg-galla-teal/5 hover:bg-galla-teal/10" : "hover:bg-galla-paper/50"
+                          }`}
                         >
-                          <div className="flex items-center gap-2.5 min-w-0">
+                          <div className="flex items-center gap-3 min-w-0">
                             <input
                               type="checkbox"
                               checked={checked}
@@ -1007,11 +1019,11 @@ export function OfferBroadcastModal({
                             {c.isFavorite && (
                               <Star className="h-3 w-3 fill-amber-400 text-amber-500 shrink-0" />
                             )}
-                            <span className="font-mono text-[11.5px] text-galla-ink-soft shrink-0">
+                            <span className="font-mono text-[12px] text-galla-ink-soft shrink-0">
                               {c.phone}
                             </span>
                           </div>
-                          <div className="flex items-center gap-2 text-[11px] text-galla-ink-soft shrink-0">
+                          <div className="flex items-center gap-3 text-[11.5px] text-galla-ink-soft shrink-0">
                             {(c.totalSpent || 0) > 0 && (
                               <span className="font-semibold text-galla-ink">
                                 {formatRupee(c.totalSpent || 0)}
@@ -1026,17 +1038,19 @@ export function OfferBroadcastModal({
                 </div>
 
                 {selectedCount > 250 && (
-                  <p className="text-[11.5px] text-amber-800 bg-amber-50 border border-amber-200 rounded-[6px] px-3 py-1.5">
+                  <p className="shrink-0 border-t border-amber-200 bg-amber-50 px-4 py-2 text-[11.5px] text-amber-800">
                     Heads up: Brand-new Meta WhatsApp numbers start with a 250 business-initiated messages / 24h limit until Meta increases your messaging tier.
                   </p>
                 )}
               </div>
-            </>
-          )}
-        </div>
+            </div>
+          </div>
+        )}
+      </div>
 
-        {/* Footer */}
-        <div className="px-5 py-3.5 border-t border-galla-line bg-galla-paper/70 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shrink-0">
+      {/* Bottom Full-Screen Footer */}
+      <div className="shrink-0 border-t border-galla-line bg-galla-paper/80 px-4 sm:px-8 py-3.5">
+        <div className="mx-auto flex w-full max-w-7xl flex-col sm:flex-row sm:items-center justify-between gap-3">
           {progress?.done ? (
             <>
               <span className="text-[12.5px] text-galla-ink-soft">
