@@ -349,12 +349,36 @@ export async function saveAcademyBatchAction(rawInput: unknown) {
       endDate,
       d.status === "cancelled" ? "cancelled" : existingStoredStatus,
     );
+    const daySet = new Set(d.daysOfWeek);
+    const dayScheduleMap = new Map<
+      string,
+      { day: (typeof d.daysOfWeek)[number]; startTime: string; endTime: string; startMinutes: number; endMinutes: number }
+    >();
+    for (const item of d.daySchedules || []) {
+      if (!daySet.has(item.day)) continue;
+      const ds = parseTimeToMinutes(item.startTime);
+      const de = parseTimeToMinutes(item.endTime);
+      if (ds === null || de === null || de <= ds) {
+        return { success: false, error: `Invalid time slot for ${item.day}.` };
+      }
+      if (ds === startMinutes && de === endMinutes) continue;
+      dayScheduleMap.set(item.day, {
+        day: item.day,
+        startTime: item.startTime,
+        endTime: item.endTime,
+        startMinutes: ds,
+        endMinutes: de,
+      });
+    }
+    const daySchedules = Array.from(dayScheduleMap.values());
+
     const candidateWindow = {
       startDate,
       endDate,
       daysOfWeek: d.daysOfWeek,
       startMinutes,
       endMinutes,
+      daySchedules,
     };
 
     // Enforce overlap rules when batch is active/upcoming
@@ -444,6 +468,7 @@ export async function saveAcademyBatchAction(rawInput: unknown) {
             endTime: d.endTime,
             startMinutes,
             endMinutes,
+            daySchedules,
             maxSeats: d.maxSeats ?? null,
             batchFee: d.batchFee,
             status: batchStatus,
@@ -477,6 +502,7 @@ export async function saveAcademyBatchAction(rawInput: unknown) {
       endTime: d.endTime,
       startMinutes,
       endMinutes,
+      daySchedules,
       maxSeats: d.maxSeats ?? null,
       batchFee: d.batchFee,
       status: batchStatus,
@@ -1089,20 +1115,57 @@ export async function enrollStudentInBatchAction(rawInput: unknown) {
       return { success: false, error: parsed.error.issues[0]?.message || "Invalid enrollment details." };
     }
     const d = parsed.data;
-    if (!Types.ObjectId.isValid(d.batchId)) {
+    const items = d.enrollments?.length
+      ? d.enrollments
+      : [
+          {
+            batchId: d.batchId!,
+            agreedFee: d.agreedFee!,
+            discount: d.discount ?? 0,
+            initialPaid: d.initialPaid ?? 0,
+            dueDate: d.dueDate ?? null,
+          },
+        ];
+
+    if (items.some((item) => !Types.ObjectId.isValid(item.batchId))) {
       return { success: false, error: "Invalid batch selected." };
     }
 
-    const targetBatch = await AcademyBatch.findOne({
-      _id: d.batchId,
+    const batchIds = items.map((item) => item.batchId);
+    const targetBatchesRaw = await AcademyBatch.find({
+      _id: { $in: batchIds },
       tenantId: ctx.tenantId,
     }).lean();
-    if (!targetBatch) return { success: false, error: "Batch not found." };
-    if (targetBatch.status === "cancelled" || targetBatch.status === "completed") {
-      return {
-        success: false,
-        error: `Cannot enroll into a ${targetBatch.status} batch.`,
-      };
+    const targetBatchMap = new Map(
+      targetBatchesRaw.map((b) => [b._id.toString(), b]),
+    );
+
+    const orderedBatches = items.map((item) => ({
+      item,
+      batch: targetBatchMap.get(item.batchId),
+    }));
+    for (const { batch } of orderedBatches) {
+      if (!batch) return { success: false, error: "Batch not found." };
+      if (batch.status === "cancelled" || batch.status === "completed") {
+        return {
+          success: false,
+          error: `Cannot enroll into a ${batch.status} batch.`,
+        };
+      }
+    }
+
+    // Check pairwise clashes among the selected target batches themselves
+    for (let i = 0; i < orderedBatches.length; i += 1) {
+      const bi = orderedBatches[i].batch!;
+      for (let j = i + 1; j < orderedBatches.length; j += 1) {
+        const bj = orderedBatches[j].batch!;
+        if (schedulesOverlap(bi, bj)) {
+          return {
+            success: false,
+            error: formatClashError(`Selected batch "${bi.name}"`, bj),
+          };
+        }
+      }
     }
 
     const dbSession = await mongoose.startSession();
@@ -1142,32 +1205,35 @@ export async function enrollStudentInBatchAction(rawInput: unknown) {
           }
         }
 
-        // 2. Prevent duplicate enrollment in same active batch
+        // 2. Prevent duplicate active enrollment in any selected batch
         const alreadyInBatch = await AcademyEnrollment.findOne({
           tenantId: ctx.tenantId,
           studentId: studentDoc._id,
-          batchId: targetBatch._id,
+          batchId: { $in: batchIds },
           status: "active",
         })
+          .select("batchName")
           .session(dbSession)
           .lean();
         if (alreadyInBatch) {
-          throw new Error(`${studentDoc.name} is already enrolled in "${targetBatch.name}".`);
+          throw new Error(`${studentDoc.name} is already enrolled in "${alreadyInBatch.batchName}".`);
         }
 
-        // 3. Enforce max seats if configured
-        if (targetBatch.maxSeats && targetBatch.maxSeats > 0) {
-          const activeCount = await AcademyEnrollment.countDocuments({
-            tenantId: ctx.tenantId,
-            batchId: targetBatch._id,
-            status: "active",
-          }).session(dbSession);
-          if (activeCount >= targetBatch.maxSeats) {
-            throw new Error(`Batch "${targetBatch.name}" is already full (${targetBatch.maxSeats} seats).`);
+        // 3. Enforce max seats for every selected batch
+        for (const { batch: targetBatch } of orderedBatches) {
+          if (targetBatch!.maxSeats && targetBatch!.maxSeats > 0) {
+            const activeCount = await AcademyEnrollment.countDocuments({
+              tenantId: ctx.tenantId,
+              batchId: targetBatch!._id,
+              status: "active",
+            }).session(dbSession);
+            if (activeCount >= targetBatch!.maxSeats) {
+              throw new Error(`Batch "${targetBatch!.name}" is already full (${targetBatch!.maxSeats} seats).`);
+            }
           }
         }
 
-        // 4. Enforce strict student schedule overlap check against ALL other active enrollments
+        // 4. Enforce strict student schedule overlap check against ALL existing active enrollments
         const activeEnrollments = await AcademyEnrollment.find({
           tenantId: ctx.tenantId,
           studentId: studentDoc._id,
@@ -1187,70 +1253,76 @@ export async function enrollStudentInBatchAction(rawInput: unknown) {
             .session(dbSession)
             .lean();
 
-          for (const sb of studentBatches) {
-            if (schedulesOverlap(targetBatch, sb)) {
-              throw new Error(formatClashError(`${studentDoc.name}'s schedule`, sb));
+          for (const { batch: targetBatch } of orderedBatches) {
+            for (const sb of studentBatches) {
+              if (schedulesOverlap(targetBatch!, sb)) {
+                throw new Error(formatClashError(`${studentDoc.name}'s schedule`, sb));
+              }
             }
           }
         }
 
-        const { fullNumber: enrollmentNumber } = await Counter.getNextSequence({
-          tenantId: ctx.tenantId,
-          tenantCode: ctx.tenantCode,
-          type: "academy_enrollment",
-          session: dbSession,
-        });
+        // 5. Create enrollment records atomically with sequential AC numbers
+        const now = new Date();
+        for (const { item, batch: targetBatch } of orderedBatches) {
+          const { fullNumber: enrollmentNumber } = await Counter.getNextSequence({
+            tenantId: ctx.tenantId,
+            tenantCode: ctx.tenantCode,
+            type: "academy_enrollment",
+            session: dbSession,
+          });
 
-        const netFee = Math.max(0, d.agreedFee - d.discount);
-        const initialPaid = Math.min(netFee, Math.max(0, d.initialPaid));
-        const amountPending = Math.max(0, netFee - initialPaid);
+          const netFee = Math.max(0, item.agreedFee - item.discount);
+          const initialPaid = Math.min(netFee, Math.max(0, item.initialPaid));
+          const amountPending = Math.max(0, netFee - initialPaid);
 
-        await AcademyEnrollment.create(
-          [
-            {
-              tenantId: ctx.tenantId,
-              enrollmentNumber,
-              studentId: studentDoc._id,
-              studentName: studentDoc.name,
-              studentPhone: studentDoc.phone,
-              batchId: targetBatch._id,
-              batchName: targetBatch.name,
-              courseId: targetBatch.courseId,
-              courseName: targetBatch.courseName,
-              agreedFee: d.agreedFee,
-              discount: d.discount,
-              netFee,
-              amountPaid: initialPaid,
-              amountPending,
-              paymentMode: d.paymentMode,
-              payments:
-                initialPaid > 0
-                  ? [
-                      {
-                        amount: initialPaid,
-                        mode: d.paymentMode,
-                        type: amountPending === 0 ? "full_payment" : "admission",
-                        notes: d.notes || "Enrollment fee payment",
-                        recordedAt: new Date(),
-                        recordedBy: ctx.role,
-                      },
-                    ]
-                  : [],
-              dueDate: d.dueDate ? new Date(d.dueDate) : null,
-              status: "active",
-              notes: d.notes || undefined,
-              enrolledAt: new Date(),
-            },
-          ],
-          { session: dbSession },
-        );
+          await AcademyEnrollment.create(
+            [
+              {
+                tenantId: ctx.tenantId,
+                enrollmentNumber,
+                studentId: studentDoc._id,
+                studentName: studentDoc.name,
+                studentPhone: studentDoc.phone,
+                batchId: targetBatch!._id,
+                batchName: targetBatch!.name,
+                courseId: targetBatch!.courseId,
+                courseName: targetBatch!.courseName,
+                agreedFee: item.agreedFee,
+                discount: item.discount,
+                netFee,
+                amountPaid: initialPaid,
+                amountPending,
+                paymentMode: d.paymentMode,
+                payments:
+                  initialPaid > 0
+                    ? [
+                        {
+                          amount: initialPaid,
+                          mode: d.paymentMode,
+                          type: amountPending === 0 ? "full_payment" : "admission",
+                          notes: d.notes || "Enrollment fee payment",
+                          recordedAt: now,
+                          recordedBy: ctx.role,
+                        },
+                      ]
+                    : [],
+                dueDate: item.dueDate ? new Date(item.dueDate) : null,
+                status: "active",
+                notes: d.notes || undefined,
+                enrolledAt: now,
+              },
+            ],
+            { session: dbSession },
+          );
+        }
       });
     } finally {
       await dbSession.endSession();
     }
 
     revalidateAcademyPaths();
-    return { success: true };
+    return { success: true, enrolledCount: items.length };
   } catch (err) {
     return { success: false, error: err instanceof Error ? err.message : "Unable to enroll student." };
   }

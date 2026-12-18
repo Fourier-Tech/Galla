@@ -179,7 +179,7 @@ export function BatchDetailView({
 
             <div className="space-y-1.5">
               <div className="flex items-center gap-1.5 text-galla-ink">
-                <CalendarClock className="h-3.5 w-3.5 text-galla-teal" />
+                <CalendarClock className="h-3.5 w-3.5 text-galla-teal shrink-0" />
                 <span>
                   <strong>
                     {formatMinutesTo12h(batch.startMinutes)} –{" "}
@@ -188,6 +188,19 @@ export function BatchDetailView({
                   ({batch.daysOfWeek.join(", ")})
                 </span>
               </div>
+              {batch.daySchedules && batch.daySchedules.length > 0 && (
+                <div className="flex flex-wrap gap-1">
+                  {batch.daySchedules.map((ds) => (
+                    <span
+                      key={ds.day}
+                      className="rounded border border-galla-teal/40 bg-galla-teal-soft px-1.5 py-0.5 text-[10px] font-semibold text-galla-teal"
+                    >
+                      {ds.day}: {formatMinutesTo12h(ds.startMinutes)} –{" "}
+                      {formatMinutesTo12h(ds.endMinutes)}
+                    </span>
+                  ))}
+                </div>
+              )}
               <div className="text-galla-ink-soft">
                 Dates:{" "}
                 <strong className="text-galla-ink">

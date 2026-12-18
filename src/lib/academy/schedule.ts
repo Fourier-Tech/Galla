@@ -42,12 +42,63 @@ export function formatMinutesTo12h(minutes: number): string {
   return `${h12}:${String(m).padStart(2, "0")} ${suffix}`;
 }
 
+export interface BatchDayScheduleLike {
+  day: string;
+  startTime?: string;
+  endTime?: string;
+  startMinutes: number;
+  endMinutes: number;
+}
+
 export interface ScheduleWindow {
   startDate: string | Date;
   endDate: string | Date;
   daysOfWeek: string[];
   startMinutes: number;
   endMinutes: number;
+  daySchedules?: BatchDayScheduleLike[];
+}
+
+export function getBatchSlotForWeekday(
+  batch: {
+    startTime?: string;
+    endTime?: string;
+    startMinutes: number;
+    endMinutes: number;
+    daySchedules?: BatchDayScheduleLike[];
+  },
+  weekday: string,
+): {
+  startTime: string;
+  endTime: string;
+  startMinutes: number;
+  endMinutes: number;
+  isCustom: boolean;
+} {
+  const targetDay = weekday.trim().toLowerCase();
+  const custom = batch.daySchedules?.find(
+    (s) => s.day.trim().toLowerCase() === targetDay,
+  );
+  if (
+    custom &&
+    typeof custom.startMinutes === "number" &&
+    typeof custom.endMinutes === "number"
+  ) {
+    return {
+      startTime: custom.startTime || batch.startTime || "",
+      endTime: custom.endTime || batch.endTime || "",
+      startMinutes: custom.startMinutes,
+      endMinutes: custom.endMinutes,
+      isCustom: true,
+    };
+  }
+  return {
+    startTime: batch.startTime || "",
+    endTime: batch.endTime || "",
+    startMinutes: batch.startMinutes,
+    endMinutes: batch.endMinutes,
+    isCustom: false,
+  };
 }
 
 function toUtcDayStartMs(input: string | Date): number {
@@ -56,10 +107,8 @@ function toUtcDayStartMs(input: string | Date): number {
 }
 
 /**
- * Returns true iff two batch schedules strictly clash:
- * 1) Date ranges overlap, AND
- * 2) At least 1 weekday overlaps, AND
- * 3) Time intervals strictly overlap (touching boundaries like 12:00 === 12:00 are allowed).
+ * Returns true iff two batch schedules strictly clash on at least one shared date+weekday slot
+ * (using custom per-day timings when present, otherwise batch default timings).
  */
 export function schedulesOverlap(a: ScheduleWindow, b: ScheduleWindow): boolean {
   const aStart = toUtcDayStartMs(a.startDate);
@@ -70,10 +119,16 @@ export function schedulesOverlap(a: ScheduleWindow, b: ScheduleWindow): boolean 
   if (aStart > bEnd || bStart > aEnd) return false;
 
   const daysA = new Set(a.daysOfWeek.map((d) => d.trim().toLowerCase()));
-  const sharedDay = b.daysOfWeek.some((d) => daysA.has(d.trim().toLowerCase()));
-  if (!sharedDay) return false;
-
-  return a.startMinutes < b.endMinutes && b.startMinutes < a.endMinutes;
+  for (const day of b.daysOfWeek) {
+    const normalizedDay = day.trim().toLowerCase();
+    if (!daysA.has(normalizedDay)) continue;
+    const slotA = getBatchSlotForWeekday(a, normalizedDay);
+    const slotB = getBatchSlotForWeekday(b, normalizedDay);
+    if (slotA.startMinutes < slotB.endMinutes && slotB.startMinutes < slotA.endMinutes) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /**
@@ -186,12 +241,19 @@ export interface BatchDateOverrideLike {
   reason?: string;
 }
 
+function getWeekdayFromYmd(dateYmd: string): AcademyWeekday {
+  const weekdays: AcademyWeekday[] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+  const d = new Date(`${dateYmd}T12:00:00Z`);
+  return Number.isNaN(d.getTime()) ? "Mon" : weekdays[d.getUTCDay()];
+}
+
 export function getEffectiveBatchSlotForDate(
   batch: {
     startTime: string;
     endTime: string;
     startMinutes: number;
     endMinutes: number;
+    daySchedules?: BatchDayScheduleLike[];
     dateOverrides?: BatchDateOverrideLike[];
   },
   dateYmd: string,
@@ -203,13 +265,14 @@ export function getEffectiveBatchSlotForDate(
   overrideType: "normal" | "rescheduled" | "holiday";
   reason: string;
 } {
+  const daySlot = getBatchSlotForWeekday(batch, getWeekdayFromYmd(dateYmd));
   const ov = batch.dateOverrides?.find((item) => item.dateYmd === dateYmd);
   if (ov?.type === "holiday") {
     return {
-      startTime: batch.startTime,
-      endTime: batch.endTime,
-      startMinutes: batch.startMinutes,
-      endMinutes: batch.endMinutes,
+      startTime: daySlot.startTime,
+      endTime: daySlot.endTime,
+      startMinutes: daySlot.startMinutes,
+      endMinutes: daySlot.endMinutes,
       overrideType: "holiday",
       reason: ov.reason || "Holiday declared",
     };
@@ -220,8 +283,8 @@ export function getEffectiveBatchSlotForDate(
     typeof ov.endMinutes === "number"
   ) {
     return {
-      startTime: ov.startTime || batch.startTime,
-      endTime: ov.endTime || batch.endTime,
+      startTime: ov.startTime || daySlot.startTime,
+      endTime: ov.endTime || daySlot.endTime,
       startMinutes: ov.startMinutes,
       endMinutes: ov.endMinutes,
       overrideType: "rescheduled",
@@ -229,10 +292,10 @@ export function getEffectiveBatchSlotForDate(
     };
   }
   return {
-    startTime: batch.startTime,
-    endTime: batch.endTime,
-    startMinutes: batch.startMinutes,
-    endMinutes: batch.endMinutes,
+    startTime: daySlot.startTime,
+    endTime: daySlot.endTime,
+    startMinutes: daySlot.startMinutes,
+    endMinutes: daySlot.endMinutes,
     overrideType: "normal",
     reason: "",
   };

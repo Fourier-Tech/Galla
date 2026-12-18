@@ -37,6 +37,8 @@ export interface AcademyCourseRow {
   isActive: boolean;
 }
 
+import type { AcademyWeekday } from "@/lib/academy/schedule";
+
 export interface AcademyBatchDateOverride {
   dateYmd: string;
   type: "rescheduled" | "holiday";
@@ -45,6 +47,14 @@ export interface AcademyBatchDateOverride {
   startMinutes?: number;
   endMinutes?: number;
   reason?: string;
+}
+
+export interface AcademyBatchDaySchedule {
+  day: AcademyWeekday;
+  startTime: string;
+  endTime: string;
+  startMinutes: number;
+  endMinutes: number;
 }
 
 export interface AcademyBatchRow {
@@ -61,6 +71,7 @@ export interface AcademyBatchRow {
   endTime: string;
   startMinutes: number;
   endMinutes: number;
+  daySchedules?: AcademyBatchDaySchedule[];
   maxSeats: number | null;
   batchFee: number;
   status: "upcoming" | "ongoing" | "completed" | "cancelled";

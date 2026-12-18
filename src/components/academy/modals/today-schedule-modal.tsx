@@ -190,11 +190,9 @@ export function TodayScheduleModal({
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
-      onClick={() => !loading && onClose()}
     >
       <div
         className="flex max-h-[90vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-galla-line bg-galla-surface shadow-2xl"
-        onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between border-b border-galla-line px-6 py-4">
           <div className="flex items-center gap-2.5">

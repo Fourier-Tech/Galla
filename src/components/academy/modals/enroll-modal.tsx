@@ -9,6 +9,8 @@ import {
   AlertTriangle,
   UserPlus,
   Users,
+  Check,
+  Search,
 } from "lucide-react";
 import { useUiLayer } from "@/lib/ui/layer-stack";
 import { enrollStudentInBatchAction } from "@/app/academy/actions";
@@ -32,7 +34,23 @@ interface Props {
   batches: AcademyBatchRow[];
   enrollments: AcademyEnrollmentRow[];
   onClose: () => void;
-  onSaved: () => void;
+  onSaved: (enrolledCount?: number) => void;
+}
+
+interface BatchFeeDraft {
+  agreedFee: string;
+  discount: string;
+  initialPaid: string;
+  dueDate: string;
+}
+
+function makeDefaultFeeDraft(batch: AcademyBatchRow): BatchFeeDraft {
+  return {
+    agreedFee: String(batch.batchFee),
+    discount: "0",
+    initialPaid: "0",
+    dueDate: "",
+  };
 }
 
 export function EnrollModal({
@@ -55,12 +73,10 @@ export function EnrollModal({
   const [studentEmail, setStudentEmail] = useState("");
   const [studentAddress, setStudentAddress] = useState("");
 
-  const [batchId, setBatchId] = useState("");
-  const [agreedFee, setAgreedFee] = useState("");
-  const [discount, setDiscount] = useState("0");
-  const [initialPaid, setInitialPaid] = useState("0");
+  const [selectedBatchIds, setSelectedBatchIds] = useState<string[]>([]);
+  const [batchSearch, setBatchSearch] = useState("");
+  const [batchFees, setBatchFees] = useState<Record<string, BatchFeeDraft>>({});
   const [paymentMode, setPaymentMode] = useState<"cash" | "upi" | "card">("upi");
-  const [dueDate, setDueDate] = useState("");
   const [notes, setNotes] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -72,35 +88,67 @@ export function EnrollModal({
     [batches],
   );
 
+  const batchMap = useMemo(
+    () => new Map(batches.map((b) => [b.id, b])),
+    [batches],
+  );
+
   useEffect(() => {
     if (!isOpen) return;
     const hasStudents = students.length > 0;
     const initialMode = defaultStudentId || hasStudents ? "existing" : "new";
+    const resolvedStudentId = defaultStudentId || students[0]?.id || "";
     setStudentMode(initialMode);
-    setStudentId(defaultStudentId || students[0]?.id || "");
+    setStudentId(resolvedStudentId);
     setStudentSearch("");
     setStudentName("");
     setStudentPhone("");
     setStudentEmail("");
     setStudentAddress("");
+    setBatchSearch("");
+
+    const activeEnrs =
+      initialMode === "existing" && resolvedStudentId
+        ? enrollments.filter(
+            (e) => e.studentId === resolvedStudentId && e.status === "active",
+          )
+        : [];
+    const activeBatchSet = new Set(activeEnrs.map((e) => e.batchId));
+    const activeStudentBatches = activeEnrs
+      .map((e) => batchMap.get(e.batchId))
+      .filter(
+        (b): b is AcademyBatchRow =>
+          Boolean(b) && b!.status !== "completed" && b!.status !== "cancelled",
+      );
 
     const initialBatch =
       openBatches.find((b) => b.id === defaultBatchId) ||
-      openBatches.find((b) => !isAcademyBatchFull(b)) ||
-      openBatches[0];
-    setBatchId(initialBatch?.id || "");
-    setAgreedFee(initialBatch ? String(initialBatch.batchFee) : "0");
-    setDiscount("0");
-    setInitialPaid("0");
+      openBatches.find(
+        (b) =>
+          !isAcademyBatchFull(b) &&
+          !activeBatchSet.has(b.id) &&
+          !activeStudentBatches.some((sb) => schedulesOverlap(b, sb)),
+      );
+
+    if (initialBatch) {
+      setSelectedBatchIds([initialBatch.id]);
+      setBatchFees({ [initialBatch.id]: makeDefaultFeeDraft(initialBatch) });
+    } else {
+      setSelectedBatchIds([]);
+      setBatchFees({});
+    }
+
     setPaymentMode("upi");
-    setDueDate("");
     setNotes("");
     setError(null);
-  }, [isOpen, defaultBatchId, defaultStudentId, students, openBatches]);
+  }, [isOpen, defaultBatchId, defaultStudentId, students, openBatches, enrollments, batchMap]);
 
-  const selectedBatch = useMemo(
-    () => openBatches.find((b) => b.id === batchId) || null,
-    [openBatches, batchId],
+  const selectedBatches = useMemo(
+    () =>
+      selectedBatchIds
+        .map((id) => openBatches.find((b) => b.id === id))
+        .filter((b): b is AcademyBatchRow => Boolean(b)),
+    [openBatches, selectedBatchIds],
   );
 
   const filteredStudents = useMemo(() => {
@@ -113,92 +161,159 @@ export function EnrollModal({
     );
   }, [students, studentSearch]);
 
-  const batchOverlapCheck = (() => {
-    if (studentMode !== "existing" || !studentId || !selectedBatch) {
-      return { duplicate: false, clash: null as AcademyBatchRow | null };
-    }
-    const studentEnrollments = enrollments.filter(
+  const existingActiveBatchesForStudent = useMemo(() => {
+    if (studentMode !== "existing" || !studentId) return [];
+    const activeEnrs = enrollments.filter(
       (e) => e.studentId === studentId && e.status === "active",
     );
-    if (studentEnrollments.some((e) => e.batchId === selectedBatch.id)) {
-      return { duplicate: true, clash: null };
+    return activeEnrs
+      .map((e) => batchMap.get(e.batchId))
+      .filter((b): b is AcademyBatchRow => Boolean(b));
+  }, [studentMode, studentId, enrollments, batchMap]);
+
+  const existingBatchIdSet = useMemo(() => {
+    if (studentMode !== "existing" || !studentId) return new Set<string>();
+    return new Set(
+      enrollments
+        .filter((e) => e.studentId === studentId && e.status === "active")
+        .map((e) => e.batchId),
+    );
+  }, [studentMode, studentId, enrollments]);
+
+  const getBatchIssue = (batch: AcademyBatchRow): string | null => {
+    if (existingBatchIdSet.has(batch.id)) {
+      return "Already enrolled";
     }
-    const batchMap = new Map(batches.map((b) => [b.id, b]));
-    for (const enr of studentEnrollments) {
-      const otherBatch = batchMap.get(enr.batchId);
-      if (!otherBatch) continue;
-      if (otherBatch.status === "completed" || otherBatch.status === "cancelled") {
-        continue;
-      }
+    if (isAcademyBatchFull(batch)) {
+      return `Full (${batch.enrolledCount}/${batch.maxSeats})`;
+    }
+    for (const activeBatch of existingActiveBatchesForStudent) {
       if (
-        schedulesOverlap(
-          {
-            startDate: selectedBatch.startDate,
-            endDate: selectedBatch.endDate,
-            daysOfWeek: selectedBatch.daysOfWeek,
-            startMinutes: selectedBatch.startMinutes,
-            endMinutes: selectedBatch.endMinutes,
-          },
-          {
-            startDate: otherBatch.startDate,
-            endDate: otherBatch.endDate,
-            daysOfWeek: otherBatch.daysOfWeek,
-            startMinutes: otherBatch.startMinutes,
-            endMinutes: otherBatch.endMinutes,
-          },
-        )
+        activeBatch.status !== "completed" &&
+        activeBatch.status !== "cancelled" &&
+        schedulesOverlap(batch, activeBatch)
       ) {
-        return { duplicate: false, clash: otherBatch };
+        return `Clashes with ${activeBatch.name}`;
       }
     }
-    return { duplicate: false, clash: null };
-  })();
+    for (const other of selectedBatches) {
+      if (other.id !== batch.id && schedulesOverlap(batch, other)) {
+        return `Overlaps ${other.name}`;
+      }
+    }
+    return null;
+  };
 
-  const seatFull = isAcademyBatchFull(selectedBatch);
+  const filteredOpenBatches = useMemo(() => {
+    const q = batchSearch.trim().toLowerCase();
+    if (!q) return openBatches;
+    return openBatches.filter(
+      (b) =>
+        b.name.toLowerCase().includes(q) ||
+        b.courseName.toLowerCase().includes(q) ||
+        b.tutorName.toLowerCase().includes(q),
+    );
+  }, [openBatches, batchSearch]);
 
-  const feeNum = Math.max(0, Number(agreedFee) || 0);
-  const discNum = Math.max(0, Number(discount) || 0);
-  const netFee = Math.max(0, feeNum - discNum);
-  const paidNum = Math.max(0, Number(initialPaid) || 0);
-  const pendingAfter = Math.max(0, netFee - paidNum);
+  const selectedBatchIssues = useMemo(
+    () =>
+      selectedBatches
+        .map((b) => ({ batch: b, issue: getBatchIssue(b) }))
+        .filter((entry): entry is { batch: AcademyBatchRow; issue: string } =>
+          Boolean(entry.issue),
+        ),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [selectedBatches, existingBatchIdSet, existingActiveBatchesForStudent],
+  );
+
+  const feeSummaries = useMemo(() => {
+    return selectedBatches.map((batch) => {
+      const draft = batchFees[batch.id] || makeDefaultFeeDraft(batch);
+      const agreedFee = Math.max(0, Number(draft.agreedFee) || 0);
+      const discount = Math.max(0, Number(draft.discount) || 0);
+      const netFee = Math.max(0, agreedFee - discount);
+      const initialPaid = Math.max(0, Number(draft.initialPaid) || 0);
+      const pending = Math.max(0, netFee - initialPaid);
+      return {
+        batch,
+        draft,
+        agreedFee,
+        discount,
+        netFee,
+        initialPaid,
+        pending,
+      };
+    });
+  }, [selectedBatches, batchFees]);
+
+  const totalNet = feeSummaries.reduce((sum, item) => sum + item.netFee, 0);
+  const totalPaid = feeSummaries.reduce((sum, item) => sum + item.initialPaid, 0);
+  const totalPending = feeSummaries.reduce((sum, item) => sum + item.pending, 0);
 
   if (!isOpen) return null;
 
-  const handleBatchChange = (nextBatchId: string) => {
-    setBatchId(nextBatchId);
-    const nextBatch = openBatches.find((b) => b.id === nextBatchId);
-    if (nextBatch) {
-      setAgreedFee(String(nextBatch.batchFee));
-    }
+  const toggleBatch = (batch: AcademyBatchRow) => {
+    setError(null);
+    setSelectedBatchIds((prev) => {
+      if (prev.includes(batch.id)) {
+        return prev.filter((id) => id !== batch.id);
+      }
+      return [...prev, batch.id];
+    });
+    setBatchFees((prev) =>
+      prev[batch.id]
+        ? prev
+        : { ...prev, [batch.id]: makeDefaultFeeDraft(batch) },
+    );
+  };
+
+  const updateBatchFee = (
+    id: string,
+    patch: Partial<BatchFeeDraft>,
+  ) => {
+    setBatchFees((prev) => {
+      const batch = openBatches.find((b) => b.id === id);
+      const base = prev[id] || (batch ? makeDefaultFeeDraft(batch) : { agreedFee: "0", discount: "0", initialPaid: "0", dueDate: "" });
+      return {
+        ...prev,
+        [id]: { ...base, ...patch },
+      };
+    });
+  };
+
+  const fillFullAll = () => {
+    setBatchFees((prev) => {
+      const next = { ...prev };
+      for (const item of feeSummaries) {
+        next[item.batch.id] = {
+          ...item.draft,
+          initialPaid: String(item.netFee),
+        };
+      }
+      return next;
+    });
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!batchId) {
-      setError("Please select an active or upcoming batch.");
+    if (selectedBatches.length === 0) {
+      setError("Please select at least one active or upcoming batch.");
       return;
     }
-    if (batchOverlapCheck.duplicate) {
-      setError("This student is already actively enrolled in the selected batch.");
+    if (selectedBatchIssues.length > 0) {
+      const first = selectedBatchIssues[0];
+      setError(`${first.batch.name}: ${first.issue}.`);
       return;
     }
-    if (batchOverlapCheck.clash) {
-      setError(
-        `Student schedule overlaps with ${batchOverlapCheck.clash.name} (${formatMinutesTo12h(batchOverlapCheck.clash.startMinutes)} - ${formatMinutesTo12h(batchOverlapCheck.clash.endMinutes)}).`,
-      );
-      return;
-    }
-    if (seatFull) {
-      setError("This batch has reached maximum capacity.");
-      return;
-    }
-    if (discNum > feeNum) {
-      setError("Discount cannot exceed agreed fee.");
-      return;
-    }
-    if (paidNum > netFee) {
-      setError("Initial payment cannot exceed net payable fee.");
-      return;
+    for (const item of feeSummaries) {
+      if (item.discount > item.agreedFee) {
+        setError(`${item.batch.name}: Discount cannot exceed agreed fee.`);
+        return;
+      }
+      if (item.initialPaid > item.netFee) {
+        setError(`${item.batch.name}: Initial payment cannot exceed net payable fee.`);
+        return;
+      }
     }
 
     setLoading(true);
@@ -210,12 +325,14 @@ export function EnrollModal({
       studentPhone: studentMode === "new" ? studentPhone.trim() : undefined,
       studentEmail: studentMode === "new" ? studentEmail.trim() : undefined,
       studentAddress: studentMode === "new" ? studentAddress.trim() : undefined,
-      batchId,
-      agreedFee: feeNum,
-      discount: discNum,
-      initialPaid: paidNum,
+      enrollments: feeSummaries.map((item) => ({
+        batchId: item.batch.id,
+        agreedFee: item.agreedFee,
+        discount: item.discount,
+        initialPaid: item.initialPaid,
+        dueDate: item.pending > 0 && item.draft.dueDate ? item.draft.dueDate : null,
+      })),
       paymentMode,
-      dueDate: pendingAfter > 0 && dueDate ? dueDate : null,
       notes: notes.trim(),
     });
 
@@ -224,18 +341,16 @@ export function EnrollModal({
       setError(res.error || "Failed to enroll student");
       return;
     }
-    onSaved();
+    onSaved("enrolledCount" in res ? res.enrolledCount : feeSummaries.length);
     onClose();
   };
 
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
-      onClick={() => !loading && onClose()}
     >
       <div
         className="flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-galla-line bg-galla-surface shadow-2xl"
-        onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between border-b border-galla-line px-6 py-4">
           <div className="flex items-center gap-2.5">
@@ -244,10 +359,10 @@ export function EnrollModal({
             </div>
             <div>
               <h3 className="font-heading text-lg font-bold text-galla-ink">
-                Enroll Student in Batch
+                Enroll Student in Batches
               </h3>
               <p className="text-xs text-galla-ink-soft">
-                Automatic clash guard checks student batch schedules & seat limits.
+                Select one or more non-overlapping batches · automatic clash &amp; seat check.
               </p>
             </div>
           </div>
@@ -328,6 +443,14 @@ export function EnrollModal({
                     </option>
                   ))}
                 </select>
+                {existingActiveBatchesForStudent.length > 0 && (
+                  <p className="text-[11px] text-galla-ink-soft">
+                    Active batches:{" "}
+                    <span className="font-semibold text-galla-ink">
+                      {existingActiveBatchesForStudent.map((b) => b.name).join(", ")}
+                    </span>
+                  </p>
+                )}
               </div>
             ) : (
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -385,197 +508,311 @@ export function EnrollModal({
             )}
           </div>
 
-          {/* Step 2: Batch Selection */}
-          <div className="space-y-2">
-            <label className="block text-xs font-bold uppercase tracking-wider text-galla-ink-soft">
-              2. Target Batch & Time Slot <span className="text-red-600">*</span>
-            </label>
+          {/* Step 2: Multi-Batch Selection */}
+          <div className="space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label className="block text-xs font-bold uppercase tracking-wider text-galla-ink-soft">
+                2. Target Batches &amp; Time Slots <span className="text-red-600">*</span>
+              </label>
+              <span
+                className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                  selectedBatches.length > 0
+                    ? "bg-galla-teal/15 text-galla-teal"
+                    : "bg-galla-paper text-galla-ink-soft"
+                }`}
+              >
+                {selectedBatches.length} batch{selectedBatches.length === 1 ? "" : "es"} selected
+              </span>
+            </div>
+
             {openBatches.length === 0 ? (
               <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-800">
-                No upcoming or ongoing batches exist yet. Create a batch first in Batches & Slots.
+                No upcoming or ongoing batches exist yet. Create a batch first in Batches &amp; Slots.
               </div>
             ) : (
-              <select
-                value={batchId}
-                onChange={(e) => handleBatchChange(e.target.value)}
-                required
-                className="w-full rounded-xl border border-galla-line bg-galla-paper px-3.5 py-2.5 text-sm text-galla-ink outline-none focus:border-galla-teal"
-              >
-                {openBatches.map((b) => (
-                  <option key={b.id} value={b.id}>
-                    {b.name} — {b.courseName} ({b.daysOfWeek.join("/")} ·{" "}
-                    {formatMinutesTo12h(b.startMinutes)} -{" "}
-                    {formatMinutesTo12h(b.endMinutes)}) [
-                    {b.maxSeats ? `${b.enrolledCount}/${b.maxSeats} seats` : `${b.enrolledCount} enrolled`}]
-                  </option>
-                ))}
-              </select>
+              <>
+                {openBatches.length > 4 && (
+                  <div className="relative">
+                    <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-galla-ink-soft" />
+                    <input
+                      type="text"
+                      value={batchSearch}
+                      onChange={(e) => setBatchSearch(e.target.value)}
+                      placeholder="Filter batches by name, course or tutor..."
+                      className="w-full rounded-xl border border-galla-line bg-galla-surface py-1.5 pl-8 pr-3 text-xs text-galla-ink outline-none focus:border-galla-teal"
+                    />
+                  </div>
+                )}
+
+                <div className="max-h-56 space-y-2 overflow-y-auto pr-1">
+                  {filteredOpenBatches.map((b) => {
+                    const isSelected = selectedBatchIds.includes(b.id);
+                    const issue = getBatchIssue(b);
+                    const disabled = !isSelected && Boolean(issue);
+                    return (
+                      <button
+                        key={b.id}
+                        type="button"
+                        disabled={disabled}
+                        onClick={() => toggleBatch(b)}
+                        className={`flex w-full items-start justify-between gap-3 rounded-xl border px-3.5 py-2.5 text-left transition ${
+                          isSelected
+                            ? issue
+                              ? "border-red-300 bg-red-50/70"
+                              : "border-galla-teal bg-galla-teal/5"
+                            : disabled
+                              ? "cursor-not-allowed border-galla-line bg-galla-paper/40 opacity-60"
+                              : "cursor-pointer border-galla-line bg-galla-surface hover:border-galla-teal/60"
+                        }`}
+                      >
+                        <div className="flex items-start gap-2.5 min-w-0">
+                          <span
+                            className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
+                              isSelected
+                                ? "border-galla-teal bg-galla-teal text-white"
+                                : "border-galla-line bg-galla-surface"
+                            }`}
+                          >
+                            {isSelected && <Check className="h-3 w-3" />}
+                          </span>
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="text-sm font-semibold text-galla-ink">
+                                {b.name}
+                              </span>
+                              <span className="rounded px-1.5 py-0.5 text-[10px] font-bold uppercase bg-galla-paper text-galla-ink-soft">
+                                {b.status}
+                              </span>
+                              {issue && (
+                                <span className="rounded bg-red-100 px-1.5 py-0.5 text-[10px] font-semibold text-red-700">
+                                  {issue}
+                                </span>
+                              )}
+                            </div>
+                            <p className="mt-0.5 text-xs text-galla-ink-soft">
+                              {b.courseName} · Tutor: {b.tutorName}
+                            </p>
+                            <p className="mt-0.5 text-[11px] text-galla-ink-soft">
+                              {b.daysOfWeek.join("/")} · {formatMinutesTo12h(b.startMinutes)} –{" "}
+                              {formatMinutesTo12h(b.endMinutes)} · {b.startDate} → {b.endDate}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="shrink-0 text-right">
+                          <div className="text-xs font-bold text-galla-teal">
+                            {formatRupee(b.batchFee)}
+                          </div>
+                          <div className="text-[11px] text-galla-ink-soft">
+                            {b.maxSeats
+                              ? `${b.enrolledCount}/${b.maxSeats} seats`
+                              : `${b.enrolledCount} enrolled`}
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </>
             )}
 
-            {selectedBatch && (
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-galla-line bg-galla-paper/60 px-3.5 py-2 text-xs text-galla-ink-soft">
-                <span>
-                  Tutor: <strong className="text-galla-ink">{selectedBatch.tutorName}</strong> ·{" "}
-                  {selectedBatch.startDate} to {selectedBatch.endDate}
-                </span>
-                <span>
-                  Standard Fee:{" "}
-                  <strong className="text-galla-teal">{formatRupee(selectedBatch.batchFee)}</strong>
-                </span>
-              </div>
-            )}
-
-            {batchOverlapCheck.duplicate && (
+            {selectedBatchIssues.length > 0 && (
               <div className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-600">
                 <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-                <span>This student is already actively enrolled in this batch.</span>
-              </div>
-            )}
-
-            {batchOverlapCheck.clash && (
-              <div className="flex items-start gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-800">
-                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
                 <div>
-                  <p className="font-semibold">Student Schedule Overlap Detected</p>
-                  <p>
-                    This student already attends{" "}
-                    <strong>{batchOverlapCheck.clash.name}</strong> (
-                    {batchOverlapCheck.clash.daysOfWeek.join(", ")} ·{" "}
-                    {formatMinutesTo12h(batchOverlapCheck.clash.startMinutes)} –{" "}
-                    {formatMinutesTo12h(batchOverlapCheck.clash.endMinutes)}).
-                  </p>
+                  <p className="font-semibold">Resolve batch issue before confirming:</p>
+                  <ul className="mt-0.5 list-disc pl-4">
+                    {selectedBatchIssues.map(({ batch, issue }) => (
+                      <li key={batch.id}>
+                        <strong>{batch.name}</strong>: {issue}
+                      </li>
+                    ))}
+                  </ul>
                 </div>
               </div>
             )}
+          </div>
 
-            {seatFull && (
-              <div className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-600">
-                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-                <span>
-                  Batch capacity reached ({selectedBatch?.enrolledCount}/{selectedBatch?.maxSeats} seats).
+          {/* Step 3: Fee & Initial Collection */}
+          {feeSummaries.length > 0 && (
+            <div className="rounded-2xl border border-galla-line bg-galla-paper/50 p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-bold uppercase tracking-wider text-galla-ink-soft">
+                  3. Fee &amp; Initial Collection
                 </span>
-              </div>
-            )}
-          </div>
-
-          {/* Step 3: Fee & Initial Payment */}
-          <div className="rounded-2xl border border-galla-line bg-galla-paper/50 p-4 space-y-3">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold uppercase tracking-wider text-galla-ink-soft">
-                3. Fee & Initial Collection
-              </span>
-              <span className="text-xs font-semibold text-galla-teal">
-                Net Fee: {formatRupee(netFee)} · Due: {formatRupee(pendingAfter)}
-              </span>
-            </div>
-
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-galla-ink-soft">
-                  Agreed Fee (₹) <span className="text-red-600">*</span>
-                </label>
-                <input
-                  type="number"
-                  min={0}
-                  required
-                  value={agreedFee}
-                  onChange={(e) => setAgreedFee(e.target.value)}
-                  className="w-full rounded-xl border border-galla-line bg-galla-surface px-3.5 py-2 text-sm text-galla-ink outline-none focus:border-galla-teal"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-galla-ink-soft">
-                  Discount (₹)
-                </label>
-                <input
-                  type="number"
-                  min={0}
-                  value={discount}
-                  onChange={(e) => setDiscount(e.target.value)}
-                  className="w-full rounded-xl border border-galla-line bg-galla-surface px-3.5 py-2 text-sm text-galla-ink outline-none focus:border-galla-teal"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-galla-ink-soft">
-                  Paid Now (₹)
-                </label>
-                <div className="flex gap-1.5">
-                  <input
-                    type="number"
-                    min={0}
-                    max={netFee}
-                    value={initialPaid}
-                    onChange={(e) => setInitialPaid(e.target.value)}
-                    className="w-full rounded-xl border border-galla-line bg-galla-surface px-3 py-2 text-sm text-galla-ink outline-none focus:border-galla-teal"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setInitialPaid(String(netFee))}
-                    className="shrink-0 rounded-xl border border-galla-line bg-galla-surface px-2.5 text-xs font-semibold text-galla-teal hover:bg-galla-teal/10"
-                  >
-                    Full
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-galla-ink-soft">
-                  Payment Mode
-                </label>
-                <div className="grid grid-cols-3 gap-2">
-                  {(["upi", "cash", "card"] as const).map((m) => (
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-semibold text-galla-teal">
+                    Net: {formatRupee(totalNet)} · Paid: {formatRupee(totalPaid)} · Due:{" "}
+                    {formatRupee(totalPending)}
+                  </span>
+                  {feeSummaries.length > 1 && (
                     <button
-                      key={m}
                       type="button"
-                      onClick={() => setPaymentMode(m)}
-                      className={`rounded-xl border py-2 text-xs font-bold uppercase transition ${
-                        paymentMode === m
-                          ? "border-galla-teal bg-galla-teal text-white"
-                          : "border-galla-line bg-galla-surface text-galla-ink-soft hover:text-galla-ink"
-                      }`}
+                      onClick={fillFullAll}
+                      className="rounded-lg border border-galla-teal/40 bg-galla-surface px-2 py-0.5 text-[11px] font-semibold text-galla-teal hover:bg-galla-teal/10 cursor-pointer"
                     >
-                      {m}
+                      Pay Full All
                     </button>
-                  ))}
+                  )}
                 </div>
               </div>
 
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-galla-ink-soft">
-                  Next Due Date {pendingAfter === 0 ? "(Settled)" : ""}
-                </label>
-                <input
-                  type="date"
-                  disabled={pendingAfter === 0}
-                  value={dueDate}
-                  onChange={(e) => setDueDate(e.target.value)}
-                  className="w-full rounded-xl border border-galla-line bg-galla-surface px-3.5 py-2 text-sm text-galla-ink outline-none focus:border-galla-teal disabled:opacity-50"
-                />
+              <div className="space-y-3">
+                {feeSummaries.map((item) => (
+                  <div
+                    key={item.batch.id}
+                    className={
+                      feeSummaries.length > 1
+                        ? "rounded-xl border border-galla-line bg-galla-surface p-3 space-y-2.5"
+                        : "space-y-3"
+                    }
+                  >
+                    {feeSummaries.length > 1 && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-galla-line pb-2">
+                        <div className="text-xs font-bold text-galla-ink">
+                          {item.batch.name}{" "}
+                          <span className="font-normal text-galla-ink-soft">
+                            · {item.batch.courseName}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-2 text-[11px] font-semibold text-galla-teal">
+                          <span>
+                            Net {formatRupee(item.netFee)} · Due {formatRupee(item.pending)}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => toggleBatch(item.batch)}
+                            className="rounded p-0.5 text-galla-ink-soft hover:bg-galla-paper hover:text-red-600 cursor-pointer"
+                            title="Remove batch"
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-4">
+                      <div>
+                        <label className="mb-1 block text-xs font-semibold text-galla-ink-soft">
+                          Agreed Fee (₹) <span className="text-red-600">*</span>
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          required
+                          value={item.draft.agreedFee}
+                          onChange={(e) =>
+                            updateBatchFee(item.batch.id, { agreedFee: e.target.value })
+                          }
+                          className="w-full rounded-xl border border-galla-line bg-galla-surface px-3 py-2 text-sm text-galla-ink outline-none focus:border-galla-teal"
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-xs font-semibold text-galla-ink-soft">
+                          Discount (₹)
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          value={item.draft.discount}
+                          onChange={(e) =>
+                            updateBatchFee(item.batch.id, { discount: e.target.value })
+                          }
+                          className="w-full rounded-xl border border-galla-line bg-galla-surface px-3 py-2 text-sm text-galla-ink outline-none focus:border-galla-teal"
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-xs font-semibold text-galla-ink-soft">
+                          Paid Now (₹)
+                        </label>
+                        <div className="flex gap-1">
+                          <input
+                            type="number"
+                            min={0}
+                            max={item.netFee}
+                            value={item.draft.initialPaid}
+                            onChange={(e) =>
+                              updateBatchFee(item.batch.id, { initialPaid: e.target.value })
+                            }
+                            className="w-full rounded-xl border border-galla-line bg-galla-surface px-3 py-2 text-sm text-galla-ink outline-none focus:border-galla-teal"
+                          />
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateBatchFee(item.batch.id, {
+                                initialPaid: String(item.netFee),
+                              })
+                            }
+                            className="shrink-0 rounded-xl border border-galla-line bg-galla-surface px-2 text-xs font-semibold text-galla-teal hover:bg-galla-teal/10 cursor-pointer"
+                          >
+                            Full
+                          </button>
+                        </div>
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-xs font-semibold text-galla-ink-soft">
+                          Next Due {item.pending === 0 ? "(Settled)" : "Date"}
+                        </label>
+                        <input
+                          type="date"
+                          disabled={item.pending === 0}
+                          value={item.draft.dueDate}
+                          onChange={(e) =>
+                            updateBatchFee(item.batch.id, { dueDate: e.target.value })
+                          }
+                          className="w-full rounded-xl border border-galla-line bg-galla-surface px-3 py-2 text-sm text-galla-ink outline-none focus:border-galla-teal disabled:opacity-50"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 pt-1">
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-galla-ink-soft">
+                    Payment Mode
+                  </label>
+                  <div className="grid grid-cols-3 gap-2">
+                    {(["upi", "cash", "card"] as const).map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() => setPaymentMode(m)}
+                        className={`rounded-xl border py-2 text-xs font-bold uppercase transition cursor-pointer ${
+                          paymentMode === m
+                            ? "border-galla-teal bg-galla-teal text-white"
+                            : "border-galla-line bg-galla-surface text-galla-ink-soft hover:text-galla-ink"
+                        }`}
+                      >
+                        {m}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-galla-ink-soft">
+                    Enrollment Notes
+                  </label>
+                  <input
+                    type="text"
+                    value={notes}
+                    onChange={(e) => setNotes(e.target.value)}
+                    placeholder="Installment plan, kit included, reference note..."
+                    className="w-full rounded-xl border border-galla-line bg-galla-surface px-3.5 py-2 text-sm text-galla-ink outline-none focus:border-galla-teal"
+                  />
+                </div>
               </div>
             </div>
-
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-galla-ink-soft">
-                Enrollment Notes
-              </label>
-              <input
-                type="text"
-                value={notes}
-                onChange={(e) => setNotes(e.target.value)}
-                placeholder="Installment plan, kit included, reference note..."
-                className="w-full rounded-xl border border-galla-line bg-galla-surface px-3.5 py-2 text-sm text-galla-ink outline-none focus:border-galla-teal"
-              />
-            </div>
-          </div>
+          )}
 
           <div className="flex items-center justify-end gap-3 border-t border-galla-line pt-4">
             <button
               type="button"
               onClick={onClose}
               disabled={loading}
-              className="rounded-xl border border-galla-line px-4 py-2 text-sm font-semibold text-galla-ink-soft transition hover:bg-galla-paper hover:text-galla-ink"
+              className="rounded-xl border border-galla-line px-4 py-2 text-sm font-semibold text-galla-ink-soft transition hover:bg-galla-paper hover:text-galla-ink cursor-pointer"
             >
               Cancel
             </button>
@@ -584,14 +821,15 @@ export function EnrollModal({
               disabled={
                 loading ||
                 openBatches.length === 0 ||
-                batchOverlapCheck.duplicate ||
-                Boolean(batchOverlapCheck.clash) ||
-                seatFull
+                selectedBatches.length === 0 ||
+                selectedBatchIssues.length > 0
               }
-              className="inline-flex items-center gap-2 rounded-xl bg-galla-teal px-5 py-2 text-sm font-semibold text-white transition hover:bg-galla-teal/90 disabled:opacity-50"
+              className="inline-flex items-center gap-2 rounded-xl bg-galla-teal px-5 py-2 text-sm font-semibold text-white transition hover:bg-galla-teal/90 disabled:opacity-50 cursor-pointer"
             >
               {loading && <Loader2 className="h-4 w-4 animate-spin" />}
-              Confirm Enrollment
+              {selectedBatches.length > 1
+                ? `Confirm Enrollment (${selectedBatches.length} Batches)`
+                : "Confirm Enrollment"}
             </button>
           </div>
         </form>

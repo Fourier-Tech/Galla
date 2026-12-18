@@ -13,6 +13,14 @@ export interface IAcademyBatchDateOverride {
   updatedAt?: Date;
 }
 
+export interface IAcademyBatchDaySchedule {
+  day: string;
+  startTime: string;
+  endTime: string;
+  startMinutes: number;
+  endMinutes: number;
+}
+
 export interface IAcademyBatch extends Document {
   tenantId: Types.ObjectId;
   courseId: Types.ObjectId;
@@ -27,6 +35,7 @@ export interface IAcademyBatch extends Document {
   endTime: string;
   startMinutes: number;
   endMinutes: number;
+  daySchedules?: IAcademyBatchDaySchedule[];
   maxSeats?: number | null;
   batchFee: number;
   status: AcademyBatchStatus;
@@ -112,6 +121,18 @@ const AcademyBatchSchema = new Schema<IAcademyBatch>(
       min: 1,
       max: 1440,
     },
+    daySchedules: {
+      type: [
+        {
+          day: { type: String, required: true, trim: true },
+          startTime: { type: String, required: true, trim: true },
+          endTime: { type: String, required: true, trim: true },
+          startMinutes: { type: Number, required: true, min: 0, max: 1439 },
+          endMinutes: { type: Number, required: true, min: 1, max: 1440 },
+        },
+      ],
+      default: [],
+    },
     maxSeats: {
       type: Number,
       min: 1,
@@ -154,10 +175,11 @@ const AcademyBatchSchema = new Schema<IAcademyBatch>(
 AcademyBatchSchema.index({ tenantId: 1, status: 1, startDate: 1 });
 AcademyBatchSchema.index({ tenantId: 1, tutorId: 1, status: 1 });
 
-// Ensure hot-reloaded dev server picks up newly added subdocument paths (like dateOverrides)
+// Ensure hot-reloaded dev server picks up newly added subdocument paths (like dateOverrides / daySchedules)
 if (
   mongoose.models.AcademyBatch &&
-  !mongoose.models.AcademyBatch.schema.path("dateOverrides")
+  (!mongoose.models.AcademyBatch.schema.path("dateOverrides") ||
+    !mongoose.models.AcademyBatch.schema.path("daySchedules"))
 ) {
   delete mongoose.models.AcademyBatch;
 }

@@ -116,11 +116,9 @@ export function CourseModal({
 
   return (
     <div
-      onClick={() => !loading && onClose()}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-xs"
     >
       <div
-        onClick={(e) => e.stopPropagation()}
         className="w-full max-w-lg max-h-[90dvh] flex flex-col rounded-[8px] border border-galla-line bg-galla-surface shadow-xl overflow-hidden"
       >
         <div className="flex items-center justify-between border-b border-galla-line px-5 py-4 bg-galla-paper/30">

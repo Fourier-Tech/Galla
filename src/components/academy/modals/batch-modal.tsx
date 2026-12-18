@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useMemo, useState } from "react";
-import { X, Loader2, CalendarClock, AlertCircle, AlertTriangle } from "lucide-react";
+import { X, Loader2, CalendarClock, AlertCircle, AlertTriangle, Clock } from "lucide-react";
 import { useUiLayer } from "@/lib/ui/layer-stack";
 import {
   saveAcademyBatchAction,
@@ -49,6 +49,10 @@ export function BatchModal({
   const [daysOfWeek, setDaysOfWeek] = useState<string[]>(["Mon", "Tue", "Wed", "Thu", "Fri"]);
   const [startTime, setStartTime] = useState("10:00");
   const [endTime, setEndTime] = useState("13:00");
+  const [customDayTimes, setCustomDayTimes] = useState<
+    Record<string, { startTime: string; endTime: string }>
+  >({});
+  const [showCustomDays, setShowCustomDays] = useState(false);
   const [maxSeats, setMaxSeats] = useState("");
   const [batchFee, setBatchFee] = useState("");
   const [status, setStatus] = useState<AcademyBatchRow["status"]>("upcoming");
@@ -69,6 +73,12 @@ export function BatchModal({
       setDaysOfWeek(batchToEdit.daysOfWeek);
       setStartTime(batchToEdit.startTime);
       setEndTime(batchToEdit.endTime);
+      const nextCustom: Record<string, { startTime: string; endTime: string }> = {};
+      for (const ds of batchToEdit.daySchedules || []) {
+        nextCustom[ds.day] = { startTime: ds.startTime, endTime: ds.endTime };
+      }
+      setCustomDayTimes(nextCustom);
+      setShowCustomDays(Object.keys(nextCustom).length > 0);
       setMaxSeats(batchToEdit.maxSeats ? String(batchToEdit.maxSeats) : "");
       setBatchFee(String(batchToEdit.batchFee));
       setStatus(batchToEdit.status);
@@ -88,6 +98,8 @@ export function BatchModal({
       setDaysOfWeek(["Mon", "Tue", "Wed", "Thu", "Fri"]);
       setStartTime("10:00");
       setEndTime("13:00");
+      setCustomDayTimes({});
+      setShowCustomDays(false);
       setMaxSeats("");
       setBatchFee(initialCourse ? String(initialCourse.courseFee) : "0");
       setStatus("upcoming");
@@ -95,6 +107,43 @@ export function BatchModal({
     }
     setError(null);
   }, [isOpen, batchToEdit, defaultCourseId, courses, tutors]);
+
+  const normalizedDaySchedules = useMemo(() => {
+    const out: Array<{
+      day: string;
+      startTime: string;
+      endTime: string;
+      startMinutes: number;
+      endMinutes: number;
+    }> = [];
+    for (const day of daysOfWeek) {
+      const slot = customDayTimes[day];
+      if (!slot) continue;
+      const ds = parseTimeToMinutes(slot.startTime);
+      const de = parseTimeToMinutes(slot.endTime);
+      if (ds !== null && de !== null && de > ds) {
+        out.push({
+          day,
+          startTime: slot.startTime,
+          endTime: slot.endTime,
+          startMinutes: ds,
+          endMinutes: de,
+        });
+      }
+    }
+    return out;
+  }, [daysOfWeek, customDayTimes]);
+
+  const invalidCustomDay = useMemo(() => {
+    for (const day of daysOfWeek) {
+      const slot = customDayTimes[day];
+      if (!slot) continue;
+      const ds = parseTimeToMinutes(slot.startTime);
+      const de = parseTimeToMinutes(slot.endTime);
+      if (ds === null || de === null || de <= ds) return day;
+    }
+    return null;
+  }, [daysOfWeek, customDayTimes]);
 
   // Live Tutor Overlap Preview
   const tutorConflict = useMemo(() => {
@@ -109,22 +158,53 @@ export function BatchModal({
       if (b.tutorId !== tutorId) return false;
       if (b.status !== "upcoming" && b.status !== "ongoing") return false;
       return schedulesOverlap(
-        { startDate, endDate, daysOfWeek, startMinutes: s, endMinutes: e },
+        {
+          startDate,
+          endDate,
+          daysOfWeek,
+          startMinutes: s,
+          endMinutes: e,
+          daySchedules: normalizedDaySchedules,
+        },
         b,
       );
     }) || null;
-  }, [tutorId, startDate, endDate, daysOfWeek, startTime, endTime, status, existingBatches, batchToEdit]);
+  }, [tutorId, startDate, endDate, daysOfWeek, startTime, endTime, normalizedDaySchedules, status, existingBatches, batchToEdit]);
 
   if (!isOpen) return null;
 
   const toggleDay = (day: string) => {
-    setDaysOfWeek((prev) =>
-      prev.includes(day) ? prev.filter((d) => d !== day) : [...prev, day],
-    );
+    setDaysOfWeek((prev) => {
+      const next = prev.includes(day) ? prev.filter((d) => d !== day) : [...prev, day];
+      if (prev.includes(day)) {
+        setCustomDayTimes((c) => {
+          if (!c[day]) return c;
+          const copy = { ...c };
+          delete copy[day];
+          return copy;
+        });
+      }
+      return next;
+    });
+  };
+
+  const toggleCustomDayTime = (day: string) => {
+    setCustomDayTimes((prev) => {
+      if (prev[day]) {
+        const copy = { ...prev };
+        delete copy[day];
+        return copy;
+      }
+      return { ...prev, [day]: { startTime, endTime } };
+    });
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (invalidCustomDay) {
+      setError(`End time must be after start time for ${invalidCustomDay}.`);
+      return;
+    }
     setLoading(true);
     setError(null);
     const res = await saveAcademyBatchAction({
@@ -137,6 +217,11 @@ export function BatchModal({
       daysOfWeek,
       startTime,
       endTime,
+      daySchedules: normalizedDaySchedules.map((item) => ({
+        day: item.day,
+        startTime: item.startTime,
+        endTime: item.endTime,
+      })),
       maxSeats: maxSeats ? Math.max(1, parseInt(maxSeats, 10) || 1) : null,
       batchFee: Math.max(0, Number(batchFee) || 0),
       status: batchToEdit?.status === "cancelled" ? "cancelled" : undefined,
@@ -177,12 +262,10 @@ export function BatchModal({
 
   return (
     <div
-      onClick={() => !loading && onClose()}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-xs"
     >
       <div
-        onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-lg max-h-[90dvh] flex flex-col rounded-[8px] border border-galla-line bg-galla-surface shadow-xl overflow-hidden"
+        className="w-full max-w-2xl max-h-[90dvh] flex flex-col rounded-[8px] border border-galla-line bg-galla-surface shadow-xl overflow-hidden"
       >
         <div className="flex items-center justify-between border-b border-galla-line px-5 py-4 bg-galla-paper/30">
           <div className="flex items-center gap-2.5">
@@ -390,6 +473,112 @@ export function BatchModal({
             </div>
           </div>
 
+          {/* Optional Different Time for Specific Class Days */}
+          {daysOfWeek.length > 0 && (
+            <div className="rounded-[6px] border border-galla-line bg-galla-paper/40 p-3 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-[11.5px] font-semibold text-galla-ink">
+                  <Clock className="h-3.5 w-3.5 text-galla-teal" />
+                  <span>
+                    Different Time on Specific Days
+                    {Object.keys(customDayTimes).length > 0
+                      ? ` (${Object.keys(customDayTimes).length} customized)`
+                      : " (Optional)"}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowCustomDays((v) => !v)}
+                  className="text-[11.5px] font-semibold text-galla-teal hover:underline cursor-pointer"
+                >
+                  {showCustomDays ? "Hide" : "Customize Day Times"}
+                </button>
+              </div>
+
+              {showCustomDays && (
+                <div className="space-y-2.5 pt-1">
+                  <div className="flex flex-wrap gap-1.5">
+                    {ACADEMY_WEEKDAYS.filter((d) => daysOfWeek.includes(d)).map((day) => {
+                      const isCustom = Boolean(customDayTimes[day]);
+                      return (
+                        <button
+                          key={day}
+                          type="button"
+                          onClick={() => toggleCustomDayTime(day)}
+                          className={`px-2 py-1 rounded-[5px] border text-[11px] font-semibold cursor-pointer transition-colors ${
+                            isCustom
+                              ? "border-galla-teal bg-galla-teal-soft text-galla-teal"
+                              : "border-galla-line bg-galla-surface text-galla-ink-soft hover:text-galla-ink"
+                          }`}
+                        >
+                          {isCustom ? `✓ ${day}` : `+ ${day}`}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {Object.keys(customDayTimes).length > 0 && (
+                    <div className="space-y-2">
+                      {ACADEMY_WEEKDAYS.filter(
+                        (d) => daysOfWeek.includes(d) && Boolean(customDayTimes[d]),
+                      ).map((day) => {
+                        const slot = customDayTimes[day];
+                        return (
+                          <div
+                            key={day}
+                            className="flex flex-wrap items-center gap-2 rounded-[5px] border border-galla-line bg-galla-surface px-2.5 py-2"
+                          >
+                            <span className="w-10 text-xs font-bold text-galla-teal">
+                              {day}
+                            </span>
+                            <input
+                              type="time"
+                              aria-label={`${day} start time`}
+                              value={slot.startTime}
+                              onChange={(e) =>
+                                setCustomDayTimes((prev) => ({
+                                  ...prev,
+                                  [day]: { ...prev[day], startTime: e.target.value },
+                                }))
+                              }
+                              className="rounded-[5px] border border-galla-line bg-galla-paper px-2 py-1 text-xs"
+                            />
+                            <span className="text-xs text-galla-ink-soft">to</span>
+                            <input
+                              type="time"
+                              aria-label={`${day} end time`}
+                              value={slot.endTime}
+                              onChange={(e) =>
+                                setCustomDayTimes((prev) => ({
+                                  ...prev,
+                                  [day]: { ...prev[day], endTime: e.target.value },
+                                }))
+                              }
+                              className="rounded-[5px] border border-galla-line bg-galla-paper px-2 py-1 text-xs"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => toggleCustomDayTime(day)}
+                              title={`Use default time for ${day}`}
+                              className="ml-auto rounded p-1 text-galla-ink-soft hover:bg-galla-paper hover:text-red-600 cursor-pointer"
+                            >
+                              <X className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                  {invalidCustomDay && (
+                    <p className="text-[11px] font-medium text-red-600">
+                      End time must be after start time for {invalidCustomDay}.
+                    </p>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Auto-decided Batch Status & Optional Cancel Control */}
           <div className="rounded-[6px] border border-galla-line bg-galla-paper/60 p-3 flex flex-wrap items-center justify-between gap-2">
             <div>
@@ -442,7 +631,7 @@ export function BatchModal({
             </button>
             <button
               type="submit"
-              disabled={loading || Boolean(tutorConflict)}
+              disabled={loading || Boolean(tutorConflict) || Boolean(invalidCustomDay)}
               className="inline-flex items-center gap-1.5 rounded-[5px] bg-galla-teal px-4 py-2 text-[12.5px] font-semibold text-white hover:opacity-95 cursor-pointer disabled:opacity-50"
             >
               {loading && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
