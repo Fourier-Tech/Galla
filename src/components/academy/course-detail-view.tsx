@@ -317,14 +317,23 @@ export function CourseDetailView({
                         </span>
                       </div>
                       <div className="flex flex-wrap gap-1">
-                        {b.daysOfWeek.map((d) => (
-                          <span
-                            key={d}
-                            className="rounded bg-galla-paper border border-galla-line px-1.5 py-0.5 text-[10px] font-semibold text-galla-ink-soft"
-                          >
-                            {d}
-                          </span>
-                        ))}
+                        {b.daysOfWeek.map((d) => {
+                          const customSlot = b.daySchedules?.find((s) => s.day === d);
+                          return (
+                            <span
+                              key={d}
+                              className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold ${
+                                customSlot
+                                  ? "border-galla-teal/40 bg-galla-teal-soft text-galla-teal"
+                                  : "bg-galla-paper border-galla-line text-galla-ink-soft"
+                              }`}
+                            >
+                              {customSlot
+                                ? `${d} · ${formatMinutesTo12h(customSlot.startMinutes)}–${formatMinutesTo12h(customSlot.endMinutes)}`
+                                : d}
+                            </span>
+                          );
+                        })}
                       </div>
                       {b.notes && (
                         <p className="pt-1 text-[11px] text-galla-ink-soft">{b.notes}</p>

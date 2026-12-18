@@ -12,7 +12,7 @@ import { Product } from "@/lib/db/models/product.model";
 import { getTodayISTBounds } from "@/lib/utils";
 import { hasTenantFeature } from "@/lib/features/feature-gate";
 import { WHATSAPP_OFFERS_FEATURE_KEY } from "@/lib/features/feature-registry";
-import { computeBatchStatus, getIstTodayContext } from "@/lib/academy/schedule";
+import { computeBatchStatus, getIstTodayContext, type AcademyWeekday } from "@/lib/academy/schedule";
 import type { ActiveRole } from "@/lib/auth/role-session";
 import type {
   AcademyBatchRow,
@@ -23,10 +23,7 @@ import type {
   AcademyStudentRow,
   AcademyTutorRow,
 } from "@/types/academy";
-import type {
-  DashboardSalonProfile,
-  DashboardWhatsappOffersConfig,
-} from "@/types/dashboard";
+import type { DashboardSalonProfile } from "@/types/dashboard";
 
 export interface AcademyInitialData {
   resolvedTenantId: string;
@@ -48,7 +45,6 @@ export interface AcademyInitialData {
   todayExpensesTotal: number;
   pendingFeesTotal: number;
   whatsappAutomated: boolean;
-  whatsappOffersConfig: DashboardWhatsappOffersConfig;
 }
 
 export async function getAcademyInitialData(
@@ -81,14 +77,6 @@ export async function getAcademyInitialData(
     wc?.enabled && wc?.phoneNumberId && wc?.encryptedAccessToken,
   );
   const whatsappAutomated = Boolean(whatsappFeatureEnabled && hasCoreWaba);
-  const whatsappOffersConfig: DashboardWhatsappOffersConfig = isStaff
-    ? { featureEnabled: false, wabaConnected: false }
-    : {
-        featureEnabled: Boolean(whatsappFeatureEnabled),
-        wabaConnected: Boolean(hasCoreWaba && wc?.textTemplateName),
-        displayPhoneNumber: wc?.displayPhoneNumber || undefined,
-        supportsImage: Boolean(wc?.imageTemplateName),
-      };
 
   const [
     ownerUser,
@@ -241,6 +229,13 @@ export async function getAcademyInitialData(
       endTime: b.endTime,
       startMinutes: b.startMinutes,
       endMinutes: b.endMinutes,
+      daySchedules: (b.daySchedules || []).map((ds) => ({
+        day: ds.day as AcademyWeekday,
+        startTime: ds.startTime,
+        endTime: ds.endTime,
+        startMinutes: ds.startMinutes,
+        endMinutes: ds.endMinutes,
+      })),
       maxSeats: b.maxSeats ?? null,
       batchFee: b.batchFee,
       status: computeBatchStatus(b.startDate, b.endDate, b.status, todayYmd),
@@ -327,6 +322,5 @@ export async function getAcademyInitialData(
     todayExpensesTotal,
     pendingFeesTotal,
     whatsappAutomated,
-    whatsappOffersConfig,
   };
 }

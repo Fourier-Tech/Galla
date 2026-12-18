@@ -28,6 +28,21 @@ export const academyCourseSchema = z.object({
   isActive: z.boolean().optional(),
 });
 
+export const academyBatchDayScheduleSchema = z
+  .object({
+    day: z.enum(ACADEMY_WEEKDAYS),
+    startTime: z.string().trim().min(4),
+    endTime: z.string().trim().min(4),
+  })
+  .refine(
+    (data) => {
+      const s = parseTimeToMinutes(data.startTime);
+      const e = parseTimeToMinutes(data.endTime);
+      return s !== null && e !== null && e > s;
+    },
+    { message: "Custom day end time must be after start time", path: ["endTime"] },
+  );
+
 export const academyBatchSchema = z
   .object({
     id: z.string().optional(),
@@ -39,6 +54,7 @@ export const academyBatchSchema = z
     daysOfWeek: z.array(z.enum(ACADEMY_WEEKDAYS)).min(1, "Select at least one weekday"),
     startTime: z.string().trim().min(4),
     endTime: z.string().trim().min(4),
+    daySchedules: z.array(academyBatchDayScheduleSchema).optional().default([]),
     maxSeats: z.number().int().min(1).max(500).optional().nullable(),
     batchFee: z.number().min(0).max(10_000_000),
     status: z.enum(["upcoming", "ongoing", "completed", "cancelled"]).optional(),
@@ -72,6 +88,23 @@ export const academyStudentSchema = z.object({
   notes: z.string().trim().max(600).optional(),
 });
 
+export const academyBatchEnrollmentItemSchema = z
+  .object({
+    batchId: z.string().min(1, "Please select a batch"),
+    agreedFee: z.number().min(0).max(10_000_000),
+    discount: z.number().min(0).max(10_000_000).default(0),
+    initialPaid: z.number().min(0).max(10_000_000).default(0),
+    dueDate: z.string().trim().optional().nullable(),
+  })
+  .refine((d) => d.discount <= d.agreedFee, {
+    message: "Discount cannot exceed agreed fee",
+    path: ["discount"],
+  })
+  .refine((d) => d.initialPaid <= Math.max(0, d.agreedFee - d.discount), {
+    message: "Initial payment cannot exceed net fee",
+    path: ["initialPaid"],
+  });
+
 export const academyEnrollmentCreateSchema = z
   .object({
     studentId: z.string().optional(),
@@ -79,8 +112,9 @@ export const academyEnrollmentCreateSchema = z
     studentPhone: z.string().trim().min(7).max(20).optional(),
     studentEmail: z.string().trim().email().optional().or(z.literal("")),
     studentAddress: z.string().trim().max(300).optional(),
-    batchId: z.string().min(1, "Please select a batch"),
-    agreedFee: z.number().min(0).max(10_000_000),
+    enrollments: z.array(academyBatchEnrollmentItemSchema).min(1).max(20).optional(),
+    batchId: z.string().min(1, "Please select a batch").optional(),
+    agreedFee: z.number().min(0).max(10_000_000).optional(),
     discount: z.number().min(0).max(10_000_000).default(0),
     initialPaid: z.number().min(0).max(10_000_000).default(0),
     paymentMode: z.enum(["cash", "upi", "card"]).default("upi"),
@@ -91,14 +125,42 @@ export const academyEnrollmentCreateSchema = z
     (d) => Boolean(d.studentId) || (Boolean(d.studentName) && Boolean(d.studentPhone)),
     { message: "Select an existing student or enter name & phone", path: ["studentId"] },
   )
-  .refine((d) => d.discount <= d.agreedFee, {
-    message: "Discount cannot exceed agreed fee",
-    path: ["discount"],
-  })
-  .refine((d) => d.initialPaid <= Math.max(0, d.agreedFee - d.discount), {
-    message: "Initial payment cannot exceed net fee",
-    path: ["initialPaid"],
-  });
+  .refine(
+    (d) =>
+      Boolean(d.enrollments?.length) ||
+      (Boolean(d.batchId) && d.agreedFee !== undefined),
+    { message: "Select at least one batch", path: ["enrollments"] },
+  )
+  .refine(
+    (d) => {
+      if (d.enrollments?.length || d.agreedFee === undefined) return true;
+      return d.discount <= d.agreedFee;
+    },
+    {
+      message: "Discount cannot exceed agreed fee",
+      path: ["discount"],
+    },
+  )
+  .refine(
+    (d) => {
+      if (d.enrollments?.length || d.agreedFee === undefined) return true;
+      return d.initialPaid <= Math.max(0, d.agreedFee - d.discount);
+    },
+    {
+      message: "Initial payment cannot exceed net fee",
+      path: ["initialPaid"],
+    },
+  )
+  .refine(
+    (d) => {
+      if (!d.enrollments?.length) return true;
+      return new Set(d.enrollments.map((item) => item.batchId)).size === d.enrollments.length;
+    },
+    {
+      message: "Duplicate batch selected.",
+      path: ["enrollments"],
+    },
+  );
 
 export const academyFeePaymentSchema = z.object({
   enrollmentId: z.string().min(1),
