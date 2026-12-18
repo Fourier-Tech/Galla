@@ -1146,10 +1146,15 @@ export async function enrollStudentInBatchAction(rawInput: unknown) {
     }));
     for (const { batch } of orderedBatches) {
       if (!batch) return { success: false, error: "Batch not found." };
-      if (batch.status === "cancelled" || batch.status === "completed") {
+      const liveStatus = computeBatchStatus(
+        batch.startDate,
+        batch.endDate,
+        batch.status,
+      );
+      if (liveStatus === "cancelled" || liveStatus === "completed") {
         return {
           success: false,
-          error: `Cannot enroll into a ${batch.status} batch.`,
+          error: `Cannot enroll into a ${liveStatus} batch.`,
         };
       }
     }

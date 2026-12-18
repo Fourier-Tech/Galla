@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   X,
   Loader2,
@@ -180,29 +180,32 @@ export function EnrollModal({
     );
   }, [studentMode, studentId, enrollments]);
 
-  const getBatchIssue = (batch: AcademyBatchRow): string | null => {
-    if (existingBatchIdSet.has(batch.id)) {
-      return "Already enrolled";
-    }
-    if (isAcademyBatchFull(batch)) {
-      return `Full (${batch.enrolledCount}/${batch.maxSeats})`;
-    }
-    for (const activeBatch of existingActiveBatchesForStudent) {
-      if (
-        activeBatch.status !== "completed" &&
-        activeBatch.status !== "cancelled" &&
-        schedulesOverlap(batch, activeBatch)
-      ) {
-        return `Clashes with ${activeBatch.name}`;
+  const getBatchIssue = useCallback(
+    (batch: AcademyBatchRow): string | null => {
+      if (existingBatchIdSet.has(batch.id)) {
+        return "Already enrolled";
       }
-    }
-    for (const other of selectedBatches) {
-      if (other.id !== batch.id && schedulesOverlap(batch, other)) {
-        return `Overlaps ${other.name}`;
+      if (isAcademyBatchFull(batch)) {
+        return `Full (${batch.enrolledCount}/${batch.maxSeats})`;
       }
-    }
-    return null;
-  };
+      for (const activeBatch of existingActiveBatchesForStudent) {
+        if (
+          activeBatch.status !== "completed" &&
+          activeBatch.status !== "cancelled" &&
+          schedulesOverlap(batch, activeBatch)
+        ) {
+          return `Clashes with ${activeBatch.name}`;
+        }
+      }
+      for (const other of selectedBatches) {
+        if (other.id !== batch.id && schedulesOverlap(batch, other)) {
+          return `Overlaps ${other.name}`;
+        }
+      }
+      return null;
+    },
+    [existingBatchIdSet, existingActiveBatchesForStudent, selectedBatches],
+  );
 
   const filteredOpenBatches = useMemo(() => {
     const q = batchSearch.trim().toLowerCase();
@@ -222,8 +225,7 @@ export function EnrollModal({
         .filter((entry): entry is { batch: AcademyBatchRow; issue: string } =>
           Boolean(entry.issue),
         ),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [selectedBatches, existingBatchIdSet, existingActiveBatchesForStudent],
+    [selectedBatches, getBatchIssue],
   );
 
   const feeSummaries = useMemo(() => {

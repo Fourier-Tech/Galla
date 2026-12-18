@@ -909,29 +909,21 @@ export async function getDashboardInitialData(
     pendingPlan: pendingPlanSummary,
     isGracePeriodActive,
     gracePeriodRemainingMs,
-    whatsappOffersConfig: isStaff
-      ? { featureEnabled: false, wabaConnected: false }
-      : {
-          featureEnabled: Boolean(whatsappFeatureEnabled),
-          wabaConnected: Boolean(
-            tenant.whatsappConfig?.enabled &&
-              tenant.whatsappConfig?.phoneNumberId &&
-              tenant.whatsappConfig?.encryptedAccessToken &&
-              tenant.whatsappConfig?.textTemplateName,
-          ),
-          displayPhoneNumber: tenant.whatsappConfig?.displayPhoneNumber || undefined,
-          supportsImage: Boolean(tenant.whatsappConfig?.imageTemplateName),
-          supportsFestival: Boolean(
-            tenant.whatsappConfig?.enabled &&
-              tenant.whatsappConfig?.phoneNumberId &&
-              tenant.whatsappConfig?.encryptedAccessToken,
-          ),
-          supportsFestivalImage: Boolean(
-            tenant.whatsappConfig?.enabled &&
-              tenant.whatsappConfig?.phoneNumberId &&
-              tenant.whatsappConfig?.encryptedAccessToken,
-          ),
-        },
+    whatsappOffersConfig: (() => {
+      if (isStaff) return { featureEnabled: false, wabaConnected: false };
+      const wc = tenant.whatsappConfig;
+      const hasCoreWaba = Boolean(
+        wc?.enabled && wc?.phoneNumberId && wc?.encryptedAccessToken,
+      );
+      return {
+        featureEnabled: Boolean(whatsappFeatureEnabled),
+        wabaConnected: Boolean(hasCoreWaba && wc?.textTemplateName),
+        displayPhoneNumber: wc?.displayPhoneNumber || undefined,
+        supportsImage: Boolean(wc?.imageTemplateName),
+        supportsFestival: hasCoreWaba,
+        supportsFestivalImage: hasCoreWaba,
+      };
+    })(),
     digitalBillsReviewsEnabled: Boolean(digitalBillsReviewsEnabled),
     enabledModules: resolveTenantModules(tenant),
   };
