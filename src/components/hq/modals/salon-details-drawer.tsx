@@ -100,6 +100,8 @@ interface SalonDetails {
       displayPhoneNumber: string;
       textTemplateName: string;
       imageTemplateName: string;
+      festivalTextTemplateName?: string;
+      festivalImageTemplateName?: string;
       academyRescheduleTemplateName?: string;
       academyHolidayTemplateName?: string;
       templateLanguage: string;
@@ -227,6 +229,12 @@ export function SalonDetailsDrawer({
   const [waToken, setWaToken] = useState("");
   const [waTextTemplate, setWaTextTemplate] = useState("salon_offer_text");
   const [waImageTemplate, setWaImageTemplate] = useState("salon_offer_image");
+  const [waFestivalTextTemplate, setWaFestivalTextTemplate] = useState(
+    "salon_festival_greeting",
+  );
+  const [waFestivalImageTemplate, setWaFestivalImageTemplate] = useState(
+    "salon_festival_poster",
+  );
   const [waAcademyRescheduleTemplate, setWaAcademyRescheduleTemplate] = useState(
     "academy_batch_reschedule",
   );
@@ -234,7 +242,7 @@ export function SalonDetailsDrawer({
     "academy_holiday_notice",
   );
   const [waTestTemplateChoice, setWaTestTemplateChoice] = useState<
-    "offer_text" | "academy_reschedule" | "academy_holiday"
+    "offer_text" | "festival_greeting" | "academy_reschedule" | "academy_holiday"
   >("offer_text");
   const [waTemplateLang, setWaTemplateLang] = useState("en");
   const [waHasSavedToken, setWaHasSavedToken] = useState(false);
@@ -274,6 +282,12 @@ export function SalonDetailsDrawer({
         setWaDisplayPhone(wc?.displayPhoneNumber || "");
         setWaTextTemplate(wc?.textTemplateName || "salon_offer_text");
         setWaImageTemplate(wc?.imageTemplateName || "salon_offer_image");
+        setWaFestivalTextTemplate(
+          wc?.festivalTextTemplateName || "salon_festival_greeting",
+        );
+        setWaFestivalImageTemplate(
+          wc?.festivalImageTemplateName || "salon_festival_poster",
+        );
         setWaAcademyRescheduleTemplate(
           wc?.academyRescheduleTemplateName || "academy_batch_reschedule",
         );
@@ -424,6 +438,8 @@ export function SalonDetailsDrawer({
         accessToken: waToken,
         textTemplateName: waTextTemplate,
         imageTemplateName: waImageTemplate,
+        festivalTextTemplateName: waFestivalTextTemplate,
+        festivalImageTemplateName: waFestivalImageTemplate,
         academyRescheduleTemplateName: waAcademyRescheduleTemplate,
         academyHolidayTemplateName: waAcademyHolidayTemplate,
         templateLanguage: waTemplateLang,
@@ -451,6 +467,15 @@ export function SalonDetailsDrawer({
         offer_text: {
           templateName: waTextTemplate,
           bodyParams: undefined,
+        },
+        festival_greeting: {
+          templateName: waFestivalTextTemplate,
+          bodyParams: [
+            "Aarav Sharma",
+            "Happy Diwali",
+            academyTitle,
+            "May this celebration bring happiness, positivity, and new beginnings to you and your loved ones. (Test)",
+          ],
         },
         academy_reschedule: {
           templateName: waAcademyRescheduleTemplate,
@@ -1281,6 +1306,38 @@ export function SalonDetailsDrawer({
                   </div>
                   <div>
                     <FieldLabel
+                      label="Festival Greeting Template"
+                      htmlFor="wa-festival-text-template"
+                      details="Approved Meta Marketing template for text festival wishes (4 params: {{1}} Customer, {{2}} Greeting, {{3}} Salon Name, {{4}} Wish Message)."
+                      className="block text-[10.5px] font-semibold uppercase tracking-wide text-galla-ink-soft mb-1"
+                    />
+                    <input
+                      id="wa-festival-text-template"
+                      type="text"
+                      value={waFestivalTextTemplate}
+                      onChange={(e) => setWaFestivalTextTemplate(e.target.value)}
+                      placeholder="salon_festival_greeting"
+                      className="w-full rounded-[6px] border border-galla-line bg-white px-2.5 py-1.5 font-mono text-[12px] text-galla-ink focus:border-galla-teal focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <FieldLabel
+                      label="Festival Poster Template"
+                      htmlFor="wa-festival-image-template"
+                      details="Approved Meta Marketing template with Image Header for festive posters (same 4 body params)."
+                      className="block text-[10.5px] font-semibold uppercase tracking-wide text-galla-ink-soft mb-1"
+                    />
+                    <input
+                      id="wa-festival-image-template"
+                      type="text"
+                      value={waFestivalImageTemplate}
+                      onChange={(e) => setWaFestivalImageTemplate(e.target.value)}
+                      placeholder="salon_festival_poster"
+                      className="w-full rounded-[6px] border border-galla-line bg-white px-2.5 py-1.5 font-mono text-[12px] text-galla-ink focus:border-galla-teal focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <FieldLabel
                       label="Academy Reschedule Template"
                       htmlFor="wa-academy-reschedule-template"
                       details="Approved Meta Utility template for batch time changes (6 params: {{1}} Student, {{2}} Academy, {{3}} Date, {{4}} Batch/Course, {{5}} Old Slot, {{6}} New Slot & Reason)."
@@ -1343,6 +1400,7 @@ export function SalonDetailsDrawer({
                       setWaTestTemplateChoice(
                         e.target.value as
                           | "offer_text"
+                          | "festival_greeting"
                           | "academy_reschedule"
                           | "academy_holiday",
                       )
@@ -1350,6 +1408,7 @@ export function SalonDetailsDrawer({
                     className="rounded-[6px] border border-galla-line bg-white px-2 py-1.5 text-[12px] font-medium text-galla-ink focus:border-galla-teal focus:outline-none"
                   >
                     <option value="offer_text">Text Offer</option>
+                    <option value="festival_greeting">Festival Greeting</option>
                     <option value="academy_reschedule">Academy Reschedule</option>
                     <option value="academy_holiday">Academy Holiday</option>
                   </select>

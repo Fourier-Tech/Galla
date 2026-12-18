@@ -921,6 +921,16 @@ export async function getDashboardInitialData(
           ),
           displayPhoneNumber: tenant.whatsappConfig?.displayPhoneNumber || undefined,
           supportsImage: Boolean(tenant.whatsappConfig?.imageTemplateName),
+          supportsFestival: Boolean(
+            tenant.whatsappConfig?.enabled &&
+              tenant.whatsappConfig?.phoneNumberId &&
+              tenant.whatsappConfig?.encryptedAccessToken,
+          ),
+          supportsFestivalImage: Boolean(
+            tenant.whatsappConfig?.enabled &&
+              tenant.whatsappConfig?.phoneNumberId &&
+              tenant.whatsappConfig?.encryptedAccessToken,
+          ),
         },
     digitalBillsReviewsEnabled: Boolean(digitalBillsReviewsEnabled),
     enabledModules: resolveTenantModules(tenant),

@@ -43,6 +43,8 @@ interface CampaignFailure {
 
 interface CampaignSummaryItem {
   id: string;
+  campaignType?: "offer" | "festival";
+  festivalGreeting?: string | null;
   templateType: "text" | "image";
   offerText: string;
   imageUrl: string | null;
@@ -54,6 +56,15 @@ interface CampaignSummaryItem {
   failedRecipients: CampaignFailure[];
   createdAt: string;
 }
+
+const FESTIVAL_GREETING_PRESETS = [
+  "Happy Diwali",
+  "Happy Holi",
+  "Eid Mubarak",
+  "Happy Navratri",
+  "Merry Christmas",
+  "Happy New Year",
+] as const;
 
 const CHUNK_SIZE = 50;
 const ESTIMATED_INR_PER_MSG = 1.02;
@@ -79,6 +90,8 @@ export function OfferBroadcastModal({
   audienceType = "customers",
 }: OfferBroadcastModalProps) {
   const [view, setView] = useState<"compose" | "history">("compose");
+  const [campaignType, setCampaignType] = useState<"offer" | "festival">("offer");
+  const [festivalGreeting, setFestivalGreeting] = useState("Happy Diwali");
   const [offerText, setOfferText] = useState("");
   const [imageUrl, setImageUrl] = useState<string | null>(null);
   const [imagePublicId, setImagePublicId] = useState<string | null>(null);
@@ -185,8 +198,12 @@ export function OfferBroadcastModal({
   if (!isOpen) return null;
 
   const wabaConnected = Boolean(whatsappOffersConfig?.wabaConnected);
-  const supportsImage = whatsappOffersConfig?.supportsImage ?? true;
+  const supportsImage =
+    campaignType === "festival"
+      ? (whatsappOffersConfig?.supportsFestivalImage ?? true)
+      : (whatsappOffersConfig?.supportsImage ?? true);
   const cleanedOffer = sanitizeMetaTemplateText(offerText);
+  const cleanedFestivalGreeting = sanitizeMetaTemplateText(festivalGreeting);
   const hasNewlines = /[\r\n]/.test(offerText);
   const selectedCount = selectedIds.size;
   const estimatedCostInr = selectedCount * ESTIMATED_INR_PER_MSG;
@@ -254,8 +271,16 @@ export function OfferBroadcastModal({
 
   const handleStartBroadcast = async () => {
     if (isSending || !wabaConnected) return;
+    if (campaignType === "festival" && cleanedFestivalGreeting.length < 2) {
+      setErrorMsg("Enter a festival greeting (e.g., Happy Diwali).");
+      return;
+    }
     if (cleanedOffer.length < 3) {
-      setErrorMsg("Enter an offer message of at least 3 characters.");
+      setErrorMsg(
+        campaignType === "festival"
+          ? "Enter a festival message of at least 3 characters."
+          : "Enter an offer message of at least 3 characters.",
+      );
       return;
     }
     if (selectedCount === 0) {
@@ -298,6 +323,8 @@ export function OfferBroadcastModal({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           action: "start",
+          campaignType,
+          festivalGreeting: campaignType === "festival" ? cleanedFestivalGreeting : "",
           offerText: cleanedOffer,
           imageUrl: imageUrl || null,
           imagePublicId: imagePublicId || null,
@@ -410,7 +437,7 @@ export function OfferBroadcastModal({
             <div className="flex items-center gap-2">
               <Sparkles className="h-4 w-4 text-galla-teal" />
               <h3 className="text-[17px] font-bold text-galla-ink">
-                WhatsApp Offer Broadcast
+                WhatsApp Broadcast
               </h3>
             </div>
             <p className="text-[12px] text-galla-ink-soft mt-0.5">
@@ -513,6 +540,11 @@ export function OfferBroadcastModal({
                         >
                           {camp.status}
                         </span>
+                        <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold uppercase bg-galla-paper border border-galla-line text-galla-ink">
+                          {camp.campaignType === "festival"
+                            ? `Festival${camp.festivalGreeting ? ` · ${camp.festivalGreeting}` : ""}`
+                            : "Offer"}
+                        </span>
                         <span className="text-[11.5px] font-mono text-galla-ink-soft">
                           {camp.templateType === "image" ? "Poster + Text" : "Text Only"}
                         </span>
@@ -567,8 +599,10 @@ export function OfferBroadcastModal({
                       {progress.done
                         ? progress.halted
                           ? "Broadcast Stopped Early"
-                          : "Offer Broadcast Complete"
-                        : `Sending Offers (${progress.processed}/${progress.total})...`}
+                          : campaignType === "festival"
+                            ? "Festival Greeting Broadcast Complete"
+                            : "Offer Broadcast Complete"
+                        : `Sending ${campaignType === "festival" ? "Greetings" : "Offers"} (${progress.processed}/${progress.total})...`}
                     </h4>
                   </div>
                   <span className="font-mono text-[12.5px] font-semibold text-galla-teal">
@@ -640,19 +674,107 @@ export function OfferBroadcastModal({
             </div>
           ) : (
             <>
-              {/* Compose Offer + Optional Poster */}
+              {/* Campaign Template Selector (Offer vs Festival Greeting) */}
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-[8px] border border-galla-line bg-galla-paper/50 px-3 py-2">
+                <span className="text-[11.5px] font-semibold uppercase tracking-wide text-galla-ink-soft">
+                  Message Template
+                </span>
+                <div className="inline-flex rounded-[6px] border border-galla-line bg-white p-0.5 text-[12px]">
+                  <button
+                    type="button"
+                    disabled={isSending}
+                    onClick={() => {
+                      setConfirming(false);
+                      setErrorMsg(null);
+                      setCampaignType("offer");
+                    }}
+                    className={`px-3 py-1 rounded-[4px] font-semibold transition-colors cursor-pointer ${
+                      campaignType === "offer"
+                        ? "bg-galla-teal text-white"
+                        : "text-galla-ink-soft hover:text-galla-ink"
+                    }`}
+                  >
+                    Special Offer
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isSending || whatsappOffersConfig?.supportsFestival === false}
+                    onClick={() => {
+                      setConfirming(false);
+                      setErrorMsg(null);
+                      setCampaignType("festival");
+                    }}
+                    className={`px-3 py-1 rounded-[4px] font-semibold transition-colors cursor-pointer disabled:opacity-40 ${
+                      campaignType === "festival"
+                        ? "bg-galla-teal text-white"
+                        : "text-galla-ink-soft hover:text-galla-ink"
+                    }`}
+                  >
+                    Festival Greeting
+                  </button>
+                </div>
+              </div>
+
+              {/* Compose Message + Optional Poster */}
               <div className="grid grid-cols-1 lg:grid-cols-5 gap-4">
                 <div className="lg:col-span-3 space-y-2">
+                  {campaignType === "festival" && (
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between">
+                        <label className="text-[12px] font-semibold uppercase tracking-wide text-galla-ink-soft">
+                          Festival Greeting (maps to {"{{2}}"})
+                        </label>
+                        <span className="text-[11px] font-mono text-galla-ink-soft">
+                          {cleanedFestivalGreeting.length}/120
+                        </span>
+                      </div>
+                      <input
+                        type="text"
+                        maxLength={120}
+                        disabled={!wabaConnected || isSending}
+                        value={festivalGreeting}
+                        onChange={(e) => {
+                          setConfirming(false);
+                          setFestivalGreeting(e.target.value);
+                        }}
+                        placeholder="Happy Diwali / Eid Mubarak / Merry Christmas"
+                        className="w-full rounded-[8px] border border-galla-line bg-white px-3 py-2 text-[13px] text-galla-ink placeholder:text-galla-ink-soft/50 focus:border-galla-teal focus:outline-none disabled:opacity-60"
+                      />
+                      <div className="flex flex-wrap gap-1.5">
+                        {FESTIVAL_GREETING_PRESETS.map((preset) => (
+                          <button
+                            key={preset}
+                            type="button"
+                            disabled={!wabaConnected || isSending}
+                            onClick={() => {
+                              setConfirming(false);
+                              setFestivalGreeting(preset);
+                            }}
+                            className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition cursor-pointer ${
+                              festivalGreeting === preset
+                                ? "border-galla-teal bg-galla-teal/10 text-galla-teal"
+                                : "border-galla-line bg-white text-galla-ink-soft hover:text-galla-ink"
+                            }`}
+                          >
+                            {preset}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
                   <div className="flex items-center justify-between">
                     <label className="text-[12px] font-semibold uppercase tracking-wide text-galla-ink-soft">
-                      Offer Details (maps to {"{{2}}"})
+                      {campaignType === "festival"
+                        ? "Custom Wish Message (maps to {{4}})"
+                        : "Offer Details (maps to {{2}})"}
                     </label>
                     <span className="text-[11px] font-mono text-galla-ink-soft">
                       {cleanedOffer.length}/900
                     </span>
                   </div>
                   <textarea
-                    rows={4}
+                    rows={campaignType === "festival" ? 3 : 4}
                     maxLength={900}
                     disabled={!wabaConnected || isSending}
                     value={offerText}
@@ -660,7 +782,11 @@ export function OfferBroadcastModal({
                       setConfirming(false);
                       setOfferText(e.target.value);
                     }}
-                    placeholder="20% off on Hair Spa & Keratin this weekend"
+                    placeholder={
+                      campaignType === "festival"
+                        ? "May this celebration bring brightness, positivity, and new beginnings to your life."
+                        : "20% off on Hair Spa & Keratin this weekend"
+                    }
                     className="w-full rounded-[8px] border border-galla-line bg-white p-3 text-[13.5px] text-galla-ink placeholder:text-galla-ink-soft/50 focus:border-galla-teal focus:outline-none disabled:opacity-60"
                   />
                   {hasNewlines && (
@@ -674,30 +800,55 @@ export function OfferBroadcastModal({
                     <p className="text-[10.5px] font-bold uppercase tracking-wider text-emerald-800">
                       WhatsApp Preview
                     </p>
-                    <div className="space-y-2 leading-relaxed break-words">
-                      <p>
-                        Hello <span className="font-bold">Aarav</span>,
-                        <br />
-                        We have a special offer for you:
-                      </p>
-                      <p className="font-bold">
-                        {cleanedOffer || (
-                          <span className="font-normal text-emerald-800/60 italic">
-                            your offer details...
-                          </span>
-                        )}
-                      </p>
-                      <p>
-                        Visit our salon to enjoy this offer. Thank you for choosing us!
-                      </p>
-                    </div>
+                    {campaignType === "festival" ? (
+                      <div className="space-y-2 leading-relaxed break-words">
+                        <p>
+                          Hello <span className="font-bold">Aarav</span>,
+                          <br />
+                          <span className="font-bold">
+                            {cleanedFestivalGreeting || "Happy Diwali"}
+                          </span>{" "}
+                          from <span className="font-bold">{salonName}</span>!
+                        </p>
+                        <p>
+                          {cleanedOffer || (
+                            <span className="text-emerald-800/60 italic">
+                              your festival wish message...
+                            </span>
+                          )}
+                        </p>
+                        <p>
+                          Wishing you and your loved ones happiness, peace, and wonderful moments ahead. Thank you for choosing us!
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="space-y-2 leading-relaxed break-words">
+                        <p>
+                          Hello <span className="font-bold">Aarav</span>,
+                          <br />
+                          We have a special offer for you:
+                        </p>
+                        <p className="font-bold">
+                          {cleanedOffer || (
+                            <span className="font-normal text-emerald-800/60 italic">
+                              your offer details...
+                            </span>
+                          )}
+                        </p>
+                        <p>
+                          Visit our salon to enjoy this offer. Thank you for choosing us!
+                        </p>
+                      </div>
+                    )}
                   </div>
                 </div>
 
                 {/* Optional Poster Uploader */}
                 <div className="lg:col-span-2 space-y-2">
                   <label className="block text-[12px] font-semibold uppercase tracking-wide text-galla-ink-soft">
-                    Offer Poster (Optional · ≤ 5 MB)
+                    {campaignType === "festival"
+                      ? "Festival Poster (Optional · ≤ 5 MB)"
+                      : "Offer Poster (Optional · ≤ 5 MB)"}
                   </label>
                   <input
                     ref={fileInputRef}
@@ -953,6 +1104,7 @@ export function OfferBroadcastModal({
                       !wabaConnected ||
                       isSending ||
                       isUploading ||
+                      (campaignType === "festival" && cleanedFestivalGreeting.length < 2) ||
                       cleanedOffer.length < 3 ||
                       selectedCount === 0
                     }
@@ -960,7 +1112,9 @@ export function OfferBroadcastModal({
                     className="inline-flex items-center gap-1.5 rounded-[6px] bg-galla-teal px-4 py-2 text-[13px] font-semibold text-white hover:opacity-95 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer shadow-sm"
                   >
                     <Send className="h-3.5 w-3.5" />
-                    Review &amp; Send Offer
+                    {campaignType === "festival"
+                      ? "Review & Send Greeting"
+                      : "Review & Send Offer"}
                   </button>
                 )}
               </div>

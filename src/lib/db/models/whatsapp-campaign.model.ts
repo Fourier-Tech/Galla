@@ -10,6 +10,8 @@ export interface IWhatsappFailedRecipient {
 export interface IWhatsappCampaign extends Document {
   tenantId: Types.ObjectId;
   createdBy: "owner" | "admin";
+  campaignType: "offer" | "festival";
+  festivalGreeting?: string | null;
   templateType: "text" | "image";
   templateName: string;
   offerText: string;
@@ -39,6 +41,17 @@ const WhatsappCampaignSchema = new Schema<IWhatsappCampaign>(
       type: String,
       enum: ["owner", "admin"],
       default: "owner",
+    },
+    campaignType: {
+      type: String,
+      enum: ["offer", "festival"],
+      default: "offer",
+    },
+    festivalGreeting: {
+      type: String,
+      trim: true,
+      maxlength: 120,
+      default: null,
     },
     templateType: {
       type: String,

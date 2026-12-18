@@ -441,4 +441,6 @@ export interface DashboardWhatsappOffersConfig {
   wabaConnected: boolean;
   displayPhoneNumber?: string;
   supportsImage?: boolean;
+  supportsFestival?: boolean;
+  supportsFestivalImage?: boolean;
 }
