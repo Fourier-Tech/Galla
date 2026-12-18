@@ -635,6 +635,18 @@ export const hqSaveWhatsappConfigSchema = z.object({
     .trim()
     .max(100, "Template name is too long")
     .default("salon_offer_image"),
+  festivalTextTemplateName: z
+    .string()
+    .trim()
+    .max(100, "Template name is too long")
+    .optional()
+    .default("salon_festival_greeting"),
+  festivalImageTemplateName: z
+    .string()
+    .trim()
+    .max(100, "Template name is too long")
+    .optional()
+    .default("salon_festival_poster"),
   academyRescheduleTemplateName: z
     .string()
     .trim()

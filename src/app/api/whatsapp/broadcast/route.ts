@@ -67,12 +67,17 @@ async function authorizeBroadcastTenant() {
     ok: true as const,
     tenantId: authRes.tenantId,
     tenantObjectId: authRes.tenantObjectId,
+    salonName: tenant?.name?.trim() || "Our Salon",
     role: authRes.role,
     accessToken,
     whatsappConfig: {
       phoneNumberId: wc.phoneNumberId,
       textTemplateName: wc.textTemplateName || "salon_offer_text",
       imageTemplateName: wc.imageTemplateName || "salon_offer_image",
+      festivalTextTemplateName:
+        wc.festivalTextTemplateName || "salon_festival_greeting",
+      festivalImageTemplateName:
+        wc.festivalImageTemplateName || "salon_festival_poster",
       templateLanguage: wc.templateLanguage || "en",
     },
   };
@@ -97,6 +102,8 @@ export async function GET() {
       success: true,
       campaigns: campaigns.map((c) => ({
         id: c._id.toString(),
+        campaignType: c.campaignType || "offer",
+        festivalGreeting: c.festivalGreeting || null,
         templateType: c.templateType,
         offerText: c.offerText,
         imageUrl: c.imageUrl || null,
@@ -138,13 +145,18 @@ export async function POST(req: Request) {
 
     if (data.action === "start") {
       const hasImage = Boolean(data.imageUrl);
-      const templateName = hasImage
-        ? authCtx.whatsappConfig.imageTemplateName
-        : authCtx.whatsappConfig.textTemplateName;
+      const isFestival = data.campaignType === "festival";
+      const templateName = isFestival
+        ? hasImage
+          ? authCtx.whatsappConfig.festivalImageTemplateName
+          : authCtx.whatsappConfig.festivalTextTemplateName
+        : hasImage
+          ? authCtx.whatsappConfig.imageTemplateName
+          : authCtx.whatsappConfig.textTemplateName;
 
       if (!templateName) {
         return NextResponse.json(
-          { error: `Missing ${hasImage ? "image" : "text"} offer template configuration.` },
+          { error: `Missing ${hasImage ? "image" : "text"} template configuration.` },
           { status: 400 },
         );
       }
@@ -152,7 +164,16 @@ export async function POST(req: Request) {
       const cleanedOfferText = sanitizeMetaTemplateText(data.offerText);
       if (cleanedOfferText.length < 3) {
         return NextResponse.json(
-          { error: "Offer message text is too short." },
+          { error: "Message text is too short." },
+          { status: 400 },
+        );
+      }
+      const cleanedFestivalGreeting = isFestival
+        ? sanitizeMetaTemplateText(data.festivalGreeting || "")
+        : "";
+      if (isFestival && cleanedFestivalGreeting.length < 2) {
+        return NextResponse.json(
+          { error: "Festival greeting is required." },
           { status: 400 },
         );
       }
@@ -160,6 +181,8 @@ export async function POST(req: Request) {
       const campaign = await WhatsappCampaign.create({
         tenantId: authCtx.tenantObjectId,
         createdBy: authCtx.role === "admin" ? "admin" : "owner",
+        campaignType: isFestival ? "festival" : "offer",
+        festivalGreeting: isFestival ? cleanedFestivalGreeting : null,
         templateType: hasImage ? "image" : "text",
         templateName,
         offerText: cleanedOfferText,
@@ -301,8 +324,19 @@ export async function POST(req: Request) {
             toPhoneDigits: recipient.phoneDigits,
             templateName: campaign.templateName,
             templateLanguage: authCtx.whatsappConfig.templateLanguage,
-            customerName: recipient.name,
-            offerText: campaign.offerText,
+            ...(campaign.campaignType === "festival"
+              ? {
+                  bodyParams: [
+                    recipient.name,
+                    campaign.festivalGreeting || "Warm Wishes",
+                    authCtx.salonName,
+                    campaign.offerText,
+                  ],
+                }
+              : {
+                  customerName: recipient.name,
+                  offerText: campaign.offerText,
+                }),
             imageUrl: campaign.imageUrl || undefined,
           }),
         ),

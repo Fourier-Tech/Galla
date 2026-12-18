@@ -262,7 +262,7 @@ export function CustomersTab({
               className="inline-flex items-center justify-center gap-1.5 bg-galla-surface hover:bg-galla-paper text-galla-teal border border-galla-teal/40 font-sans text-[14px] font-medium px-[13px] py-[8px] rounded-[5px] shadow-2xs transition-all cursor-pointer shrink-0"
             >
               <Megaphone className="h-4 w-4" />
-              <span>Send Offer</span>
+              <span>Send Offer / Wish</span>
             </button>
           )}
 

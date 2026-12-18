@@ -1633,6 +1633,12 @@ export async function getSalonDetailsAction(tenantId: string) {
               tenant.whatsappConfig?.textTemplateName || "salon_offer_text",
             imageTemplateName:
               tenant.whatsappConfig?.imageTemplateName || "salon_offer_image",
+            festivalTextTemplateName:
+              tenant.whatsappConfig?.festivalTextTemplateName ||
+              "salon_festival_greeting",
+            festivalImageTemplateName:
+              tenant.whatsappConfig?.festivalImageTemplateName ||
+              "salon_festival_poster",
             academyRescheduleTemplateName:
               tenant.whatsappConfig?.academyRescheduleTemplateName ||
               "academy_batch_reschedule",
@@ -4046,6 +4052,10 @@ export async function saveTenantWhatsappConfigAction(rawInput: unknown) {
       encryptedAccessToken: nextEncryptedToken,
       textTemplateName: data.textTemplateName.trim() || "salon_offer_text",
       imageTemplateName: data.imageTemplateName.trim() || "salon_offer_image",
+      festivalTextTemplateName:
+        data.festivalTextTemplateName.trim() || "salon_festival_greeting",
+      festivalImageTemplateName:
+        data.festivalImageTemplateName.trim() || "salon_festival_poster",
       academyRescheduleTemplateName:
         data.academyRescheduleTemplateName.trim() || "academy_batch_reschedule",
       academyHolidayTemplateName:
