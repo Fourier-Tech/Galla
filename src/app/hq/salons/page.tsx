@@ -1,49 +1,52 @@
 "use client";
 
-import React, { Suspense, useCallback, useEffect, useMemo, useState } from "react";
-import { useSearchParams } from "next/navigation";
+import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
 import {
-  Plus,
   Search,
   RefreshCw,
-  Loader2,
-  CheckCircle,
-  XCircle,
-  Clock,
-  SlidersHorizontal,
+  AlertTriangle,
   ExternalLink,
-  History,
+  Loader2,
   ShieldAlert,
   ShieldCheck,
-  Send,
-  AlertTriangle,
   Zap,
+  Send,
+  MoreHorizontal,
+  FileSignature,
+  Trash2,
+  UserCheck,
 } from "lucide-react";
 import {
   checkHqSessionAction,
   getSalonsAction,
   runPlanExpiryCheckAction,
   toggleTenantStatusAction,
-  type PlanType,
 } from "@/app/hq/actions";
-import { ProvisionSalonModal } from "@/components/hq/modals/provision-salon-modal";
-import { ManagePlanModal } from "@/components/hq/modals/manage-plan-modal";
-import { ImpersonateReasonModal } from "@/components/hq/modals/impersonate-reason-modal";
-import { SalonDetailsDrawer } from "@/components/hq/modals/salon-details-drawer";
-import {
-  RechargeModal,
-  type FeatureCatalogOption,
-  type PlanCatalogOption,
-} from "@/components/hq/modals/recharge-modal";
-import {
-  SalonDocumentGeneratorModal,
-  type DocumentKind,
-} from "@/components/hq/modals/salon-document-generator-modal";
-import { useUiLayer } from "@/lib/ui/layer-stack";
 import { getCalendarDaysRemaining } from "@/lib/subscriptions/recharge-calc";
+import {
+  formatWorkspaceScopeLabel,
+  workspaceModulesToMode,
+} from "@/lib/features/feature-compatibility";
+import { ImpersonateReasonModal } from "@/components/hq/modals/impersonate-reason-modal";
+import { useUiLayer } from "@/lib/ui/layer-stack";
 import { HqToast } from "@/components/hq/hq-toast";
 
-interface SalonRow {
+export type PlanType = "trial" | "active";
+
+interface PlanOption {
+  key: string;
+  name: string;
+  tenantPlanType: PlanType;
+}
+
+interface FeatureOption {
+  key: string;
+  name: string;
+}
+
+export interface ClientRow {
   _id: string;
   name: string;
   slug: string;
@@ -74,6 +77,7 @@ interface SalonRow {
   enabledModules?: { shop: boolean; academy: boolean };
   activeAddonsCount: number;
   enabledAddonKeys: string[];
+  allEnabledFeatureKeys?: string[];
   createdAt: string;
   updatedAt: string;
 }
@@ -83,8 +87,8 @@ type StatusFilter =
   | "active"
   | "trial"
   | "near_expiry"
-  | "suspended"
-  | "expired_30d";
+  | "suspended";
+type WorkspaceFilter = "all" | "shop" | "academy" | "both";
 type SortOption = "newest" | "oldest" | "expiring" | "name";
 
 function formatShortDate(iso: string | null | undefined): string {
@@ -98,15 +102,11 @@ function formatShortDate(iso: string | null | undefined): string {
   });
 }
 
-function getDaysRemaining(iso: string | null): number | null {
-  return getCalendarDaysRemaining(iso);
-}
-
-function isNearExpirySalon(status: string, planExpiresAt: string | null): boolean {
+function isNearExpiryClient(status: string, planExpiresAt: string | null): boolean {
   if (status === "suspended" || !planExpiresAt) return false;
   const expMs = new Date(planExpiresAt).getTime();
   if (Number.isNaN(expMs) || expMs <= Date.now()) return false;
-  const days = getDaysRemaining(planExpiresAt);
+  const days = getCalendarDaysRemaining(planExpiresAt);
   return days !== null && days >= 0 && days <= 10;
 }
 
@@ -114,92 +114,53 @@ function StatusBadge({
   status,
   suspendedReason,
 }: {
-  status: SalonRow["status"];
+  status: ClientRow["status"];
   suspendedReason?: string | null;
 }) {
   const map = {
     active: {
+      bg: "bg-galla-sage-soft text-galla-sage",
       label: "Active",
-      icon: CheckCircle,
-      cls: "bg-galla-sage-soft text-galla-sage",
     },
     trial: {
+      bg: "bg-galla-brass-soft text-galla-brass",
       label: "Trial",
-      icon: Clock,
-      cls: "bg-galla-brass-soft text-galla-brass",
     },
     suspended: {
-      label: suspendedReason === "plan_expired" ? "Suspended (Expired)" : "Suspended",
-      icon: XCircle,
-      cls: "bg-galla-brick-soft text-galla-brick",
+      bg: "bg-galla-brick-soft text-galla-brick",
+      label: suspendedReason === "plan_expired" ? "Expired" : "Paused",
     },
   };
-  const badge = map[status] || map.active;
-  const Icon = badge.icon;
+  const cfg = map[status] ?? map.trial;
   return (
     <span
-      className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${badge.cls}`}
+      className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${cfg.bg}`}
     >
-      <Icon className="h-3 w-3 shrink-0" />
-      {badge.label}
+      {cfg.label}
     </span>
   );
 }
 
-function PlanBadge({
-  plan,
-  planKey,
-  planName,
-}: {
-  plan: SalonRow["planType"];
-  planKey?: string;
-  planName?: string;
-}) {
-  const map = {
-    trial: "bg-galla-paper text-galla-ink-soft border border-galla-line",
-    active: "bg-galla-teal/10 text-galla-teal font-semibold",
-  };
-  const label =
-    planName ||
-    (planKey && planKey !== "active"
-      ? planKey
-      : plan === "active"
-        ? "Base Plan"
-        : "Trial");
-  return (
-    <span
-      className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] ${map[plan] || map.trial}`}
-    >
-      {label}
-    </span>
-  );
-}
-
-function SalonsDirectoryContent() {
+function ClientsDirectoryContent() {
+  const router = useRouter();
   const searchParams = useSearchParams();
-  const initialParam = (searchParams.get("filter") ||
-    searchParams.get("status") ||
-    "all") as StatusFilter;
+  const initialParam = searchParams.get("filter") || searchParams.get("status") || "all";
 
-  const [salons, setSalons] = useState<SalonRow[]>([]);
-  const [plansCatalog, setPlansCatalog] = useState<PlanCatalogOption[]>([]);
-  const [featuresCatalog, setFeaturesCatalog] = useState<FeatureCatalogOption[]>([]);
+  const [clients, setClients] = useState<ClientRow[]>([]);
+  const [plansCatalog, setPlansCatalog] = useState<PlanOption[]>([]);
+  const [featuresCatalog, setFeaturesCatalog] = useState<FeatureOption[]>([]);
   const [loading, setLoading] = useState(true);
   const [runningCron, setRunningCron] = useState(false);
-  const [docGeneratorTarget, setDocGeneratorTarget] = useState<{
-    tenantId: string;
-    docType: DocumentKind;
-    eventId?: string | null;
-  } | null>(null);
 
   const [searchQuery, setSearchQuery] = useState("");
   const [filterStatus, setFilterStatus] = useState<StatusFilter>(
-    ["all", "active", "trial", "near_expiry", "suspended", "expired_30d"].includes(
-      initialParam,
-    )
-      ? initialParam
-      : "all",
+    ["all", "active", "trial", "near_expiry", "suspended"].includes(initialParam)
+      ? (initialParam as StatusFilter)
+      : initialParam === "expired_30d"
+        ? "suspended"
+        : "all",
   );
+  const [workspaceFilter, setWorkspaceFilter] = useState<WorkspaceFilter>("all");
   const [sortBy, setSortBy] = useState<SortOption>("newest");
 
   const [toast, setToast] = useState<{
@@ -207,18 +168,20 @@ function SalonsDirectoryContent() {
     tone: "success" | "error";
   } | null>(null);
 
-  const [showProvisionModal, setShowProvisionModal] = useState(false);
-  const [editingSalon, setEditingSalon] = useState<SalonRow | null>(null);
-  const [rechargingSalon, setRechargingSalon] = useState<SalonRow | null>(null);
-  const [detailsTenantId, setDetailsTenantId] = useState<string | null>(null);
-  const [drawerRefreshKey, setDrawerRefreshKey] = useState(0);
-  const [impersonatingSalon, setImpersonatingSalon] = useState<SalonRow | null>(null);
+  const [openMenuId, setOpenMenuId] = useState<string | null>(null);
+  const menuContainerRef = useRef<HTMLDivElement | null>(null);
+
+  const [impersonatingClient, setImpersonatingClient] = useState<ClientRow | null>(null);
   const [statusDialog, setStatusDialog] = useState<{
-    salon: SalonRow;
+    client: ClientRow;
     suspend: boolean;
   } | null>(null);
   const [statusReason, setStatusReason] = useState("");
   const [statusUpdating, setStatusUpdating] = useState(false);
+
+  useUiLayer(Boolean(openMenuId), () => setOpenMenuId(null), {
+    pushHistory: false,
+  });
 
   useUiLayer(
     Boolean(statusDialog),
@@ -229,24 +192,37 @@ function SalonsDirectoryContent() {
     { disabled: statusUpdating },
   );
 
+  // Backward-compatible redirect if anything still opens `/salons?open=<id>`
   useEffect(() => {
+    const openId = searchParams.get("open");
+    if (openId) {
+      router.replace(`/salons/${openId}`);
+      return;
+    }
+
     const f = searchParams.get("filter") || searchParams.get("status");
-    if (
-      f &&
-      ["all", "active", "trial", "near_expiry", "suspended", "expired_30d"].includes(
-        f,
-      )
-    ) {
+    if (f && ["all", "active", "trial", "near_expiry", "suspended"].includes(f)) {
       setFilterStatus(f as StatusFilter);
+    } else if (f === "expired_30d") {
+      setFilterStatus("suspended");
     } else if (!f) {
       setFilterStatus("all");
     }
+  }, [searchParams, router]);
 
-    const openId = searchParams.get("open");
-    if (openId) {
-      setDetailsTenantId(openId);
-    }
-  }, [searchParams]);
+  useEffect(() => {
+    if (!openMenuId) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (
+        menuContainerRef.current &&
+        !menuContainerRef.current.contains(e.target as Node)
+      ) {
+        setOpenMenuId(null);
+      }
+    };
+    document.addEventListener("mousedown", handleOutside);
+    return () => document.removeEventListener("mousedown", handleOutside);
+  }, [openMenuId]);
 
   const handleSelectFilter = (nextFilter: StatusFilter) => {
     setFilterStatus(nextFilter);
@@ -271,7 +247,7 @@ function SalonsDirectoryContent() {
     return () => clearTimeout(t);
   }, [toast]);
 
-  const fetchSalons = useCallback(async () => {
+  const fetchClients = useCallback(async () => {
     setLoading(true);
     try {
       const res = await getSalonsAction();
@@ -280,22 +256,22 @@ function SalonsDirectoryContent() {
         return;
       }
       if (res.success && res.salons) {
-        setSalons(res.salons as SalonRow[]);
+        setClients(res.salons as ClientRow[]);
         if (res.plansCatalog) setPlansCatalog(res.plansCatalog);
         if (res.featuresCatalog) setFeaturesCatalog(res.featuresCatalog);
       } else {
-        showToast(res.error || "Failed to load salons.", "error");
+        showToast(res.error || "Failed to load clients.", "error");
       }
     } catch {
-      showToast("Network error loading salons.", "error");
+      showToast("Network error loading clients.", "error");
     } finally {
       setLoading(false);
     }
   }, [showToast]);
 
   useEffect(() => {
-    fetchSalons();
-  }, [fetchSalons]);
+    fetchClients();
+  }, [fetchClients]);
 
   useEffect(() => {
     const interval = setInterval(async () => {
@@ -315,19 +291,23 @@ function SalonsDirectoryContent() {
     () => new Map(plansCatalog.map((p) => [p.key, p.name])),
     [plansCatalog],
   );
+  const featureNameMap = useMemo(
+    () => new Map(featuresCatalog.map((f) => [f.key, f.name])),
+    [featuresCatalog],
+  );
 
   const nearExpiryCount = useMemo(
-    () => salons.filter((s) => isNearExpirySalon(s.status, s.planExpiresAt)).length,
-    [salons],
+    () => clients.filter((s) => isNearExpiryClient(s.status, s.planExpiresAt)).length,
+    [clients],
   );
 
-  const expired30dCount = useMemo(
-    () => salons.filter((s) => Boolean(s.isEligibleForHardDelete)).length,
-    [salons],
+  const pausedCount = useMemo(
+    () => clients.filter((s) => s.status === "suspended").length,
+    [clients],
   );
 
-  const filteredSalons = useMemo(() => {
-    let list = [...salons];
+  const filteredClients = useMemo(() => {
+    let list = [...clients];
 
     if (searchQuery.trim()) {
       const q = searchQuery.trim().toLowerCase();
@@ -341,11 +321,15 @@ function SalonsDirectoryContent() {
       );
     }
 
+    if (workspaceFilter !== "all") {
+      list = list.filter(
+        (s) => workspaceModulesToMode(s.enabledModules) === workspaceFilter,
+      );
+    }
+
     if (filterStatus !== "all") {
       if (filterStatus === "near_expiry") {
-        list = list.filter((s) => isNearExpirySalon(s.status, s.planExpiresAt));
-      } else if (filterStatus === "expired_30d") {
-        list = list.filter((s) => Boolean(s.isEligibleForHardDelete));
+        list = list.filter((s) => isNearExpiryClient(s.status, s.planExpiresAt));
       } else {
         list = list.filter((s) => s.status === filterStatus);
       }
@@ -374,7 +358,7 @@ function SalonsDirectoryContent() {
     }
 
     return list;
-  }, [salons, searchQuery, filterStatus, sortBy]);
+  }, [clients, searchQuery, workspaceFilter, filterStatus, sortBy]);
 
   const handleRunExpiryCheck = async () => {
     setRunningCron(true);
@@ -382,9 +366,9 @@ function SalonsDirectoryContent() {
       const res = await runPlanExpiryCheckAction();
       if (res.success && res.result) {
         showToast(
-          `Expiry check completed — ${res.result.emailsSent} email(s) dispatched, ${res.result.autoSuspended} expired salon(s) suspended.`,
+          `Expiry check finished — ${res.result.emailsSent} email(s) sent, ${res.result.autoSuspended} expired account(s) paused.`,
         );
-        fetchSalons();
+        fetchClients();
       } else {
         showToast(res.error || "Expiry check failed.", "error");
       }
@@ -401,65 +385,58 @@ function SalonsDirectoryContent() {
     setStatusUpdating(true);
     try {
       const res = await toggleTenantStatusAction(
-        statusDialog.salon._id,
+        statusDialog.client._id,
         statusDialog.suspend,
         statusReason.trim() || undefined,
       );
       if (res.success) {
         showToast(
-          `${statusDialog.salon.name} has been ${statusDialog.suspend ? "suspended" : "reactivated"}.`,
+          `${statusDialog.client.name} has been ${statusDialog.suspend ? "paused" : "reactivated"}.`,
         );
         setStatusDialog(null);
         setStatusReason("");
-        setDrawerRefreshKey((k) => k + 1);
-        fetchSalons();
+        fetchClients();
       } else {
-        showToast(res.error || "Failed to update salon status.", "error");
+        showToast(res.error || "Failed to update account status.", "error");
       }
     } catch {
-      showToast("Network error updating salon status.", "error");
+      showToast("Network error updating account status.", "error");
     } finally {
       setStatusUpdating(false);
     }
   };
 
   return (
-    <div className="p-4 sm:p-6 lg:p-8 space-y-5">
-      {/* Header */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+    <div className="p-4 sm:p-6 lg:p-8 space-y-5 max-w-7xl mx-auto">
+      {/* Header (Add Client button lives once in the global Top Bar) */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h1 className="text-[24px] font-bold text-galla-ink">Manage Salons</h1>
+          <h1 className="text-[22px] sm:text-[24px] font-bold text-galla-ink tracking-tight">
+            Clients
+          </h1>
           <p className="text-[13px] text-galla-ink-soft mt-0.5">
-            {salons.length} salon{salons.length !== 1 ? "s" : ""} registered on Galla
+            {clients.length} registered business{clients.length === 1 ? "" : "es"} — click any row to open its full workspace
           </p>
         </div>
 
-        <div className="flex items-center gap-2 flex-wrap">
+        <div className="flex items-center gap-2 self-start sm:self-auto">
           <button
             type="button"
             onClick={handleRunExpiryCheck}
             disabled={runningCron}
-            className="flex items-center gap-1.5 px-3 py-2 border border-amber-300 bg-amber-50 hover:bg-amber-100 rounded-[6px] text-[12px] font-semibold text-amber-900 transition-colors cursor-pointer disabled:opacity-40 shadow-2xs"
+            className="inline-flex items-center gap-1.5 px-3 py-2 border border-amber-300 bg-amber-50 hover:bg-amber-100 rounded-[6px] text-[12px] font-semibold text-amber-900 transition-colors cursor-pointer disabled:opacity-40"
           >
             <Send className={`h-3.5 w-3.5 ${runningCron ? "animate-spin" : ""}`} />
-            <span>{runningCron ? "Running Check..." : "Run Expiry Automation"}</span>
+            <span>{runningCron ? "Checking..." : "Run Expiry Check"}</span>
           </button>
           <button
             type="button"
-            onClick={fetchSalons}
+            onClick={fetchClients}
             disabled={loading}
-            className="flex items-center gap-1.5 px-3 py-2 border border-galla-line rounded-[6px] text-[12px] font-medium text-galla-ink-soft hover:bg-galla-paper transition-colors cursor-pointer disabled:opacity-40 bg-white"
+            aria-label="Refresh clients"
+            className="inline-flex items-center gap-1.5 px-3 py-2 border border-galla-line rounded-[6px] text-[12px] font-medium text-galla-ink-soft hover:bg-white transition-colors cursor-pointer disabled:opacity-40 bg-white"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
-            Refresh
-          </button>
-          <button
-            type="button"
-            onClick={() => setShowProvisionModal(true)}
-            className="flex items-center gap-1.5 bg-galla-teal hover:bg-galla-teal/90 text-white px-4 py-2 rounded-[6px] text-[13px] font-semibold transition-colors cursor-pointer shadow-sm"
-          >
-            <Plus className="h-4 w-4" />
-            Provision Salon
           </button>
         </div>
       </div>
@@ -468,44 +445,39 @@ function SalonsDirectoryContent() {
 
       {/* Near Expiry Alert Banner */}
       {nearExpiryCount > 0 && filterStatus !== "near_expiry" && (
-        <div className="bg-gradient-to-r from-amber-50 via-orange-50 to-amber-50 border border-amber-300 rounded-[10px] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs">
+        <div className="bg-amber-50 border border-amber-300 rounded-[10px] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <div className="h-9 w-9 rounded-full bg-amber-100 border border-amber-300 text-amber-800 flex items-center justify-center shrink-0">
-              <AlertTriangle className="h-5 w-5" />
+              <AlertTriangle className="h-4.5 w-4.5" />
             </div>
             <div>
-              <h3 className="text-[14px] font-bold text-amber-950">
-                Action Needed: {nearExpiryCount} Salon Plan
-                {nearExpiryCount !== 1 ? "s" : ""} Near Expiration
+              <h3 className="text-[13.5px] font-bold text-amber-950">
+                {nearExpiryCount} account{nearExpiryCount === 1 ? "" : "s"} expiring within 10 days
               </h3>
-              <p className="text-[12.5px] text-amber-800 mt-0.5">
-                Automated email reminders run at 10d, 3d, and 1d intervals before
-                expiration.
+              <p className="text-[12px] text-amber-800 mt-0.5">
+                Reminder emails run automatically at 10d, 3d, and 1d before expiry.
               </p>
             </div>
           </div>
           <button
             type="button"
             onClick={() => handleSelectFilter("near_expiry")}
-            className="px-3.5 py-1.5 bg-amber-700 hover:bg-amber-800 text-white text-[12px] font-bold rounded-[6px] transition-colors shrink-0 shadow-xs cursor-pointer"
+            className="px-3.5 py-1.5 bg-amber-700 hover:bg-amber-800 text-white text-[12px] font-semibold rounded-[6px] transition-colors shrink-0 cursor-pointer"
           >
-            Filter Near Expiry ({nearExpiryCount})
+            Show Expiring ({nearExpiryCount})
           </button>
         </div>
       )}
 
-      {/* Search, Sort & Filter Bar */}
+      {/* Search, Workspace & Status Filter Bar */}
       <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
         <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
           {[
-            { id: "all" as const, label: `All (${salons.length})` },
-            { id: "near_expiry" as const, label: `Near Expiry (${nearExpiryCount})` },
+            { id: "all" as const, label: `All (${clients.length})` },
+            { id: "near_expiry" as const, label: `Expiring Soon (${nearExpiryCount})` },
             { id: "active" as const, label: "Active" },
-            { id: "trial" as const, label: "Trial" },
-            { id: "suspended" as const, label: "Suspended" },
-            ...(expired30dCount > 0
-              ? [{ id: "expired_30d" as const, label: `Expired 30d+ (${expired30dCount})` }]
-              : []),
+            { id: "trial" as const, label: "Trials" },
+            { id: "suspended" as const, label: `Paused (${pausedCount})` },
           ].map((tab) => {
             const active = filterStatus === tab.id;
             return (
@@ -516,8 +488,8 @@ function SalonsDirectoryContent() {
                 className={`px-3 py-1.5 rounded-[6px] text-[12.5px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
                   active
                     ? tab.id === "near_expiry"
-                      ? "bg-amber-700 text-white font-semibold shadow-xs"
-                      : "bg-galla-ink text-white font-semibold shadow-xs"
+                      ? "bg-amber-700 text-white font-semibold"
+                      : "bg-galla-ink text-white font-semibold"
                     : "bg-white text-galla-ink-soft hover:bg-galla-paper border border-galla-line"
                 }`}
               >
@@ -528,17 +500,29 @@ function SalonsDirectoryContent() {
         </div>
 
         <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap">
-          <div className="relative flex-1 sm:w-64">
+          <div className="relative flex-1 sm:w-56">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-galla-ink-soft" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search name, code, email, phone..."
+              placeholder="Filter list..."
               className="w-full rounded-[6px] border border-galla-line bg-white pl-8 pr-3 py-1.5 text-[12.5px] text-galla-ink placeholder:text-galla-ink-soft/60 focus:border-galla-teal focus:outline-none"
             />
           </div>
           <select
+            aria-label="Filter by workspace"
+            value={workspaceFilter}
+            onChange={(e) => setWorkspaceFilter(e.target.value as WorkspaceFilter)}
+            className="rounded-[6px] border border-galla-line bg-white px-2.5 py-1.5 text-[12.5px] font-medium text-galla-ink focus:border-galla-teal focus:outline-none"
+          >
+            <option value="all">All Workspaces</option>
+            <option value="shop">Salon Shop</option>
+            <option value="academy">Academy Only</option>
+            <option value="both">Shop + Academy</option>
+          </select>
+          <select
+            aria-label="Sort clients"
             value={sortBy}
             onChange={(e) => setSortBy(e.target.value as SortOption)}
             className="rounded-[6px] border border-galla-line bg-white px-2.5 py-1.5 text-[12.5px] font-medium text-galla-ink focus:border-galla-teal focus:outline-none"
@@ -551,173 +535,211 @@ function SalonsDirectoryContent() {
         </div>
       </div>
 
-      {/* Content */}
+      {/* Table / Cards */}
       {loading ? (
         <div className="flex items-center justify-center rounded-[10px] border border-galla-line bg-white py-20 text-[13px] text-galla-ink-soft gap-2">
           <Loader2 className="h-4 w-4 animate-spin" />
-          Loading salons...
+          Loading clients...
         </div>
-      ) : filteredSalons.length === 0 ? (
+      ) : filteredClients.length === 0 ? (
         <div className="rounded-[10px] border border-galla-line bg-white p-12 text-center text-[13px] text-galla-ink-soft">
-          No salons match the current filter.
+          No clients match the current filter.
         </div>
       ) : (
         <>
-          {/* Desktop Table */}
-          <div className="hidden lg:block overflow-hidden rounded-[10px] border border-galla-line bg-white shadow-2xs">
+          {/* Clean 5-Column Desktop Table */}
+          <div className="hidden lg:block overflow-visible rounded-[10px] border border-galla-line bg-white">
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="border-b border-galla-line bg-galla-paper/60 text-[11px] font-semibold uppercase tracking-wider text-galla-ink-soft">
-                  <th className="px-4 py-3">Salon &amp; Owner</th>
-                  <th className="px-4 py-3">Registered</th>
-                  <th className="px-4 py-3">Plan &amp; Add-Ons</th>
+                  <th className="px-4 py-3">Client &amp; Contact</th>
+                  <th className="px-4 py-3">Plan &amp; Renewal</th>
+                  <th className="px-4 py-3">Enabled Add-Ons</th>
                   <th className="px-4 py-3">Status</th>
                   <th className="px-4 py-3 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-galla-line text-[13px]">
-                {filteredSalons.map((salon) => {
-                  const daysLeft = getDaysRemaining(salon.planExpiresAt);
-                  const isNearExpiry = isNearExpirySalon(salon.status, salon.planExpiresAt);
+                {filteredClients.map((client) => {
+                  const daysLeft = getCalendarDaysRemaining(client.planExpiresAt);
+                  const isNearExpiry = isNearExpiryClient(
+                    client.status,
+                    client.planExpiresAt,
+                  );
+                  const featureList = client.allEnabledFeatureKeys || client.enabledAddonKeys || [];
+                  const menuOpen = openMenuId === client._id;
 
                   return (
                     <tr
-                      key={salon._id}
-                      className="hover:bg-galla-paper/40 transition-colors"
+                      key={client._id}
+                      onClick={() => router.push(`/salons/${client._id}`)}
+                      className="hover:bg-galla-paper/50 transition-colors cursor-pointer"
                     >
                       <td className="px-4 py-3.5">
-                        <div className="flex items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() => setDetailsTenantId(salon._id)}
-                            className="font-semibold text-galla-ink hover:text-galla-teal text-left cursor-pointer"
-                          >
-                            {salon.name}
-                          </button>
-                          {salon.tenantCode && (
-                            <span className="rounded-[4px] bg-galla-paper border border-galla-line px-1.5 py-0.5 font-mono text-[11px] font-semibold text-galla-ink-soft">
-                              {salon.tenantCode}
-                            </span>
-                          )}
-                          {salon.enabledModules?.academy && (
-                            <span className="rounded-[4px] bg-galla-teal-soft border border-galla-teal/20 px-1.5 py-0.5 text-[10px] font-semibold text-galla-teal">
-                              {salon.enabledModules.shop ? "Shop + Academy" : "Academy Only"}
-                            </span>
-                          )}
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="font-semibold text-galla-ink">
+                            {client.name}
+                          </span>
+                          <span className="rounded bg-galla-teal-soft border border-galla-teal/20 px-1.5 py-0.2 text-[10.5px] font-semibold text-galla-teal">
+                            {formatWorkspaceScopeLabel(client.enabledModules)}
+                          </span>
                         </div>
                         <p className="text-[12px] text-galla-ink-soft mt-0.5">
-                          {salon.ownerEmail || "No owner email"}
-                          {salon.phone ? ` • ${salon.phone}` : ""}
+                          {client.ownerEmail || "No email"}
+                          {client.phone ? ` · ${client.phone}` : ""}
+                          {client.tenantCode ? (
+                            <span className="ml-1.5 font-mono text-[11px] text-galla-ink-soft/80">
+                              ({client.tenantCode})
+                            </span>
+                          ) : null}
                         </p>
                       </td>
 
-                      <td className="px-4 py-3.5 text-[12px] text-galla-ink-soft whitespace-nowrap">
-                        {formatShortDate(salon.createdAt)}
-                      </td>
-
-                      <td className="px-4 py-3.5 text-[12px]">
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          <PlanBadge
-                            plan={salon.planType}
-                            planKey={salon.planKey}
-                            planName={planNameMap.get(salon.planKey)}
-                          />
-                          {salon.activeAddonsCount > 0 && (
-                            <span className="rounded-full bg-galla-sage-soft px-2 py-0.5 text-[10.5px] font-semibold text-galla-sage">
-                              +{salon.activeAddonsCount} add-on
-                              {salon.activeAddonsCount === 1 ? "" : "s"}
-                            </span>
-                          )}
+                      <td className="px-4 py-3.5">
+                        <div className="font-medium text-galla-ink">
+                          {planNameMap.get(client.planKey) ||
+                            client.planName ||
+                            (client.planType === "trial" ? "Free Trial" : "Paid Plan")}
+                        </div>
+                        <div className="flex items-center gap-1.5 mt-0.5 text-[12px] text-galla-ink-soft">
+                          <span>Expires {formatShortDate(client.planExpiresAt)}</span>
                           {isNearExpiry && (
-                            <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10.5px] font-semibold text-amber-800">
-                              {daysLeft === 0 ? "Expires today" : `${daysLeft}d left`}
+                            <span className="rounded bg-amber-100 px-1.5 py-0.2 text-[10px] font-semibold text-amber-800">
+                              {daysLeft === 0 ? "Today" : `${daysLeft}d left`}
                             </span>
                           )}
                         </div>
-                        <p className="text-galla-ink-soft mt-1">
-                          {formatShortDate(salon.planExpiresAt)}
-                        </p>
-                        {salon.pendingPlan && (
-                          <p className="mt-1 inline-flex items-center gap-1 rounded bg-galla-teal-soft px-1.5 py-0.5 text-[10.5px] font-semibold text-galla-teal">
-                            Next: {salon.pendingPlan.planName} ({formatShortDate(salon.pendingPlan.startsAt)} →{" "}
-                            {formatShortDate(salon.pendingPlan.expiresAt)})
+                        {client.pendingPlan && (
+                          <p className="text-[11px] font-medium text-galla-teal mt-0.5">
+                            Queued: {client.pendingPlan.planName}
                           </p>
                         )}
                       </td>
 
                       <td className="px-4 py-3.5">
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          <StatusBadge
-                            status={salon.status}
-                            suspendedReason={salon.suspendedReason}
-                          />
-                          {salon.isEligibleForHardDelete && (
-                            <span className="rounded bg-red-100 px-1.5 py-0.5 text-[10px] font-semibold text-red-800">
-                              30d+ Expired
-                            </span>
-                          )}
-                        </div>
+                        {featureList.length === 0 ? (
+                          <span className="text-[12px] text-galla-ink-soft">
+                            Base plan only
+                          </span>
+                        ) : (
+                          <div className="flex flex-wrap gap-1">
+                            {featureList.map((k) => (
+                              <span
+                                key={k}
+                                className="rounded-full bg-galla-sage-soft px-2 py-0.5 text-[11px] font-medium text-galla-sage"
+                              >
+                                {featureNameMap.get(k) || k}
+                              </span>
+                            ))}
+                          </div>
+                        )}
                       </td>
 
                       <td className="px-4 py-3.5">
-                        <div className="flex items-center justify-end gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => setRechargingSalon(salon)}
-                            className="inline-flex items-center gap-1 rounded-[6px] bg-galla-teal px-2.5 py-1.5 text-[12px] font-semibold text-white hover:bg-galla-teal/90 cursor-pointer"
+                        <StatusBadge
+                          status={client.status}
+                          suspendedReason={client.suspendedReason}
+                        />
+                      </td>
+
+                      <td
+                        className="px-4 py-3.5 text-right"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <div className="inline-flex items-center justify-end gap-1.5 relative">
+                          <Link
+                            href={`/salons/${client._id}/renew`}
+                            className="inline-flex items-center gap-1 rounded-[6px] bg-galla-teal hover:bg-galla-teal/90 text-white px-2.5 py-1.5 text-[11.5px] font-semibold"
                           >
-                            <Zap className="h-3.5 w-3.5" />
-                            Recharge
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setDetailsTenantId(salon._id)}
-                            className="inline-flex items-center gap-1 rounded-[6px] border border-galla-line bg-white px-2.5 py-1.5 text-[12px] font-medium text-galla-ink hover:bg-galla-paper cursor-pointer"
+                            <Zap className="h-3 w-3" />
+                            <span>Renew</span>
+                          </Link>
+
+                          <div
+                            className="relative"
+                            ref={menuOpen ? menuContainerRef : undefined}
                           >
-                            <History className="h-3.5 w-3.5 text-galla-teal" />
-                            Details
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setEditingSalon(salon)}
-                            title="Edit Profile & PINs"
-                            className="inline-flex items-center gap-1 rounded-[6px] border border-galla-line bg-white px-2.5 py-1.5 text-[12px] font-medium text-galla-ink hover:bg-galla-paper cursor-pointer"
-                          >
-                            <SlidersHorizontal className="h-3.5 w-3.5 text-galla-ink-soft" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setImpersonatingSalon(salon)}
-                            title="Login as Shop (Support)"
-                            className="inline-flex items-center gap-1 rounded-[6px] border border-galla-line bg-white px-2.5 py-1.5 text-[12px] font-medium text-galla-ink hover:bg-galla-paper cursor-pointer"
-                          >
-                            <ExternalLink className="h-3.5 w-3.5 text-galla-ink-soft" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setStatusDialog({
-                                salon,
-                                suspend: salon.status !== "suspended",
-                              })
-                            }
-                            title={
-                              salon.status === "suspended"
-                                ? "Reactivate Salon"
-                                : "Suspend Salon"
-                            }
-                            className={`inline-flex items-center gap-1 rounded-[6px] px-2.5 py-1.5 text-[12px] font-semibold cursor-pointer ${
-                              salon.status === "suspended"
-                                ? "bg-galla-sage text-white hover:bg-galla-sage/90"
-                                : "border border-galla-brick/30 bg-galla-brick-soft text-galla-brick hover:bg-galla-brick/15"
-                            }`}
-                          >
-                            {salon.status === "suspended" ? (
-                              <ShieldCheck className="h-3.5 w-3.5" />
-                            ) : (
-                              <ShieldAlert className="h-3.5 w-3.5" />
+                            <button
+                              type="button"
+                              aria-label={`More actions for ${client.name}`}
+                              onClick={() =>
+                                setOpenMenuId(menuOpen ? null : client._id)
+                              }
+                              className="inline-flex items-center justify-center rounded-[6px] border border-galla-line bg-white hover:bg-galla-paper p-1.5 text-galla-ink-soft hover:text-galla-ink cursor-pointer"
+                            >
+                              <MoreHorizontal className="h-4 w-4" />
+                            </button>
+
+                            {menuOpen && (
+                              <div className="absolute right-0 mt-1 w-48 rounded-[8px] border border-galla-line bg-white py-1 shadow-lg z-30 text-left">
+                                <Link
+                                  href={`/salons/${client._id}`}
+                                  onClick={() => setOpenMenuId(null)}
+                                  className="flex items-center gap-2 px-3 py-2 text-[12.5px] text-galla-ink hover:bg-galla-paper"
+                                >
+                                  <UserCheck className="h-3.5 w-3.5 text-galla-teal" />
+                                  Open Profile
+                                </Link>
+                                <Link
+                                  href={`/salons/${client._id}/documents`}
+                                  onClick={() => setOpenMenuId(null)}
+                                  className="flex items-center gap-2 px-3 py-2 text-[12.5px] text-galla-ink hover:bg-galla-paper"
+                                >
+                                  <FileSignature className="h-3.5 w-3.5 text-galla-teal" />
+                                  Bills &amp; Agreement
+                                </Link>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setOpenMenuId(null);
+                                    setImpersonatingClient(client);
+                                  }}
+                                  className="w-full flex items-center gap-2 px-3 py-2 text-[12.5px] text-galla-ink hover:bg-galla-paper cursor-pointer"
+                                >
+                                  <ExternalLink className="h-3.5 w-3.5 text-galla-ink-soft" />
+                                  Support Access
+                                </button>
+                                <div className="my-1 border-t border-galla-line" />
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setOpenMenuId(null);
+                                    setStatusDialog({
+                                      client,
+                                      suspend: client.status !== "suspended",
+                                    });
+                                  }}
+                                  className={`w-full flex items-center gap-2 px-3 py-2 text-[12.5px] font-medium cursor-pointer ${
+                                    client.status === "suspended"
+                                      ? "text-galla-sage hover:bg-galla-sage-soft/50"
+                                      : "text-galla-brick hover:bg-galla-brick-soft/50"
+                                  }`}
+                                >
+                                  {client.status === "suspended" ? (
+                                    <>
+                                      <ShieldCheck className="h-3.5 w-3.5" />
+                                      Reactivate Account
+                                    </>
+                                  ) : (
+                                    <>
+                                      <ShieldAlert className="h-3.5 w-3.5" />
+                                      Pause Account
+                                    </>
+                                  )}
+                                </button>
+                                {client.status === "suspended" && (
+                                  <Link
+                                    href={`/salons/${client._id}?action=delete`}
+                                    onClick={() => setOpenMenuId(null)}
+                                    className="flex items-center gap-2 px-3 py-2 text-[12.5px] font-medium text-red-600 hover:bg-red-50"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                    Delete Client Data
+                                  </Link>
+                                )}
+                              </div>
                             )}
-                          </button>
+                          </div>
                         </div>
                       </td>
                     </tr>
@@ -727,230 +749,83 @@ function SalonsDirectoryContent() {
             </table>
           </div>
 
-          {/* Mobile & Tablet Card Grid */}
-          <div className="grid grid-cols-1 gap-3 lg:hidden sm:grid-cols-2">
-            {filteredSalons.map((salon) => {
-              const daysLeft = getDaysRemaining(salon.planExpiresAt);
-              const isNearExpiry = isNearExpirySalon(salon.status, salon.planExpiresAt);
-
+          {/* Mobile Cards */}
+          <div className="space-y-3 lg:hidden">
+            {filteredClients.map((client) => {
+              const daysLeft = getCalendarDaysRemaining(client.planExpiresAt);
+              const isNearExpiry = isNearExpiryClient(
+                client.status,
+                client.planExpiresAt,
+              );
               return (
-              <div
-                key={salon._id}
-                className="rounded-[10px] border border-galla-line bg-white p-4 shadow-2xs space-y-3"
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <button
-                      type="button"
-                      onClick={() => setDetailsTenantId(salon._id)}
-                      className="text-[15px] font-bold text-galla-ink hover:text-galla-teal truncate block text-left"
-                    >
-                      {salon.name}
-                    </button>
-                    <p className="text-[12px] text-galla-ink-soft mt-0.5 truncate">
-                      <span className="font-mono font-semibold">
-                        {salon.tenantCode || "NO-CODE"}
-                      </span>{" "}
-                      • {salon.ownerEmail || "—"}
-                    </p>
-                  </div>
-                  <StatusBadge
-                    status={salon.status}
-                    suspendedReason={salon.suspendedReason}
-                  />
-                </div>
-
-                <div className="grid grid-cols-2 gap-2 rounded-[6px] bg-galla-paper p-2.5 text-[12px]">
-                  <div>
-                    <p className="text-galla-ink-soft text-[11px]">Registered</p>
-                    <p className="font-semibold text-galla-ink">
-                      {formatShortDate(salon.createdAt)}
-                    </p>
-                  </div>
-                  <div>
-                    <p className="text-galla-ink-soft text-[11px]">Plan &amp; Expiry</p>
-                    <p className="font-semibold text-galla-ink">
-                      {planNameMap.get(salon.planKey) ||
-                        (salon.planKey === "active" ? "Base Plan" : salon.planKey || salon.planType)}{" "}
-                      • {formatShortDate(salon.planExpiresAt)}
-                    </p>
-                    {(isNearExpiry || salon.activeAddonsCount > 0) && (
-                      <div className="flex flex-wrap gap-1 mt-1">
-                        {isNearExpiry && (
-                          <span className="rounded bg-amber-100 px-1.5 py-0.2 text-[10px] font-semibold text-amber-800">
-                            {daysLeft === 0 ? "Expires today" : `${daysLeft}d left`}
-                          </span>
-                        )}
-                        {salon.activeAddonsCount > 0 && (
-                          <span className="rounded bg-galla-sage-soft px-1.5 py-0.2 text-[10px] font-semibold text-galla-sage">
-                            +{salon.activeAddonsCount} add-on{salon.activeAddonsCount === 1 ? "" : "s"}
-                          </span>
-                        )}
-                      </div>
-                    )}
-                    {salon.pendingPlan && (
-                      <p className="mt-1 text-[10.5px] font-semibold text-galla-teal">
-                        Next: {salon.pendingPlan.planName} ({formatShortDate(salon.pendingPlan.startsAt)} →{" "}
-                        {formatShortDate(salon.pendingPlan.expiresAt)})
+                <div
+                  key={client._id}
+                  onClick={() => router.push(`/salons/${client._id}`)}
+                  className="rounded-[10px] border border-galla-line bg-white p-4 space-y-3 cursor-pointer"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="font-bold text-[15px] text-galla-ink truncate">
+                        {client.name}
                       </p>
-                    )}
+                      <p className="text-[11.5px] font-medium text-galla-teal mt-0.5">
+                        {formatWorkspaceScopeLabel(client.enabledModules)}
+                      </p>
+                      <p className="text-[12px] text-galla-ink-soft mt-0.5 truncate">
+                        {client.ownerEmail || client.phone || "—"}
+                      </p>
+                    </div>
+                    <StatusBadge
+                      status={client.status}
+                      suspendedReason={client.suspendedReason}
+                    />
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 rounded-[6px] bg-galla-paper px-3 py-2 text-[12px]">
+                    <span className="font-medium text-galla-ink">
+                      {planNameMap.get(client.planKey) || client.planName || client.planKey}
+                    </span>
+                    <span className="text-galla-ink-soft">
+                      {formatShortDate(client.planExpiresAt)}
+                      {isNearExpiry && (
+                        <span className="ml-1.5 rounded bg-amber-100 px-1.5 py-0.2 text-[10px] font-semibold text-amber-800">
+                          {daysLeft === 0 ? "Today" : `${daysLeft}d`}
+                        </span>
+                      )}
+                    </span>
+                  </div>
+
+                  <div
+                    className="flex gap-2"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <Link
+                      href={`/salons/${client._id}/renew`}
+                      className="flex-1 inline-flex items-center justify-center gap-1 rounded-[6px] bg-galla-teal px-3 py-2 text-[12px] font-semibold text-white"
+                    >
+                      <Zap className="h-3.5 w-3.5" />
+                      Renew
+                    </Link>
+                    <Link
+                      href={`/salons/${client._id}`}
+                      className="flex-1 inline-flex items-center justify-center rounded-[6px] border border-galla-line px-3 py-2 text-[12px] font-semibold text-galla-ink"
+                    >
+                      Open Profile
+                    </Link>
                   </div>
                 </div>
-
-                <div className="flex gap-1.5 pt-0.5">
-                  <button
-                    type="button"
-                    onClick={() => setRechargingSalon(salon)}
-                    className="flex-1 inline-flex items-center justify-center gap-1 rounded-[6px] bg-galla-teal px-2.5 py-2 text-[12px] font-semibold text-white cursor-pointer"
-                  >
-                    <Zap className="h-3.5 w-3.5" />
-                    Recharge
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setDetailsTenantId(salon._id)}
-                    className="flex-1 inline-flex items-center justify-center gap-1 rounded-[6px] border border-galla-line px-2.5 py-2 text-[12px] font-semibold text-galla-ink cursor-pointer"
-                  >
-                    <History className="h-3.5 w-3.5 text-galla-teal" />
-                    Details
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setEditingSalon(salon)}
-                    aria-label="Edit Profile & PINs"
-                    className="inline-flex items-center justify-center rounded-[6px] border border-galla-line px-2.5 py-2 text-[12px] font-semibold text-galla-ink cursor-pointer"
-                  >
-                    <SlidersHorizontal className="h-3.5 w-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setImpersonatingSalon(salon)}
-                    className="inline-flex items-center justify-center rounded-[6px] border border-galla-line px-2.5 py-2 text-[12px] font-semibold text-galla-ink cursor-pointer"
-                    aria-label="Support Access"
-                  >
-                    <ExternalLink className="h-3.5 w-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setStatusDialog({
-                        salon,
-                        suspend: salon.status !== "suspended",
-                      })
-                    }
-                    aria-label={salon.status === "suspended" ? "Reactivate Salon" : "Suspend Salon"}
-                    className={`inline-flex items-center justify-center rounded-[6px] px-2.5 py-2 text-[12px] font-semibold cursor-pointer ${
-                      salon.status === "suspended"
-                        ? "bg-galla-sage text-white"
-                        : "border border-galla-brick/30 bg-galla-brick-soft text-galla-brick"
-                    }`}
-                  >
-                    {salon.status === "suspended" ? (
-                      <ShieldCheck className="h-3.5 w-3.5" />
-                    ) : (
-                      <ShieldAlert className="h-3.5 w-3.5" />
-                    )}
-                  </button>
-                </div>
-              </div>
               );
             })}
           </div>
         </>
       )}
 
-      {/* Modals & Drawers */}
-      <ProvisionSalonModal
-        isOpen={showProvisionModal}
-        plansCatalog={plansCatalog}
-        featuresCatalog={featuresCatalog}
-        existingSalons={salons}
-        onClose={() => {
-          setShowProvisionModal(false);
-          fetchSalons();
-        }}
-        onSuccess={(msg, tone) => {
-          showToast(msg, tone || "success");
-          fetchSalons();
-        }}
-        onGenerateDocument={(tenantId, docType, eventId) =>
-          setDocGeneratorTarget({ tenantId, docType, eventId })
-        }
-      />
-
-      {editingSalon && (
-        <ManagePlanModal
-          salon={editingSalon}
-          onClose={() => setEditingSalon(null)}
-          onSaved={(msg) => {
-            showToast(msg, "success");
-            setDrawerRefreshKey((k) => k + 1);
-            fetchSalons();
-          }}
-        />
-      )}
-
-      <RechargeModal
-        isOpen={Boolean(rechargingSalon)}
-        salon={rechargingSalon}
-        plansCatalog={plansCatalog}
-        featuresCatalog={featuresCatalog}
-        onClose={() => setRechargingSalon(null)}
-        onSuccess={(msg) => {
-          showToast(msg, "success");
-          setDrawerRefreshKey((k) => k + 1);
-          fetchSalons();
-        }}
-        onGenerateDocument={(tenantId, docType, eventId) =>
-          setDocGeneratorTarget({ tenantId, docType, eventId })
-        }
-      />
-
+      {/* Small Action Dialogs Only */}
       <ImpersonateReasonModal
-        isOpen={Boolean(impersonatingSalon)}
-        salon={impersonatingSalon}
-        onClose={() => setImpersonatingSalon(null)}
+        isOpen={Boolean(impersonatingClient)}
+        salon={impersonatingClient}
+        onClose={() => setImpersonatingClient(null)}
         onSuccess={(msg) => showToast(msg, "success")}
-      />
-
-      <SalonDetailsDrawer
-        tenantId={detailsTenantId}
-        refreshKey={drawerRefreshKey}
-        onClose={() => setDetailsTenantId(null)}
-        onRecharge={(id) => {
-          const found = salons.find((s) => s._id === id);
-          if (found) setRechargingSalon(found);
-        }}
-        onManagePlan={(id) => {
-          const found = salons.find((s) => s._id === id);
-          if (found) setEditingSalon(found);
-        }}
-        onImpersonate={(id) => {
-          const found = salons.find((s) => s._id === id);
-          if (found) setImpersonatingSalon(found);
-        }}
-        onToggleStatus={(id, suspend) => {
-          const found = salons.find((s) => s._id === id);
-          if (found) setStatusDialog({ salon: found, suspend });
-        }}
-        onGenerateDocument={(tenantId, docType, eventId) =>
-          setDocGeneratorTarget({ tenantId, docType, eventId })
-        }
-        onToast={showToast}
-        onMutated={fetchSalons}
-      />
-
-      <SalonDocumentGeneratorModal
-        isOpen={Boolean(docGeneratorTarget)}
-        tenantId={docGeneratorTarget?.tenantId || null}
-        initialDocType={docGeneratorTarget?.docType}
-        initialEventId={docGeneratorTarget?.eventId}
-        onClose={() => setDocGeneratorTarget(null)}
-        onSaved={() => {
-          setDrawerRefreshKey((k) => k + 1);
-          fetchSalons();
-        }}
-        onToast={showToast}
       />
 
       {statusDialog && (
@@ -961,7 +836,7 @@ function SalonsDirectoryContent() {
               setStatusReason("");
             }
           }}
-          className="fixed inset-0 z-[60] flex items-center justify-center bg-galla-ink/50 p-4 backdrop-blur-xs"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-galla-ink/50 p-4 backdrop-blur-xs"
         >
           <div
             onClick={(e) => e.stopPropagation()}
@@ -969,13 +844,13 @@ function SalonsDirectoryContent() {
           >
             <h2 className="text-[17px] font-bold text-galla-ink">
               {statusDialog.suspend
-                ? "Suspend Salon Access?"
-                : "Reactivate Salon Access?"}
+                ? "Pause Client Access?"
+                : "Reactivate Client Access?"}
             </h2>
             <p className="text-[12.5px] text-galla-ink-soft leading-relaxed">
               {statusDialog.suspend
-                ? `Suspending ${statusDialog.salon.name} immediately ends active sessions and blocks counter sign-in.`
-                : `Reactivating ${statusDialog.salon.name} restores salon login and dashboard access.`}
+                ? `Pausing ${statusDialog.client.name} ends active counter/academy sessions immediately.`
+                : `Reactivating ${statusDialog.client.name} restores account login immediately.`}
             </p>
             <form onSubmit={handleConfirmToggleStatus} className="space-y-3">
               <div>
@@ -989,8 +864,8 @@ function SalonsDirectoryContent() {
                   onChange={(e) => setStatusReason(e.target.value)}
                   placeholder={
                     statusDialog.suspend
-                      ? "e.g. Unpaid renewal / Owner requested pause"
-                      : "e.g. Renewal payment confirmed"
+                      ? "e.g. Pending renewal / Owner request"
+                      : "e.g. Payment received"
                   }
                   className="w-full rounded-[6px] border border-galla-line bg-galla-paper px-3 py-2 text-[13.5px] text-galla-ink focus:border-galla-teal focus:outline-none"
                 />
@@ -1016,7 +891,7 @@ function SalonsDirectoryContent() {
                   }`}
                 >
                   {statusUpdating && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                  {statusDialog.suspend ? "Confirm Suspend" : "Confirm Reactivate"}
+                  {statusDialog.suspend ? "Confirm Pause" : "Confirm Reactivate"}
                 </button>
               </div>
             </form>
@@ -1027,16 +902,16 @@ function SalonsDirectoryContent() {
   );
 }
 
-export default function HqSalonsPage() {
+export default function HqClientsPage() {
   return (
     <Suspense
       fallback={
         <div className="flex items-center justify-center py-20 text-[13px] text-galla-ink-soft">
-          Loading salons...
+          Loading clients...
         </div>
       }
     >
-      <SalonsDirectoryContent />
+      <ClientsDirectoryContent />
     </Suspense>
   );
 }

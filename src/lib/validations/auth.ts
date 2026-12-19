@@ -607,7 +607,15 @@ export const hqSaveDocumentMetaSchema = z.object({
     salonGstin: z.string().trim().toUpperCase().max(20).optional().default(""),
     effectiveDate: z.string().trim().max(20).optional().default(""),
     planName: z.string().trim().max(120).optional().default(""),
+    planIncludedSummary: z.string().trim().max(600).optional().default(""),
     addonsSummary: z.string().trim().max(400).optional().default(""),
+    enabledModules: z
+      .object({
+        shop: z.boolean(),
+        academy: z.boolean(),
+      })
+      .nullable()
+      .optional(),
     periodStart: z.string().trim().max(20).optional().default(""),
     periodEnd: z.string().trim().max(20).optional().default(""),
     amountInr: z.number().min(0).max(10_000_000).nullable().optional(),

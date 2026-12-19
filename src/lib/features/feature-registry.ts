@@ -112,18 +112,26 @@ export async function ensureCatalogSeeded(): Promise<void> {
             {
               $setOnInsert: {
                 key: WHATSAPP_OFFERS_FEATURE_KEY,
-                name: "WhatsApp Offer Broadcasts",
+                name: "WhatsApp API & Broadcasts",
                 description:
-                  "Owner-only promo & poster broadcasts from Customers tab via each salon's own Meta WhatsApp Business account (client pays Meta per delivered msg).",
+                  "Meta WhatsApp Business API broadcasts, festival greetings & Academy student class alerts via client's own WABA (client pays Meta per delivered msg).",
                 category: "automation",
                 accessType: "paid_addon",
                 defaultAddonPriceInr: 1000,
                 billingCycle: "yearly",
                 rolloutStage: "live",
+                supportedModules: { shop: true, academy: true },
                 sortOrder: 10,
               },
             },
             { upsert: true },
+          ).catch(() => {}),
+          FeatureCatalog.updateOne(
+            {
+              key: WHATSAPP_OFFERS_FEATURE_KEY,
+              "supportedModules.academy": { $ne: true },
+            },
+            { $set: { supportedModules: { shop: true, academy: true } } },
           ).catch(() => {}),
           FeatureCatalog.updateOne(
             { key: DIGITAL_BILLS_REVIEWS_FEATURE_KEY },
@@ -132,16 +140,24 @@ export async function ensureCatalogSeeded(): Promise<void> {
                 key: DIGITAL_BILLS_REVIEWS_FEATURE_KEY,
                 name: "Digital Client Bills & Google Reviews",
                 description:
-                  "Live tokenized customer receipts via WhatsApp across all order stages alongside completed-order Google Review requests.",
+                  "Shop-only: live tokenized customer receipts via WhatsApp across all order stages alongside completed-order Google Review requests.",
                 category: "automation",
                 accessType: "paid_addon",
                 defaultAddonPriceInr: 0,
                 billingCycle: "yearly",
                 rolloutStage: "live",
+                supportedModules: { shop: true, academy: false },
                 sortOrder: 20,
               },
             },
             { upsert: true },
+          ).catch(() => {}),
+          FeatureCatalog.updateOne(
+            {
+              key: DIGITAL_BILLS_REVIEWS_FEATURE_KEY,
+              "supportedModules.academy": { $ne: false },
+            },
+            { $set: { supportedModules: { shop: true, academy: false } } },
           ).catch(() => {}),
         ]);
         catalogChecked = true;

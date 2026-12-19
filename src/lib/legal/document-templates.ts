@@ -1,4 +1,9 @@
 import type { ProviderLegalEntityConfig } from "@/lib/legal/policies";
+import {
+  buildDefaultPlanInclusions,
+  formatWorkspaceScopeLabel,
+  normalizeWorkspaceModules,
+} from "@/lib/features/feature-compatibility";
 
 export interface ClientDocumentInput {
   salonName: string;
@@ -14,14 +19,72 @@ export interface CommercialDocumentInput {
   docRef: string;
   effectiveDate: string;
   agreementRef?: string;
+  eventAction?: string;
   planName: string;
+  planIncludedSummary?: string;
   addonsSummary: string;
+  enabledModules?: { shop: boolean; academy: boolean };
   periodStart: string;
   periodEnd: string;
   amountInr: number;
   paymentModeLabel: string;
   transactionRef: string;
   paymentDate: string;
+}
+
+function getWorkspaceDocCopy(enabledModules?: { shop: boolean; academy: boolean }) {
+  const mods = normalizeWorkspaceModules(enabledModules);
+  const scopeLabel = formatWorkspaceScopeLabel(mods);
+
+  if (mods.shop && mods.academy) {
+    return {
+      mods,
+      scopeLabel,
+      productSubtitle: "Salon &amp; Academy Management Software",
+      agreementHeading: "Master B2B Salon &amp; Academy Subscription Agreement",
+      clientPartyLabel: "Client (Salon &amp; Beauty Academy)",
+      clientShortRole: "Salon &amp; Academy Client",
+      clientEmailLabel: "Account Email (Login ID)",
+      portalUrlsHtml:
+        "<code>app.galla.fouriertech.in</code> (Salon Shop) and <code>academy.galla.fouriertech.in</code> (Galla Academy with Quick Switch)",
+      operationalScopeText:
+        "single-branch salon counter operations and attached beauty academy training management",
+      sigRoleLabel: "Client (Salon &amp; Academy Owner)",
+      receiptProductHeading: "Salon &amp; Academy Software",
+      receiptSublineHtml:
+        "Single-branch Shop (<code>app.galla.fouriertech.in</code>) &amp; Academy (<code>academy.galla.fouriertech.in</code>)",
+    };
+  }
+  if (!mods.shop && mods.academy) {
+    return {
+      mods,
+      scopeLabel,
+      productSubtitle: "Beauty Academy Operating Software",
+      agreementHeading: "Master B2B Academy Subscription &amp; Service Agreement",
+      clientPartyLabel: "Client (Beauty Academy / Institute)",
+      clientShortRole: "Academy Client",
+      clientEmailLabel: "Academy Email (Login ID)",
+      portalUrlsHtml: "<code>academy.galla.fouriertech.in</code>",
+      operationalScopeText: "single-campus beauty academy course, batch &amp; student management",
+      sigRoleLabel: "Client (Academy Owner)",
+      receiptProductHeading: "Academy Management Software",
+      receiptSublineHtml: "Single-branch Academy access (<code>academy.galla.fouriertech.in</code>)",
+    };
+  }
+  return {
+    mods,
+    scopeLabel,
+    productSubtitle: "Salon Operating Software",
+    agreementHeading: "Master B2B Salon Subscription &amp; Service Agreement",
+    clientPartyLabel: "Client (Salon / Parlour)",
+    clientShortRole: "Salon / Parlour Client",
+    clientEmailLabel: "Salon Email (Login ID)",
+    portalUrlsHtml: "<code>app.galla.fouriertech.in</code>",
+    operationalScopeText: "single physical salon branch listed above",
+    sigRoleLabel: "Client (Salon / Parlour Owner)",
+    receiptProductHeading: "Salon Management Software",
+    receiptSublineHtml: "Single-branch salon counter access (<code>app.galla.fouriertech.in</code>)",
+  };
 }
 
 function escapeHtml(raw: string): string {
@@ -86,6 +149,11 @@ export function renderClientAgreementHtml(params: {
 }): string {
   const { provider, client, commercial } = params;
   const gst = getGstSummary(provider);
+  const scope = getWorkspaceDocCopy(commercial.enabledModules);
+  const planIncluded =
+    commercial.planIncludedSummary?.trim() ||
+    buildDefaultPlanInclusions(commercial.enabledModules);
+  const addonsDisplay = commercial.addonsSummary.trim() || "None";
   const docTitle = buildSafeDocumentTitle(client.salonName, "agreement", commercial.docRef);
 
   return `<!DOCTYPE html>
@@ -171,7 +239,7 @@ export function renderClientAgreementHtml(params: {
     <div class="doc-shell">
       <header class="header">
         <div>
-          <p class="brand-title">${escapeHtml(provider.brandName)} &mdash; Salon Operating Software</p>
+          <p class="brand-title">${escapeHtml(provider.brandName)} &mdash; ${scope.productSubtitle}</p>
           <div class="brand-sub">
             Operated by <strong>${escapeHtml(provider.firmName)}</strong> &middot; ${escapeHtml(provider.legalForm)}
           </div>
@@ -186,11 +254,11 @@ export function renderClientAgreementHtml(params: {
         </div>
       </header>
 
-      <h1>Master B2B Salon Subscription &amp; Service Agreement</h1>
+      <h1>${scope.agreementHeading}</h1>
       <p>
         This Agreement governs the commercial software subscription, operational use, and data processing between
-        <strong>${escapeHtml(provider.firmName)}</strong> (&ldquo;Provider&rdquo;, &ldquo;we&rdquo;, &ldquo;us&rdquo;) and the Salon / Parlour
-        Client identified below (&ldquo;Client&rdquo;, &ldquo;Salon&rdquo;, &ldquo;you&rdquo;).
+        <strong>${escapeHtml(provider.firmName)}</strong> (&ldquo;Provider&rdquo;, &ldquo;we&rdquo;, &ldquo;us&rdquo;) and the ${scope.clientShortRole}
+        identified below (&ldquo;Client&rdquo;, &ldquo;you&rdquo;).
       </p>
 
       <h2>1. Contracting Parties &amp; Commercial Schedule</h2>
@@ -205,23 +273,25 @@ export function renderClientAgreementHtml(params: {
           </td>
         </tr>
         <tr>
-          <th>Client (Salon / Parlour)</th>
+          <th>${scope.clientPartyLabel}</th>
           <td>
-            Business Name: <strong>${formatField(client.salonName, "[Client Salon Name]")}</strong> &middot; Tenant Code:
+            Business Name: <strong>${formatField(client.salonName, "[Client Business Name]")}</strong> &middot; Tenant Code:
             <strong>${formatField(client.tenantCode, "[000X]")}</strong><br />
             Owner / Authorised Signatory: ${formatField(client.ownerName, "[Client Owner Name]")} &middot; Phone:
             ${formatField(client.phone, "[+91 XXXXX XXXXX]")}<br />
-            Salon Email (Login ID): ${formatField(client.ownerEmail, "[owner@salon.com]")}<br />
-            Branch Address: ${formatField(client.branchAddress, "[Salon Branch Address]")} &middot; Salon GSTIN:
+            ${scope.clientEmailLabel}: ${formatField(client.ownerEmail, "[owner@business.com]")}<br />
+            Branch Address: ${formatField(client.branchAddress, "[Branch Address]")} &middot; GSTIN:
             ${escapeHtml(client.salonGstin.trim() || "N/A")}
           </td>
         </tr>
         <tr>
           <th>Master Agreement Scope</th>
           <td>
-            Agreement Type: <strong>Continuing B2B Master Agreement</strong> (one agreement covers initial plan, renewals, plan switches &amp; add-ons)<br />
-            Initial / Current Plan: <strong>${formatField(commercial.planName, "[Plan Name]")}</strong> &middot; Add-Ons:
-            ${escapeHtml(commercial.addonsSummary.trim() || "None")}<br />
+            Agreement Type: <strong>Continuing B2B Master Agreement</strong> (one agreement covers initial plan, renewals, workspace switches &amp; add-ons)<br />
+            Subscribed Workspace: <strong>${escapeHtml(scope.scopeLabel)}</strong><br />
+            Plan: <strong>${formatField(commercial.planName, "[Plan Name]")}</strong><br />
+            Included in Plan: ${escapeHtml(planIncluded)}<br />
+            Enabled Add-Ons: <strong>${escapeHtml(addonsDisplay)}</strong><br />
             Effective From: <strong>${formatField(commercial.effectiveDate, "[DD/MM/YYYY]")}</strong> &middot; Agreement Term:
             <strong>Until Client Discontinues Service</strong><br />
             Initial / Latest Bill Fee: <strong>&#8377;${formatAmount(commercial.amountInr)}</strong> (${gst.feeSuffix}; subsequent charges per each Commercial Bill)
@@ -229,16 +299,24 @@ export function renderClientAgreementHtml(params: {
         </tr>
       </table>
 
-      <h2>2. Continuing Scope: Plan Changes, Renewals &amp; Add-Ons</h2>
+      <h2>2. Continuing Scope: Workspace Modules, Plans &amp; Add-Ons</h2>
       <ul>
         <li>
           Provider grants Client a non-exclusive, non-transferable, revocable right to access and use the
-          <strong>${escapeHtml(provider.brandName)}</strong> counter portal (<code>app.galla.fouriertech.in</code>) for the single physical salon branch
-          listed above.
+          <strong>${escapeHtml(provider.brandName)}</strong> portal(s) (${scope.portalUrlsHtml}) for ${scope.operationalScopeText}.
         </li>
         <li>
           <strong>One Master Agreement for All Changes:</strong> This Agreement automatically covers Client&rsquo;s initial subscription as well as all subsequent
-          <strong>plan upgrades/downgrades, subscription renewals, validity extensions, and add-on additions or removals</strong>&mdash;no new Agreement needs to be executed for future bills. Each Commercial Bill / Payment Receipt issued under Agreement Ref <strong>${formatField(commercial.docRef, "[AGR-YYYY-0001]")}</strong> specifies the active plan, add-ons, billing period, and fee paid.
+          <strong>plan upgrades/downgrades, workspace mode switches (Salon Shop, Galla Academy, or Shop + Academy), subscription renewals, validity extensions, and add-on additions or removals</strong>&mdash;no new Agreement needs to be executed for future bills. Each Commercial Bill / Payment Receipt issued under Agreement Ref <strong>${formatField(commercial.docRef, "[AGR-YYYY-0001]")}</strong> specifies the active plan, included modules, add-ons, billing period, and fee paid.
+        </li>
+        <li>
+          <strong>Module-Scoped Add-Ons:</strong> ${
+            scope.mods.shop && scope.mods.academy
+              ? "Digital Client Bills &amp; Google Reviews operates within the Salon Shop module, while Meta WhatsApp Cloud API broadcasts &amp; student/client alerts operate across both Salon Shop and Galla Academy."
+              : scope.mods.academy
+                ? "Add-ons operate within the subscribed Galla Academy module; Meta WhatsApp Cloud API student class/holiday alerts are licensed identically across Academy and Shop subscriptions."
+                : "Digital Client Bills &amp; Google Reviews and Meta WhatsApp Cloud API broadcasts operate within the subscribed Salon Shop portal."
+          }
         </li>
         <li>
           <strong>Acceptable Use:</strong> Client shall not sublicense, resell, white-label, share login access with
@@ -267,34 +345,62 @@ export function renderClientAgreementHtml(params: {
         </li>
       </ul>
 
-      <h2>4. Counter PIN Hygiene &amp; Financial / Tax Responsibility</h2>
+      <h2>4. PIN Hygiene, Module Features, Messaging &amp; Tax Responsibility</h2>
       <div class="callout">
-        <strong>Important Operational &amp; GST Disclaimer:</strong> ${escapeHtml(provider.brandName)} is a counter management software tool&mdash;not
-        tax, legal, or chartered accounting advice. Client is solely responsible for verifying invoice sequences, HSN/GST rates, expense
-        categories, and statutory filings.
+        <strong>Important Operational &amp; GST Disclaimer:</strong> ${escapeHtml(provider.brandName)} is a business management software tool&mdash;not
+        tax, legal, or chartered accounting advice. Client is solely responsible for verifying receipt sequences, HSN/GST rates, expense
+        categories, ${scope.mods.academy ? "student fee terms, " : ""}and statutory filings.
       </div>
       <ul>
         <li>
-          <strong>Owner PIN &amp; Staff PIN:</strong> Client controls its shop password and 6-digit Owner/Staff PINs and must rotate
-          the Staff PIN whenever personnel change. ${escapeHtml(provider.firmName)} is not liable for internal employee misuse, cash
-          drawer discrepancies, discounts, refunds, or stock adjustments recorded via valid PIN access.
+          <strong>Owner PIN &amp; Staff PIN:</strong> Client controls its account password and 6-digit Owner/Staff PINs and must rotate
+          the Staff PIN whenever personnel change. ${escapeHtml(provider.firmName)} is not liable for internal employee misuse, ${
+            scope.mods.shop && scope.mods.academy
+              ? "cash drawer discrepancies, discounts, refunds, stock adjustments, or academy fee/batch edits"
+              : scope.mods.academy
+                ? "fee entries, discounts, batch changes, or expense logs"
+                : "cash drawer discrepancies, discounts, refunds, or stock adjustments"
+          } recorded via valid PIN access.
         </li>
+        ${
+          scope.mods.shop
+            ? `<li>
+          <strong>Salon Digital Client Bills &amp; Google Reviews (Shop Add-On):</strong> Where enabled on a Salon Shop subscription, ${escapeHtml(provider.brandName)} generates tokenized hosted receipt links across order stages (including advance and partial payments) and optional completed-order Google Review links using the Place ID/URL configured by Client. ${escapeHtml(provider.firmName)} is a software intermediary only and bears no responsibility for Client&rsquo;s pricing, taxes, or service quality stated on Client bills.
+        </li>`
+            : ""
+        }
+        ${
+          scope.mods.academy
+            ? `<li>
+          <strong>Galla Academy Module Scope:</strong> Covers courses, multi-day batch schedules, student enrollments, fee installments, tutor payouts, and dedicated Academy income/expense ledgers kept separate from Salon Shop P&amp;L.${scope.mods.shop ? " Inter-shop product consumption transferred from Shop inventory to Academy is accounted as Academy expense and Shop income at Client-entered purchase cost." : ""} Client holds sole responsibility for curriculum delivery, student agreements, and certificates.
+        </li>`
+            : ""
+        }
         <li>
-          <strong>Customer WhatsApp Links:</strong> ${escapeHtml(provider.brandName)} opens client-side <code>wa.me</code> links on Client&rsquo;s device; Client warrants it holds
-          customer consent before sending messages.
+          <strong>WhatsApp Links &amp; Client-Owned Meta WhatsApp API:</strong> Standard <code>wa.me</code> actions open WhatsApp links directly on Client&rsquo;s device. Where automated WhatsApp API messaging is enabled (${scope.mods.academy && scope.mods.shop ? "Salon promo/festival campaigns and Academy class timing/holiday alerts" : scope.mods.academy ? "Academy class timing change &amp; holiday notices" : "Salon promotional &amp; festival broadcasts"}), messages transmit strictly via Client&rsquo;s own Meta WhatsApp Business Account (WABA). All Meta template approvals and per-message conversation charges are billed directly by Meta Platforms to Client&rsquo;s billing method, and Client warrants prior recipient consent.
         </li>
       </ul>
 
       <h2>5. Annex A &mdash; Data Processing &amp; DPDP Act, 2023 Compliance</h2>
       <ul>
         <li>
-          <strong>Roles:</strong> Client is the <strong>Data Fiduciary</strong> for all walk-in customer, supplier, and
-          bill records uploaded to its tenant; ${escapeHtml(provider.firmName)} acts solely as <strong>Data Processor</strong> on Client&rsquo;s behalf.
+          <strong>Roles:</strong> Client is the <strong>Data Fiduciary</strong> for all ${
+            scope.mods.shop && scope.mods.academy
+              ? "walk-in customer, student, tutor, supplier, and billing records"
+              : scope.mods.academy
+                ? "student, tutor, batch, and fee records"
+                : "walk-in customer, supplier, and bill records"
+          } uploaded to its tenant; ${escapeHtml(provider.firmName)} acts solely as <strong>Data Processor</strong> on Client&rsquo;s behalf.
         </li>
         <li>
           <strong>Tenant Isolation &amp; Sub-Processors:</strong> Data is logically isolated by <code>tenantId</code> on cloud
-          infrastructure (MongoDB Atlas, Vercel, Pusher Channels, Brevo). Provider never sells or shares Client&rsquo;s customer lists with
-          third parties or competing salons.
+          infrastructure (MongoDB Atlas, Vercel, Pusher Channels, Brevo, and Meta Graph API when WABA is connected). Provider never sells or shares Client&rsquo;s ${
+            scope.mods.shop && scope.mods.academy
+              ? "customer or student"
+              : scope.mods.academy
+                ? "student"
+                : "customer"
+          } lists with third parties or competing businesses.
         </li>
         <li>
           <strong>Audited Support Access:</strong> Upon Client support request, authorised Provider admins may access the account via
@@ -313,8 +419,13 @@ export function renderClientAgreementHtml(params: {
           this Agreement is capped at the subscription fees actually paid by Client in the preceding <strong>three (3) months</strong>.
         </li>
         <li>
-          <strong>Indemnity:</strong> Client agrees to indemnify ${escapeHtml(provider.firmName)} against claims by Client&rsquo;s customers, staff, suppliers, or
-          tax authorities arising from Client&rsquo;s entered data, pricing, or statutory filings.
+          <strong>Indemnity:</strong> Client agrees to indemnify ${escapeHtml(provider.firmName)} against claims by Client&rsquo;s ${
+            scope.mods.shop && scope.mods.academy
+              ? "customers, students, tutors, staff, suppliers,"
+              : scope.mods.academy
+                ? "students, tutors, staff,"
+                : "customers, staff, suppliers,"
+          } or tax authorities arising from Client&rsquo;s entered data, pricing, or statutory filings.
         </li>
         <li>
           <strong>Jurisdiction:</strong> Governed by the laws of India, subject to the exclusive jurisdiction of competent courts at
@@ -326,9 +437,9 @@ export function renderClientAgreementHtml(params: {
 
       <section class="signature-grid">
         <div class="sig-box">
-          <div class="sig-heading">For Client (Salon / Parlour Owner)</div>
+          <div class="sig-heading">For ${scope.sigRoleLabel}</div>
           <div class="sig-line">
-            Signature &amp; Salon Stamp (if applicable)<br />
+            Signature &amp; Business Stamp (if applicable)<br />
             Name: ${formatField(client.ownerName, "[Client Owner Name]")}<br />
             Date: ${formatField(commercial.effectiveDate, "[DD/MM/YYYY]")}
           </div>
@@ -363,6 +474,13 @@ export function renderCommercialReceiptHtml(params: {
 }): string {
   const { provider, client, commercial } = params;
   const gst = getGstSummary(provider);
+  const scope = getWorkspaceDocCopy(commercial.enabledModules);
+  const isAddonOnlyEvent = commercial.eventAction === "addon_enabled";
+  const planIncluded =
+    commercial.planIncludedSummary?.trim() ||
+    buildDefaultPlanInclusions(commercial.enabledModules);
+  const addonsDisplay = commercial.addonsSummary.trim();
+  const hasAddons = Boolean(addonsDisplay && addonsDisplay.toLowerCase() !== "none");
   const docTitle = buildSafeDocumentTitle(client.salonName, "receipt", commercial.docRef);
 
   return `<!DOCTYPE html>
@@ -468,12 +586,12 @@ export function renderCommercialReceiptHtml(params: {
 
       <div class="two-col">
         <div class="info-card">
-          <div class="info-label">Billed To (Client Salon)</div>
-          <strong>${formatField(client.salonName, "[Client Salon Name]")}</strong><br />
+          <div class="info-label">Billed To (${scope.clientShortRole})</div>
+          <strong>${formatField(client.salonName, "[Client Business Name]")}</strong><br />
           Owner / Signatory: ${formatField(client.ownerName, "[Client Owner Name]")}<br />
           Tenant Code: <strong>${formatField(client.tenantCode, "[000X]")}</strong> &middot; Phone:
           ${formatField(client.phone, "[+91 XXXXX XXXXX]")}<br />
-          Address: ${formatField(client.branchAddress, "[Salon Branch Address]")}${client.salonGstin.trim() ? `<br />Salon GSTIN: ${escapeHtml(client.salonGstin.trim())}` : ""}
+          Address: ${formatField(client.branchAddress, "[Branch Address]")}${client.salonGstin.trim() ? `<br />GSTIN: ${escapeHtml(client.salonGstin.trim())}` : ""}
         </div>
 
         <div class="info-card">
@@ -494,10 +612,23 @@ export function renderCommercialReceiptHtml(params: {
           </tr>
         </thead>
         <tbody>
-          <tr>
+          ${
+            isAddonOnlyEvent
+              ? `<tr>
             <td>
-              <strong>${escapeHtml(provider.brandName)} Salon Management Software &mdash; ${formatField(commercial.planName, "[Plan Name]")}</strong><br />
-              <span class="muted">Single-branch salon counter access (<code>app.galla.fouriertech.in</code>)</span>
+              <strong>Mid-Term Feature Add-On Activation &mdash; ${formatField(commercial.planName, "[Add-On Name]")}</strong><br />
+              <span class="muted">Workspace Scope: <strong>${escapeHtml(scope.scopeLabel)}</strong> &middot; Active add-ons: ${escapeHtml(hasAddons ? addonsDisplay : commercial.planName || "Included")}</span>
+            </td>
+            <td>
+              ${formatField(commercial.periodStart, "[DD/MM/YYYY]")} to ${formatField(commercial.periodEnd, "[DD/MM/YYYY]")}
+            </td>
+            <td class="num">${formatAmount(commercial.amountInr)}</td>
+          </tr>`
+              : `<tr>
+            <td>
+              <strong>${escapeHtml(provider.brandName)} ${scope.receiptProductHeading} &mdash; ${formatField(commercial.planName, "[Plan Name]")}</strong><br />
+              <span class="muted">${scope.receiptSublineHtml} &middot; Workspace: <strong>${escapeHtml(scope.scopeLabel)}</strong></span><br />
+              <span class="muted"><strong>Included:</strong> ${escapeHtml(planIncluded)}</span>
             </td>
             <td>
               ${formatField(commercial.periodStart, "[DD/MM/YYYY]")} to ${formatField(commercial.periodEnd, "[DD/MM/YYYY]")}
@@ -507,11 +638,12 @@ export function renderCommercialReceiptHtml(params: {
           <tr>
             <td>
               <strong>Enabled Feature Add-Ons</strong><br />
-              <span class="muted">${escapeHtml(commercial.addonsSummary.trim() || "None")}</span>
+              <span class="muted">${escapeHtml(hasAddons ? addonsDisplay : "None (Base Plan Only)")}</span>
             </td>
-            <td>Aligned with active plan</td>
-            <td class="num">Included</td>
-          </tr>
+            <td>${hasAddons ? "Aligned with active plan" : "&mdash;"}</td>
+            <td class="num">${hasAddons ? "Included" : "&mdash;"}</td>
+          </tr>`
+          }
           <tr class="total-row">
             <td colspan="2">${gst.receiptTotalLabel}</td>
             <td class="num">&#8377;${formatAmount(commercial.amountInr)}</td>

@@ -6,6 +6,7 @@ import Tenant, {
 import { PlanCatalog } from "@/lib/db/models/plan-catalog.model";
 import { FeatureCatalog } from "@/lib/db/models/feature-catalog.model";
 import { ensureCatalogSeeded } from "@/lib/features/feature-registry";
+import { isFeatureCompatibleWithModules } from "@/lib/features/feature-compatibility";
 
 export interface ResolvedTenantFeature {
   key: string;
@@ -59,11 +60,14 @@ export function isEntitlementActive(
  *  4. Default false
  */
 export function resolveTenantFeatures(options: {
-  tenant: Pick<ITenant, "planType" | "planKey" | "features">;
+  tenant: Pick<ITenant, "planType" | "planKey" | "features"> & {
+    enabledModules?: ITenant["enabledModules"] | null;
+  };
   catalogFeatures: Array<{
     key: string;
     accessType: string;
     rolloutStage: string;
+    supportedModules?: { shop?: boolean; academy?: boolean } | null;
   }>;
   planBundledKeys?: string[];
   now?: Date;
@@ -74,6 +78,17 @@ export function resolveTenantFeatures(options: {
   const result: Record<string, ResolvedTenantFeature> = {};
 
   for (const feat of catalogFeatures) {
+    if (!isFeatureCompatibleWithModules(feat, tenant.enabledModules)) {
+      result[feat.key] = {
+        key: feat.key,
+        enabled: false,
+        source: "disabled",
+        priceOverrideInr: null,
+        expiresAt: null,
+        note: "Not available for this workspace mode",
+      };
+      continue;
+    }
     const override = readFeatureEntry(tenant.features, feat.key);
     const hasExpiredOverride =
       Boolean(override?.enabled && override.expiresAt) &&
@@ -185,7 +200,7 @@ export async function getTenantResolvedFeatures(
   await ensureCatalogSeeded();
 
   const tenant = await Tenant.findById(tenantId)
-    .select("planType planKey features")
+    .select("planType planKey features enabledModules")
     .lean();
   if (!tenant) return {};
 

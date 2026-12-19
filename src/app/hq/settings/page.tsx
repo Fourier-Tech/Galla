@@ -3,14 +3,14 @@
 import React, { Suspense, useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import {
-  ShieldCheck,
-  Loader2,
+  Building2,
+  CheckCircle2,
   Eye,
   EyeOff,
   FileText,
+  Loader2,
   RefreshCw,
-  Building2,
-  CheckCircle2,
+  ShieldCheck,
 } from "lucide-react";
 import {
   getHqAuditLogsAction,
@@ -19,6 +19,8 @@ import {
 } from "@/app/hq/actions";
 import { FieldLabel } from "@/components/hq/field-label";
 import { HqToast, type HqToastState } from "@/components/hq/hq-toast";
+
+type SettingsTab = "legal" | "security" | "audit";
 
 function InputWithToggle({
   label,
@@ -37,7 +39,7 @@ function InputWithToggle({
 }) {
   return (
     <div>
-      <label className="block text-[12px] font-semibold text-galla-ink-soft uppercase tracking-wide mb-1.5">
+      <label className="block text-[11.5px] font-semibold text-galla-ink-soft uppercase tracking-wide mb-1">
         {label}
       </label>
       <div className="relative">
@@ -47,12 +49,12 @@ function InputWithToggle({
           autoComplete={autoComplete}
           value={value}
           onChange={(e) => onChange(e.target.value)}
-          className="w-full bg-galla-paper border border-galla-line rounded-[6px] px-3.5 py-2.5 pr-10 text-[14px] text-galla-ink focus:outline-none focus:border-galla-teal focus:ring-2 focus:ring-galla-teal/10 transition-all"
+          className="w-full bg-galla-paper border border-galla-line rounded-[6px] px-3.5 py-2 pr-10 text-[13.5px] text-galla-ink focus:outline-none focus:border-galla-teal focus:bg-white"
         />
         <button
           type="button"
           onClick={() => setShow(!show)}
-          className="absolute right-3 top-1/2 -translate-y-1/2 text-galla-ink-soft hover:text-galla-ink transition-colors cursor-pointer"
+          className="absolute right-3 top-1/2 -translate-y-1/2 text-galla-ink-soft hover:text-galla-ink cursor-pointer"
         >
           {show ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
         </button>
@@ -74,54 +76,14 @@ interface AuditLogRow {
 
 function HqSettingsContent() {
   const searchParams = useSearchParams();
-  const initialTab = searchParams.get("tab") === "legal"
-    ? "legal"
-    : searchParams.get("tab") === "audit"
-      ? "audit"
-      : "security";
-  const [tab, setTab] = useState<"security" | "legal" | "audit">(initialTab);
-  const [current, setCurrent] = useState("");
-  const [newPwd, setNewPwd] = useState("");
-  const [confirm, setConfirm] = useState("");
-  const [showCurrent, setShowCurrent] = useState(false);
-  const [showNew, setShowNew] = useState(false);
-  const [showConfirm, setShowConfirm] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const [msg, setMsg] = useState<{ type: "success" | "error"; text: string } | null>(null);
-  const [toast, setToast] = useState<HqToastState | null>(null);
+  const initialParam = searchParams.get("tab");
+  const [tab, setTab] = useState<SettingsTab>(
+    initialParam === "security" || initialParam === "audit" ? initialParam : "legal",
+  );
 
-  useEffect(() => {
-    if (!toast) return;
-    const t = setTimeout(() => setToast(null), 5000);
-    return () => clearTimeout(t);
-  }, [toast]);
-  const [logs, setLogs] = useState<AuditLogRow[]>([]);
-  const [logsLoading, setLogsLoading] = useState(false);
-  const [logsError, setLogsError] = useState<string | null>(null);
-  const [auditSearch, setAuditSearch] = useState("");
-
-  useEffect(() => {
-    const param = searchParams.get("tab");
-    if (param === "legal" || param === "audit" || param === "security") {
-      setTab(param);
-    }
-  }, [searchParams]);
-
-  const handleSelectTab = (nextTab: "security" | "legal" | "audit") => {
-    setTab(nextTab);
-    if (typeof window !== "undefined") {
-      window.scrollTo({ top: 0 });
-      const url = nextTab === "security" ? "/settings" : `/settings?tab=${nextTab}`;
-      if (window.location.pathname + window.location.search !== url) {
-        window.history.replaceState(window.history.state, "", url);
-      }
-    }
-  };
-
-  // Legal & Billing Firm Profile State
+  // Legal Profile
   const [legalLoading, setLegalLoading] = useState(false);
   const [legalSaving, setLegalSaving] = useState(false);
-  const [legalMsg, setLegalMsg] = useState<{ type: "success" | "error"; text: string } | null>(null);
   const [firmName, setFirmName] = useState("FourierTech");
   const [legalForm, setLegalForm] = useState("Partnership Firm (MSME Udyam Registered)");
   const [udyamNumber, setUdyamNumber] = useState("UDYAM-GJ-01-0703853");
@@ -133,11 +95,47 @@ function HqSettingsContent() {
   const [isGstRegistered, setIsGstRegistered] = useState(false);
   const [gstin, setGstin] = useState("");
 
-  const isSubmittingRef = React.useRef(false);
+  // Admin Password
+  const [current, setCurrent] = useState("");
+  const [newPwd, setNewPwd] = useState("");
+  const [confirm, setConfirm] = useState("");
+  const [showCurrent, setShowCurrent] = useState(false);
+  const [showNew, setShowNew] = useState(false);
+  const [showConfirm, setShowConfirm] = useState(false);
+  const [pwdLoading, setPwdLoading] = useState(false);
+
+  // Audit Log
+  const [logs, setLogs] = useState<AuditLogRow[]>([]);
+  const [logsLoading, setLogsLoading] = useState(false);
+  const [auditSearch, setAuditSearch] = useState("");
+
+  const [toast, setToast] = useState<HqToastState | null>(null);
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 5000);
+    return () => clearTimeout(t);
+  }, [toast]);
+
+  useEffect(() => {
+    const param = searchParams.get("tab");
+    if (param === "legal" || param === "security" || param === "audit") {
+      setTab(param);
+    }
+  }, [searchParams]);
+
+  const handleSelectTab = (next: SettingsTab) => {
+    setTab(next);
+    if (typeof window !== "undefined") {
+      const url = next === "legal" ? "/settings" : `/settings?tab=${next}`;
+      if (window.location.pathname + window.location.search !== url) {
+        window.history.replaceState(window.history.state, "", url);
+      }
+    }
+  };
 
   const loadLegalProfile = useCallback(async () => {
     setLegalLoading(true);
-    setLegalMsg(null);
     try {
       const res = await getProviderLegalSettingsAction();
       if (!res.success && res.error?.includes("Unauthorized")) {
@@ -155,25 +153,32 @@ function HqSettingsContent() {
         setContactEmail(res.settings.contactEmail);
         setIsGstRegistered(res.settings.isGstRegistered);
         setGstin(res.settings.gstin || "");
-      } else {
-        setLegalMsg({ type: "error", text: res.error || "Failed to load legal profile." });
       }
-    } catch {
-      setLegalMsg({ type: "error", text: "Network error loading legal profile." });
     } finally {
       setLegalLoading(false);
     }
   }, []);
 
+  const loadAuditLogs = useCallback(async () => {
+    setLogsLoading(true);
+    try {
+      const res = await getHqAuditLogsAction();
+      if (res.success && res.logs) {
+        setLogs(res.logs as AuditLogRow[]);
+      }
+    } finally {
+      setLogsLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
-    if (tab !== "legal") return;
-    loadLegalProfile();
-  }, [tab, loadLegalProfile]);
+    if (tab === "legal") loadLegalProfile();
+    if (tab === "audit") loadAuditLogs();
+  }, [tab, loadLegalProfile, loadAuditLogs]);
 
   const handleSaveLegalProfile = async (e: React.FormEvent) => {
     e.preventDefault();
     setLegalSaving(true);
-    setLegalMsg(null);
     try {
       const res = await updateProviderLegalSettingsAction({
         firmName,
@@ -188,111 +193,62 @@ function HqSettingsContent() {
         gstin,
       });
       if (res.success) {
-        const text = "Firm legal & billing details saved. Website policies and all client Agreements/Bills now use these values.";
-        setLegalMsg({ type: "success", text });
-        setToast({ message: text, tone: "success" });
+        setToast({
+          message:
+            "Saved firm legal details. Bills, Agreements, and policy pages now reflect these values.",
+          tone: "success",
+        });
       } else {
-        const text = res.error || "Failed to save legal profile.";
-        setLegalMsg({ type: "error", text });
-        setToast({ message: text, tone: "error" });
+        setToast({
+          message: res.error || "Failed to save firm legal details.",
+          tone: "error",
+        });
       }
-    } catch {
-      const text = "Network error saving legal profile.";
-      setLegalMsg({ type: "error", text });
-      setToast({ message: text, tone: "error" });
     } finally {
       setLegalSaving(false);
     }
   };
 
-  const loadAuditLogs = useCallback(async () => {
-    setLogsLoading(true);
-    setLogsError(null);
-    try {
-      const res = await getHqAuditLogsAction();
-      if (!res.success && res.error?.includes("Unauthorized")) {
-        window.location.replace("/login?evicted=1");
-        return;
-      }
-      if (res.success && res.logs) {
-        setLogs(res.logs as AuditLogRow[]);
-      } else {
-        setLogsError(res.error || "Failed to load admin audit trail.");
-      }
-    } catch {
-      setLogsError("Network error loading admin audit trail.");
-    } finally {
-      setLogsLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    if (tab !== "audit") return;
-    loadAuditLogs();
-  }, [tab, loadAuditLogs]);
-
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleChangePassword = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (isSubmittingRef.current) return;
-
     if (newPwd !== confirm) {
-      setMsg({ type: "error", text: "New passwords do not match." });
+      setToast({ message: "New passwords do not match.", tone: "error" });
       return;
     }
     if (newPwd.length < 8) {
-      setMsg({ type: "error", text: "Password must be at least 8 characters." });
+      setToast({ message: "Password must be at least 8 characters.", tone: "error" });
       return;
     }
-    if (newPwd === current) {
-      setMsg({
-        type: "error",
-        text: "New password must differ from current password.",
-      });
-      return;
-    }
-
-    isSubmittingRef.current = true;
-    setLoading(true);
-    setMsg(null);
-
+    setPwdLoading(true);
     try {
       const res = await fetch("/api/hq/settings/password", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          currentPassword: current,
-          newPassword: newPwd,
-          confirmPassword: confirm,
-        }),
+        body: JSON.stringify({ currentPassword: current, newPassword: newPwd }),
       });
       const data = await res.json();
-
-      if (res.status === 401 || data.error?.includes("Unauthorized")) {
-        window.location.replace("/login?evicted=1");
-        return;
-      }
-
-      if (data.success) {
-        const text = "Password updated successfully.";
-        setMsg({ type: "success", text });
-        setToast({ message: text, tone: "success" });
+      if (res.ok && data.success) {
+        setToast({ message: "HQ password updated.", tone: "success" });
         setCurrent("");
         setNewPwd("");
         setConfirm("");
       } else {
-        const text = data.error ?? "Failed to update password.";
-        setMsg({ type: "error", text });
-        setToast({ message: text, tone: "error" });
+        setToast({
+          message: data.error || "Failed to update password.",
+          tone: "error",
+        });
       }
-    } catch {
-      const text = "Network error. Please try again.";
-      setMsg({ type: "error", text });
-      setToast({ message: text, tone: "error" });
     } finally {
-      isSubmittingRef.current = false;
-      setLoading(false);
+      setPwdLoading(false);
     }
   };
+
+  const hasPlaceholders = [
+    registeredAddress,
+    authorisedPartnerName,
+    grievanceOfficerName,
+    jurisdictionCity,
+  ].some((v) => !v.trim() || v.trim().startsWith("["));
 
   const filteredLogs = logs.filter((l) => {
     if (!auditSearch.trim()) return true;
@@ -307,406 +263,336 @@ function HqSettingsContent() {
   });
 
   return (
-    <div className="p-4 sm:p-6 lg:p-8 max-w-3xl space-y-5">
+    <div className="p-4 sm:p-6 lg:p-8 max-w-6xl mx-auto space-y-5">
       <HqToast toast={toast} onClose={() => setToast(null)} />
+
       <div>
-        <h1 className="text-[24px] font-bold text-galla-ink">Settings</h1>
+        <h1 className="text-[22px] sm:text-[24px] font-bold text-galla-ink tracking-tight">
+          Settings
+        </h1>
         <p className="text-[13px] text-galla-ink-soft mt-0.5">
-          Manage HQ security credentials and review admin audit history.
+          Manage your firm&apos;s billing details, HQ admin security, and audit log.
         </p>
       </div>
 
-      {/* Tabs */}
-      <div className="flex items-center gap-1.5 border-b border-galla-line overflow-x-auto">
-        <button
-          type="button"
-          onClick={() => handleSelectTab("security")}
-          className={`inline-flex items-center gap-1.5 px-3.5 py-2.5 text-[13px] font-semibold border-b-2 transition-colors whitespace-nowrap cursor-pointer ${
-            tab === "security"
-              ? "border-galla-teal text-galla-teal"
-              : "border-transparent text-galla-ink-soft hover:text-galla-ink"
-          }`}
-        >
-          <ShieldCheck className="h-4 w-4" />
-          Admin Password
-        </button>
-        <button
-          type="button"
-          onClick={() => handleSelectTab("legal")}
-          className={`inline-flex items-center gap-1.5 px-3.5 py-2.5 text-[13px] font-semibold border-b-2 transition-colors whitespace-nowrap cursor-pointer ${
-            tab === "legal"
-              ? "border-galla-teal text-galla-teal"
-              : "border-transparent text-galla-ink-soft hover:text-galla-ink"
-          }`}
-        >
-          <Building2 className="h-4 w-4" />
-          Legal &amp; Billing Profile
-        </button>
-        <button
-          type="button"
-          onClick={() => handleSelectTab("audit")}
-          className={`inline-flex items-center gap-1.5 px-3.5 py-2.5 text-[13px] font-semibold border-b-2 transition-colors whitespace-nowrap cursor-pointer ${
-            tab === "audit"
-              ? "border-galla-teal text-galla-teal"
-              : "border-transparent text-galla-ink-soft hover:text-galla-ink"
-          }`}
-        >
-          <FileText className="h-4 w-4" />
-          Audit Trail
-        </button>
-      </div>
+      {/* Split Layout: Vertical Section List + Spacious Content */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        <nav className="lg:col-span-3 flex lg:flex-col gap-1 overflow-x-auto pb-1">
+          {[
+            { id: "legal" as const, label: "Firm & Invoice Profile", icon: Building2 },
+            { id: "security" as const, label: "Admin Password", icon: ShieldCheck },
+            { id: "audit" as const, label: "Activity Audit Log", icon: FileText },
+          ].map((item) => {
+            const Icon = item.icon;
+            const active = tab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => handleSelectTab(item.id)}
+                className={`flex items-center gap-2.5 px-3.5 py-2.5 rounded-[8px] text-[13px] font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+                  active
+                    ? "bg-white border border-galla-line text-galla-teal shadow-2xs"
+                    : "text-galla-ink-soft hover:bg-white/60 hover:text-galla-ink"
+                }`}
+              >
+                <Icon className="h-4 w-4 shrink-0" />
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
+        </nav>
 
-      {tab === "legal" ? (
-        <div className="bg-white border border-galla-line rounded-[10px] p-6 max-w-2xl shadow-2xs space-y-4">
-          <div className="flex items-center gap-2.5">
-            <div className="h-8 w-8 rounded-[6px] bg-galla-teal/10 flex items-center justify-center">
-              <Building2 className="h-4 w-4 text-galla-teal" />
-            </div>
-            <div>
-              <h2 className="text-[15px] font-bold text-galla-ink">
-                Provider Legal &amp; Billing Profile
-              </h2>
-              <p className="text-[12px] text-galla-ink-soft">
-                Controls your firm details across public legal pages (/privacy, /terms, /refund-policy) and generated client Agreements &amp; Bills.
-              </p>
-            </div>
-          </div>
-
-          {legalMsg && (
-            <div
-              className={`p-3 rounded-[6px] border text-[13px] flex items-start gap-2 ${
-                legalMsg.type === "success"
-                  ? "bg-galla-sage-soft border-galla-sage/30 text-galla-sage"
-                  : "bg-galla-brick-soft border-galla-brick/30 text-galla-brick"
-              }`}
-            >
-              {legalMsg.type === "success" && (
-                <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5" />
-              )}
-              <span>{legalMsg.text}</span>
-            </div>
-          )}
-
-          {legalLoading ? (
-            <div className="flex items-center justify-center py-12 text-[13px] text-galla-ink-soft gap-2">
-              <Loader2 className="h-4 w-4 animate-spin" />
-              Loading firm legal settings...
-            </div>
-          ) : (
-            <form onSubmit={handleSaveLegalProfile} className="space-y-3.5">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+        <div className="lg:col-span-9 min-w-0">
+          {tab === "legal" ? (
+            <div className="bg-white border border-galla-line rounded-[10px] p-5 sm:p-6 space-y-4">
+              <div className="flex items-start justify-between gap-3 border-b border-galla-line pb-3">
                 <div>
-                  <FieldLabel
-                    label="Firm / Provider Name"
-                    htmlFor="legal-firm-name"
-                    required
-                    details="Legal business name printed on public Privacy/Terms pages, Agreements, and Commercial Receipts."
-                    className="block text-[11.5px] font-semibold text-galla-ink-soft uppercase tracking-wide mb-1"
-                  />
-                  <input
-                    id="legal-firm-name"
-                    type="text"
-                    required
-                    value={firmName}
-                    onChange={(e) => setFirmName(e.target.value)}
-                    className="w-full bg-galla-paper border border-galla-line rounded-[6px] px-3 py-2 text-[13.5px] text-galla-ink focus:outline-none focus:border-galla-teal"
-                  />
+                  <h2 className="text-[15px] font-bold text-galla-ink">
+                    Firm Legal &amp; Invoice Profile
+                  </h2>
+                  <p className="text-[12px] text-galla-ink-soft mt-0.5">
+                    Used on public legal pages and all client Agreements &amp; Commercial Bills.
+                  </p>
                 </div>
-                <div>
-                  <FieldLabel
-                    label="MSME Udyam Number"
-                    htmlFor="legal-udyam-num"
-                    required
-                    details="Official MSME Udyam registration number displayed in legal disclosures and B2B client agreements."
-                    className="block text-[11.5px] font-semibold text-galla-ink-soft uppercase tracking-wide mb-1"
-                  />
-                  <input
-                    id="legal-udyam-num"
-                    type="text"
-                    required
-                    value={udyamNumber}
-                    onChange={(e) => setUdyamNumber(e.target.value.toUpperCase())}
-                    className="w-full bg-galla-paper border border-galla-line rounded-[6px] px-3 py-2 font-mono text-[13px] text-galla-ink focus:outline-none focus:border-galla-teal"
-                  />
-                </div>
-                <div className="sm:col-span-2">
-                  <FieldLabel
-                    label="Legal Entity Form"
-                    htmlFor="legal-entity-form"
-                    required
-                    details="Registered constitution type (e.g. Partnership Firm, Sole Proprietorship, Private Limited)."
-                    className="block text-[11.5px] font-semibold text-galla-ink-soft uppercase tracking-wide mb-1"
-                  />
-                  <input
-                    id="legal-entity-form"
-                    type="text"
-                    required
-                    value={legalForm}
-                    onChange={(e) => setLegalForm(e.target.value)}
-                    className="w-full bg-galla-paper border border-galla-line rounded-[6px] px-3 py-2 text-[13.5px] text-galla-ink focus:outline-none focus:border-galla-teal"
-                  />
-                </div>
-                <div className="sm:col-span-2">
-                  <FieldLabel
-                    label="Registered Office Address"
-                    htmlFor="legal-address"
-                    required
-                    details="Official business address printed at the header/footer of client invoices and agreements."
-                    className="block text-[11.5px] font-semibold text-galla-ink-soft uppercase tracking-wide mb-1"
-                  />
-                  <textarea
-                    id="legal-address"
-                    rows={2}
-                    required
-                    value={registeredAddress}
-                    onChange={(e) => setRegisteredAddress(e.target.value)}
-                    className="w-full bg-galla-paper border border-galla-line rounded-[6px] px-3 py-2 text-[13.5px] text-galla-ink focus:outline-none focus:border-galla-teal resize-none"
-                  />
-                </div>
-                <div>
-                  <FieldLabel
-                    label="Authorised Signing Partner Name"
-                    htmlFor="legal-partner-name"
-                    required
-                    details="Person signing B2B SaaS agreements and commercial receipts on behalf of your firm."
-                    className="block text-[11.5px] font-semibold text-galla-ink-soft uppercase tracking-wide mb-1"
-                  />
-                  <input
-                    id="legal-partner-name"
-                    type="text"
-                    required
-                    value={authorisedPartnerName}
-                    onChange={(e) => setAuthorisedPartnerName(e.target.value)}
-                    className="w-full bg-galla-paper border border-galla-line rounded-[6px] px-3 py-2 text-[13.5px] text-galla-ink focus:outline-none focus:border-galla-teal"
-                  />
-                </div>
-                <div>
-                  <FieldLabel
-                    label="Grievance Officer Name"
-                    htmlFor="legal-grievance-name"
-                    required
-                    details="Contact person listed under Indian IT/DPDP privacy compliance on public policy pages."
-                    className="block text-[11.5px] font-semibold text-galla-ink-soft uppercase tracking-wide mb-1"
-                  />
-                  <input
-                    id="legal-grievance-name"
-                    type="text"
-                    required
-                    value={grievanceOfficerName}
-                    onChange={(e) => setGrievanceOfficerName(e.target.value)}
-                    className="w-full bg-galla-paper border border-galla-line rounded-[6px] px-3 py-2 text-[13.5px] text-galla-ink focus:outline-none focus:border-galla-teal"
-                  />
-                </div>
-                <div>
-                  <FieldLabel
-                    label="Court Jurisdiction City / State"
-                    htmlFor="legal-jurisdiction"
-                    required
-                    details="City/state whose courts govern any legal disputes in your SaaS terms & B2B agreements."
-                    className="block text-[11.5px] font-semibold text-galla-ink-soft uppercase tracking-wide mb-1"
-                  />
-                  <input
-                    id="legal-jurisdiction"
-                    type="text"
-                    required
-                    value={jurisdictionCity}
-                    onChange={(e) => setJurisdictionCity(e.target.value)}
-                    placeholder="e.g. Ahmedabad, Gujarat"
-                    className="w-full bg-galla-paper border border-galla-line rounded-[6px] px-3 py-2 text-[13.5px] text-galla-ink focus:outline-none focus:border-galla-teal"
-                  />
-                </div>
-                <div>
-                  <FieldLabel
-                    label="Support & Legal Contact Email"
-                    htmlFor="legal-contact-email"
-                    required
-                    details="Official email displayed for customer support, billing inquiries, and legal notices."
-                    className="block text-[11.5px] font-semibold text-galla-ink-soft uppercase tracking-wide mb-1"
-                  />
-                  <input
-                    id="legal-contact-email"
-                    type="email"
-                    required
-                    value={contactEmail}
-                    onChange={(e) => setContactEmail(e.target.value)}
-                    className="w-full bg-galla-paper border border-galla-line rounded-[6px] px-3 py-2 text-[13.5px] text-galla-ink focus:outline-none focus:border-galla-teal"
-                  />
-                </div>
-              </div>
-
-              <div className="rounded-[8px] border border-galla-line bg-galla-paper/60 p-3.5 space-y-2.5">
-                <label className="flex items-center gap-2.5 text-[13px] font-medium text-galla-ink cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={isGstRegistered}
-                    onChange={(e) => setIsGstRegistered(e.target.checked)}
-                    className="h-4 w-4 rounded accent-galla-teal cursor-pointer"
-                  />
-                  <span>Firm is GST-registered (enable only after obtaining GSTIN)</span>
-                </label>
-                {isGstRegistered && (
-                  <input
-                    type="text"
-                    value={gstin}
-                    onChange={(e) => setGstin(e.target.value.toUpperCase())}
-                    placeholder="24ABCDE1234F1Z5"
-                    className="w-full sm:w-72 bg-white border border-galla-line rounded-[6px] px-3 py-1.5 font-mono text-[13px] text-galla-ink focus:outline-none focus:border-galla-teal"
-                  />
+                {!legalLoading && (
+                  <span
+                    className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold shrink-0 ${
+                      hasPlaceholders
+                        ? "bg-amber-100 text-amber-800"
+                        : "bg-galla-sage-soft text-galla-sage"
+                    }`}
+                  >
+                    {hasPlaceholders ? "Missing Details" : "Complete"}
+                  </span>
                 )}
               </div>
 
-              <button
-                type="submit"
-                disabled={legalSaving}
-                className="inline-flex items-center gap-2 bg-galla-teal hover:bg-galla-teal/90 text-white px-5 py-2.5 rounded-[6px] text-[13px] font-semibold transition-colors cursor-pointer disabled:opacity-50"
-              >
-                {legalSaving && <Loader2 className="h-4 w-4 animate-spin" />}
-                Save Legal &amp; Billing Profile
-              </button>
-            </form>
-          )}
-        </div>
-      ) : tab === "security" ? (
-        <div className="bg-white border border-galla-line rounded-[10px] p-6 max-w-xl shadow-2xs">
-          <div className="flex items-center gap-2.5 mb-5">
-            <div className="h-8 w-8 rounded-[6px] bg-galla-teal/10 flex items-center justify-center">
-              <ShieldCheck className="h-4 w-4 text-galla-teal" />
-            </div>
-            <div>
-              <h2 className="text-[15px] font-bold text-galla-ink">Change Password</h2>
-              <p className="text-[11.5px] text-galla-ink-soft">Minimum 8 characters</p>
-            </div>
-          </div>
+              {legalLoading ? (
+                <div className="flex items-center justify-center py-12 text-[13px] text-galla-ink-soft gap-2">
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  Loading firm settings...
+                </div>
+              ) : (
+                <form onSubmit={handleSaveLegalProfile} className="space-y-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                    <div>
+                      <FieldLabel
+                        label="Firm / Provider Name"
+                        htmlFor="legal-firm-name"
+                        required
+                        className="block text-[11px] font-semibold uppercase text-galla-ink-soft mb-1"
+                      />
+                      <input
+                        id="legal-firm-name"
+                        type="text"
+                        required
+                        value={firmName}
+                        onChange={(e) => setFirmName(e.target.value)}
+                        className="w-full bg-galla-paper border border-galla-line rounded-[6px] px-3 py-2 text-[13.5px]"
+                      />
+                    </div>
+                    <div>
+                      <FieldLabel
+                        label="MSME Udyam Number"
+                        htmlFor="legal-udyam"
+                        required
+                        className="block text-[11px] font-semibold uppercase text-galla-ink-soft mb-1"
+                      />
+                      <input
+                        id="legal-udyam"
+                        type="text"
+                        required
+                        value={udyamNumber}
+                        onChange={(e) => setUdyamNumber(e.target.value.toUpperCase())}
+                        className="w-full bg-galla-paper border border-galla-line rounded-[6px] px-3 py-2 font-mono text-[13px]"
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className="block text-[11px] font-semibold uppercase text-galla-ink-soft mb-1">
+                        Legal Entity Form
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={legalForm}
+                        onChange={(e) => setLegalForm(e.target.value)}
+                        className="w-full bg-galla-paper border border-galla-line rounded-[6px] px-3 py-2 text-[13.5px]"
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className="block text-[11px] font-semibold uppercase text-galla-ink-soft mb-1">
+                        Registered Office Address
+                      </label>
+                      <textarea
+                        rows={2}
+                        required
+                        value={registeredAddress}
+                        onChange={(e) => setRegisteredAddress(e.target.value)}
+                        className="w-full bg-galla-paper border border-galla-line rounded-[6px] px-3 py-2 text-[13.5px]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold uppercase text-galla-ink-soft mb-1">
+                        Authorised Partner Name
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={authorisedPartnerName}
+                        onChange={(e) => setAuthorisedPartnerName(e.target.value)}
+                        className="w-full bg-galla-paper border border-galla-line rounded-[6px] px-3 py-2 text-[13.5px]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold uppercase text-galla-ink-soft mb-1">
+                        Grievance Officer Name
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={grievanceOfficerName}
+                        onChange={(e) => setGrievanceOfficerName(e.target.value)}
+                        className="w-full bg-galla-paper border border-galla-line rounded-[6px] px-3 py-2 text-[13.5px]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold uppercase text-galla-ink-soft mb-1">
+                        Court Jurisdiction City
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={jurisdictionCity}
+                        onChange={(e) => setJurisdictionCity(e.target.value)}
+                        placeholder="e.g. Ahmedabad, Gujarat"
+                        className="w-full bg-galla-paper border border-galla-line rounded-[6px] px-3 py-2 text-[13.5px]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold uppercase text-galla-ink-soft mb-1">
+                        Support &amp; Legal Email
+                      </label>
+                      <input
+                        type="email"
+                        required
+                        value={contactEmail}
+                        onChange={(e) => setContactEmail(e.target.value)}
+                        className="w-full bg-galla-paper border border-galla-line rounded-[6px] px-3 py-2 text-[13.5px]"
+                      />
+                    </div>
+                  </div>
 
-          {msg && (
-            <div
-              className={`mb-4 p-3 rounded-[6px] border text-[13px] ${
-                msg.type === "success"
-                  ? "bg-galla-sage-soft border-galla-sage/30 text-galla-sage"
-                  : "bg-galla-brick-soft border-galla-brick/30 text-galla-brick"
-              }`}
-            >
-              {msg.text}
-            </div>
-          )}
+                  <div className="rounded-[8px] border border-galla-line bg-galla-paper/60 p-3.5 space-y-2.5">
+                    <label className="flex items-center gap-2 text-[13px] font-medium text-galla-ink cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={isGstRegistered}
+                        onChange={(e) => setIsGstRegistered(e.target.checked)}
+                        className="h-4 w-4 accent-galla-teal"
+                      />
+                      <span>Firm is GST-registered</span>
+                    </label>
+                    {isGstRegistered && (
+                      <input
+                        type="text"
+                        value={gstin}
+                        onChange={(e) => setGstin(e.target.value.toUpperCase())}
+                        placeholder="24ABCDE1234F1Z5"
+                        className="w-full sm:w-72 bg-white border border-galla-line rounded-[6px] px-3 py-1.5 font-mono text-[13px]"
+                      />
+                    )}
+                  </div>
 
-          <form onSubmit={handleSubmit} className="space-y-4">
-            <InputWithToggle
-              label="Current Password"
-              value={current}
-              onChange={setCurrent}
-              show={showCurrent}
-              setShow={setShowCurrent}
-              autoComplete="current-password"
-            />
-            <InputWithToggle
-              label="New Password"
-              value={newPwd}
-              onChange={setNewPwd}
-              show={showNew}
-              setShow={setShowNew}
-              autoComplete="new-password"
-            />
-            <div>
-              <InputWithToggle
-                label="Confirm New Password"
-                value={confirm}
-                onChange={setConfirm}
-                show={showConfirm}
-                setShow={setShowConfirm}
-                autoComplete="new-password"
-              />
-              {confirm && newPwd !== confirm && (
-                <p className="text-[11.5px] text-red-600 mt-1">
-                  Passwords do not match
-                </p>
+                  <button
+                    type="submit"
+                    disabled={legalSaving}
+                    className="inline-flex items-center gap-2 bg-galla-teal hover:bg-galla-teal/90 text-white px-5 py-2.5 rounded-[6px] text-[13px] font-semibold cursor-pointer disabled:opacity-50"
+                  >
+                    {legalSaving ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <CheckCircle2 className="h-4 w-4" />
+                    )}
+                    Save Firm Profile
+                  </button>
+                </form>
               )}
             </div>
-
-            <button
-              type="submit"
-              disabled={loading || !current || !newPwd || newPwd !== confirm}
-              className="flex items-center gap-2 bg-galla-ink hover:bg-galla-ink/90 text-white px-5 py-2.5 rounded-[6px] text-[13px] font-semibold transition-colors cursor-pointer disabled:opacity-50"
-            >
-              {loading && <Loader2 className="h-4 w-4 animate-spin" />}
-              Update Password
-            </button>
-          </form>
-        </div>
-      ) : (
-        <div className="space-y-3">
-          <div className="flex items-center gap-2">
-            <input
-              type="text"
-              value={auditSearch}
-              onChange={(e) => setAuditSearch(e.target.value)}
-              placeholder="Filter audit logs by action, salon, reason, or admin..."
-              className="flex-1 rounded-[6px] border border-galla-line bg-white px-3.5 py-2 text-[13px] text-galla-ink focus:border-galla-teal focus:outline-none"
-            />
-            <button
-              type="button"
-              onClick={loadAuditLogs}
-              disabled={logsLoading}
-              className="inline-flex items-center gap-1.5 rounded-[6px] border border-galla-line bg-white px-3 py-2 text-[12.5px] font-medium text-galla-ink-soft hover:bg-galla-paper cursor-pointer disabled:opacity-50"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${logsLoading ? "animate-spin" : ""}`} />
-              Refresh
-            </button>
-          </div>
-
-          {logsError && !logsLoading && (
-            <div className="rounded-[8px] border border-red-200 bg-red-50 px-3.5 py-2.5 text-[12.5px] font-medium text-red-800">
-              {logsError}
-            </div>
-          )}
-
-          {logsLoading ? (
-            <div className="flex items-center justify-center rounded-[10px] border border-galla-line bg-white py-16 text-[13px] text-galla-ink-soft gap-2">
-              <Loader2 className="h-4 w-4 animate-spin" />
-              Loading audit trail...
-            </div>
-          ) : filteredLogs.length === 0 ? (
-            <div className="rounded-[10px] border border-galla-line bg-white p-10 text-center text-[13px] text-galla-ink-soft">
-              No matching admin audit entries.
+          ) : tab === "security" ? (
+            <div className="bg-white border border-galla-line rounded-[10px] p-5 sm:p-6 max-w-xl space-y-4">
+              <div className="border-b border-galla-line pb-3">
+                <h2 className="text-[15px] font-bold text-galla-ink">
+                  Change HQ Admin Password
+                </h2>
+                <p className="text-[12px] text-galla-ink-soft">
+                  Minimum 8 characters required.
+                </p>
+              </div>
+              <form onSubmit={handleChangePassword} className="space-y-4">
+                <InputWithToggle
+                  label="Current Password"
+                  value={current}
+                  onChange={setCurrent}
+                  show={showCurrent}
+                  setShow={setShowCurrent}
+                  autoComplete="current-password"
+                />
+                <InputWithToggle
+                  label="New Password"
+                  value={newPwd}
+                  onChange={setNewPwd}
+                  show={showNew}
+                  setShow={setShowNew}
+                  autoComplete="new-password"
+                />
+                <InputWithToggle
+                  label="Confirm New Password"
+                  value={confirm}
+                  onChange={setConfirm}
+                  show={showConfirm}
+                  setShow={setShowConfirm}
+                  autoComplete="new-password"
+                />
+                <button
+                  type="submit"
+                  disabled={pwdLoading || !current || !newPwd || newPwd !== confirm}
+                  className="inline-flex items-center gap-2 bg-galla-ink hover:bg-galla-ink/90 text-white px-5 py-2.5 rounded-[6px] text-[13px] font-semibold cursor-pointer disabled:opacity-50"
+                >
+                  {pwdLoading && <Loader2 className="h-4 w-4 animate-spin" />}
+                  Update Password
+                </button>
+              </form>
             </div>
           ) : (
-            <div className="divide-y divide-galla-line rounded-[10px] border border-galla-line bg-white overflow-hidden">
-              {filteredLogs.map((log) => (
-                <div
-                  key={log._id}
-                  className="p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[12.5px]"
+            <div className="space-y-3">
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  value={auditSearch}
+                  onChange={(e) => setAuditSearch(e.target.value)}
+                  placeholder="Filter audit entries by action, client, reason, or admin..."
+                  className="flex-1 rounded-[6px] border border-galla-line bg-white px-3.5 py-2 text-[13px]"
+                />
+                <button
+                  type="button"
+                  onClick={loadAuditLogs}
+                  disabled={logsLoading}
+                  className="inline-flex items-center gap-1.5 rounded-[6px] border border-galla-line bg-white px-3 py-2 text-[12.5px] font-medium hover:bg-galla-paper cursor-pointer"
                 >
-                  <div className="min-w-0">
-                    <p className="font-semibold text-galla-ink">
-                      {log.action.replace(/_/g, " ")}
-                      {log.tenantName ? ` — ${log.tenantName}` : ""}
-                      {log.tenantCode ? ` (${log.tenantCode})` : ""}
-                    </p>
-                    {log.reason && (
-                      <p className="text-galla-ink-soft mt-0.5">
-                        Reason: &ldquo;{log.reason}&rdquo;
-                      </p>
-                    )}
-                    <p className="text-[11px] text-galla-ink-soft mt-0.5">
-                      {log.adminEmail}
-                      {log.ipAddress ? ` • IP ${log.ipAddress}` : ""}
-                    </p>
-                  </div>
-                  <span className="font-mono text-[11px] text-galla-ink-soft shrink-0">
-                    {new Date(log.createdAt).toLocaleString("en-IN", {
-                      day: "2-digit",
-                      month: "short",
-                      year: "numeric",
-                      hour: "2-digit",
-                      minute: "2-digit",
-                    })}
-                  </span>
+                  <RefreshCw className={`h-3.5 w-3.5 ${logsLoading ? "animate-spin" : ""}`} />
+                  Refresh
+                </button>
+              </div>
+
+              {logsLoading ? (
+                <div className="flex items-center justify-center rounded-[10px] border border-galla-line bg-white py-16 text-[13px] text-galla-ink-soft gap-2">
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  Loading audit log...
                 </div>
-              ))}
+              ) : filteredLogs.length === 0 ? (
+                <div className="rounded-[10px] border border-galla-line bg-white p-10 text-center text-[13px] text-galla-ink-soft">
+                  No matching audit entries.
+                </div>
+              ) : (
+                <div className="divide-y divide-galla-line rounded-[10px] border border-galla-line bg-white overflow-hidden">
+                  {filteredLogs.map((log) => (
+                    <div
+                      key={log._id}
+                      className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[12.5px]"
+                    >
+                      <div className="min-w-0">
+                        <p className="font-semibold text-galla-ink capitalize">
+                          {log.action.replace(/_/g, " ")}
+                          {log.tenantName ? ` — ${log.tenantName}` : ""}
+                        </p>
+                        {log.reason && (
+                          <p className="text-galla-ink-soft mt-0.5">
+                            Reason: &ldquo;{log.reason}&rdquo;
+                          </p>
+                        )}
+                        <p className="text-[11px] text-galla-ink-soft mt-0.5">
+                          {log.adminEmail}
+                          {log.ipAddress ? ` · IP ${log.ipAddress}` : ""}
+                        </p>
+                      </div>
+                      <span className="font-mono text-[11px] text-galla-ink-soft shrink-0">
+                        {new Date(log.createdAt).toLocaleString("en-IN", {
+                          day: "2-digit",
+                          month: "short",
+                          year: "numeric",
+                          hour: "2-digit",
+                          minute: "2-digit",
+                        })}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           )}
         </div>
-      )}
+      </div>
     </div>
   );
 }

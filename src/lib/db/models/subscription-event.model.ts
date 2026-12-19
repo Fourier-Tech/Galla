@@ -1,4 +1,5 @@
 import mongoose, { Document, Model, Schema } from "mongoose";
+import type { TransactionDocumentMeta } from "@/lib/subscriptions/recharge-calc";
 
 export type SubscriptionEventAction =
   | "provisioned"
@@ -38,7 +39,7 @@ export interface ISubscriptionEvent extends Document {
   agreementRef?: string | null;
   receiptRef?: string | null;
   addonKeys?: string[];
-  documentMeta?: Record<string, string | number | null> | null;
+  documentMeta?: TransactionDocumentMeta | null;
   recordedBy: string;
   createdAt: Date;
 }
