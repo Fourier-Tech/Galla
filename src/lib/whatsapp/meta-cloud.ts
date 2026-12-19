@@ -4,8 +4,9 @@ export interface MetaSendTemplateParams {
   toPhoneDigits: string;
   templateName: string;
   templateLanguage?: string;
-  customerName: string;
-  offerText: string;
+  customerName?: string;
+  offerText?: string;
+  bodyParams?: string[];
   imageUrl?: string | null;
 }
 
@@ -86,18 +87,26 @@ export async function sendMetaTemplateMessage(
     });
   }
 
+  const bodyParameters =
+    params.bodyParams && params.bodyParams.length > 0
+      ? params.bodyParams.map((value) => ({
+          type: "text",
+          text: sanitizeMetaTemplateText(value, "-").slice(0, 950),
+        }))
+      : [
+          {
+            type: "text",
+            text: sanitizeMetaTemplateText(params.customerName || "", "there").slice(0, 80),
+          },
+          {
+            type: "text",
+            text: sanitizeMetaTemplateText(params.offerText || "", "Special offer for you").slice(0, 950),
+          },
+        ];
+
   components.push({
     type: "body",
-    parameters: [
-      {
-        type: "text",
-        text: sanitizeMetaTemplateText(params.customerName, "there").slice(0, 80),
-      },
-      {
-        type: "text",
-        text: sanitizeMetaTemplateText(params.offerText, "Special offer for you").slice(0, 950),
-      },
-    ],
+    parameters: bodyParameters,
   });
 
   const payload = {

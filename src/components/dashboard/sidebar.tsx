@@ -6,6 +6,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useUiLayer } from "@/lib/ui/layer-stack";
 import { performShopSignOut } from "@/lib/utils";
+import { switchWorkspaceModule } from "@/lib/ui/switch-module-client";
 import {
   Home,
   Receipt,
@@ -22,6 +23,7 @@ import {
   KeyRound,
   X,
   Loader2,
+  GraduationCap,
 } from "lucide-react";
 import { TabId, UserRole } from "@/types/dashboard";
 
@@ -55,6 +57,7 @@ interface SidebarProps {
   onOpenChangePins?: () => void;
   isOpenMobile?: boolean;
   onCloseMobile?: () => void;
+  hasAcademyAccess?: boolean;
 }
 
 export function Sidebar({
@@ -67,8 +70,17 @@ export function Sidebar({
   onOpenChangePins,
   isOpenMobile = false,
   onCloseMobile,
+  hasAcademyAccess = false,
 }: SidebarProps) {
   const pathname = usePathname();
+  const [isSwitchingModule, setIsSwitchingModule] = useState(false);
+
+  const handleSwitchToAcademy = async () => {
+    if (isSwitchingModule) return;
+    setIsSwitchingModule(true);
+    const ok = await switchWorkspaceModule("academy");
+    if (!ok) setIsSwitchingModule(false);
+  };
 
   // Close mobile drawer on Escape / mobile Back press
   useUiLayer(isOpenMobile, () => onCloseMobile?.());
@@ -220,6 +232,26 @@ export function Sidebar({
             {role === "admin" ? "Admin (HQ)" : role === "owner" ? "Owner" : "Staff"}
           </span>
         </div>
+
+        {/* Lock Counter */}
+        {hasAcademyAccess && (
+          <button
+            type="button"
+            disabled={isSwitchingModule}
+            onClick={handleSwitchToAcademy}
+            className="w-full flex items-center justify-between gap-2 px-[11px] py-[7px] rounded-[5px] bg-galla-teal-soft border border-galla-teal/25 text-[12.5px] font-sans font-semibold text-galla-teal hover:bg-galla-teal hover:text-white transition-colors cursor-pointer disabled:opacity-60"
+          >
+            <span className="flex items-center gap-2">
+              {isSwitchingModule ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <GraduationCap className="h-3.5 w-3.5" />
+              )}
+              <span>{isSwitchingModule ? "Switching..." : "Switch to Academy"}</span>
+            </span>
+            <span className="text-[10px] font-bold uppercase opacity-80">→</span>
+          </button>
+        )}
 
         {/* Lock Counter */}
         {onLockCounter && (

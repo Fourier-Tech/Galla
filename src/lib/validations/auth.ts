@@ -161,6 +161,15 @@ export const provisionTenantSchema = z
       .enum(["upi", "bank_transfer", "cash", "card", "complimentary"])
       .optional(),
     paymentNote: z.string().trim().max(300).optional(),
+    enabledModules: z
+      .object({
+        shop: z.boolean(),
+        academy: z.boolean(),
+      })
+      .refine((m) => m.shop || m.academy, {
+        message: "Select at least one module: Salon Shop or Academy",
+      })
+      .optional(),
   })
   .refine(
     (data) =>
@@ -374,6 +383,15 @@ export const hqUpdateTenantSchema = z
       .pipe(z.string().regex(/^\d{6}$/, "Owner PIN must be exactly 6 digits"))
       .optional()
       .or(z.literal("")),
+    enabledModules: z
+      .object({
+        shop: z.boolean(),
+        academy: z.boolean(),
+      })
+      .refine((m) => m.shop || m.academy, {
+        message: "Select at least one module: Salon Shop or Academy",
+      })
+      .optional(),
     resetStaffPin: z
       .string()
       .transform((val) => val.replace(/\s+/g, ""))
@@ -422,6 +440,13 @@ export const hqRechargeTenantSchema = z
     amountPaid: z.number().min(0).max(10_000_000),
     paymentMode: z.enum(["upi", "bank_transfer", "cash", "card", "complimentary"]),
     paymentNote: z.string().trim().max(300).nullable().optional(),
+    enabledModules: z
+      .object({
+        shop: z.boolean(),
+        academy: z.boolean(),
+      })
+      .refine((m) => m.shop || m.academy, "At least one workspace module must be enabled")
+      .optional(),
     sendEmailNotice: z.boolean().optional().default(true),
   })
   .refine(
@@ -466,7 +491,24 @@ export const hqUpsertPlanSchema = z.object({
   durationDays: z.number().int().min(1).max(3650),
   defaultPriceInr: z.number().min(0).max(10_000_000),
   bundledFeatures: z.array(z.string().trim().toLowerCase()).optional().default([]),
+  enabledModules: z
+    .object({
+      shop: z.boolean(),
+      academy: z.boolean(),
+    })
+    .refine((m) => m.shop || m.academy, "At least one workspace module must be enabled")
+    .optional(),
   isActive: z.boolean().optional().default(true),
+});
+
+export const hqUpdateTenantModulesSchema = z.object({
+  tenantId: z.string().trim().min(1, "Salon ID is required"),
+  enabledModules: z
+    .object({
+      shop: z.boolean(),
+      academy: z.boolean(),
+    })
+    .refine((m) => m.shop || m.academy, "At least one workspace module must be enabled"),
 });
 
 // HQ: Upsert Feature Add-On Registry Item
@@ -565,7 +607,15 @@ export const hqSaveDocumentMetaSchema = z.object({
     salonGstin: z.string().trim().toUpperCase().max(20).optional().default(""),
     effectiveDate: z.string().trim().max(20).optional().default(""),
     planName: z.string().trim().max(120).optional().default(""),
+    planIncludedSummary: z.string().trim().max(600).optional().default(""),
     addonsSummary: z.string().trim().max(400).optional().default(""),
+    enabledModules: z
+      .object({
+        shop: z.boolean(),
+        academy: z.boolean(),
+      })
+      .nullable()
+      .optional(),
     periodStart: z.string().trim().max(20).optional().default(""),
     periodEnd: z.string().trim().max(20).optional().default(""),
     amountInr: z.number().min(0).max(10_000_000).nullable().optional(),
@@ -593,6 +643,28 @@ export const hqSaveWhatsappConfigSchema = z.object({
     .trim()
     .max(100, "Template name is too long")
     .default("salon_offer_image"),
+  festivalTextTemplateName: z
+    .string()
+    .trim()
+    .max(100, "Template name is too long")
+    .optional()
+    .default("salon_festival_greeting"),
+  festivalImageTemplateName: z
+    .string()
+    .trim()
+    .max(100, "Template name is too long")
+    .optional()
+    .default("salon_festival_poster"),
+  academyRescheduleTemplateName: z
+    .string()
+    .trim()
+    .max(100, "Template name is too long")
+    .default("academy_batch_reschedule"),
+  academyHolidayTemplateName: z
+    .string()
+    .trim()
+    .max(100, "Template name is too long")
+    .default("academy_holiday_notice"),
   templateLanguage: z.string().trim().min(2).max(20).optional().default("en"),
 });
 
@@ -603,4 +675,5 @@ export const hqTestWhatsappConfigSchema = z.object({
   accessToken: z.string().trim().max(1000).optional().default(""),
   templateName: z.string().trim().min(1, "Template name is required").max(100),
   templateLanguage: z.string().trim().min(2).max(20).optional().default("en"),
+  bodyParams: z.array(z.string().trim().min(1).max(950)).max(10).optional(),
 });

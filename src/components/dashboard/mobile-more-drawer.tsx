@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect } from "react";
+import React, { useEffect, useState } from "react";
 import Image from "next/image";
 import {
   Users,
@@ -16,9 +16,11 @@ import {
   ChevronRight,
   Loader2,
   LucideIcon,
+  GraduationCap,
 } from "lucide-react";
 import { TabId, UserRole } from "@/types/dashboard";
 import { useUiLayer } from "@/lib/ui/layer-stack";
+import { switchWorkspaceModule } from "@/lib/ui/switch-module-client";
 
 export interface MoreItem {
   id: TabId;
@@ -117,6 +119,7 @@ interface MobileMoreDrawerProps {
   onOpenChangePins?: () => void;
   onSignOut: () => void;
   isSigningOut?: boolean;
+  hasAcademyAccess?: boolean;
 }
 
 export function MobileMoreDrawer({
@@ -132,7 +135,9 @@ export function MobileMoreDrawer({
   onOpenChangePins,
   onSignOut,
   isSigningOut = false,
+  hasAcademyAccess = false,
 }: MobileMoreDrawerProps) {
+  const [isSwitchingModule, setIsSwitchingModule] = useState(false);
   // Lock body scroll when drawer is open
   useEffect(() => {
     if (isOpen) {
@@ -279,6 +284,29 @@ export function MobileMoreDrawer({
 
           {/* Quick Counter Management Buttons */}
           <div className={`${visibleItems.length > 0 ? "pt-3" : "pt-0.5"} pb-2 space-y-1.5`}>
+            {hasAcademyAccess && (
+              <button
+                type="button"
+                disabled={isSwitchingModule}
+                onClick={async () => {
+                  if (isSwitchingModule) return;
+                  setIsSwitchingModule(true);
+                  const ok = await switchWorkspaceModule("academy");
+                  if (!ok) setIsSwitchingModule(false);
+                }}
+                className="w-full flex items-center justify-between gap-2.5 px-3 py-2.5 rounded-[7px] bg-galla-teal-soft border border-galla-teal/25 text-[13px] font-semibold text-galla-teal hover:bg-galla-teal hover:text-white transition-colors cursor-pointer disabled:opacity-60"
+              >
+                <span className="flex items-center gap-2.5">
+                  {isSwitchingModule ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <GraduationCap className="h-4 w-4" />
+                  )}
+                  <span>{isSwitchingModule ? "Switching..." : "Switch to Academy"}</span>
+                </span>
+                <ChevronRight className="h-4 w-4" />
+              </button>
+            )}
             {onLockCounter && (
               <button
                 type="button"

@@ -6,16 +6,42 @@ import { connectToDatabase } from "@/lib/db/mongodb";
 import { User } from "@/lib/db/models/user.model";
 import { Tenant } from "@/lib/db/models/tenant.model";
 import { auth } from "@/lib/auth/auth";
-import { isSecureRequestHeaders } from "@/lib/auth/hq-host";
+import { isAcademyHostname, isSecureRequestHeaders } from "@/lib/auth/hq-host";
 
 export const ROLE_SESSION_COOKIE = "galla_role_session";
 
 export type ActiveRole = "owner" | "staff" | "admin";
+export type WorkspaceModule = "shop" | "academy";
+export type ActiveSessionField =
+  | "ownerActiveSessionId"
+  | "staffActiveSessionId"
+  | "academyOwnerActiveSessionId"
+  | "academyStaffActiveSessionId";
+
+export function getActiveSessionField(
+  role: "owner" | "staff",
+  workspace: WorkspaceModule = "shop",
+): ActiveSessionField {
+  if (workspace === "academy") {
+    return role === "owner" ? "academyOwnerActiveSessionId" : "academyStaffActiveSessionId";
+  }
+  return role === "owner" ? "ownerActiveSessionId" : "staffActiveSessionId";
+}
+
+export async function resolveRequestWorkspace(): Promise<WorkspaceModule> {
+  const hdrs = await headers();
+  const host = hdrs.get("x-forwarded-host") || hdrs.get("x-galla-host") || hdrs.get("host");
+  if (isAcademyHostname(host)) return "academy";
+  const gallaPath = hdrs.get("x-galla-pathname") || "";
+  if (gallaPath === "/academy" || gallaPath.startsWith("/academy/")) return "academy";
+  return "shop";
+}
 
 export interface RoleSessionPayload {
   tenantId: string;
   userId: string;
   role: ActiveRole;
+  workspace?: WorkspaceModule;
   activeSessionId: string;
   issuedAt: number;
 }
@@ -149,7 +175,7 @@ export async function getRoleSession(
       return { role: null, evicted: false };
     }
 
-    // Verify concurrency in database: Has this role been displaced on another device?
+    // Verify concurrency in database: Has this role been displaced on another device in the same workspace?
     await connectToDatabase();
     const dbUser = await User.collection.findOne(
       { _id: new Types.ObjectId(rolePayload.userId) },
@@ -157,6 +183,8 @@ export async function getRoleSession(
         projection: {
           ownerActiveSessionId: 1,
           staffActiveSessionId: 1,
+          academyOwnerActiveSessionId: 1,
+          academyStaffActiveSessionId: 1,
         },
       }
     );
@@ -165,10 +193,10 @@ export async function getRoleSession(
       return { role: null, evicted: false };
     }
 
-    const currentActiveId =
-      rolePayload.role === "owner"
-        ? dbUser.ownerActiveSessionId
-        : dbUser.staffActiveSessionId;
+    const workspace: WorkspaceModule =
+      rolePayload.workspace === "academy" ? "academy" : "shop";
+    const sessionField = getActiveSessionField(rolePayload.role, workspace);
+    const currentActiveId = dbUser[sessionField];
 
     if (!currentActiveId) {
       return { role: null, evicted: false };

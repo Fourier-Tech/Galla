@@ -41,11 +41,19 @@ export default async function HqDashboardPage() {
               },
         renewalsQueue: dashboardRes.renewalsQueue ?? [],
         monthlyCollectionsChart: dashboardRes.monthlyCollectionsChart ?? [],
-        planMixChart: dashboardRes.planMixChart ?? [],
+        workspaceMixCounts: dashboardRes.workspaceMixCounts ?? {
+          shop: 0,
+          academy: 0,
+          both: 0,
+        },
         recentSubscriptionEvents: dashboardRes.recentSubscriptionEvents ?? [],
-        plansCatalog: dashboardRes.plansCatalog ?? [],
-        featuresCatalog: dashboardRes.featuresCatalog ?? [],
-        salonsForQuickSelect,
+        salonsForQuickSelect: salonsForQuickSelect.map((s) => ({
+          _id: s._id,
+          name: s.name,
+          tenantCode: s.tenantCode,
+          status: s.status,
+          enabledModules: s.enabledModules,
+        })),
       }}
     />
   );

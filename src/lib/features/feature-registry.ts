@@ -3,6 +3,8 @@ import { FeatureCatalog } from "@/lib/db/models/feature-catalog.model";
 
 export const WHATSAPP_OFFERS_FEATURE_KEY = "whatsapp_offers";
 export const DIGITAL_BILLS_REVIEWS_FEATURE_KEY = "digital_bills_reviews";
+export const ACADEMY_STANDALONE_PLAN_KEY = "academy_only";
+export const SHOP_ACADEMY_PLAN_KEY = "shop_academy";
 
 export interface DefaultPlanSeed {
   key: string;
@@ -12,6 +14,7 @@ export interface DefaultPlanSeed {
   durationDays: number | null;
   defaultPriceInr: number;
   bundledFeatures: string[];
+  enabledModules?: { shop: boolean; academy: boolean };
   sortOrder: number;
   isActive: boolean;
 }
@@ -66,23 +69,69 @@ export async function ensureCatalogSeeded(): Promise<void> {
                 () => {},
               )
             : Promise.resolve(),
+          PlanCatalog.updateOne(
+            { key: ACADEMY_STANDALONE_PLAN_KEY },
+            {
+              $setOnInsert: {
+                key: ACADEMY_STANDALONE_PLAN_KEY,
+                name: "Academy Standalone",
+                description:
+                  "Dedicated Academy management workspace on academy.* (courses, batches, schedules, students & P&L).",
+                tenantPlanType: "active",
+                durationDays: 365,
+                defaultPriceInr: 0,
+                bundledFeatures: [],
+                enabledModules: { shop: false, academy: true },
+                sortOrder: 30,
+                isActive: true,
+              },
+            },
+            { upsert: true },
+          ).catch(() => {}),
+          PlanCatalog.updateOne(
+            { key: SHOP_ACADEMY_PLAN_KEY },
+            {
+              $setOnInsert: {
+                key: SHOP_ACADEMY_PLAN_KEY,
+                name: "Shop + Academy Bundle",
+                description:
+                  "Full Salon Shop & Academy suite with 1-click Quick Switch and cross-shop stock transfers.",
+                tenantPlanType: "active",
+                durationDays: 365,
+                defaultPriceInr: 0,
+                bundledFeatures: [],
+                enabledModules: { shop: true, academy: true },
+                sortOrder: 40,
+                isActive: true,
+              },
+            },
+            { upsert: true },
+          ).catch(() => {}),
           FeatureCatalog.updateOne(
             { key: WHATSAPP_OFFERS_FEATURE_KEY },
             {
               $setOnInsert: {
                 key: WHATSAPP_OFFERS_FEATURE_KEY,
-                name: "WhatsApp Offer Broadcasts",
+                name: "WhatsApp API & Broadcasts",
                 description:
-                  "Owner-only promo & poster broadcasts from Customers tab via each salon's own Meta WhatsApp Business account (client pays Meta per delivered msg).",
+                  "Meta WhatsApp Business API broadcasts, festival greetings & Academy student class alerts via client's own WABA (client pays Meta per delivered msg).",
                 category: "automation",
                 accessType: "paid_addon",
                 defaultAddonPriceInr: 1000,
                 billingCycle: "yearly",
                 rolloutStage: "live",
+                supportedModules: { shop: true, academy: true },
                 sortOrder: 10,
               },
             },
             { upsert: true },
+          ).catch(() => {}),
+          FeatureCatalog.updateOne(
+            {
+              key: WHATSAPP_OFFERS_FEATURE_KEY,
+              "supportedModules.academy": { $ne: true },
+            },
+            { $set: { supportedModules: { shop: true, academy: true } } },
           ).catch(() => {}),
           FeatureCatalog.updateOne(
             { key: DIGITAL_BILLS_REVIEWS_FEATURE_KEY },
@@ -91,16 +140,24 @@ export async function ensureCatalogSeeded(): Promise<void> {
                 key: DIGITAL_BILLS_REVIEWS_FEATURE_KEY,
                 name: "Digital Client Bills & Google Reviews",
                 description:
-                  "Live tokenized customer receipts via WhatsApp across all order stages alongside completed-order Google Review requests.",
+                  "Shop-only: live tokenized customer receipts via WhatsApp across all order stages alongside completed-order Google Review requests.",
                 category: "automation",
                 accessType: "paid_addon",
                 defaultAddonPriceInr: 0,
                 billingCycle: "yearly",
                 rolloutStage: "live",
+                supportedModules: { shop: true, academy: false },
                 sortOrder: 20,
               },
             },
             { upsert: true },
+          ).catch(() => {}),
+          FeatureCatalog.updateOne(
+            {
+              key: DIGITAL_BILLS_REVIEWS_FEATURE_KEY,
+              "supportedModules.academy": { $ne: false },
+            },
+            { $set: { supportedModules: { shop: true, academy: false } } },
           ).catch(() => {}),
         ]);
         catalogChecked = true;

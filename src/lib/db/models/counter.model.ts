@@ -6,7 +6,8 @@ export type SequenceType =
   | "package_sale"
   | "mixed"
   | "purchase_order"
-  | "expense";
+  | "expense"
+  | "academy_enrollment";
 
 export const SEQUENCE_TYPE_CODES: Record<SequenceType, string> = {
   product_sale: "P",
@@ -15,6 +16,7 @@ export const SEQUENCE_TYPE_CODES: Record<SequenceType, string> = {
   mixed: "M",
   purchase_order: "PO",
   expense: "EXP",
+  academy_enrollment: "AC",
 };
 
 export interface NextSequenceOptions {

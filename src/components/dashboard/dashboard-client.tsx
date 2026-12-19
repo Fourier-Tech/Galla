@@ -94,6 +94,7 @@ interface DashboardClientProps {
   gracePeriodRemainingMs?: number;
   whatsappOffersConfig?: DashboardWhatsappOffersConfig;
   digitalBillsReviewsEnabled?: boolean;
+  enabledModules?: { shop: boolean; academy: boolean };
 }
 
 function resolveTabFromPathname(pathname: string): TabId {
@@ -143,6 +144,7 @@ export function DashboardClient({
   gracePeriodRemainingMs: initialGracePeriodRemainingMs = 0,
   whatsappOffersConfig,
   digitalBillsReviewsEnabled = false,
+  enabledModules = { shop: true, academy: false },
 }: DashboardClientProps) {
   const router = useRouter();
   const [isRefreshing, startRefreshTransition] = useTransition();
@@ -339,6 +341,7 @@ export function DashboardClient({
         bc.postMessage({
           type: "ROLE_LOGIN",
           role: newRole,
+          workspace: "shop",
           newSessionId: newActiveSessionId,
         });
         bc.close();
@@ -675,14 +678,15 @@ export function DashboardClient({
     },
   });
 
-  // Real-time instant displacement: instantly lock and evict if another device logs into this role
-  useTenantSubscription<{ role: UserRole; newSessionId: string }>({
+  // Real-time instant displacement: only lock Shop if another device logs into this role on Shop
+  useTenantSubscription<{ role: UserRole; workspace?: "shop" | "academy"; newSessionId: string }>({
     tenantId,
     event: "role_session_displaced",
     onEvent: (data) => {
       // HQ Admin impersonation sessions have full access without concurrency displacement
       if (roleRef.current === "admin") return;
       if (!data || !data.role || !data.newSessionId) return;
+      if (data.workspace && data.workspace !== "shop") return;
       if (
         !isRoleLockedRef.current &&
         data.role === roleRef.current &&
@@ -777,6 +781,7 @@ export function DashboardClient({
       if (
         !isRoleLockedRef.current &&
         data?.type === "ROLE_LOGIN" &&
+        (!data.workspace || data.workspace === "shop") &&
         data.role === roleRef.current &&
         Boolean(currentSessionIdRef.current) &&
         Boolean(data.newSessionId) &&
@@ -1694,6 +1699,7 @@ export function DashboardClient({
         onOpenChangePins={() => setIsChangePinOpen(true)}
         isOpenMobile={isMobileNavOpen}
         onCloseMobile={() => setIsMobileNavOpen(false)}
+        hasAcademyAccess={Boolean(enabledModules.academy)}
       />
 
       {/* Main Tab Canvas (Full screen on mobile, table scrollable on overview, full scroll on other tabs) */}
@@ -2092,6 +2098,7 @@ export function DashboardClient({
         onOpenChangePins={() => setIsChangePinOpen(true)}
         onSignOut={handleSignOut}
         isSigningOut={isSigningOut}
+        hasAcademyAccess={Boolean(enabledModules.academy)}
       />
 
       {/* Mobile Context-Aware Speed Dial FAB */}

@@ -436,20 +436,36 @@ const offerImageUrlSchema = z
   });
 
 export const whatsappBroadcastSchema = z.discriminatedUnion("action", [
-  z.object({
-    action: z.literal("start"),
-    offerText: z
-      .string()
-      .trim()
-      .min(3, "Offer message must be at least 3 characters")
-      .max(900, "Offer message cannot exceed 900 characters"),
-    imageUrl: offerImageUrlSchema.nullable().optional(),
-    imagePublicId: z.string().trim().max(200).nullable().optional(),
-    targetCount: z.number().int().min(1).max(10_000),
-  }),
+  z
+    .object({
+      action: z.literal("start"),
+      campaignType: z.enum(["offer", "festival"]).optional().default("offer"),
+      festivalGreeting: z
+        .string()
+        .trim()
+        .max(120, "Festival greeting cannot exceed 120 characters")
+        .optional()
+        .default(""),
+      offerText: z
+        .string()
+        .trim()
+        .min(3, "Message must be at least 3 characters")
+        .max(900, "Message cannot exceed 900 characters"),
+      imageUrl: offerImageUrlSchema.nullable().optional(),
+      imagePublicId: z.string().trim().max(200).nullable().optional(),
+      targetCount: z.number().int().min(1).max(10_000),
+    })
+    .refine(
+      (d) => d.campaignType !== "festival" || d.festivalGreeting.trim().length >= 2,
+      {
+        message: "Enter a festival greeting (e.g. Happy Diwali)",
+        path: ["festivalGreeting"],
+      },
+    ),
   z.object({
     action: z.literal("chunk"),
     campaignId: z.string().trim().min(1, "Campaign ID is required"),
+    audienceType: z.enum(["customers", "students"]).optional().default("customers"),
     customerIds: z
       .array(z.string().trim().min(1))
       .min(1, "At least 1 customer is required")

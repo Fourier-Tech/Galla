@@ -8,7 +8,7 @@ import mongoose from "mongoose";
 import { SignJWT, jwtVerify } from "jose";
 import { connectToDatabase } from "@/lib/db/mongodb";
 import SuperAdmin from "@/lib/db/models/super-admin.model";
-import Tenant, { type ITenantFeatureEntitlement } from "@/lib/db/models/tenant.model";
+import Tenant, { resolveTenantModules, type ITenantFeatureEntitlement } from "@/lib/db/models/tenant.model";
 import User from "@/lib/db/models/user.model";
 import Order from "@/lib/db/models/order.model";
 import Product from "@/lib/db/models/product.model";
@@ -21,6 +21,12 @@ import { Supplier } from "@/lib/db/models/supplier.model";
 import { PurchaseOrder } from "@/lib/db/models/purchase-order.model";
 import { CustomerReplacement } from "@/lib/db/models/customer-replacement.model";
 import { AnalyticsRollup } from "@/lib/db/models/analytics-rollup.model";
+import { AcademyBatch } from "@/lib/db/models/academy-batch.model";
+import { AcademyCourse } from "@/lib/db/models/academy-course.model";
+import { AcademyEnrollment } from "@/lib/db/models/academy-enrollment.model";
+import { AcademyExpense } from "@/lib/db/models/academy-expense.model";
+import { AcademyStudent } from "@/lib/db/models/academy-student.model";
+import { AcademyTutor } from "@/lib/db/models/academy-tutor.model";
 import { WhatsappCampaign } from "@/lib/db/models/whatsapp-campaign.model";
 import { Counter } from "@/lib/db/models/counter.model";
 import { ProviderLegalSettings } from "@/lib/db/models/provider-legal-settings.model";
@@ -32,6 +38,11 @@ import { ImpersonationNonce } from "@/lib/db/models/impersonation-nonce.model";
 import { PlanCatalog } from "@/lib/db/models/plan-catalog.model";
 import { FeatureCatalog } from "@/lib/db/models/feature-catalog.model";
 import { ensureCatalogSeeded } from "@/lib/features/feature-registry";
+import {
+  formatFeatureCompatibilityLabel,
+  isFeatureCompatibleWithModules,
+  resolveFeatureSupportedModules,
+} from "@/lib/features/feature-compatibility";
 import {
   isEntitlementActive,
   resolveEffectivePlanKey,
@@ -49,6 +60,7 @@ import {
   resolveQueuedPlanStartDate,
 } from "@/lib/subscriptions/recharge-calc";
 import {
+  activatePendingPlanIfDue,
   applyPlanEntitlementsToTenant,
   isPendingPlanDue,
   syncDuePendingPlansForIds,
@@ -94,6 +106,7 @@ import {
   hqRechargeTenantSchema,
   hqToggleTenantFeatureSchema,
   hqUpsertPlanSchema,
+  hqUpdateTenantModulesSchema,
   hqUpsertFeatureSchema,
   hqRefundEventSchema,
   hqLegalSettingsSchema,
@@ -1103,6 +1116,9 @@ export async function verifyProvisionOtpAndCreateAction(rawInput: unknown): Prom
     const staffPinHash = await bcrypt.hash(rawStaffPin, 10);
 
     await ensureCatalogSeeded();
+    const resolvedProvisionModules = data.enabledModules
+      ? resolveTenantModules({ enabledModules: data.enabledModules })
+      : { shop: true, academy: false };
     const requestedPlanKey = data.planKey?.trim().toLowerCase();
     const [matchedPlanDoc, selectedFeatureDocs] = await Promise.all([
       requestedPlanKey
@@ -1115,7 +1131,7 @@ export async function verifyProvisionOtpAndCreateAction(rawInput: unknown): Prom
           : Promise.resolve(null),
       data.selectedAddonKeys && data.selectedAddonKeys.length > 0
         ? FeatureCatalog.find({ key: { $in: data.selectedAddonKeys } })
-            .select("key name defaultAddonPriceInr")
+            .select("key name defaultAddonPriceInr supportedModules")
             .lean()
         : Promise.resolve([]),
     ]);
@@ -1126,6 +1142,15 @@ export async function verifyProvisionOtpAndCreateAction(rawInput: unknown): Prom
     const initialFeatures = new Map<string, ITenantFeatureEntitlement>();
     for (const feat of selectedFeatureDocs) {
       if (excludedFeatureSet.has(feat.key)) continue;
+      if (!isFeatureCompatibleWithModules(feat, resolvedProvisionModules)) {
+        if (!bundledFeatureSet.has(feat.key)) {
+          return {
+            success: false,
+            error: `${feat.name} is only available for ${formatFeatureCompatibilityLabel(feat)} accounts.`,
+          };
+        }
+        continue;
+      }
       const isBundled = bundledFeatureSet.has(feat.key);
       initialFeatures.set(feat.key, {
         enabled: true,
@@ -1190,6 +1215,7 @@ export async function verifyProvisionOtpAndCreateAction(rawInput: unknown): Prom
         lowStockNotification: true,
         currency: data.currency?.trim() || "INR",
       },
+      enabledModules: resolvedProvisionModules,
     });
 
     try {
@@ -1296,9 +1322,11 @@ export async function verifyProvisionOtpAndCreateAction(rawInput: unknown): Prom
     let welcomeEmailSent = false;
     try {
       const hdrs = await headers();
+      const createdModules = resolveTenantModules(tenant);
       const salonOrigin = resolveSalonOriginFromHost(
         hdrs.get("host"),
         hdrs.get("x-forwarded-proto"),
+        !createdModules.shop && createdModules.academy ? "academy" : "shop",
       );
       const welcomeRes = await sendWelcomeEmail({
         to: cleanEmail,
@@ -1358,7 +1386,7 @@ export async function getSalonsAction(params?: GetSalonsFilterParams) {
     await connectToDatabase();
     await ensureCatalogSeeded();
     const salonSelect =
-      "name slug tenantCode phone address gstin googleReviewUrl status suspendedReason planType planKey planExpiresAt pendingPlan settings.currency features createdAt updatedAt";
+      "name slug tenantCode phone address gstin googleReviewUrl status suspendedReason planType planKey planExpiresAt pendingPlan settings.currency enabledModules features createdAt updatedAt";
     const [rawSalons, plansCatalog, featuresCatalog] = await Promise.all([
       Tenant.find().select(salonSelect).sort({ createdAt: -1 }).lean(),
       PlanCatalog.find().sort({ sortOrder: 1 }).lean(),
@@ -1418,6 +1446,7 @@ export async function getSalonsAction(params?: GetSalonsFilterParams) {
           planExpiresAt: salon.planExpiresAt,
         }),
         currency: salon.settings?.currency || "INR",
+        enabledModules: resolveTenantModules(salon),
         activeAddonsCount: enabledAddonKeys.length,
         enabledAddonKeys,
         allEnabledFeatureKeys: Object.values(resolved)
@@ -1481,6 +1510,7 @@ export async function getSalonsAction(params?: GetSalonsFilterParams) {
         durationDays: p.durationDays,
         defaultPriceInr: p.defaultPriceInr,
         bundledFeatures: p.bundledFeatures || [],
+        enabledModules: resolveTenantModules({ enabledModules: p.enabledModules }),
         isActive: p.isActive,
       })),
       featuresCatalog: featuresCatalog.map((f) => ({
@@ -1492,6 +1522,7 @@ export async function getSalonsAction(params?: GetSalonsFilterParams) {
         defaultAddonPriceInr: f.defaultAddonPriceInr,
         billingCycle: f.billingCycle,
         rolloutStage: f.rolloutStage,
+        supportedModules: resolveFeatureSupportedModules(f),
       })),
     };
   } catch (err) {
@@ -1535,6 +1566,9 @@ export async function getSalonDetailsAction(tenantId: string) {
       ordersCount,
       productsCount,
       servicesCount,
+      coursesCount,
+      batchesCount,
+      studentsCount,
       subscriptionEvents,
       auditLogs,
       featuresCatalog,
@@ -1548,6 +1582,9 @@ export async function getSalonDetailsAction(tenantId: string) {
       Order.countDocuments({ tenantId: tenant._id }),
       Product.countDocuments({ tenantId: tenant._id }),
       Service.countDocuments({ tenantId: tenant._id }),
+      AcademyCourse.countDocuments({ tenantId: tenant._id }),
+      AcademyBatch.countDocuments({ tenantId: tenant._id }),
+      AcademyStudent.countDocuments({ tenantId: tenant._id }),
       SubscriptionEvent.find({ tenantId: tenant._id })
         .sort({ createdAt: -1 })
         .limit(50)
@@ -1607,6 +1644,7 @@ export async function getSalonDetailsAction(tenantId: string) {
             planExpiresAt: tenant.planExpiresAt,
           }),
           currency: tenant.settings?.currency || "INR",
+          enabledModules: resolveTenantModules(tenant),
           createdAt: tenant.createdAt ? new Date(tenant.createdAt).toISOString() : "",
           ownerEmail: user?.ownerEmail || "",
           lastRoleLoginAt: user?.lastRoleLoginAt
@@ -1624,6 +1662,18 @@ export async function getSalonDetailsAction(tenantId: string) {
               tenant.whatsappConfig?.textTemplateName || "salon_offer_text",
             imageTemplateName:
               tenant.whatsappConfig?.imageTemplateName || "salon_offer_image",
+            festivalTextTemplateName:
+              tenant.whatsappConfig?.festivalTextTemplateName ||
+              "salon_festival_greeting",
+            festivalImageTemplateName:
+              tenant.whatsappConfig?.festivalImageTemplateName ||
+              "salon_festival_poster",
+            academyRescheduleTemplateName:
+              tenant.whatsappConfig?.academyRescheduleTemplateName ||
+              "academy_batch_reschedule",
+            academyHolidayTemplateName:
+              tenant.whatsappConfig?.academyHolidayTemplateName ||
+              "academy_holiday_notice",
             templateLanguage: tenant.whatsappConfig?.templateLanguage || "en",
             hasToken: Boolean(tenant.whatsappConfig?.encryptedAccessToken),
             connectedAt: tenant.whatsappConfig?.connectedAt
@@ -1651,6 +1701,9 @@ export async function getSalonDetailsAction(tenantId: string) {
           ordersCount,
           productsCount,
           servicesCount,
+          coursesCount,
+          batchesCount,
+          studentsCount,
         },
         featuresCatalog: featuresCatalog.map((f) => ({
           key: f.key,
@@ -1661,6 +1714,7 @@ export async function getSalonDetailsAction(tenantId: string) {
           defaultAddonPriceInr: f.defaultAddonPriceInr,
           billingCycle: f.billingCycle,
           rolloutStage: f.rolloutStage,
+          supportedModules: resolveFeatureSupportedModules(f),
         })),
         resolvedFeatures,
         subscriptionEvents: subscriptionEvents.map((ev) => ({
@@ -1714,7 +1768,7 @@ export async function getHqDashboardDataAction() {
     const sixMonthsAgo = new Date(now.getFullYear(), now.getMonth() - 5, 1);
 
     const dashTenantSelect =
-      "name tenantCode address gstin status suspendedReason planType planKey planExpiresAt pendingPlan createdAt features";
+      "name tenantCode address gstin status suspendedReason planType planKey planExpiresAt pendingPlan enabledModules createdAt features";
     const [
       rawTenants,
       allUsers,
@@ -1749,6 +1803,7 @@ export async function getHqDashboardDataAction() {
     let expiredSuspendedCount = 0;
     let nearExpiryCount = 0;
     let activePaidAddonsCount = 0;
+    const workspaceMixCounts = { shop: 0, academy: 0, both: 0 };
 
     const tierCountMap = new Map<string, number>();
     const salonsForQuickSelect: Array<{
@@ -1768,6 +1823,7 @@ export async function getHqDashboardDataAction() {
         expiresAt: string;
       } | null;
       status: "trial" | "active" | "suspended";
+      enabledModules: { shop: boolean; academy: boolean };
       enabledAddonKeys: string[];
       allEnabledFeatureKeys?: string[];
     }> = [];
@@ -1784,6 +1840,7 @@ export async function getHqDashboardDataAction() {
       planName: string;
       planExpiresAt: string | null;
       daysLeft: number | null;
+      enabledModules: { shop: boolean; academy: boolean };
       enabledAddonKeys: string[];
     }> = [];
 
@@ -1796,6 +1853,11 @@ export async function getHqDashboardDataAction() {
         suspendedSalons++;
         if (s.suspendedReason === "plan_expired") expiredSuspendedCount++;
       }
+
+      const mods = resolveTenantModules(s);
+      if (mods.shop && mods.academy) workspaceMixCounts.both++;
+      else if (mods.academy) workspaceMixCounts.academy++;
+      else workspaceMixCounts.shop++;
 
       const effectiveKey = resolveEffectivePlanKey({
         planType: s.planType,
@@ -1824,6 +1886,7 @@ export async function getHqDashboardDataAction() {
         planExpiresAt: s.planExpiresAt ? new Date(s.planExpiresAt).toISOString() : null,
         pendingPlan: serializePendingPlan(s.pendingPlan, planMap),
         status: s.status as "trial" | "active" | "suspended",
+        enabledModules: resolveTenantModules(s),
         enabledAddonKeys: quickSelectAddonKeys,
         allEnabledFeatureKeys: Object.values(resolved)
           .filter((f) => f.enabled)
@@ -1873,6 +1936,7 @@ export async function getHqDashboardDataAction() {
           planName: formatPlanLabelForDisplay(effectiveKey, s.planType, planMap),
           planExpiresAt: expDate ? expDate.toISOString() : null,
           daysLeft,
+          enabledModules: mods,
           enabledAddonKeys,
         });
       }
@@ -1983,6 +2047,7 @@ export async function getHqDashboardDataAction() {
       renewalsQueue: renewalsQueue.slice(0, 12),
       monthlyCollectionsChart: Array.from(monthBuckets.values()),
       planMixChart,
+      workspaceMixCounts,
       recentSubscriptionEvents: recentSubscriptionEvents.map((ev) => {
         const tenantObj = ev.tenantId as unknown as
           | { _id?: { toString(): string }; name?: string; tenantCode?: string }
@@ -2010,6 +2075,7 @@ export async function getHqDashboardDataAction() {
         durationDays: p.durationDays,
         defaultPriceInr: p.defaultPriceInr,
         bundledFeatures: p.bundledFeatures || [],
+        enabledModules: resolveTenantModules({ enabledModules: p.enabledModules }),
         isActive: p.isActive,
       })),
       featuresCatalog: featuresCatalog.map((f) => ({
@@ -2021,6 +2087,7 @@ export async function getHqDashboardDataAction() {
         defaultAddonPriceInr: f.defaultAddonPriceInr,
         billingCycle: f.billingCycle,
         rolloutStage: f.rolloutStage,
+        supportedModules: resolveFeatureSupportedModules(f),
       })),
       salonsForQuickSelect,
     };
@@ -2049,6 +2116,7 @@ export async function updateTenantAction(
     resetOwnerPin?: string;
     resetStaffPin?: string;
     resetPassword?: string;
+    enabledModules?: { shop: boolean; academy: boolean };
   },
 ) {
   try {
@@ -2203,6 +2271,31 @@ export async function updateTenantAction(
     }
     if (validated.resetStaffPin && validated.resetStaffPin.trim().length === 6) {
       setFields.staffPinHash = await bcrypt.hash(validated.resetStaffPin.trim(), 10);
+    }
+    if (validated.enabledModules) {
+      const nextModules = resolveTenantModules({
+        enabledModules: validated.enabledModules,
+      });
+      setFields.enabledModules = nextModules;
+      const catalogForModules = await FeatureCatalog.find()
+        .select("key supportedModules")
+        .lean();
+      const rawFeatEntries =
+        existingTenant.features instanceof Map
+          ? Array.from(existingTenant.features.entries())
+          : Object.entries((existingTenant.features || {}) as Record<string, any>);
+      for (const [fKey, fVal] of rawFeatEntries) {
+        if (!fVal?.enabled) continue;
+        const featDoc = catalogForModules.find((c) => c.key === fKey) || { key: fKey };
+        if (!isFeatureCompatibleWithModules(featDoc, nextModules)) {
+          setFields[`features.${fKey}.enabled`] = false;
+          setFields[`features.${fKey}.source`] = "manual";
+          setFields[`features.${fKey}.expiresAt`] = null;
+          setFields[`features.${fKey}.note`] = "Disabled after workspace access change";
+          setFields[`features.${fKey}.updatedBy`] = session.email;
+          setFields[`features.${fKey}.updatedAt`] = new Date();
+        }
+      }
     }
 
     await Tenant.updateOne({ _id: tenantId }, { $set: setFields });
@@ -2568,9 +2661,11 @@ export async function createSalonImpersonationUrlAction(
     }
 
     const hdrs = await headers();
+    const tenantModules = resolveTenantModules(tenant);
     const salonOrigin = resolveSalonOriginFromHost(
       hdrs.get("host"),
       hdrs.get("x-forwarded-proto"),
+      !tenantModules.shop && tenantModules.academy ? "academy" : "shop",
     );
 
     return {
@@ -2712,6 +2807,25 @@ export async function rechargeTenantPlanAction(rawInput: unknown) {
         )
       : resolvedDays;
 
+    const nextRechargeModules = resolveTenantModules({
+      enabledModules: data.enabledModules || planDoc.enabledModules || tenant.enabledModules,
+    });
+    const catalogFeatures = await FeatureCatalog.find()
+      .select("key name supportedModules")
+      .lean();
+    const featureByKey = new Map(catalogFeatures.map((f) => [f.key, f]));
+    if (hasExplicitAddonUpdate && data.selectedAddonKeys?.length) {
+      for (const key of data.selectedAddonKeys) {
+        const feat = featureByKey.get(key) || { key, name: key };
+        if (!isFeatureCompatibleWithModules(feat, nextRechargeModules)) {
+          return {
+            success: false,
+            error: `${feat.name} is only available for ${formatFeatureCompatibilityLabel(feat)} accounts.`,
+          };
+        }
+      }
+    }
+
     const scheduledSelectedSet = new Set(
       hasExplicitAddonUpdate
         ? data.selectedAddonKeys || []
@@ -2719,7 +2833,9 @@ export async function rechargeTenantPlanAction(rawInput: unknown) {
     );
     const scheduledExcludedSet = new Set(data.excludedAddonKeys || []);
     let rechargeAddonSnapshot: string[] = Array.from(scheduledSelectedSet).filter(
-      (k) => !scheduledExcludedSet.has(k),
+      (k) =>
+        !scheduledExcludedSet.has(k) &&
+        isFeatureCompatibleWithModules(featureByKey.get(k) || { key: k }, nextRechargeModules),
     );
 
     if (!shouldScheduleFuture) {
@@ -2730,6 +2846,10 @@ export async function rechargeTenantPlanAction(rawInput: unknown) {
       tenant.expiryNotificationStages = [];
       tenant.status = planDoc.tenantPlanType === "trial" ? "trial" : "active";
       tenant.suspendedReason = null;
+
+      if (data.enabledModules || planDoc.enabledModules) {
+        tenant.enabledModules = nextRechargeModules;
+      }
 
       const applied = await applyPlanEntitlementsToTenant({
         tenant,
@@ -2919,6 +3039,16 @@ export async function toggleTenantFeatureAction(rawInput: unknown) {
     if (!tenant) return { success: false, error: "Salon not found." };
     if (!featureDoc) return { success: false, error: "Feature not registered in catalog." };
 
+    if (
+      data.enabled &&
+      !isFeatureCompatibleWithModules(featureDoc, tenant.enabledModules)
+    ) {
+      return {
+        success: false,
+        error: `${featureDoc.name} is only compatible with ${formatFeatureCompatibilityLabel(featureDoc)} accounts and cannot be enabled on an Academy-only account.`,
+      };
+    }
+
     // Mid-plan add-ons inherit the remaining duration of the salon's existing plan only
     let parsedExpiresAt: Date | null = null;
     if (tenant.planExpiresAt) {
@@ -3033,7 +3163,7 @@ export async function getSubscriptionsHubDataAction() {
     await ensureCatalogSeeded();
 
     const hubTenantSelect =
-      "name tenantCode address gstin status planType planKey planExpiresAt pendingPlan features";
+      "name tenantCode address gstin status planType planKey planExpiresAt pendingPlan enabledModules features";
     const [events, plansCatalog, featuresCatalog, rawHubTenants] = await Promise.all([
       SubscriptionEvent.find()
         .populate("tenantId", "name tenantCode")
@@ -3070,6 +3200,7 @@ export async function getSubscriptionsHubDataAction() {
         expiresAt: string;
       } | null;
       status: "trial" | "active" | "suspended";
+      enabledModules: { shop: boolean; academy: boolean };
       enabledAddonKeys: string[];
       allEnabledFeatureKeys?: string[];
     }> = [];
@@ -3107,6 +3238,7 @@ export async function getSubscriptionsHubDataAction() {
         planExpiresAt: t.planExpiresAt ? new Date(t.planExpiresAt).toISOString() : null,
         pendingPlan: serializePendingPlan(t.pendingPlan, planMap),
         status: t.status as "trial" | "active" | "suspended",
+        enabledModules: resolveTenantModules(t),
         enabledAddonKeys,
         allEnabledFeatureKeys,
       });
@@ -3151,6 +3283,7 @@ export async function getSubscriptionsHubDataAction() {
         durationDays: p.durationDays,
         defaultPriceInr: p.defaultPriceInr,
         bundledFeatures: p.bundledFeatures || [],
+        enabledModules: resolveTenantModules({ enabledModules: p.enabledModules }),
         isActive: p.isActive,
       })),
       featuresCatalog: featuresCatalog.map((f) => ({
@@ -3163,6 +3296,7 @@ export async function getSubscriptionsHubDataAction() {
         defaultAddonPriceInr: f.defaultAddonPriceInr,
         billingCycle: f.billingCycle,
         rolloutStage: f.rolloutStage,
+        supportedModules: resolveFeatureSupportedModules(f),
         enabledSalonsCount: activeFeatureCounts.get(f.key) || 0,
       })),
       salonsForQuickSelect: hubSalonsForQuickSelect,
@@ -3190,6 +3324,25 @@ export async function upsertPlanCatalogAction(rawInput: unknown) {
 
     const data = parsed.data;
     await connectToDatabase();
+    await ensureCatalogSeeded();
+    const resolvedPlanModules = resolveTenantModules({
+      enabledModules: data.enabledModules,
+    });
+    if (data.bundledFeatures.length > 0) {
+      const bundledDocs = await FeatureCatalog.find({
+        key: { $in: data.bundledFeatures },
+      })
+        .select("key name supportedModules")
+        .lean();
+      for (const feat of bundledDocs) {
+        if (!isFeatureCompatibleWithModules(feat, resolvedPlanModules)) {
+          return {
+            success: false,
+            error: `${feat.name} cannot be bundled on a ${resolvedPlanModules.shop ? "" : "Academy-only "}plan (${formatFeatureCompatibilityLabel(feat)} only).`,
+          };
+        }
+      }
+    }
     await PlanCatalog.findOneAndUpdate(
       { key: data.key },
       {
@@ -3200,6 +3353,7 @@ export async function upsertPlanCatalogAction(rawInput: unknown) {
           durationDays: data.durationDays,
           defaultPriceInr: data.defaultPriceInr,
           bundledFeatures: data.bundledFeatures,
+          enabledModules: resolvedPlanModules,
           isActive: data.isActive,
         },
         $setOnInsert: { sortOrder: 99 },
@@ -3702,10 +3856,13 @@ export async function getHqDocumentGeneratorContextAction(tenantId: string) {
       catalogFeatures: features,
       planBundledKeys: planDoc?.bundledFeatures ?? [],
     });
-    const activeAddonEntries = Object.values(resolved).filter(
-      (entry) => entry.enabled && entry.source !== "core" && entry.source !== "plan",
+    const allEnabledEntries = Object.values(resolved).filter(
+      (entry) => entry.enabled && entry.source !== "core",
     );
-    const activeAddonKeys = activeAddonEntries.map((entry) => entry.key);
+    const activeAddonEntries = allEnabledEntries.filter(
+      (entry) => entry.source !== "plan",
+    );
+    const activeAddonKeys = allEnabledEntries.map((entry) => entry.key);
     const activeAddons = activeAddonEntries.map(
       (entry) => featureNamesByKey.get(entry.key) || entry.key,
     );
@@ -3720,6 +3877,7 @@ export async function getHqDocumentGeneratorContextAction(tenantId: string) {
         durationDays: p.durationDays ?? null,
         defaultPriceInr: p.defaultPriceInr ?? 0,
         bundledFeatures: p.bundledFeatures || [],
+        enabledModules: resolveTenantModules({ enabledModules: p.enabledModules }),
       }));
 
     const clientFeatures = features
@@ -3731,6 +3889,7 @@ export async function getHqDocumentGeneratorContextAction(tenantId: string) {
         accessType: f.accessType,
         defaultAddonPriceInr: f.defaultAddonPriceInr ?? 0,
         billingCycle: f.billingCycle,
+        supportedModules: resolveFeatureSupportedModules(f),
       }));
 
     const eligiblePaidEvents = events.filter((ev) =>
@@ -3795,6 +3954,7 @@ export async function getHqDocumentGeneratorContextAction(tenantId: string) {
         planExpiresAt: tenant.planExpiresAt
           ? new Date(tenant.planExpiresAt).toISOString()
           : null,
+        enabledModules: resolveTenantModules(tenant),
         masterAgreementRef,
         masterAgreementEffectiveDate: masterAgreementEffectiveDate
           ? masterAgreementEffectiveDate.toISOString()
@@ -4010,6 +4170,14 @@ export async function saveTenantWhatsappConfigAction(rawInput: unknown) {
       encryptedAccessToken: nextEncryptedToken,
       textTemplateName: data.textTemplateName.trim() || "salon_offer_text",
       imageTemplateName: data.imageTemplateName.trim() || "salon_offer_image",
+      festivalTextTemplateName:
+        data.festivalTextTemplateName.trim() || "salon_festival_greeting",
+      festivalImageTemplateName:
+        data.festivalImageTemplateName.trim() || "salon_festival_poster",
+      academyRescheduleTemplateName:
+        data.academyRescheduleTemplateName.trim() || "academy_batch_reschedule",
+      academyHolidayTemplateName:
+        data.academyHolidayTemplateName.trim() || "academy_holiday_notice",
       templateLanguage: data.templateLanguage.trim() || "en",
       connectedAt:
         data.enabled && !tenant.whatsappConfig?.connectedAt
@@ -4035,6 +4203,7 @@ export async function saveTenantWhatsappConfigAction(rawInput: unknown) {
 
     revalidatePath("/hq/salons");
     revalidatePath("/dashboard");
+    revalidatePath("/academy");
     return { success: true };
   } catch (err) {
     console.error("[saveTenantWhatsappConfigAction] Error:", err);
@@ -4105,6 +4274,7 @@ export async function testTenantWhatsappConfigAction(rawInput: unknown) {
         "en",
       customerName: tenant.name || "Salon Owner",
       offerText: "Your Meta WhatsApp offer broadcast setup is verified and ready in Galla.",
+      bodyParams: data.bodyParams,
     });
 
     if (!sendRes.ok) {
@@ -4156,13 +4326,10 @@ export async function hardDeleteExpiredTenantAction(rawInput: unknown): Promise<
       planExpiresAt: tenant.planExpiresAt,
     });
     if (!eligible) {
-      const days = getExpiredDaysCount(tenant.planExpiresAt, tenant.planType);
       return {
         success: false,
         error:
-          days === null
-            ? "Only expired and suspended salons past 30 days of expiry can be permanently deleted."
-            : `Account has only been expired for ${days} day(s). Data stays protected until 30 days past expiry.`,
+          "Stop (pause) this client's operation before permanently deleting account data.",
       };
     }
 
@@ -4193,6 +4360,12 @@ export async function hardDeleteExpiredTenantAction(rawInput: unknown): Promise<
       SubscriptionEvent.deleteMany({ tenantId: tid }),
       WhatsappCampaign.deleteMany({ tenantId: tid }),
       AnalyticsRollup.deleteMany({ tenantId: tid }),
+      AcademyCourse.deleteMany({ tenantId: tid }),
+      AcademyBatch.deleteMany({ tenantId: tid }),
+      AcademyStudent.deleteMany({ tenantId: tid }),
+      AcademyEnrollment.deleteMany({ tenantId: tid }),
+      AcademyExpense.deleteMany({ tenantId: tid }),
+      AcademyTutor.deleteMany({ tenantId: tid }),
       User.deleteMany({ tenantId: tid }),
     ]);
 
@@ -4212,6 +4385,12 @@ export async function hardDeleteExpiredTenantAction(rawInput: unknown): Promise<
       subRes,
       waRes,
       rollupRes,
+      academyCoursesRes,
+      academyBatchesRes,
+      academyStudentsRes,
+      academyEnrollmentsRes,
+      academyExpensesRes,
+      academyTutorsRes,
       usersRes,
     ] = deletedCountsResults;
 
@@ -4222,7 +4401,7 @@ export async function hardDeleteExpiredTenantAction(rawInput: unknown): Promise<
       tenantId: tid.toString(),
       tenantName: tenant.name,
       tenantCode: tenant.tenantCode || null,
-      reason: "Manual permanent purge after 30+ days expired",
+      reason: "Manual permanent purge of stopped client account",
       metadata: {
         expiredAt: tenant.planExpiresAt
           ? new Date(tenant.planExpiresAt).toISOString()
@@ -4241,6 +4420,12 @@ export async function hardDeleteExpiredTenantAction(rawInput: unknown): Promise<
           subscriptionEvents: subRes.deletedCount || 0,
           whatsappCampaigns: waRes.deletedCount || 0,
           analyticsRollups: rollupRes.deletedCount || 0,
+          academyCourses: academyCoursesRes.deletedCount || 0,
+          academyBatches: academyBatchesRes.deletedCount || 0,
+          academyStudents: academyStudentsRes.deletedCount || 0,
+          academyEnrollments: academyEnrollmentsRes.deletedCount || 0,
+          academyExpenses: academyExpensesRes.deletedCount || 0,
+          academyTutors: academyTutorsRes.deletedCount || 0,
           users: usersRes.deletedCount || 0,
         },
       },
@@ -4254,7 +4439,412 @@ export async function hardDeleteExpiredTenantAction(rawInput: unknown): Promise<
     console.error("[hardDeleteExpiredTenantAction] Error:", err);
     return {
       success: false,
-      error: "Failed to permanently delete expired salon data.",
+      error: "Failed to permanently delete client data.",
     };
+  }
+}
+
+export async function updateTenantModulesAction(rawInput: unknown) {
+  try {
+    const session = await getHqSession();
+    if (!session || session.role !== "superadmin") {
+      return { success: false, error: "Unauthorized." };
+    }
+
+    const parsed = hqUpdateTenantModulesSchema.safeParse(rawInput);
+    if (!parsed.success) {
+      return {
+        success: false,
+        error: parsed.error.issues[0]?.message || "Invalid workspace modules.",
+      };
+    }
+
+    const { tenantId, enabledModules } = parsed.data;
+    await connectToDatabase();
+    await ensureCatalogSeeded();
+
+    const resolvedModules = resolveTenantModules({ enabledModules });
+    const [tenant, catalogFeatures] = await Promise.all([
+      Tenant.findById(tenantId),
+      FeatureCatalog.find().select("key supportedModules").lean(),
+    ]);
+
+    if (!tenant) {
+      return { success: false, error: "Salon account not found." };
+    }
+
+    tenant.enabledModules = resolvedModules;
+    if (tenant.features) {
+      const featureMap =
+        tenant.features instanceof Map
+          ? tenant.features
+          : new Map(Object.entries(tenant.features as Record<string, any>));
+      let modified = false;
+      for (const [fKey, fVal] of featureMap.entries()) {
+        if (!fVal?.enabled) continue;
+        const featDoc = catalogFeatures.find((c) => c.key === fKey) || { key: fKey };
+        if (!isFeatureCompatibleWithModules(featDoc, resolvedModules)) {
+          featureMap.set(fKey, {
+            ...(typeof fVal.toObject === "function" ? fVal.toObject() : fVal),
+            enabled: false,
+            source: "manual",
+            expiresAt: null,
+            note: "Auto-disabled: not available for this workspace mode",
+            updatedBy: session.email,
+            updatedAt: new Date(),
+          });
+          modified = true;
+        }
+      }
+      if (modified) {
+        if (!(tenant.features instanceof Map)) {
+          tenant.features = Object.fromEntries(featureMap.entries()) as any;
+        }
+        tenant.markModified("features");
+      }
+    }
+    await tenant.save();
+
+    await recordAdminAuditLog({
+      adminId: session.adminId,
+      adminEmail: session.email,
+      action: "update_plan",
+      tenantId: tenant._id.toString(),
+      tenantName: tenant.name,
+      tenantCode: tenant.tenantCode || null,
+      metadata: { enabledModules: resolvedModules },
+    });
+
+    revalidatePath("/hq/salons");
+    revalidatePath("/hq");
+    revalidatePath("/dashboard");
+    revalidatePath("/academy");
+
+    return {
+      success: true,
+      enabledModules: resolvedModules,
+    };
+  } catch (err) {
+    console.error("[updateTenantModulesAction] Error:", err);
+    return { success: false, error: "Failed to update workspace modules." };
+  }
+}
+
+export async function getHqQuickSearchClientsAction(rawQuery: string) {
+  try {
+    const session = await getHqSession();
+    if (!session) return { success: false, clients: [] };
+
+    const q = rawQuery.trim();
+    if (!q) return { success: true, clients: [] };
+
+    await connectToDatabase();
+    const safeRegex = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
+
+    const [byTenant, byUser] = await Promise.all([
+      Tenant.find({
+        $or: [
+          { name: safeRegex },
+          { tenantCode: safeRegex },
+          { phone: safeRegex },
+        ],
+      })
+        .select("name tenantCode phone status enabledModules")
+        .limit(8)
+        .lean(),
+      User.find({ ownerEmail: safeRegex })
+        .select("tenantId ownerEmail")
+        .limit(8)
+        .lean(),
+    ]);
+
+    const emailByTenant = new Map(byUser.map((u) => [u.tenantId.toString(), u.ownerEmail]));
+    const matchedIds = new Set(byTenant.map((t) => t._id.toString()));
+    const extraTenantIds = byUser
+      .map((u) => u.tenantId)
+      .filter((id) => !matchedIds.has(id.toString()));
+
+    const extraTenants =
+      extraTenantIds.length > 0
+        ? await Tenant.find({ _id: { $in: extraTenantIds } })
+            .select("name tenantCode phone status enabledModules")
+            .lean()
+        : [];
+
+    const combined = [...byTenant, ...extraTenants].slice(0, 8);
+    if (combined.length > 0) {
+      const missingEmailIds = combined
+        .map((t) => t._id)
+        .filter((id) => !emailByTenant.has(id.toString()));
+      if (missingEmailIds.length > 0) {
+        const users = await User.find({ tenantId: { $in: missingEmailIds } })
+          .select("tenantId ownerEmail")
+          .lean();
+        for (const u of users) {
+          emailByTenant.set(u.tenantId.toString(), u.ownerEmail);
+        }
+      }
+    }
+
+    return {
+      success: true,
+      clients: combined.map((t) => ({
+        _id: t._id.toString(),
+        name: t.name,
+        tenantCode: t.tenantCode || "",
+        phone: t.phone || "",
+        ownerEmail: emailByTenant.get(t._id.toString()) || "",
+        status: t.status,
+        enabledModules: resolveTenantModules(t),
+      })),
+    };
+  } catch (err) {
+    console.error("[getHqQuickSearchClientsAction] Error:", err);
+    return { success: false, clients: [] };
+  }
+}
+
+export async function getHqProvisionContextAction() {
+  try {
+    const session = await getHqSession();
+    if (!session) return { success: false, error: "Unauthorized." };
+
+    await connectToDatabase();
+    await ensureCatalogSeeded();
+
+    const [plansCatalog, featuresCatalog, existingSalons] = await Promise.all([
+      PlanCatalog.find().sort({ sortOrder: 1 }).lean(),
+      FeatureCatalog.find().sort({ sortOrder: 1 }).lean(),
+      Tenant.find()
+        .select("name tenantCode status planType planKey planExpiresAt")
+        .sort({ createdAt: -1 })
+        .lean(),
+    ]);
+
+    return {
+      success: true,
+      plansCatalog: plansCatalog.map((p) => ({
+        key: p.key,
+        name: p.name,
+        description: p.description || "",
+        tenantPlanType: p.tenantPlanType,
+        durationDays: p.durationDays,
+        defaultPriceInr: p.defaultPriceInr,
+        bundledFeatures: p.bundledFeatures || [],
+        enabledModules: resolveTenantModules({ enabledModules: p.enabledModules }),
+        isActive: p.isActive,
+      })),
+      featuresCatalog: featuresCatalog.map((f) => ({
+        key: f.key,
+        name: f.name,
+        description: f.description,
+        category: f.category,
+        accessType: f.accessType,
+        defaultAddonPriceInr: f.defaultAddonPriceInr,
+        billingCycle: f.billingCycle,
+        rolloutStage: f.rolloutStage,
+        supportedModules: resolveFeatureSupportedModules(f),
+      })),
+      existingSalons: existingSalons.map((s) => ({
+        _id: s._id.toString(),
+        name: s.name,
+        tenantCode: s.tenantCode || "",
+        status: s.status,
+        planType: s.planType || "trial",
+        planKey: s.planKey || s.planType || "trial",
+        planExpiresAt: s.planExpiresAt ? new Date(s.planExpiresAt).toISOString() : null,
+      })),
+    };
+  } catch (err) {
+    console.error("[getHqProvisionContextAction] Error:", err);
+    return { success: false, error: "Failed to load onboarding options." };
+  }
+}
+
+export async function getHqRenewContextAction(tenantId: string) {
+  try {
+    const session = await getHqSession();
+    if (!session) return { success: false, error: "Unauthorized." };
+
+    await connectToDatabase();
+    await ensureCatalogSeeded();
+
+    if (!mongoose.Types.ObjectId.isValid(tenantId)) {
+      return { success: false, error: "Invalid client ID." };
+    }
+
+    const [rawTenant, plansCatalog, featuresCatalog] = await Promise.all([
+      Tenant.findById(tenantId).lean(),
+      PlanCatalog.find().sort({ sortOrder: 1 }).lean(),
+      FeatureCatalog.find().sort({ sortOrder: 1 }).lean(),
+    ]);
+    if (!rawTenant) {
+      return { success: false, error: "Client account not found." };
+    }
+
+    const tenantDoc = await Tenant.findById(tenantId);
+    let tenant = rawTenant;
+    if (tenantDoc && (await activatePendingPlanIfDue(tenantDoc))) {
+      tenant = tenantDoc.toObject();
+    }
+
+    const planMap = new Map(plansCatalog.map((p) => [p.key, p]));
+    const effectivePlanKey = resolveEffectivePlanKey({
+      planType: tenant.planType,
+      planKey: tenant.planKey,
+      availablePlanKeys: Array.from(planMap.keys()),
+    });
+    const resolved = resolveTenantFeatures({
+      tenant,
+      catalogFeatures: featuresCatalog,
+      planBundledKeys: planMap.get(effectivePlanKey)?.bundledFeatures ?? [],
+    });
+    const enabledAddonKeys = Object.values(resolved)
+      .filter((f) => f.enabled && (f.source === "addon" || f.source === "promo" || f.source === "manual"))
+      .map((f) => f.key);
+
+    return {
+      success: true,
+      salon: {
+        _id: tenant._id.toString(),
+        name: tenant.name,
+        tenantCode: tenant.tenantCode || "",
+        address: tenant.address || "",
+        gstin: tenant.gstin || "",
+        planType: (tenant.planType || "trial") as "trial" | "active",
+        planKey: effectivePlanKey,
+        planExpiresAt: tenant.planExpiresAt
+          ? new Date(tenant.planExpiresAt).toISOString()
+          : null,
+        pendingPlan: serializePendingPlan(tenant.pendingPlan, planMap),
+        status: tenant.status,
+        enabledModules: resolveTenantModules(tenant),
+        enabledAddonKeys,
+      },
+      plansCatalog: plansCatalog.map((p) => ({
+        key: p.key,
+        name: p.name,
+        description: p.description || "",
+        tenantPlanType: p.tenantPlanType,
+        durationDays: p.durationDays,
+        defaultPriceInr: p.defaultPriceInr,
+        bundledFeatures: p.bundledFeatures || [],
+        enabledModules: resolveTenantModules({ enabledModules: p.enabledModules }),
+        isActive: p.isActive,
+      })),
+      featuresCatalog: featuresCatalog.map((f) => ({
+        key: f.key,
+        name: f.name,
+        description: f.description,
+        category: f.category,
+        accessType: f.accessType,
+        defaultAddonPriceInr: f.defaultAddonPriceInr,
+        billingCycle: f.billingCycle,
+        rolloutStage: f.rolloutStage,
+        supportedModules: resolveFeatureSupportedModules(f),
+      })),
+    };
+  } catch (err) {
+    console.error("[getHqRenewContextAction] Error:", err);
+    return { success: false, error: "Failed to load renewal context." };
+  }
+}
+
+export async function getHqPlanCatalogItemAction(rawKey: string) {
+  try {
+    const session = await getHqSession();
+    if (!session) return { success: false, error: "Unauthorized." };
+
+    await connectToDatabase();
+    await ensureCatalogSeeded();
+
+    const cleanKey = decodeURIComponent(rawKey).trim().toLowerCase();
+    const [plan, features] = await Promise.all([
+      cleanKey === "new" ? Promise.resolve(null) : PlanCatalog.findOne({ key: cleanKey }).lean(),
+      FeatureCatalog.find().sort({ sortOrder: 1 }).lean(),
+    ]);
+
+    if (cleanKey !== "new" && !plan) {
+      return { success: false, error: "Plan tier not found." };
+    }
+
+    return {
+      success: true,
+      isNew: cleanKey === "new",
+      plan: plan
+        ? {
+            key: plan.key,
+            name: plan.name,
+            description: plan.description || "",
+            tenantPlanType: plan.tenantPlanType,
+            durationDays: plan.durationDays,
+            defaultPriceInr: plan.defaultPriceInr,
+            bundledFeatures: plan.bundledFeatures || [],
+            enabledModules: resolveTenantModules({ enabledModules: plan.enabledModules }),
+            isActive: plan.isActive,
+          }
+        : null,
+      featuresCatalog: features.map((f) => ({
+        key: f.key,
+        name: f.name,
+        description: f.description,
+        defaultAddonPriceInr: f.defaultAddonPriceInr,
+        billingCycle: f.billingCycle,
+        rolloutStage: f.rolloutStage,
+        supportedModules: resolveFeatureSupportedModules(f),
+      })),
+    };
+  } catch (err) {
+    console.error("[getHqPlanCatalogItemAction] Error:", err);
+    return { success: false, error: "Failed to load plan details." };
+  }
+}
+
+export async function getHqFeatureCatalogItemAction(rawKey: string) {
+  try {
+    const session = await getHqSession();
+    if (!session) return { success: false, error: "Unauthorized." };
+
+    await connectToDatabase();
+    await ensureCatalogSeeded();
+
+    const cleanKey = decodeURIComponent(rawKey).trim().toLowerCase();
+    const [feature, tenants] = await Promise.all([
+      FeatureCatalog.findOne({ key: cleanKey }).lean(),
+      Tenant.find().select("features").lean(),
+    ]);
+
+    if (!feature) {
+      return { success: false, error: "Add-on not found." };
+    }
+
+    let enabledSalonsCount = 0;
+    const nowMs = Date.now();
+    for (const t of tenants) {
+      const fMap = t.features instanceof Map ? t.features : new Map(Object.entries(t.features || {}));
+      const val = fMap.get(cleanKey);
+      if (isEntitlementActive(val, nowMs)) {
+        enabledSalonsCount++;
+      }
+    }
+
+    return {
+      success: true,
+      feature: {
+        key: feature.key,
+        name: feature.name,
+        description: feature.description || "",
+        category: feature.category,
+        accessType: feature.accessType,
+        defaultAddonPriceInr: feature.defaultAddonPriceInr,
+        billingCycle: feature.billingCycle,
+        rolloutStage: feature.rolloutStage,
+        supportedModules: resolveFeatureSupportedModules(feature),
+        enabledSalonsCount,
+      },
+    };
+  } catch (err) {
+    console.error("[getHqFeatureCatalogItemAction] Error:", err);
+    return { success: false, error: "Failed to load add-on details." };
   }
 }

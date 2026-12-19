@@ -1,6 +1,7 @@
 import Tenant, { type ITenant } from "@/lib/db/models/tenant.model";
 import { PlanCatalog } from "@/lib/db/models/plan-catalog.model";
 import { FeatureCatalog } from "@/lib/db/models/feature-catalog.model";
+import { isFeatureCompatibleWithModules } from "@/lib/features/feature-compatibility";
 import { isPendingPlanDue } from "@/lib/subscriptions/recharge-calc";
 
 export { isPendingPlanDue };
@@ -38,7 +39,7 @@ export async function applyPlanEntitlementsToTenant(options: {
 
   if (hasExplicitAddonUpdate) {
     const allFeatures = await FeatureCatalog.find()
-      .select("key defaultAddonPriceInr")
+      .select("key defaultAddonPriceInr supportedModules")
       .lean();
     const bundledSet = new Set(bundledFeatures || []);
     const selectedSet = new Set(selectedAddonKeys || []);
@@ -54,6 +55,22 @@ export async function applyPlanEntitlementsToTenant(options: {
         prevEntry && typeof prevEntry.toObject === "function"
           ? prevEntry.toObject()
           : prevEntry;
+      const isCompatible = isFeatureCompatibleWithModules(feat, tenant.enabledModules);
+
+      if (!isCompatible) {
+        if (prevObj && prevObj.enabled) {
+          featureMap.set(feat.key, {
+            enabled: false,
+            source: "manual",
+            priceOverrideInr: null,
+            expiresAt: null,
+            note: "Not compatible with active workspace modules",
+            updatedBy,
+            updatedAt: new Date(),
+          });
+        }
+        continue;
+      }
 
       if (selectedSet.has(feat.key) && !excludedSet.has(feat.key)) {
         const isBundled = bundledSet.has(feat.key);
@@ -102,16 +119,30 @@ export async function applyPlanEntitlementsToTenant(options: {
     }
     tenant.markModified("features");
   } else {
+    const allFeatures = await FeatureCatalog.find()
+      .select("key supportedModules")
+      .lean();
+    const featureByKey = new Map(allFeatures.map((f) => [f.key, f]));
     const featureEntries =
       tenant.features instanceof Map
         ? Array.from(tenant.features.entries())
         : Object.entries(tenant.features as Record<string, any>);
     for (const [fKey, fVal] of featureEntries) {
       if (fVal && fVal.enabled) {
-        const updatedEntry = {
-          ...(typeof fVal.toObject === "function" ? fVal.toObject() : fVal),
-          expiresAt: nextExpiresAt,
-        };
+        const featMeta = featureByKey.get(fKey) || { key: fKey };
+        const compatible = isFeatureCompatibleWithModules(featMeta, tenant.enabledModules);
+        const updatedEntry = compatible
+          ? {
+              ...(typeof fVal.toObject === "function" ? fVal.toObject() : fVal),
+              expiresAt: nextExpiresAt,
+            }
+          : {
+              ...(typeof fVal.toObject === "function" ? fVal.toObject() : fVal),
+              enabled: false,
+              source: "manual",
+              expiresAt: null,
+              note: "Not compatible with active workspace modules",
+            };
         if (tenant.features instanceof Map) {
           tenant.features.set(fKey, updatedEntry);
         } else {

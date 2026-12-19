@@ -193,6 +193,49 @@ export function calculateRefundExpiryRollback(options: {
 
 export const EXPIRY_DATA_RETENTION_DAYS = 30;
 
+export interface PlanCatalogOption {
+  key: string;
+  name: string;
+  description?: string;
+  tenantPlanType: "trial" | "active";
+  durationDays: number | null;
+  defaultPriceInr: number;
+  bundledFeatures: string[];
+  enabledModules?: { shop: boolean; academy: boolean };
+  isActive: boolean;
+}
+
+export interface FeatureCatalogOption {
+  key: string;
+  name: string;
+  description?: string;
+  defaultAddonPriceInr: number;
+  billingCycle: "monthly" | "yearly" | "one_time" | "included";
+  rolloutStage?: "disabled" | "beta" | "live";
+  supportedModules?: { shop: boolean; academy: boolean };
+}
+
+export interface RechargeSalonTarget {
+  _id: string;
+  name: string;
+  tenantCode?: string;
+  address?: string;
+  gstin?: string;
+  planType: string;
+  planKey?: string;
+  planExpiresAt: string | null;
+  pendingPlan?: {
+    planType: "trial" | "active";
+    planKey: string;
+    planName: string;
+    startsAt: string;
+    expiresAt: string;
+  } | null;
+  status: string;
+  enabledModules?: { shop: boolean; academy: boolean };
+  enabledAddonKeys?: string[];
+}
+
 export interface TransactionDocumentMeta {
   ownerName?: string | null;
   salonName?: string | null;
@@ -201,7 +244,9 @@ export interface TransactionDocumentMeta {
   salonGstin?: string | null;
   effectiveDate?: string | null;
   planName?: string | null;
+  planIncludedSummary?: string | null;
   addonsSummary?: string | null;
+  enabledModules?: { shop: boolean; academy: boolean } | null;
   periodStart?: string | null;
   periodEnd?: string | null;
   amountInr?: number | null;
@@ -306,8 +351,8 @@ export function getExpiredDaysCount(
 }
 
 /**
- * Manual permanent purge in HQ unlocks strictly when a salon
- * has been suspended/expired for 30+ calendar days (never automated).
+ * Manual permanent purge in HQ is available immediately whenever a client's
+ * operation has been stopped (status === "suspended"). Never automated.
  */
 export function isSalonEligibleForHardDelete(options: {
   status?: string | null;
@@ -315,13 +360,5 @@ export function isSalonEligibleForHardDelete(options: {
   planExpiresAt?: Date | string | null;
   nowMs?: number;
 }): boolean {
-  if (options.status !== "suspended") {
-    return false;
-  }
-  const daysExpired = getExpiredDaysCount(
-    options.planExpiresAt,
-    options.planType,
-    options.nowMs,
-  );
-  return daysExpired !== null && daysExpired >= EXPIRY_DATA_RETENTION_DAYS;
+  return options.status === "suspended";
 }

@@ -36,12 +36,52 @@ import { useSalonMeta } from "@/lib/ui/salon-meta-context";
 interface ProfileTabProps {
   salonProfile: DashboardSalonProfile;
   onUpdateProfile: (profile: DashboardSalonProfile) => void;
+  variant?: "shop" | "academy";
 }
+
+const PROFILE_COPY = {
+  shop: {
+    badge: "Shop Administration",
+    heading: "Salon Profile & Branding",
+    subtitle: "Manage parlour identity & registered store details",
+    fallbackName: "Salon Profile",
+    statusLabel: "Active Store",
+    businessNameLabel: "Salon Business Name",
+    businessNamePlaceholder: "Enter salon business name",
+    phoneLabel: "Store Phone Number",
+    gstinLabel: "Salon GSTIN",
+    stateLabel: "Salon State / UT",
+    addressLabel: "Parlour Physical Address",
+    addressPlaceholder: "Enter store address",
+    savedMessage: "Salon profile information saved successfully.",
+    photoUpdatedMessage:
+      "Salon profile photo updated successfully on Cloudinary. Previous storage asset automatically cleared.",
+  },
+  academy: {
+    badge: "Academy Administration",
+    heading: "Academy Profile & Branding",
+    subtitle: "Manage academy identity & registered workspace details",
+    fallbackName: "Academy Profile",
+    statusLabel: "Active Academy",
+    businessNameLabel: "Academy Business Name",
+    businessNamePlaceholder: "Enter academy business name",
+    phoneLabel: "Academy Phone Number",
+    gstinLabel: "Academy GSTIN",
+    stateLabel: "Academy State / UT",
+    addressLabel: "Academy Physical Address",
+    addressPlaceholder: "Enter academy address",
+    savedMessage: "Academy profile information saved successfully.",
+    photoUpdatedMessage:
+      "Academy profile photo updated successfully on Cloudinary. Previous storage asset automatically cleared.",
+  },
+} as const;
 
 export function ProfileTab({
   salonProfile,
   onUpdateProfile,
+  variant = "shop",
 }: ProfileTabProps) {
+  const copy = PROFILE_COPY[variant];
   const salonMeta = useSalonMeta();
   const [name, setName] = useState(salonProfile.name);
   const [ownerName, setOwnerName] = useState(salonProfile.ownerName);
@@ -122,8 +162,7 @@ export function ProfileTab({
         });
         setFeedback({
           type: "success",
-          message:
-            "Salon profile photo updated successfully on Cloudinary. Previous storage asset automatically cleared.",
+          message: copy.photoUpdatedMessage,
         });
       } else {
         setFeedback({
@@ -168,7 +207,7 @@ export function ProfileTab({
         onUpdateProfile(res.profile);
         setFeedback({
           type: "success",
-          message: "Salon profile information saved successfully.",
+          message: copy.savedMessage,
         });
       } else {
         setFeedback({
@@ -192,13 +231,13 @@ export function ProfileTab({
       <div>
         <div className="inline-flex items-center gap-1.5 px-[10px] py-[3px] rounded-[3px] bg-galla-teal-soft text-galla-teal text-[12px] font-semibold mb-2">
           <ShieldCheck className="h-3.5 w-3.5" />
-          <span>Shop Administration</span>
+          <span>{copy.badge}</span>
         </div>
         <h2 className="text-[24px] font-bold tracking-[-0.01em] text-galla-ink">
-          Salon Profile &amp; Branding
+          {copy.heading}
         </h2>
         <p className="text-[13px] font-normal text-galla-ink-soft mt-0.5">
-          Manage parlour identity &amp; registered store details
+          {copy.subtitle}
         </p>
       </div>
 
@@ -275,10 +314,10 @@ export function ProfileTab({
           <div className="flex-1 min-w-0">
             <div className="flex items-center gap-2.5 flex-wrap">
               <h3 className="font-bold text-[20px] text-galla-ink tracking-tight truncate">
-                {name || "Salon Profile"}
+                {name || copy.fallbackName}
               </h3>
               <span className="inline-flex items-center px-2 py-0.5 rounded-[3px] bg-emerald-50 border border-emerald-200 text-emerald-800 text-[12px] font-semibold">
-                Active Store
+                {copy.statusLabel}
               </span>
             </div>
             {(ownerName || salonProfile.email) && (
@@ -321,14 +360,14 @@ export function ProfileTab({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className="block font-sans text-[12px] font-medium text-galla-ink-soft mb-1">
-                Salon Business Name
+                {copy.businessNameLabel}
               </label>
               <input
                 type="text"
                 required
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                placeholder="Enter salon business name"
+                placeholder={copy.businessNamePlaceholder}
                 className="w-full bg-galla-paper/50 border border-galla-line rounded-[5px] px-[13px] py-[8px] text-[14px] text-galla-ink focus:outline-none focus:border-galla-teal focus:ring-1 focus:ring-galla-teal transition-all"
               />
             </div>
@@ -367,7 +406,7 @@ export function ProfileTab({
 
             <div>
               <label className="block font-sans text-[12px] font-medium text-galla-ink-soft mb-1">
-                Store Phone Number
+                {copy.phoneLabel}
               </label>
               <div className="relative">
                 <Phone className="h-4 w-4 text-galla-ink-soft/60 absolute left-3 top-2.5" />
@@ -390,7 +429,7 @@ export function ProfileTab({
 
             <div>
               <label className="block font-sans text-[12px] font-medium text-galla-ink-soft mb-1">
-                Salon GSTIN{" "}
+                {copy.gstinLabel}{" "}
                 <span className="text-galla-ink-soft/70 font-normal">(Optional)</span>
               </label>
               <input
@@ -418,7 +457,7 @@ export function ProfileTab({
 
             <div>
               <label className="block font-sans text-[12px] font-medium text-galla-ink-soft mb-1">
-                Salon State / UT{" "}
+                {copy.stateLabel}{" "}
                 <span className="text-galla-ink-soft/70 font-normal">(Used for CGST/SGST vs IGST)</span>
               </label>
               <select
@@ -448,7 +487,7 @@ export function ProfileTab({
 
           <div>
             <label className="block font-sans text-[12px] font-medium text-galla-ink-soft mb-1">
-              Parlour Physical Address
+              {copy.addressLabel}
             </label>
             <div className="relative">
               <MapPin className="h-4 w-4 text-galla-ink-soft/60 absolute left-3 top-2.5" />
@@ -456,7 +495,7 @@ export function ProfileTab({
                 type="text"
                 value={address}
                 onChange={(e) => setAddress(e.target.value)}
-                placeholder="Enter store address"
+                placeholder={copy.addressPlaceholder}
                 className="w-full bg-galla-paper/50 border border-galla-line rounded-[5px] pl-9 pr-3 py-[8px] text-[14px] text-galla-ink focus:outline-none focus:border-galla-teal focus:ring-1 focus:ring-galla-teal transition-all"
               />
             </div>

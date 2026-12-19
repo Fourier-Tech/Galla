@@ -1,5 +1,5 @@
 import { Types } from "mongoose";
-import { Tenant } from "@/lib/db/models/tenant.model";
+import { Tenant, resolveTenantModules } from "@/lib/db/models/tenant.model";
 import { User } from "@/lib/db/models/user.model";
 import { Order } from "@/lib/db/models/order.model";
 import { Product } from "@/lib/db/models/product.model";
@@ -95,6 +95,7 @@ export interface DashboardInitialData {
   gracePeriodRemainingMs: number;
   whatsappOffersConfig: DashboardWhatsappOffersConfig;
   digitalBillsReviewsEnabled: boolean;
+  enabledModules: { shop: boolean; academy: boolean };
 }
 
 function formatCustomerVisit(date: Date | string | undefined): string {
@@ -284,6 +285,7 @@ export async function getDashboardInitialData(
       planType: tenant.planType || "trial",
       planExpiresAt: tenant.planExpiresAt ? new Date(tenant.planExpiresAt).toISOString() : null,
       pendingPlan: pendingPlanSummary,
+      enabledModules: resolveTenantModules(tenant),
       isGracePeriodActive,
       gracePeriodRemainingMs,
       whatsappOffersConfig: {
@@ -907,19 +909,22 @@ export async function getDashboardInitialData(
     pendingPlan: pendingPlanSummary,
     isGracePeriodActive,
     gracePeriodRemainingMs,
-    whatsappOffersConfig: isStaff
-      ? { featureEnabled: false, wabaConnected: false }
-      : {
-          featureEnabled: Boolean(whatsappFeatureEnabled),
-          wabaConnected: Boolean(
-            tenant.whatsappConfig?.enabled &&
-              tenant.whatsappConfig?.phoneNumberId &&
-              tenant.whatsappConfig?.encryptedAccessToken &&
-              tenant.whatsappConfig?.textTemplateName,
-          ),
-          displayPhoneNumber: tenant.whatsappConfig?.displayPhoneNumber || undefined,
-          supportsImage: Boolean(tenant.whatsappConfig?.imageTemplateName),
-        },
+    whatsappOffersConfig: (() => {
+      if (isStaff) return { featureEnabled: false, wabaConnected: false };
+      const wc = tenant.whatsappConfig;
+      const hasCoreWaba = Boolean(
+        wc?.enabled && wc?.phoneNumberId && wc?.encryptedAccessToken,
+      );
+      return {
+        featureEnabled: Boolean(whatsappFeatureEnabled),
+        wabaConnected: Boolean(hasCoreWaba && wc?.textTemplateName),
+        displayPhoneNumber: wc?.displayPhoneNumber || undefined,
+        supportsImage: Boolean(wc?.imageTemplateName),
+        supportsFestival: hasCoreWaba,
+        supportsFestivalImage: hasCoreWaba,
+      };
+    })(),
     digitalBillsReviewsEnabled: Boolean(digitalBillsReviewsEnabled),
+    enabledModules: resolveTenantModules(tenant),
   };
 }

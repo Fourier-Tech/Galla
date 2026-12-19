@@ -20,6 +20,10 @@ export interface IFeatureCatalog extends Document {
   defaultAddonPriceInr: number;
   billingCycle: FeatureBillingCycle;
   rolloutStage: FeatureRolloutStage;
+  supportedModules: {
+    shop: boolean;
+    academy: boolean;
+  };
   sortOrder: number;
   createdAt: Date;
   updatedAt: Date;
@@ -70,6 +74,10 @@ const FeatureCatalogSchema = new Schema<IFeatureCatalog>(
       type: String,
       enum: ["disabled", "beta", "live"],
       default: "live",
+    },
+    supportedModules: {
+      shop: { type: Boolean, default: true },
+      academy: { type: Boolean, default: true },
     },
     sortOrder: {
       type: Number,

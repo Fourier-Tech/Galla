@@ -28,7 +28,12 @@ function LoginFormContent() {
   const searchParams = useSearchParams();
   const urlError = searchParams.get("error");
   const urlCode = searchParams.get("code");
-  const callbackUrl = searchParams.get("callbackUrl") || "/dashboard";
+  const rawCallbackUrl = searchParams.get("callbackUrl");
+  const isAcademyHost =
+    typeof window !== "undefined" &&
+    window.location.hostname.toLowerCase().startsWith("academy.");
+  const defaultPostLoginUrl = isAcademyHost ? "/" : "/dashboard";
+  const callbackUrl = rawCallbackUrl || defaultPostLoginUrl;
 
   // Invalidate any leftover role session state from previous logins
   useEffect(() => {
@@ -99,6 +104,9 @@ function LoginFormContent() {
     if (searchParams.get("suspended") === "1" || urlCode === "account_suspended" || urlError === "account_suspended") {
       return "This shop account has been suspended. Please contact Galla Support or your administrator to reactivate your services.";
     }
+    if (searchParams.get("module_denied") === "1") {
+      return "Your workspace subscription does not include this module. Please sign in to your assigned Galla workspace.";
+    }
     if (searchParams.get("password_changed") === "1" || urlError === "password_changed") {
       return "The shop password was changed. All active sessions have been signed out. Please sign in with the new password.";
     }
@@ -154,7 +162,7 @@ function LoginFormContent() {
       const safeCallbackUrl =
         callbackUrl.startsWith("/") && !callbackUrl.startsWith("//")
           ? callbackUrl
-          : "/dashboard";
+          : defaultPostLoginUrl;
 
       const res = await signIn("credentials", {
         email: cleanEmail,
@@ -195,11 +203,11 @@ function LoginFormContent() {
         sessionStorage.removeItem("galla_role_session");
       }
 
-      // Navigate to dashboard where Role Keypad will authenticate role
+      // Navigate to workspace where Role Keypad will authenticate role
       const targetUrl =
         callbackUrl && callbackUrl.startsWith("/") && !callbackUrl.startsWith("//")
           ? callbackUrl
-          : "/dashboard";
+          : defaultPostLoginUrl;
       window.location.href = targetUrl;
     } catch (err) {
       console.error("[Login] Sign in exception:", err);
