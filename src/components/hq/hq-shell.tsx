@@ -18,7 +18,11 @@ import {
   Plus,
   KeyRound,
 } from "lucide-react";
-import { getHqQuickSearchClientsAction, hqLogoutAction } from "@/app/hq/actions";
+import {
+  checkHqSessionAction,
+  getHqQuickSearchClientsAction,
+  hqLogoutAction,
+} from "@/app/hq/actions";
 import { useUiLayer } from "@/lib/ui/layer-stack";
 import { formatWorkspaceScopeLabel } from "@/lib/features/feature-compatibility";
 
@@ -31,6 +35,7 @@ const NAV = [
 
 interface QuickClientHit {
   _id: string;
+  slug?: string;
   name: string;
   tenantCode: string;
   phone: string;
@@ -94,6 +99,7 @@ function resolveBreadcrumbs(pathname: string): Array<{ label: string; href?: str
 }
 
 export interface HqAdminUserSummary {
+  adminId?: string;
   name: string;
   email: string;
   mustChangePassword: boolean;
@@ -223,14 +229,68 @@ export function HqShell({
   const [searchFocused, setSearchFocused] = useState(false);
   const searchBoxRef = useRef<HTMLDivElement>(null);
 
-  const isLoginRoute = pathname === "/login" || pathname === "/hq/login";
+  const isLoginRoute =
+    !pathname || pathname === "/login" || pathname === "/hq/login";
   const isSettingsRoute =
     pathname === "/settings" || pathname.startsWith("/settings/") || pathname === "/hq/settings" || pathname.startsWith("/hq/settings/");
+  const sessionMissing = !isLoginRoute && !adminUser;
   const mustChangePasswordLock =
     !isLoginRoute && Boolean(adminUser?.mustChangePassword) && !isSettingsRoute;
   const breadcrumbs = useMemo(() => resolveBreadcrumbs(pathname), [pathname]);
   const isNewClientPage =
     pathname === "/salons/new" || pathname === "/hq/salons/new";
+
+  useEffect(() => {
+    if (sessionMissing) {
+      window.location.replace("/login?evicted=1");
+    }
+  }, [sessionMissing]);
+
+  // Enforce 1 active device/session per HQ partner account across every HQ page
+  useEffect(() => {
+    if (isLoginRoute || !adminUser) return;
+    let cancelled = false;
+    let checking = false;
+
+    const verifySession = async () => {
+      if (cancelled || checking) return;
+      checking = true;
+      try {
+        const res = await checkHqSessionAction();
+        if (cancelled) return;
+        if (!res.valid) {
+          window.location.replace("/login?evicted=1");
+        } else if (
+          adminUser.adminId &&
+          res.adminId &&
+          res.adminId !== adminUser.adminId
+        ) {
+          window.location.reload();
+        }
+      } catch {
+        // ignore transient network glitches
+      } finally {
+        checking = false;
+      }
+    };
+
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible") {
+        void verifySession();
+      }
+    };
+
+    const interval = setInterval(() => void verifySession(), 10000);
+    window.addEventListener("focus", verifySession);
+    document.addEventListener("visibilitychange", handleVisibility);
+
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+      window.removeEventListener("focus", verifySession);
+      document.removeEventListener("visibilitychange", handleVisibility);
+    };
+  }, [isLoginRoute, adminUser]);
 
   useEffect(() => {
     if (mustChangePasswordLock) {
@@ -426,7 +486,7 @@ export function HqShell({
                           onClick={() => {
                             setSearchFocused(false);
                             setSearchTerm("");
-                            router.push(`/salons/${hit._id}`);
+                            router.push(`/salons/${hit.slug || hit._id}`);
                           }}
                           className="w-full text-left px-3.5 py-2.5 hover:bg-galla-paper transition-colors cursor-pointer"
                         >
@@ -463,7 +523,12 @@ export function HqShell({
         </header>
 
         <main data-bg-scroll="true" className="flex-1 min-w-0">
-          {mustChangePasswordLock ? (
+          {sessionMissing ? (
+            <div className="flex items-center justify-center py-20 text-[13px] text-galla-ink-soft gap-2">
+              <Loader2 className="h-4 w-4 animate-spin" />
+              <span>Redirecting to sign in...</span>
+            </div>
+          ) : mustChangePasswordLock ? (
             <div className="flex items-center justify-center py-20 text-[13px] text-galla-ink-soft gap-2">
               <Loader2 className="h-4 w-4 animate-spin" />
               <span>Redirecting to password setup...</span>
