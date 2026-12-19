@@ -50,15 +50,16 @@ export default function RenewClientPlanPage() {
 
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+  const [client, setClient] = useState<RechargeSalonTarget | null>(null);
+  const clientRouteSlug = client?.slug || clientId;
 
   useUiLayer(
     true,
-    () => router.push(`/salons/${clientId}`),
+    () => router.push(`/salons/${clientRouteSlug}`),
     { disabled: submitting, pushHistory: false },
   );
   const [error, setError] = useState<string | null>(null);
 
-  const [client, setClient] = useState<RechargeSalonTarget | null>(null);
   const [plansCatalog, setPlansCatalog] = useState<PlanCatalogOption[]>([]);
   const [featuresCatalog, setFeaturesCatalog] = useState<FeatureCatalogOption[]>([]);
 
@@ -101,6 +102,17 @@ export default function RenewClientPlanPage() {
         const loadedFeatures = (res.featuresCatalog || []) as FeatureCatalogOption[];
         const target = res.salon as RechargeSalonTarget;
         setClient(target);
+        if (
+          typeof window !== "undefined" &&
+          target.slug &&
+          target.slug !== clientId
+        ) {
+          window.history.replaceState(
+            window.history.state,
+            "",
+            `/salons/${target.slug}/renew${window.location.search}`,
+          );
+        }
         setPlansCatalog(loadedPlans);
         setFeaturesCatalog(loadedFeatures);
 
@@ -402,7 +414,7 @@ export default function RenewClientPlanPage() {
     <div className="p-4 sm:p-6 lg:p-8 max-w-6xl mx-auto space-y-5">
       <div>
         <Link
-          href={`/salons/${client._id}`}
+          href={`/salons/${clientRouteSlug}`}
           className="inline-flex items-center gap-1 text-[12px] font-medium text-galla-ink-soft hover:text-galla-ink mb-1"
         >
           <ArrowLeft className="h-3.5 w-3.5" />
@@ -437,7 +449,7 @@ export default function RenewClientPlanPage() {
             {completed.receiptRef && (
               <>
                 <Link
-                  href={`/salons/${client._id}/documents?type=receipt${
+                  href={`/salons/${clientRouteSlug}/documents?type=receipt${
                     completed.eventId ? `&event=${completed.eventId}` : ""
                   }`}
                   className="inline-flex items-center gap-1.5 rounded-[6px] bg-galla-teal hover:bg-galla-teal/90 text-white px-4 py-2 text-[13px] font-semibold"
@@ -446,7 +458,7 @@ export default function RenewClientPlanPage() {
                   Print Bill ({completed.receiptRef})
                 </Link>
                 <Link
-                  href={`/salons/${client._id}/documents?type=agreement${
+                  href={`/salons/${clientRouteSlug}/documents?type=agreement${
                     completed.eventId ? `&event=${completed.eventId}` : ""
                   }`}
                   className="inline-flex items-center gap-1.5 rounded-[6px] border border-galla-line bg-white hover:bg-galla-paper text-galla-ink px-4 py-2 text-[13px] font-semibold"
@@ -457,7 +469,7 @@ export default function RenewClientPlanPage() {
               </>
             )}
             <Link
-              href={`/salons/${client._id}`}
+              href={`/salons/${clientRouteSlug}`}
               className="inline-flex items-center gap-1.5 rounded-[6px] border border-galla-line px-4 py-2 text-[13px] font-semibold text-galla-ink hover:bg-galla-paper"
             >
               Back to Profile

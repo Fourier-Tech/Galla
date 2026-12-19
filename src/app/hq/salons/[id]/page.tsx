@@ -337,6 +337,19 @@ export default function ClientWorkspacePage() {
         setWaHasSavedToken(Boolean(wc?.hasToken));
         setWaToken("");
         setWaTestPhone(loaded.salon.phone || "");
+
+        const canonicalKey = loaded.salon.slug || loaded.salon._id;
+        if (
+          typeof window !== "undefined" &&
+          canonicalKey &&
+          canonicalKey !== clientId
+        ) {
+          window.history.replaceState(
+            window.history.state,
+            "",
+            `/salons/${canonicalKey}${window.location.search}`,
+          );
+        }
       } else {
         setError(res.error || "Unable to load client details.");
       }
@@ -362,13 +375,17 @@ export default function ClientWorkspacePage() {
     }
   }, [searchParams]);
 
+  const clientRouteSlug = details
+    ? details.salon.slug || details.salon._id
+    : clientId;
+
   const selectTab = (nextTab: ProfileTab) => {
     setActiveTab(nextTab);
     if (typeof window !== "undefined") {
       const url =
         nextTab === "overview"
-          ? `/salons/${clientId}`
-          : `/salons/${clientId}?tab=${nextTab}`;
+          ? `/salons/${clientRouteSlug}`
+          : `/salons/${clientRouteSlug}?tab=${nextTab}`;
       if (window.location.pathname + window.location.search !== url) {
         window.history.replaceState(window.history.state, "", url);
       }
@@ -710,7 +727,7 @@ export default function ClientWorkspacePage() {
         {/* Strictly 3 non-duplicate account actions */}
         <div className="flex items-center gap-2 flex-wrap">
           <Link
-            href={`/salons/${details.salon._id}/renew`}
+            href={`/salons/${clientRouteSlug}/renew`}
             className="inline-flex items-center gap-1.5 rounded-[6px] bg-galla-teal hover:bg-galla-teal/90 text-white px-3.5 py-2 text-[12.5px] font-semibold shadow-2xs"
           >
             <Zap className="h-3.5 w-3.5" />
@@ -1644,7 +1661,7 @@ export default function ClientWorkspacePage() {
               </p>
             </div>
             <Link
-              href={`/salons/${details.salon._id}/documents`}
+              href={`/salons/${clientRouteSlug}/documents`}
               className="inline-flex items-center gap-1.5 rounded-[6px] bg-galla-teal hover:bg-galla-teal/90 text-white px-3.5 py-2 text-[12.5px] font-semibold self-start sm:self-auto"
             >
               <FileSignature className="h-3.5 w-3.5" />
@@ -1698,14 +1715,14 @@ export default function ClientWorkspacePage() {
                       {canDocs && (
                         <>
                           <Link
-                            href={`/salons/${details.salon._id}/documents?type=agreement&event=${ev._id}`}
+                            href={`/salons/${clientRouteSlug}/documents?type=agreement&event=${ev._id}`}
                             className="inline-flex items-center gap-1 rounded-[5px] border border-galla-line bg-white px-2.5 py-1 text-[11.5px] font-semibold text-galla-ink hover:bg-galla-paper"
                           >
                             <FileSignature className="h-3 w-3 text-galla-teal" />
                             Agreement
                           </Link>
                           <Link
-                            href={`/salons/${details.salon._id}/documents?type=receipt&event=${ev._id}`}
+                            href={`/salons/${clientRouteSlug}/documents?type=receipt&event=${ev._id}`}
                             className="inline-flex items-center gap-1 rounded-[5px] border border-galla-line bg-white px-2.5 py-1 text-[11.5px] font-semibold text-galla-ink hover:bg-galla-paper"
                           >
                             <ReceiptIndianRupee className="h-3 w-3 text-galla-teal" />

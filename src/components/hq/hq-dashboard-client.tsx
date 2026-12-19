@@ -43,6 +43,7 @@ interface HqDashboardData {
   };
   renewalsQueue: Array<{
     _id: string;
+    slug?: string;
     name: string;
     tenantCode: string;
     ownerEmail: string;
@@ -72,6 +73,7 @@ interface HqDashboardData {
   recentSubscriptionEvents: Array<{
     _id: string;
     tenantId: string;
+    tenantSlug?: string;
     tenantName: string;
     tenantCode: string;
     action: string;
@@ -85,6 +87,7 @@ interface HqDashboardData {
   }>;
   salonsForQuickSelect: Array<{
     _id: string;
+    slug?: string;
     name: string;
     tenantCode: string;
     status: string;
@@ -321,7 +324,7 @@ export function HqDashboardClient({ data }: { data: HqDashboardData }) {
                     <div className="min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
                         <Link
-                          href={`/salons/${item._id}`}
+                          href={`/salons/${item.slug || item._id}`}
                           className="font-semibold text-[13.5px] text-galla-ink hover:text-galla-teal hover:underline truncate"
                         >
                           {item.name}
@@ -349,7 +352,7 @@ export function HqDashboardClient({ data }: { data: HqDashboardData }) {
                     </div>
 
                     <Link
-                      href={`/salons/${item._id}/renew`}
+                      href={`/salons/${item.slug || item._id}/renew`}
                       className="inline-flex items-center justify-center gap-1 rounded-[6px] bg-galla-teal hover:bg-galla-teal/90 text-white px-3 py-1.5 text-[12px] font-semibold shrink-0"
                     >
                       <Zap className="h-3.5 w-3.5" />
@@ -391,7 +394,7 @@ export function HqDashboardClient({ data }: { data: HqDashboardData }) {
                 >
                   <div className="min-w-0">
                     <Link
-                      href={`/salons/${ev.tenantId}?tab=billing`}
+                      href={`/salons/${ev.tenantSlug || ev.tenantId}?tab=billing`}
                       className="font-semibold text-galla-ink hover:text-galla-teal hover:underline truncate block"
                     >
                       {ev.tenantName}
@@ -595,8 +598,11 @@ export function HqDashboardClient({ data }: { data: HqDashboardData }) {
                 type="button"
                 disabled={!selectedClientId}
                 onClick={() => {
+                  const chosen = data.salonsForQuickSelect.find(
+                    (s) => s._id === selectedClientId,
+                  );
                   setRenewPickerOpen(false);
-                  router.push(`/salons/${selectedClientId}/renew`);
+                  router.push(`/salons/${chosen?.slug || selectedClientId}/renew`);
                 }}
                 className="inline-flex items-center gap-1.5 rounded-[6px] bg-galla-teal px-4 py-2 text-[12.5px] font-semibold text-white hover:bg-galla-teal/90 cursor-pointer disabled:opacity-50"
               >

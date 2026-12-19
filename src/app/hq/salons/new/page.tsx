@@ -144,6 +144,7 @@ export default function AddNewClientPage() {
 
   const [createdResult, setCreatedResult] = useState<{
     tenantId: string;
+    tenantSlug?: string;
     name: string;
     tenantCode: string;
     eventId?: string | null;
@@ -530,6 +531,7 @@ export default function AddNewClientPage() {
       if (res.success && res.tenantId) {
         setCreatedResult({
           tenantId: res.tenantId,
+          tenantSlug: res.tenantSlug || undefined,
           name: res.salonName || name.trim(),
           tenantCode: res.tenantCode || "",
           eventId: res.eventId || null,
@@ -666,7 +668,7 @@ export default function AddNewClientPage() {
 
           <div className="flex flex-wrap items-center justify-center gap-2.5 pt-2">
             <Link
-              href={`/salons/${createdResult.tenantId}`}
+              href={`/salons/${createdResult.tenantSlug || createdResult.tenantId}`}
               className="inline-flex items-center gap-1.5 rounded-[6px] bg-galla-teal hover:bg-galla-teal/90 text-white px-4 py-2 text-[13px] font-semibold"
             >
               Open Client Profile
@@ -682,7 +684,7 @@ export default function AddNewClientPage() {
             {planType === "active" && createdResult.receiptRef && (
               <>
                 <Link
-                  href={`/salons/${createdResult.tenantId}/documents?type=agreement${
+                  href={`/salons/${createdResult.tenantSlug || createdResult.tenantId}/documents?type=agreement${
                     createdResult.eventId ? `&event=${createdResult.eventId}` : ""
                   }`}
                   className="inline-flex items-center gap-1.5 rounded-[6px] border border-galla-line bg-white hover:bg-galla-paper text-galla-ink px-4 py-2 text-[13px] font-semibold"
@@ -691,7 +693,7 @@ export default function AddNewClientPage() {
                   <span>Master Agreement</span>
                 </Link>
                 <Link
-                  href={`/salons/${createdResult.tenantId}/documents?type=receipt${
+                  href={`/salons/${createdResult.tenantSlug || createdResult.tenantId}/documents?type=receipt${
                     createdResult.eventId ? `&event=${createdResult.eventId}` : ""
                   }`}
                   className="inline-flex items-center gap-1.5 rounded-[6px] border border-galla-line bg-white hover:bg-galla-paper text-galla-ink px-4 py-2 text-[13px] font-semibold"
