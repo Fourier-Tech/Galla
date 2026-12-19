@@ -8,6 +8,7 @@ export interface ISuperAdmin extends Document {
   role: "superadmin" | "support";
   isActive: boolean;
   activeSessionId?: string | null;
+  mustChangePassword?: boolean;
   lastLoginAt?: Date;
   passwordChangedAt?: Date | null;
   resetOtpHash?: string | null;
@@ -47,6 +48,10 @@ const SuperAdminSchema = new Schema<ISuperAdmin>(
     activeSessionId: {
       type: String,
       default: null,
+    },
+    mustChangePassword: {
+      type: Boolean,
+      default: false,
     },
     lastLoginAt: {
       type: Date,

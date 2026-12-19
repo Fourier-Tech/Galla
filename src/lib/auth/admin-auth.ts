@@ -82,8 +82,10 @@ export { HQ_COOKIE_NAME, HQ_SECURE_COOKIE_NAME, getHqCookieName };
 export interface HqSessionPayload {
   adminId: string;
   email: string;
+  name?: string;
   role: string;
   activeSessionId?: string | null;
+  mustChangePassword?: boolean;
   purpose?: string;
   iat?: number;
 }
@@ -203,7 +205,7 @@ const verifyHqSessionCached = cache(
       await connectToDatabase();
 
       const admin = await SuperAdmin.findById(payload.adminId)
-        .select("activeSessionId isActive passwordChangedAt")
+        .select("name activeSessionId isActive passwordChangedAt mustChangePassword")
         .lean();
       if (!admin || !admin.isActive) {
         return null;
@@ -222,7 +224,11 @@ const verifyHqSessionCached = cache(
         }
       }
 
-      return payload;
+      return {
+        ...payload,
+        name: admin.name,
+        mustChangePassword: Boolean(admin.mustChangePassword),
+      };
     } catch (err) {
       console.error("[getHqSession] Failed to verify activeSessionId:", err);
       return null;

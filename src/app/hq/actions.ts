@@ -338,7 +338,7 @@ export async function hqLoginAction(email: string, password: string) {
     await connectToDatabase();
     const cleanEmail = email.toLowerCase().trim();
     const admin = await SuperAdmin.findOne({ email: cleanEmail })
-      .select("email passwordHash role isActive")
+      .select("name email passwordHash role isActive mustChangePassword")
       .lean();
 
     if (!admin || !admin.isActive) {
@@ -387,13 +387,18 @@ export async function hqLoginAction(email: string, password: string) {
     const token = await signHqSession({
       adminId: admin._id.toString(),
       email: admin.email,
+      name: admin.name,
       role: admin.role,
       activeSessionId,
+      mustChangePassword: Boolean(admin.mustChangePassword),
     });
 
     await setHqSessionCookie(token);
 
-    return { success: true };
+    return {
+      success: true,
+      mustChangePassword: Boolean(admin.mustChangePassword),
+    };
   } catch (err) {
     console.error("[hqLoginAction] Error:", err);
     return { success: false, error: "An unexpected error occurred." };
@@ -591,6 +596,7 @@ export async function completeHqResetPasswordAction(input: {
 
     admin.passwordHash = await bcrypt.hash(parsed.data.newPassword, 12);
     admin.passwordChangedAt = new Date();
+    admin.mustChangePassword = false;
     admin.activeSessionId = null;
     admin.resetOtpHash = null;
     admin.resetOtpExpiresAt = null;
@@ -1743,6 +1749,11 @@ export async function getSalonDetailsAction(tenantId: string) {
           adminEmail: log.adminEmail,
           action: log.action,
           reason: log.reason || null,
+          detailSummary: formatAdminAuditSummary({
+            action: log.action,
+            reason: log.reason,
+            metadata: log.metadata as Record<string, unknown> | null,
+          }),
           ipAddress: log.ipAddress || null,
           createdAt: log.createdAt ? new Date(log.createdAt).toISOString() : "",
         })),
@@ -3343,6 +3354,9 @@ export async function upsertPlanCatalogAction(rawInput: unknown) {
         }
       }
     }
+    const existingPlan = await PlanCatalog.findOne({ key: data.key })
+      .select("name defaultPriceInr durationDays isActive")
+      .lean();
     await PlanCatalog.findOneAndUpdate(
       { key: data.key },
       {
@@ -3365,7 +3379,15 @@ export async function upsertPlanCatalogAction(rawInput: unknown) {
       adminId: session.adminId,
       adminEmail: session.email,
       action: "update_catalog",
-      metadata: { type: "plan", key: data.key, defaultPriceInr: data.defaultPriceInr },
+      metadata: {
+        type: "plan",
+        key: data.key,
+        name: data.name,
+        previousPriceInr: existingPlan?.defaultPriceInr ?? null,
+        defaultPriceInr: data.defaultPriceInr,
+        durationDays: data.durationDays,
+        isActive: data.isActive,
+      },
     });
 
     revalidatePath("/hq/subscriptions");
@@ -3431,8 +3453,12 @@ export async function upsertFeatureCatalogAction(rawInput: unknown) {
       metadata: {
         type: "feature",
         key: data.key,
+        name: data.name,
+        previousAccessType: existingFeature.accessType,
         accessType: nextAccessType,
+        previousPriceInr: existingFeature.defaultAddonPriceInr ?? null,
         defaultAddonPriceInr: data.defaultAddonPriceInr,
+        rolloutStage: data.rolloutStage,
       },
     });
 
@@ -3701,26 +3727,157 @@ export async function refundSubscriptionEventAction(rawInput: unknown) {
   }
 }
 
+function formatInrSafe(val: unknown): string | null {
+  const num = typeof val === "number" ? val : Number(val);
+  return Number.isFinite(num) ? `₹${num.toLocaleString("en-IN")}` : null;
+}
+
+function formatAdminAuditSummary(log: {
+  action: string;
+  reason?: string | null;
+  metadata?: Record<string, unknown> | null;
+}): string | null {
+  const m = log.metadata || {};
+  switch (log.action) {
+    case "update_catalog": {
+      const label = String(m.name || m.key || "").trim();
+      if (m.type === "plan_deleted") {
+        return label ? `Deleted plan "${label}"` : "Deleted plan";
+      }
+      if (m.type === "plan") {
+        const nextPrice = formatInrSafe(m.defaultPriceInr);
+        const prevPrice =
+          m.previousPriceInr !== undefined && m.previousPriceInr !== null
+            ? formatInrSafe(m.previousPriceInr)
+            : null;
+        const pricePart =
+          prevPrice && nextPrice && prevPrice !== nextPrice
+            ? `${prevPrice} → ${nextPrice}`
+            : nextPrice;
+        const durPart =
+          typeof m.durationDays === "number" ? `${m.durationDays}d` : null;
+        const parts = [pricePart, durPart].filter(Boolean).join(" · ");
+        return `Plan "${label || "Unknown"}"${parts ? `: ${parts}` : ""}`;
+      }
+      if (m.type === "feature") {
+        const nextPrice = formatInrSafe(m.defaultAddonPriceInr);
+        const prevPrice =
+          m.previousPriceInr !== undefined && m.previousPriceInr !== null
+            ? formatInrSafe(m.previousPriceInr)
+            : null;
+        const pricePart =
+          prevPrice && nextPrice && prevPrice !== nextPrice
+            ? `${prevPrice} → ${nextPrice}`
+            : nextPrice;
+        const modePart = m.accessType ? String(m.accessType).replace(/_/g, " ") : null;
+        const parts = [pricePart, modePart].filter(Boolean).join(" · ");
+        return `Add-on "${label || "Unknown"}"${parts ? `: ${parts}` : ""}`;
+      }
+      return label ? `Updated catalog: ${label}` : null;
+    }
+    case "recharge_salon": {
+      const amt = formatInrSafe(m.amountPaid);
+      const mode = m.paymentMode ? String(m.paymentMode).replace(/_/g, " ").toUpperCase() : null;
+      const plan = m.planKey ? `Plan ${String(m.planKey)}` : null;
+      return [plan, amt, mode].filter(Boolean).join(" · ") || null;
+    }
+    case "toggle_feature": {
+      const fk = m.featureKey ? String(m.featureKey) : "Add-on";
+      const state = m.enabled === true ? "Enabled" : m.enabled === false ? "Disabled" : "";
+      const fee = m.priceOverrideInr !== null && m.priceOverrideInr !== undefined
+        ? formatInrSafe(m.priceOverrideInr)
+        : null;
+      return `${fk} → ${state}${fee ? ` (${fee})` : ""}`.trim();
+    }
+    case "provision_salon": {
+      const plan = String(m.planKey || m.planType || "");
+      const addons = Array.isArray(m.selectedAddonKeys) ? m.selectedAddonKeys.length : 0;
+      const parts = [plan ? `Plan: ${plan}` : null, addons > 0 ? `${addons} add-on(s)` : null];
+      return parts.filter(Boolean).join(" · ") || null;
+    }
+    case "update_plan": {
+      if (m.enabledModules && typeof m.enabledModules === "object") {
+        const mods = m.enabledModules as { shop?: boolean; academy?: boolean };
+        const names = [mods.shop ? "Shop" : null, mods.academy ? "Academy" : null].filter(Boolean);
+        return `Workspace modules → ${names.join(" + ") || "None"}`;
+      }
+      const planTransition =
+        m.previousPlanType && m.planType
+          ? `${String(m.previousPlanType)} → ${String(m.planType)}`
+          : null;
+      const statusPart = m.status ? `Status: ${String(m.status)}` : null;
+      return [planTransition, statusPart].filter(Boolean).join(" · ") || null;
+    }
+    case "refund_salon": {
+      const amt = formatInrSafe(m.refundAmount);
+      const act = m.planAction ? String(m.planAction).replace(/_/g, " ") : null;
+      return [amt ? `Refunded ${amt}` : null, act].filter(Boolean).join(" · ") || null;
+    }
+    case "referral_reward": {
+      const refName = m.referredTenantName ? String(m.referredTenantName) : null;
+      const days = typeof m.rewardDays === "number" ? `+${m.rewardDays}d` : null;
+      return [days, refName ? `Referred ${refName}` : null].filter(Boolean).join(" · ") || null;
+    }
+    case "update_whatsapp_config": {
+      const state = m.enabled ? "Enabled" : "Paused";
+      const tokenNote = m.rotatedToken ? " · Token updated" : "";
+      return `Meta WABA ${state}${tokenNote}`;
+    }
+    case "update_legal_settings": {
+      const parts = [
+        m.udyamNumber ? `Udyam ${String(m.udyamNumber)}` : null,
+        m.jurisdictionCity ? String(m.jurisdictionCity) : null,
+        m.isGstRegistered ? "GST registered" : null,
+      ];
+      return parts.filter(Boolean).join(" · ") || null;
+    }
+    case "generate_legal_document": {
+      const ref = m.docRef ? String(m.docRef) : null;
+      const amt = m.amount !== null && m.amount !== undefined ? formatInrSafe(m.amount) : null;
+      const label = m.docType === "agreement" ? "B2B Agreement" : "Commercial Bill";
+      return [label, ref, amt].filter(Boolean).join(" · ");
+    }
+    case "hard_delete_salon": {
+      const counts = (m.deletedCounts || {}) as Record<string, unknown>;
+      const orders = typeof counts.orders === "number" ? `${counts.orders} orders` : null;
+      const customers = typeof counts.customers === "number" ? `${counts.customers} customers` : null;
+      return [orders, customers].filter(Boolean).join(", ") || null;
+    }
+    default:
+      return null;
+  }
+}
+
 export async function getHqAuditLogsAction() {
   try {
     const session = await getHqSession();
     if (!session) return { success: false, error: "Unauthorized." };
 
     await connectToDatabase();
-    const logs = await AdminAuditLog.find()
-      .sort({ createdAt: -1 })
-      .limit(100)
-      .lean();
+    const [logs, admins] = await Promise.all([
+      AdminAuditLog.find().sort({ createdAt: -1 }).limit(150).lean(),
+      SuperAdmin.find().select("email name").lean(),
+    ]);
+
+    const nameByEmail = new Map(
+      admins.map((a) => [a.email.toLowerCase(), a.name]),
+    );
 
     return {
       success: true,
       logs: logs.map((l) => ({
         _id: l._id.toString(),
         adminEmail: l.adminEmail,
+        adminName: nameByEmail.get(l.adminEmail.toLowerCase()) || null,
         action: l.action,
         tenantName: l.tenantName || null,
         tenantCode: l.tenantCode || null,
         reason: l.reason || null,
+        detailSummary: formatAdminAuditSummary({
+          action: l.action,
+          reason: l.reason,
+          metadata: l.metadata as Record<string, unknown> | null,
+        }),
         ipAddress: l.ipAddress || null,
         createdAt: l.createdAt ? new Date(l.createdAt).toISOString() : "",
       })),

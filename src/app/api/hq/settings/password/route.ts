@@ -62,14 +62,17 @@ export async function POST(req: Request) {
     const newSessionId = crypto.randomUUID();
     admin.passwordHash = await bcrypt.hash(newPassword, 12);
     admin.passwordChangedAt = new Date();
+    admin.mustChangePassword = false;
     admin.activeSessionId = newSessionId;
     await admin.save();
 
     const freshToken = await signHqSession({
       adminId: admin._id.toString(),
       email: admin.email,
+      name: admin.name,
       role: admin.role,
       activeSessionId: newSessionId,
+      mustChangePassword: false,
     });
     await setHqSessionCookie(freshToken);
 

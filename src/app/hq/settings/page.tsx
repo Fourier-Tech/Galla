@@ -66,10 +66,12 @@ function InputWithToggle({
 interface AuditLogRow {
   _id: string;
   adminEmail: string;
+  adminName?: string | null;
   action: string;
   tenantName: string | null;
   tenantCode: string | null;
   reason: string | null;
+  detailSummary?: string | null;
   ipAddress: string | null;
   createdAt: string;
 }
@@ -77,8 +79,13 @@ interface AuditLogRow {
 function HqSettingsContent() {
   const searchParams = useSearchParams();
   const initialParam = searchParams.get("tab");
+  const isFirstLoginReset = searchParams.get("firstLogin") === "1";
   const [tab, setTab] = useState<SettingsTab>(
-    initialParam === "security" || initialParam === "audit" ? initialParam : "legal",
+    isFirstLoginReset || initialParam === "security"
+      ? "security"
+      : initialParam === "audit"
+        ? "audit"
+        : "legal",
   );
 
   // Legal Profile
@@ -232,6 +239,9 @@ function HqSettingsContent() {
         setCurrent("");
         setNewPwd("");
         setConfirm("");
+        if (isFirstLoginReset) {
+          window.location.replace("/");
+        }
       } else {
         setToast({
           message: data.error || "Failed to update password.",
@@ -257,7 +267,9 @@ function HqSettingsContent() {
       l.action.toLowerCase().includes(q) ||
       (l.tenantName || "").toLowerCase().includes(q) ||
       (l.tenantCode || "").toLowerCase().includes(q) ||
+      (l.detailSummary || "").toLowerCase().includes(q) ||
       (l.reason || "").toLowerCase().includes(q) ||
+      (l.adminName || "").toLowerCase().includes(q) ||
       l.adminEmail.toLowerCase().includes(q)
     );
   });
@@ -481,6 +493,13 @@ function HqSettingsContent() {
             </div>
           ) : tab === "security" ? (
             <div className="bg-white border border-galla-line rounded-[10px] p-5 sm:p-6 max-w-xl space-y-4">
+              {isFirstLoginReset && (
+                <div className="rounded-[8px] border border-galla-teal/30 bg-galla-teal/5 p-3.5 text-[12.5px] text-galla-ink">
+                  <strong className="text-galla-teal">First-Time Setup Required:</strong>{" "}
+                  You signed in with a temporary password. Enter your temporary password as{" "}
+                  <em>Current Password</em> and choose your private password below so no one else knows your credentials.
+                </div>
+              )}
               <div className="border-b border-galla-line pb-3">
                 <h2 className="text-[15px] font-bold text-galla-ink">
                   Change HQ Admin Password
@@ -564,15 +583,31 @@ function HqSettingsContent() {
                       <div className="min-w-0">
                         <p className="font-semibold text-galla-ink capitalize">
                           {log.action.replace(/_/g, " ")}
-                          {log.tenantName ? ` — ${log.tenantName}` : ""}
+                          {log.tenantName
+                            ? ` — ${log.tenantName}${log.tenantCode ? ` (#${log.tenantCode})` : ""}`
+                            : ""}
                         </p>
+                        {log.detailSummary && (
+                          <p className="text-galla-ink mt-0.5 font-medium">
+                            {log.detailSummary}
+                          </p>
+                        )}
                         {log.reason && (
                           <p className="text-galla-ink-soft mt-0.5">
-                            Reason: &ldquo;{log.reason}&rdquo;
+                            Note: &ldquo;{log.reason}&rdquo;
                           </p>
                         )}
                         <p className="text-[11px] text-galla-ink-soft mt-0.5">
-                          {log.adminEmail}
+                          {log.adminName ? (
+                            <>
+                              <strong className="text-galla-ink font-semibold">
+                                {log.adminName}
+                              </strong>{" "}
+                              ({log.adminEmail})
+                            </>
+                          ) : (
+                            log.adminEmail
+                          )}
                           {log.ipAddress ? ` · IP ${log.ipAddress}` : ""}
                         </p>
                       </div>
