@@ -2225,14 +2225,22 @@ export async function updateTenantAction(
       planExpiresAt = d;
     }
 
+    const existingMods = resolveTenantModules(existingTenant);
+    const fallbackTrialKey =
+      !existingMods.shop && existingMods.academy
+        ? "trial_academy"
+        : existingMods.shop && existingMods.academy
+          ? "trial_salon_academy"
+          : "trial";
+
     const setFields: Record<string, unknown> = {
       planType: validated.planType,
       planKey:
-        validated.planType === "active"
-          ? existingTenant.planType === "active" && existingTenant.planKey
-            ? existingTenant.planKey
-            : "active"
-          : validated.planType,
+        existingTenant.planType === validated.planType && existingTenant.planKey
+          ? existingTenant.planKey
+          : validated.planType === "active"
+            ? "active"
+            : fallbackTrialKey,
       status: validated.status,
     };
 
