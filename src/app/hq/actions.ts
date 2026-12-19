@@ -178,6 +178,22 @@ function formatPlanLabelForDisplay(
   return planType === "active" ? "Base Plan" : "Trial";
 }
 
+async function findTenantByIdentifier(identifier: string, select?: string) {
+  let raw = (identifier || "").trim();
+  try {
+    raw = decodeURIComponent(raw).trim();
+  } catch {
+    // keep raw string
+  }
+  if (!raw) return null;
+  const filter = mongoose.Types.ObjectId.isValid(raw)
+    ? { _id: raw }
+    : { $or: [{ slug: raw.toLowerCase() }, { tenantCode: raw }] };
+  const query = Tenant.findOne(filter);
+  if (select) query.select(select);
+  return query.lean();
+}
+
 async function allocateReceiptRef(
   year = new Date().getFullYear(),
 ): Promise<string> {
@@ -427,10 +443,14 @@ export async function hqLogoutAction() {
   redirect(hqExternalPath("/login", hdrs.get("host")));
 }
 
-export async function checkHqSessionAction(): Promise<{ valid: boolean }> {
+export async function checkHqSessionAction(): Promise<{
+  valid: boolean;
+  adminId?: string;
+}> {
   try {
     const session = await getHqSession();
-    return { valid: Boolean(session) };
+    if (!session) return { valid: false };
+    return { valid: true, adminId: session.adminId };
   } catch {
     return { valid: true };
   }
@@ -980,6 +1000,7 @@ export async function sendProvisionOtpAction(rawInput: unknown): Promise<{
 export async function verifyProvisionOtpAndCreateAction(rawInput: unknown): Promise<{
   success: boolean;
   tenantId?: string;
+  tenantSlug?: string;
   salonName?: string;
   tenantCode?: string;
   eventId?: string;
@@ -1351,6 +1372,7 @@ export async function verifyProvisionOtpAndCreateAction(rawInput: unknown): Prom
     return {
       success: true,
       tenantId: tenant._id.toString(),
+      tenantSlug: tenant.slug,
       salonName: tenant.name,
       tenantCode,
       eventId: createdProvisionEvent._id.toString(),
@@ -1545,14 +1567,14 @@ export async function getSalonDetailsAction(tenantId: string) {
     await connectToDatabase();
     await ensureCatalogSeeded();
     const [initialTenant, plansCatalog] = await Promise.all([
-      Tenant.findById(tenantId).select("+whatsappConfig.encryptedAccessToken").lean(),
+      findTenantByIdentifier(tenantId, "+whatsappConfig.encryptedAccessToken"),
       PlanCatalog.find().select("key name bundledFeatures").lean(),
     ]);
     if (!initialTenant) return { success: false, error: "Salon not found." };
     let tenant = initialTenant;
     if (isPendingPlanDue(tenant.pendingPlan, Date.now())) {
       await syncDuePendingPlansForIds([tenant._id], Date.now());
-      const refreshed = await Tenant.findById(tenantId)
+      const refreshed = await Tenant.findById(tenant._id)
         .select("+whatsappConfig.encryptedAccessToken")
         .lean();
       if (refreshed) tenant = refreshed;
@@ -1779,7 +1801,7 @@ export async function getHqDashboardDataAction() {
     const sixMonthsAgo = new Date(now.getFullYear(), now.getMonth() - 5, 1);
 
     const dashTenantSelect =
-      "name tenantCode address gstin status suspendedReason planType planKey planExpiresAt pendingPlan enabledModules createdAt features";
+      "name slug tenantCode address gstin status suspendedReason planType planKey planExpiresAt pendingPlan enabledModules createdAt features";
     const [
       rawTenants,
       allUsers,
@@ -1793,7 +1815,7 @@ export async function getHqDashboardDataAction() {
       PlanCatalog.find().sort({ sortOrder: 1 }).lean(),
       FeatureCatalog.find().sort({ sortOrder: 1 }).lean(),
       SubscriptionEvent.find()
-        .populate("tenantId", "name tenantCode")
+        .populate("tenantId", "name slug tenantCode")
         .sort({ createdAt: -1 })
         .limit(8)
         .lean(),
@@ -1819,6 +1841,7 @@ export async function getHqDashboardDataAction() {
     const tierCountMap = new Map<string, number>();
     const salonsForQuickSelect: Array<{
       _id: string;
+      slug: string;
       name: string;
       tenantCode: string;
       address?: string;
@@ -1841,6 +1864,7 @@ export async function getHqDashboardDataAction() {
 
     const renewalsQueue: Array<{
       _id: string;
+      slug: string;
       name: string;
       tenantCode: string;
       ownerEmail: string;
@@ -1888,6 +1912,7 @@ export async function getHqDashboardDataAction() {
 
       salonsForQuickSelect.push({
         _id: s._id.toString(),
+        slug: s.slug || "",
         name: s.name,
         tenantCode: s.tenantCode || "",
         address: s.address || "",
@@ -1937,6 +1962,7 @@ export async function getHqDashboardDataAction() {
       if (isNearExpiry || isExpiredSuspended) {
         renewalsQueue.push({
           _id: s._id.toString(),
+          slug: s.slug || "",
           name: s.name,
           tenantCode: s.tenantCode || "",
           ownerEmail: userEmailMap.get(s._id.toString()) || "",
@@ -2061,11 +2087,17 @@ export async function getHqDashboardDataAction() {
       workspaceMixCounts,
       recentSubscriptionEvents: recentSubscriptionEvents.map((ev) => {
         const tenantObj = ev.tenantId as unknown as
-          | { _id?: { toString(): string }; name?: string; tenantCode?: string }
+          | {
+              _id?: { toString(): string };
+              name?: string;
+              slug?: string;
+              tenantCode?: string;
+            }
           | null;
         return {
           _id: ev._id.toString(),
           tenantId: tenantObj?._id?.toString() || "",
+          tenantSlug: tenantObj?.slug || "",
           tenantName: tenantObj?.name || "Salon",
           tenantCode: tenantObj?.tenantCode || "",
           action: ev.action,
@@ -2506,9 +2538,6 @@ export async function updateTenantAction(
     return { success: false, error: "Failed to update salon." };
   }
 }
-
-// Backward-compatible alias
-export const updateTenantPlanAction = updateTenantAction;
 
 export async function toggleTenantStatusAction(
   tenantId: string,
@@ -3185,7 +3214,7 @@ export async function getSubscriptionsHubDataAction() {
       "name tenantCode address gstin status planType planKey planExpiresAt pendingPlan enabledModules features";
     const [events, plansCatalog, featuresCatalog, rawHubTenants] = await Promise.all([
       SubscriptionEvent.find()
-        .populate("tenantId", "name tenantCode")
+        .populate("tenantId", "name slug tenantCode")
         .sort({ createdAt: -1 })
         .limit(200)
         .lean(),
@@ -3267,11 +3296,17 @@ export async function getSubscriptionsHubDataAction() {
       success: true,
       events: events.map((ev) => {
         const tenantObj = ev.tenantId as unknown as
-          | { _id?: { toString(): string }; name?: string; tenantCode?: string }
+          | {
+              _id?: { toString(): string };
+              name?: string;
+              slug?: string;
+              tenantCode?: string;
+            }
           | null;
         return {
           _id: ev._id.toString(),
           tenantId: tenantObj?._id?.toString() || "",
+          tenantSlug: tenantObj?.slug || "",
           tenantName: tenantObj?.name || "Salon",
           tenantCode: tenantObj?.tenantCode || "",
           action: ev.action,
@@ -3520,14 +3555,6 @@ export async function deletePlanCatalogAction(rawKey: string) {
     console.error("[deletePlanCatalogAction] Error:", err);
     return { success: false, error: "Failed to delete plan." };
   }
-}
-
-export async function deleteFeatureCatalogAction(_rawKey: string) {
-  return {
-    success: false,
-    error:
-      "Deleting add-ons from HQ Admin Panel is disabled. Set Status to Disabled or edit price instead.",
-  };
 }
 
 export async function refundSubscriptionEventAction(rawInput: unknown) {
@@ -3991,22 +4018,22 @@ export async function getHqDocumentGeneratorContextAction(tenantId: string) {
     await ensureCatalogSeeded();
 
     const year = new Date().getFullYear();
-    const [provider, tenant, user, events, plans, features] =
+    const tenant = await findTenantByIdentifier(tenantId);
+    if (!tenant) {
+      return { success: false, error: "Salon not found." };
+    }
+
+    const [provider, user, events, plans, features] =
       await Promise.all([
         getProviderLegalSettings(),
-        Tenant.findById(tenantId).lean(),
-        User.findOne({ tenantId }).select("ownerEmail").lean(),
-        SubscriptionEvent.find({ tenantId })
+        User.findOne({ tenantId: tenant._id }).select("ownerEmail").lean(),
+        SubscriptionEvent.find({ tenantId: tenant._id })
           .sort({ createdAt: -1 })
           .limit(30)
           .lean(),
         PlanCatalog.find().lean(),
         FeatureCatalog.find().lean(),
       ]);
-
-    if (!tenant) {
-      return { success: false, error: "Salon not found." };
-    }
 
     const planMap = new Map(plans.map((p) => [p.key, p]));
     const effectivePlanKey = resolveEffectivePlanKey({
@@ -4104,6 +4131,7 @@ export async function getHqDocumentGeneratorContextAction(tenantId: string) {
       featuresCatalog: clientFeatures,
       salon: {
         _id: tenant._id.toString(),
+        slug: tenant.slug,
         name: tenant.name,
         tenantCode: tenant.tenantCode || "",
         phone: tenant.phone || "",
@@ -4714,7 +4742,7 @@ export async function getHqQuickSearchClientsAction(rawQuery: string) {
           { phone: safeRegex },
         ],
       })
-        .select("name tenantCode phone status enabledModules")
+        .select("name slug tenantCode phone status enabledModules")
         .limit(8)
         .lean(),
       User.find({ ownerEmail: safeRegex })
@@ -4732,7 +4760,7 @@ export async function getHqQuickSearchClientsAction(rawQuery: string) {
     const extraTenants =
       extraTenantIds.length > 0
         ? await Tenant.find({ _id: { $in: extraTenantIds } })
-            .select("name tenantCode phone status enabledModules")
+            .select("name slug tenantCode phone status enabledModules")
             .lean()
         : [];
 
@@ -4755,6 +4783,7 @@ export async function getHqQuickSearchClientsAction(rawQuery: string) {
       success: true,
       clients: combined.map((t) => ({
         _id: t._id.toString(),
+        slug: t.slug || "",
         name: t.name,
         tenantCode: t.tenantCode || "",
         phone: t.phone || "",
@@ -4834,12 +4863,8 @@ export async function getHqRenewContextAction(tenantId: string) {
     await connectToDatabase();
     await ensureCatalogSeeded();
 
-    if (!mongoose.Types.ObjectId.isValid(tenantId)) {
-      return { success: false, error: "Invalid client ID." };
-    }
-
     const [rawTenant, plansCatalog, featuresCatalog] = await Promise.all([
-      Tenant.findById(tenantId).lean(),
+      findTenantByIdentifier(tenantId),
       PlanCatalog.find().sort({ sortOrder: 1 }).lean(),
       FeatureCatalog.find().sort({ sortOrder: 1 }).lean(),
     ]);
@@ -4847,7 +4872,7 @@ export async function getHqRenewContextAction(tenantId: string) {
       return { success: false, error: "Client account not found." };
     }
 
-    const tenantDoc = await Tenant.findById(tenantId);
+    const tenantDoc = await Tenant.findById(rawTenant._id);
     let tenant = rawTenant;
     if (tenantDoc && (await activatePendingPlanIfDue(tenantDoc))) {
       tenant = tenantDoc.toObject();
@@ -4872,6 +4897,7 @@ export async function getHqRenewContextAction(tenantId: string) {
       success: true,
       salon: {
         _id: tenant._id.toString(),
+        slug: tenant.slug,
         name: tenant.name,
         tenantCode: tenant.tenantCode || "",
         address: tenant.address || "",

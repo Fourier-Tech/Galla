@@ -49,6 +49,7 @@ export default async function HqDashboardPage() {
         recentSubscriptionEvents: dashboardRes.recentSubscriptionEvents ?? [],
         salonsForQuickSelect: salonsForQuickSelect.map((s) => ({
           _id: s._id,
+          slug: s.slug,
           name: s.name,
           tenantCode: s.tenantCode,
           status: s.status,

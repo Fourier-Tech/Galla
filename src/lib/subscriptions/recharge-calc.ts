@@ -217,6 +217,7 @@ export interface FeatureCatalogOption {
 
 export interface RechargeSalonTarget {
   _id: string;
+  slug?: string;
   name: string;
   tenantCode?: string;
   address?: string;

@@ -40,6 +40,7 @@ type HubTab = "ledger" | "plans" | "features";
 interface SubEventRow {
   _id: string;
   tenantId: string;
+  tenantSlug?: string;
   tenantName: string;
   tenantCode: string;
   action: string;
@@ -403,7 +404,7 @@ function SubscriptionsHubContent() {
                         </td>
                         <td className="px-4 py-3">
                           <Link
-                            href={`/salons/${ev.tenantId}?tab=billing`}
+                            href={`/salons/${ev.tenantSlug || ev.tenantId}?tab=billing`}
                             className="font-semibold text-galla-ink hover:text-galla-teal hover:underline"
                           >
                             {ev.tenantName}
@@ -444,7 +445,7 @@ function SubscriptionsHubContent() {
                           <div className="inline-flex items-center justify-end gap-1.5">
                             {canBill && (
                               <Link
-                                href={`/salons/${ev.tenantId}/documents?type=receipt&event=${ev._id}`}
+                                href={`/salons/${ev.tenantSlug || ev.tenantId}/documents?type=receipt&event=${ev._id}`}
                                 className="inline-flex items-center gap-1 rounded-[5px] border border-galla-line bg-white px-2.5 py-1 text-[11px] font-semibold text-galla-ink hover:bg-galla-paper"
                               >
                                 <ReceiptIndianRupee className="h-3 w-3 text-galla-teal" />

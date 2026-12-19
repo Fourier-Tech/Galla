@@ -59,6 +59,8 @@ interface DocEventOption {
 }
 
 interface SalonBaselineSnapshot {
+  _id: string;
+  slug?: string;
   name: string;
   tenantCode: string;
   phone: string;
@@ -165,10 +167,11 @@ export default function ClientDocumentStudioPage() {
   const [hasUnsavedEdits, setHasUnsavedEdits] = useState(false);
   const [savingMeta, setSavingMeta] = useState(false);
   const [savingAction, setSavingAction] = useState(false);
+  const clientRouteSlug = salonBaseline?.slug || clientId;
 
   useUiLayer(
     true,
-    () => router.push(`/salons/${clientId}?tab=billing`),
+    () => router.push(`/salons/${clientRouteSlug}?tab=billing`),
     { disabled: savingMeta || savingAction, pushHistory: false },
   );
 
@@ -325,6 +328,8 @@ export default function ClientDocumentStudioPage() {
         setFeaturesCatalog(loadedFeatures);
 
         const baseline: SalonBaselineSnapshot = {
+          _id: res.salon._id,
+          slug: res.salon.slug || undefined,
           name: res.salon.name,
           tenantCode: res.salon.tenantCode,
           phone: res.salon.phone,
@@ -339,6 +344,17 @@ export default function ClientDocumentStudioPage() {
         };
         setSalonBaseline(baseline);
         setModuleMode(workspaceModulesToMode(baseline.enabledModules));
+        if (
+          typeof window !== "undefined" &&
+          baseline.slug &&
+          baseline.slug !== clientId
+        ) {
+          window.history.replaceState(
+            window.history.state,
+            "",
+            `/salons/${baseline.slug}/documents${window.location.search}`,
+          );
+        }
 
         const loadedEvents = (res.events || []) as DocEventOption[];
         setEvents(loadedEvents);
@@ -584,7 +600,7 @@ export default function ClientDocumentStudioPage() {
       await persistDocumentEditsIfDirty();
       if (docRef.trim() && selectedEvent) {
         await recordGeneratedDocumentAction({
-          tenantId: clientId,
+          tenantId: salonBaseline?._id || clientId,
           docType,
           docRef: docRef.trim(),
           eventId: selectedEvent._id,
@@ -613,7 +629,7 @@ export default function ClientDocumentStudioPage() {
       await persistDocumentEditsIfDirty();
       if (docRef.trim() && selectedEvent) {
         await recordGeneratedDocumentAction({
-          tenantId: clientId,
+          tenantId: salonBaseline?._id || clientId,
           docType,
           docRef: docRef.trim(),
           eventId: selectedEvent._id,
@@ -645,7 +661,7 @@ export default function ClientDocumentStudioPage() {
   if (error || !salonBaseline) {
     return (
       <div className="p-6 max-w-3xl mx-auto space-y-4">
-        <Link href={`/salons/${clientId}`} className="inline-flex items-center gap-1 text-[12.5px] text-galla-ink-soft">
+        <Link href={`/salons/${clientRouteSlug}`} className="inline-flex items-center gap-1 text-[12.5px] text-galla-ink-soft">
           <ArrowLeft className="h-3.5 w-3.5" /> Back to Client
         </Link>
         <div className="rounded-[10px] border border-galla-brick/30 bg-galla-brick-soft p-5 text-[13px] text-galla-brick">
@@ -663,7 +679,7 @@ export default function ClientDocumentStudioPage() {
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 rounded-[10px] border border-galla-line bg-white px-4 py-3">
         <div className="flex items-center gap-3 flex-wrap">
           <Link
-            href={`/salons/${clientId}?tab=billing`}
+            href={`/salons/${clientRouteSlug}?tab=billing`}
             className="inline-flex items-center gap-1 text-[12.5px] font-medium text-galla-ink-soft hover:text-galla-ink"
           >
             <ArrowLeft className="h-3.5 w-3.5" />

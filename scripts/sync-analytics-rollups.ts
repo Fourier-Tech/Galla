@@ -1,5 +1,7 @@
-import { config } from "dotenv";
-config({ path: ".env.local" });
+import { existsSync } from "node:fs";
+if (existsSync(".env.local")) {
+  (process as { loadEnvFile?: (path?: string) => void }).loadEnvFile?.(".env.local");
+}
 
 import { connectToDatabase } from "../src/lib/db/mongodb";
 import { Tenant } from "../src/lib/db/models/tenant.model";

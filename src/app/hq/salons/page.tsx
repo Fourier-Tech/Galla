@@ -19,7 +19,6 @@ import {
   UserCheck,
 } from "lucide-react";
 import {
-  checkHqSessionAction,
   getSalonsAction,
   runPlanExpiryCheckAction,
   toggleTenantStatusAction,
@@ -272,20 +271,6 @@ function ClientsDirectoryContent() {
   useEffect(() => {
     fetchClients();
   }, [fetchClients]);
-
-  useEffect(() => {
-    const interval = setInterval(async () => {
-      try {
-        const res = await checkHqSessionAction();
-        if (!res.valid) {
-          window.location.replace("/login?evicted=1");
-        }
-      } catch {
-        // ignore transient errors
-      }
-    }, 30000);
-    return () => clearInterval(interval);
-  }, []);
 
   const planNameMap = useMemo(
     () => new Map(plansCatalog.map((p) => [p.key, p.name])),
@@ -572,7 +557,7 @@ function ClientsDirectoryContent() {
                   return (
                     <tr
                       key={client._id}
-                      onClick={() => router.push(`/salons/${client._id}`)}
+                      onClick={() => router.push(`/salons/${client.slug || client._id}`)}
                       className="hover:bg-galla-paper/50 transition-colors cursor-pointer"
                     >
                       <td className="px-4 py-3.5">
@@ -648,7 +633,7 @@ function ClientsDirectoryContent() {
                       >
                         <div className="inline-flex items-center justify-end gap-1.5 relative">
                           <Link
-                            href={`/salons/${client._id}/renew`}
+                            href={`/salons/${client.slug || client._id}/renew`}
                             className="inline-flex items-center gap-1 rounded-[6px] bg-galla-teal hover:bg-galla-teal/90 text-white px-2.5 py-1.5 text-[11.5px] font-semibold"
                           >
                             <Zap className="h-3 w-3" />
@@ -673,7 +658,7 @@ function ClientsDirectoryContent() {
                             {menuOpen && (
                               <div className="absolute right-0 mt-1 w-48 rounded-[8px] border border-galla-line bg-white py-1 shadow-lg z-30 text-left">
                                 <Link
-                                  href={`/salons/${client._id}`}
+                                  href={`/salons/${client.slug || client._id}`}
                                   onClick={() => setOpenMenuId(null)}
                                   className="flex items-center gap-2 px-3 py-2 text-[12.5px] text-galla-ink hover:bg-galla-paper"
                                 >
@@ -681,7 +666,7 @@ function ClientsDirectoryContent() {
                                   Open Profile
                                 </Link>
                                 <Link
-                                  href={`/salons/${client._id}/documents`}
+                                  href={`/salons/${client.slug || client._id}/documents`}
                                   onClick={() => setOpenMenuId(null)}
                                   className="flex items-center gap-2 px-3 py-2 text-[12.5px] text-galla-ink hover:bg-galla-paper"
                                 >
@@ -729,7 +714,7 @@ function ClientsDirectoryContent() {
                                 </button>
                                 {client.status === "suspended" && (
                                   <Link
-                                    href={`/salons/${client._id}?action=delete`}
+                                    href={`/salons/${client.slug || client._id}?action=delete`}
                                     onClick={() => setOpenMenuId(null)}
                                     className="flex items-center gap-2 px-3 py-2 text-[12.5px] font-medium text-red-600 hover:bg-red-50"
                                   >
@@ -760,7 +745,7 @@ function ClientsDirectoryContent() {
               return (
                 <div
                   key={client._id}
-                  onClick={() => router.push(`/salons/${client._id}`)}
+                  onClick={() => router.push(`/salons/${client.slug || client._id}`)}
                   className="rounded-[10px] border border-galla-line bg-white p-4 space-y-3 cursor-pointer"
                 >
                   <div className="flex items-start justify-between gap-2">
@@ -800,14 +785,14 @@ function ClientsDirectoryContent() {
                     onClick={(e) => e.stopPropagation()}
                   >
                     <Link
-                      href={`/salons/${client._id}/renew`}
+                      href={`/salons/${client.slug || client._id}/renew`}
                       className="flex-1 inline-flex items-center justify-center gap-1 rounded-[6px] bg-galla-teal px-3 py-2 text-[12px] font-semibold text-white"
                     >
                       <Zap className="h-3.5 w-3.5" />
                       Renew
                     </Link>
                     <Link
-                      href={`/salons/${client._id}`}
+                      href={`/salons/${client.slug || client._id}`}
                       className="flex-1 inline-flex items-center justify-center rounded-[6px] border border-galla-line px-3 py-2 text-[12px] font-semibold text-galla-ink"
                     >
                       Open Profile

@@ -20,6 +20,7 @@ export default async function HqLayout({
   const session = await getHqSession();
   const adminUser = session
     ? {
+        adminId: session.adminId,
         name: session.name || session.email,
         email: session.email,
         mustChangePassword: Boolean(session.mustChangePassword),
