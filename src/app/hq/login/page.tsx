@@ -11,6 +11,11 @@ import { Loader2, AlertTriangle, Eye, EyeOff, ShieldAlert, Clock } from "lucide-
 function HqLoginForm() {
   const searchParams = useSearchParams();
   const isEvicted = searchParams.get("evicted") === "1";
+  const nextRaw = searchParams.get("next");
+  const safeNext =
+    nextRaw && nextRaw.startsWith("/") && !nextRaw.startsWith("//")
+      ? nextRaw
+      : null;
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -62,7 +67,10 @@ function HqLoginForm() {
       const res = await hqLoginAction(email, password);
       if (res.success) {
         // Hard replace ensures a single clean document load with the new HQ cookie and avoids router.replace/refresh race
-        window.location.replace("/");
+        const target = res.mustChangePassword
+          ? "/settings?tab=security&firstLogin=1"
+          : safeNext || "/";
+        window.location.replace(target);
       } else {
         if (res.retryAfterSeconds && res.retryAfterSeconds > 0) {
           setLockCooldown(res.retryAfterSeconds);

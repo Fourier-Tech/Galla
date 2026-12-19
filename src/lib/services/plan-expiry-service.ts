@@ -217,9 +217,8 @@ export async function processPlanExpirations(): Promise<PlanExpiryCheckResult> {
     await connectToDatabase();
 
     const adminEmail =
-      process.env.ADMIN_NOTIFICATION_EMAIL ||
-      process.env.EMAIL_BILLING_ADDRESS ||
-      "galla.billing@fouriertech.in";
+      process.env.ADMIN_NOTIFICATION_EMAIL?.trim() ||
+      "fouriertech.04@gmail.com";
 
     const now = Date.now();
 

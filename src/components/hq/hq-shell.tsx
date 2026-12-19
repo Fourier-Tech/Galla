@@ -16,6 +16,7 @@ import {
   Loader2,
   Search,
   Plus,
+  KeyRound,
 } from "lucide-react";
 import { getHqQuickSearchClientsAction, hqLogoutAction } from "@/app/hq/actions";
 import { useUiLayer } from "@/lib/ui/layer-stack";
@@ -92,11 +93,19 @@ function resolveBreadcrumbs(pathname: string): Array<{ label: string; href?: str
   return [{ label: "Galla HQ" }];
 }
 
+export interface HqAdminUserSummary {
+  name: string;
+  email: string;
+  mustChangePassword: boolean;
+}
+
 function SidebarContent({
   pathname,
+  adminUser,
   onNavigate,
 }: {
   pathname: string;
+  adminUser?: HqAdminUserSummary | null;
   onNavigate?: () => void;
 }) {
   const [isSigningOut, setIsSigningOut] = useState(false);
@@ -159,7 +168,25 @@ function SidebarContent({
         })}
       </nav>
 
-      <div className="px-2.5 py-3 border-t border-galla-line shrink-0">
+      <div className="px-2.5 py-3 border-t border-galla-line shrink-0 space-y-1.5">
+        {adminUser && (
+          <div className="px-3 py-2 rounded-[6px] bg-galla-paper/70 border border-galla-line/70">
+            <p className="text-[12px] font-semibold text-galla-ink truncate">
+              {adminUser.name}
+            </p>
+            <p className="text-[11px] text-galla-ink-soft truncate">
+              {adminUser.email}
+            </p>
+          </div>
+        )}
+        <Link
+          href="/settings?tab=security"
+          onClick={() => onNavigate?.()}
+          className="w-full flex items-center gap-2.5 px-3 py-2 rounded-[6px] text-[12.5px] font-medium text-galla-ink-soft hover:text-galla-ink hover:bg-galla-paper transition-colors"
+        >
+          <KeyRound className="h-4 w-4 shrink-0" />
+          <span>Reset Password</span>
+        </Link>
         <button
           type="button"
           disabled={isSigningOut}
@@ -178,7 +205,13 @@ function SidebarContent({
   );
 }
 
-export function HqShell({ children }: { children: React.ReactNode }) {
+export function HqShell({
+  adminUser = null,
+  children,
+}: {
+  adminUser?: HqAdminUserSummary | null;
+  children: React.ReactNode;
+}) {
   const pathname = usePathname() || "/";
   const router = useRouter();
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -191,9 +224,19 @@ export function HqShell({ children }: { children: React.ReactNode }) {
   const searchBoxRef = useRef<HTMLDivElement>(null);
 
   const isLoginRoute = pathname === "/login" || pathname === "/hq/login";
+  const isSettingsRoute =
+    pathname === "/settings" || pathname.startsWith("/settings/") || pathname === "/hq/settings" || pathname.startsWith("/hq/settings/");
+  const mustChangePasswordLock =
+    !isLoginRoute && Boolean(adminUser?.mustChangePassword) && !isSettingsRoute;
   const breadcrumbs = useMemo(() => resolveBreadcrumbs(pathname), [pathname]);
   const isNewClientPage =
     pathname === "/salons/new" || pathname === "/hq/salons/new";
+
+  useEffect(() => {
+    if (mustChangePasswordLock) {
+      router.replace("/settings?tab=security&firstLogin=1");
+    }
+  }, [mustChangePasswordLock, router]);
 
   useUiLayer(!isLoginRoute && mobileOpen, () => setMobileOpen(false));
   useUiLayer(
@@ -265,7 +308,7 @@ export function HqShell({ children }: { children: React.ReactNode }) {
     <div className="min-h-screen bg-galla-paper text-galla-ink flex flex-col md:flex-row font-sans">
       {/* Desktop Sidebar */}
       <aside className="hidden md:flex md:w-56 md:flex-col md:fixed md:inset-y-0 z-30">
-        <SidebarContent pathname={pathname} />
+        <SidebarContent pathname={pathname} adminUser={adminUser} />
       </aside>
 
       {/* Mobile Drawer */}
@@ -287,6 +330,7 @@ export function HqShell({ children }: { children: React.ReactNode }) {
               </button>
               <SidebarContent
                 pathname={pathname}
+                adminUser={adminUser}
                 onNavigate={() => setMobileOpen(false)}
               />
             </div>
@@ -419,7 +463,14 @@ export function HqShell({ children }: { children: React.ReactNode }) {
         </header>
 
         <main data-bg-scroll="true" className="flex-1 min-w-0">
-          {children}
+          {mustChangePasswordLock ? (
+            <div className="flex items-center justify-center py-20 text-[13px] text-galla-ink-soft gap-2">
+              <Loader2 className="h-4 w-4 animate-spin" />
+              <span>Redirecting to password setup...</span>
+            </div>
+          ) : (
+            children
+          )}
         </main>
       </div>
     </div>
