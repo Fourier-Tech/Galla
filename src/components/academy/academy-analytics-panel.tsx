@@ -21,7 +21,7 @@ import {
   AlertCircle,
 } from "lucide-react";
 import { getAcademyAnalyticsAction } from "@/app/academy/actions";
-import { formatRupee } from "@/lib/utils";
+import { formatRupee, getLocalDateString } from "@/lib/utils";
 import type { AcademyAnalyticsSummary } from "@/types/academy";
 
 type RangePreset = "today" | "7d" | "month" | "30d" | "all" | "custom";
@@ -31,8 +31,8 @@ const PRESETS: Array<{ id: RangePreset; label: string }> = [
   { id: "7d", label: "7 Days" },
   { id: "month", label: "This Month" },
   { id: "30d", label: "30 Days" },
-  { id: "all", label: "All Time" },
-  { id: "custom", label: "Custom" },
+  { id: "all", label: "Past 2 Years" },
+  { id: "custom", label: "Custom (60d)" },
 ];
 
 export function AcademyAnalyticsPanel() {
@@ -83,7 +83,21 @@ export function AcademyAnalyticsPanel() {
               <button
                 key={p.id}
                 type="button"
-                onClick={() => setRange(p.id)}
+                onClick={() => {
+                  if (p.id === "custom" && (!startDate || !endDate)) {
+                    const now = new Date();
+                    const todayStr = getLocalDateString(now);
+                    const min60Str = getLocalDateString(
+                      new Date(now.getTime() - 59 * 24 * 60 * 60 * 1000),
+                    );
+                    const defaultStart = getLocalDateString(
+                      new Date(now.getTime() - 29 * 24 * 60 * 60 * 1000),
+                    );
+                    setStartDate(defaultStart < min60Str ? min60Str : defaultStart);
+                    setEndDate(todayStr);
+                  }
+                  setRange(p.id);
+                }}
                 className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
                   range === p.id
                     ? "bg-galla-teal text-white"
@@ -107,40 +121,70 @@ export function AcademyAnalyticsPanel() {
         </div>
       </div>
 
-      {range === "custom" && (
-        <div className="flex flex-wrap items-end gap-3 rounded-2xl border border-galla-line bg-galla-surface p-4">
-          <div>
-            <label className="mb-1 block text-xs font-semibold text-galla-ink-soft">
-              From Date
-            </label>
-            <input
-              type="date"
-              value={startDate}
-              onChange={(e) => setStartDate(e.target.value)}
-              className="rounded-xl border border-galla-line bg-galla-paper px-3 py-2 text-sm text-galla-ink outline-none focus:border-galla-teal"
-            />
+      {range === "custom" && (() => {
+        const now = new Date();
+        const todayStr = getLocalDateString(now);
+        const min60DateStr = getLocalDateString(
+          new Date(now.getTime() - 59 * 24 * 60 * 60 * 1000),
+        );
+        const clampDate = (d: string) =>
+          d < min60DateStr ? min60DateStr : d > todayStr ? todayStr : d;
+        return (
+          <div className="flex flex-wrap items-end gap-3 rounded-2xl border border-galla-line bg-galla-surface p-4">
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-galla-ink-soft">
+                From Date
+              </label>
+              <input
+                type="date"
+                value={startDate}
+                min={min60DateStr}
+                max={endDate && endDate <= todayStr ? endDate : todayStr}
+                onChange={(e) => {
+                  const raw = e.target.value;
+                  if (!raw) return;
+                  const newStart = clampDate(raw);
+                  const currentEnd = endDate ? clampDate(endDate) : todayStr;
+                  setStartDate(newStart);
+                  if (newStart > currentEnd) setEndDate(newStart);
+                }}
+                className="rounded-xl border border-galla-line bg-galla-paper px-3 py-2 text-sm text-galla-ink outline-none focus:border-galla-teal"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-galla-ink-soft">
+                To Date
+              </label>
+              <input
+                type="date"
+                value={endDate}
+                min={startDate && startDate >= min60DateStr ? startDate : min60DateStr}
+                max={todayStr}
+                onChange={(e) => {
+                  const raw = e.target.value;
+                  if (!raw) return;
+                  const newEnd = clampDate(raw);
+                  const currentStart = startDate ? clampDate(startDate) : min60DateStr;
+                  setEndDate(newEnd);
+                  if (newEnd < currentStart) setStartDate(newEnd);
+                }}
+                className="rounded-xl border border-galla-line bg-galla-paper px-3 py-2 text-sm text-galla-ink outline-none focus:border-galla-teal"
+              />
+            </div>
+            <button
+              type="button"
+              onClick={loadAnalytics}
+              disabled={!startDate || !endDate || loading}
+              className="rounded-xl bg-galla-teal px-4 py-2 text-xs font-semibold text-white hover:bg-galla-teal/90 disabled:opacity-50"
+            >
+              Apply Range
+            </button>
+            <span className="pb-2 text-xs text-galla-ink-soft">
+              Custom range is limited to the last 60 days.
+            </span>
           </div>
-          <div>
-            <label className="mb-1 block text-xs font-semibold text-galla-ink-soft">
-              To Date
-            </label>
-            <input
-              type="date"
-              value={endDate}
-              onChange={(e) => setEndDate(e.target.value)}
-              className="rounded-xl border border-galla-line bg-galla-paper px-3 py-2 text-sm text-galla-ink outline-none focus:border-galla-teal"
-            />
-          </div>
-          <button
-            type="button"
-            onClick={loadAnalytics}
-            disabled={!startDate || !endDate || loading}
-            className="rounded-xl bg-galla-teal px-4 py-2 text-xs font-semibold text-white hover:bg-galla-teal/90 disabled:opacity-50"
-          >
-            Apply Range
-          </button>
-        </div>
-      )}
+        );
+      })()}
 
       {error && (
         <div className="flex items-center gap-2 rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-red-600">
@@ -214,48 +258,70 @@ export function AcademyAnalyticsPanel() {
             </div>
           </div>
 
-          {/* 6-Month Cashflow Chart */}
+          {/* Filtered Cashflow Chart */}
           <div className="rounded-2xl border border-galla-line bg-galla-surface p-5">
             <h3 className="font-heading text-base font-bold text-galla-ink">
-              Monthly Revenue vs Expenses (Last 6 Months)
+              {range === "today"
+                ? "Revenue vs Expenses — Today"
+                : range === "7d"
+                  ? "Daily Revenue vs Expenses (Last 7 Days)"
+                  : range === "month"
+                    ? "Daily Revenue vs Expenses (This Month)"
+                    : range === "30d"
+                      ? "Daily Revenue vs Expenses (Last 30 Days)"
+                      : range === "custom" && startDate && endDate
+                        ? `Revenue vs Expenses (${startDate} to ${endDate})`
+                        : "Monthly Revenue vs Expenses (Past 2 Years)"}
             </h3>
             <p className="mb-4 text-xs text-galla-ink-soft">
-              Cashflow trend based on fee installments collected &amp; academy expenses recorded.
+              Cashflow trend based on fee installments collected &amp; academy expenses recorded in the selected range.
             </p>
             <div className="h-72 w-full">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart
-                  data={data.monthlyTrend}
-                  margin={{ top: 10, right: 12, left: 0, bottom: 0 }}
-                >
-                  <CartesianGrid strokeDasharray="3 3" stroke="rgba(120,120,120,0.15)" />
-                  <XAxis dataKey="label" tick={{ fontSize: 12 }} />
-                  <YAxis
-                    tick={{ fontSize: 11 }}
-                    tickFormatter={(v) => `₹${Math.round(Number(v) / 1000)}k`}
-                  />
-                  <Tooltip
-                    formatter={(value) => formatRupee(Number(value ?? 0))}
-                    contentStyle={{
-                      borderRadius: "12px",
-                      border: "1px solid rgba(15,76,92,0.15)",
-                    }}
-                  />
-                  <Legend wrapperStyle={{ fontSize: "12px" }} />
-                  <Bar
-                    dataKey="revenue"
-                    name="Fees Collected"
-                    fill="#0f4c5c"
-                    radius={[6, 6, 0, 0]}
-                  />
-                  <Bar
-                    dataKey="expenses"
-                    name="Expenses"
-                    fill="#9e2a2b"
-                    radius={[6, 6, 0, 0]}
-                  />
-                </BarChart>
-              </ResponsiveContainer>
+              {data.monthlyTrend.length === 0 ||
+              data.monthlyTrend.every((d) => d.revenue === 0 && d.expenses === 0) ? (
+                <div className="flex h-full items-center justify-center text-xs text-galla-ink-soft">
+                  No fee collections or academy expenses recorded for this period.
+                </div>
+              ) : (
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart
+                    data={data.monthlyTrend}
+                    margin={{ top: 10, right: 12, left: 0, bottom: 0 }}
+                  >
+                    <CartesianGrid strokeDasharray="3 3" stroke="rgba(120,120,120,0.15)" />
+                    <XAxis dataKey="label" tick={{ fontSize: 12 }} />
+                    <YAxis
+                      tick={{ fontSize: 11 }}
+                      tickFormatter={(v) => {
+                        const n = Number(v) || 0;
+                        return n >= 1000 ? `₹${Math.round(n / 1000)}k` : `₹${n}`;
+                      }}
+                    />
+                    <Tooltip
+                      formatter={(value) => formatRupee(Number(value ?? 0))}
+                      contentStyle={{
+                        borderRadius: "12px",
+                        border: "1px solid rgba(15,76,92,0.15)",
+                      }}
+                    />
+                    <Legend wrapperStyle={{ fontSize: "12px" }} />
+                    <Bar
+                      dataKey="revenue"
+                      name="Fees Collected"
+                      fill="#0f4c5c"
+                      radius={[6, 6, 0, 0]}
+                      maxBarSize={36}
+                    />
+                    <Bar
+                      dataKey="expenses"
+                      name="Expenses"
+                      fill="#9e2a2b"
+                      radius={[6, 6, 0, 0]}
+                      maxBarSize={36}
+                    />
+                  </BarChart>
+                </ResponsiveContainer>
+              )}
             </div>
           </div>
 
