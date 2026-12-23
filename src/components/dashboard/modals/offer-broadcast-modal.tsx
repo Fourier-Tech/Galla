@@ -20,7 +20,10 @@ import {
   DashboardWhatsappOffersConfig,
 } from "@/types/dashboard";
 import { formatRupee } from "@/lib/utils";
-import { sanitizeMetaTemplateText } from "@/lib/whatsapp/meta-cloud";
+import {
+  DEFAULT_FESTIVAL_WISH_TEXT,
+  sanitizeMetaTemplateText,
+} from "@/lib/whatsapp/meta-cloud";
 import { useUiLayer } from "@/lib/ui/layer-stack";
 
 interface OfferBroadcastModalProps {
@@ -275,12 +278,8 @@ export function OfferBroadcastModal({
       setErrorMsg("Enter a festival greeting (e.g., Happy Diwali).");
       return;
     }
-    if (cleanedOffer.length < 3) {
-      setErrorMsg(
-        campaignType === "festival"
-          ? "Enter a festival message of at least 3 characters."
-          : "Enter an offer message of at least 3 characters.",
-      );
+    if (campaignType !== "festival" && cleanedOffer.length < 3) {
+      setErrorMsg("Enter an offer message of at least 3 characters.");
       return;
     }
     if (selectedCount === 0) {
@@ -772,7 +771,7 @@ export function OfferBroadcastModal({
                   <div className="flex items-center justify-between">
                     <label className="text-[12px] font-semibold uppercase tracking-wide text-galla-ink-soft">
                       {campaignType === "festival"
-                        ? "Custom Wish Message (maps to {{4}})"
+                        ? "Custom Wish Message (Optional · maps to {{4}})"
                         : "Offer Details (maps to {{2}})"}
                     </label>
                     <span className="text-[11px] font-mono text-galla-ink-soft">
@@ -790,7 +789,7 @@ export function OfferBroadcastModal({
                     }}
                     placeholder={
                       campaignType === "festival"
-                        ? "May this celebration bring brightness, positivity, and new beginnings to your life."
+                        ? `${DEFAULT_FESTIVAL_WISH_TEXT} (optional)`
                         : "20% off on Hair Spa & Keratin this weekend"
                     }
                     className="w-full rounded-[8px] border border-galla-line bg-galla-paper/30 p-3 text-[13.5px] text-galla-ink placeholder:text-galla-ink-soft/50 focus:border-galla-teal focus:bg-white focus:outline-none disabled:opacity-60"
@@ -885,11 +884,7 @@ export function OfferBroadcastModal({
                         from <span className="font-bold">{salonName}</span>!
                       </p>
                       <p>
-                        {cleanedOffer || (
-                          <span className="text-emerald-800/60 italic">
-                            your festival wish message...
-                          </span>
-                        )}
+                        {cleanedOffer || DEFAULT_FESTIVAL_WISH_TEXT}
                       </p>
                       <p>
                         Wishing you and your loved ones happiness, peace, and wonderful moments ahead. Thank you for choosing us!
@@ -1118,8 +1113,9 @@ export function OfferBroadcastModal({
                       !wabaConnected ||
                       isSending ||
                       isUploading ||
-                      (campaignType === "festival" && cleanedFestivalGreeting.length < 2) ||
-                      cleanedOffer.length < 3 ||
+                      (campaignType === "festival"
+                        ? cleanedFestivalGreeting.length < 2
+                        : cleanedOffer.length < 3) ||
                       selectedCount === 0
                     }
                     onClick={() => setConfirming(true)}

@@ -449,19 +449,30 @@ export const whatsappBroadcastSchema = z.discriminatedUnion("action", [
       offerText: z
         .string()
         .trim()
-        .min(3, "Message must be at least 3 characters")
-        .max(900, "Message cannot exceed 900 characters"),
+        .max(900, "Message cannot exceed 900 characters")
+        .optional()
+        .default(""),
       imageUrl: offerImageUrlSchema.nullable().optional(),
       imagePublicId: z.string().trim().max(200).nullable().optional(),
       targetCount: z.number().int().min(1).max(10_000),
     })
-    .refine(
-      (d) => d.campaignType !== "festival" || d.festivalGreeting.trim().length >= 2,
-      {
-        message: "Enter a festival greeting (e.g. Happy Diwali)",
-        path: ["festivalGreeting"],
-      },
-    ),
+    .superRefine((d, ctx) => {
+      if (d.campaignType === "festival") {
+        if (d.festivalGreeting.trim().length < 2) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            message: "Enter a festival greeting (e.g. Happy Diwali)",
+            path: ["festivalGreeting"],
+          });
+        }
+      } else if (d.offerText.trim().length < 3) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "Message must be at least 3 characters",
+          path: ["offerText"],
+        });
+      }
+    }),
   z.object({
     action: z.literal("chunk"),
     campaignId: z.string().trim().min(1, "Campaign ID is required"),

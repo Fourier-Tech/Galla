@@ -13,6 +13,7 @@ import { hasTenantFeature } from "@/lib/features/feature-gate";
 import { WHATSAPP_OFFERS_FEATURE_KEY } from "@/lib/features/feature-registry";
 import { decryptSecretToken } from "@/lib/security/token-crypto";
 import {
+  DEFAULT_FESTIVAL_WISH_TEXT,
   normalizeWhatsAppPhone,
   sanitizeMetaTemplateText,
   sendMetaTemplateMessage,
@@ -161,8 +162,10 @@ export async function POST(req: Request) {
         );
       }
 
-      const cleanedOfferText = sanitizeMetaTemplateText(data.offerText);
-      if (cleanedOfferText.length < 3) {
+      const cleanedOfferText = isFestival
+        ? sanitizeMetaTemplateText(data.offerText || "", DEFAULT_FESTIVAL_WISH_TEXT)
+        : sanitizeMetaTemplateText(data.offerText || "");
+      if (!isFestival && cleanedOfferText.length < 3) {
         return NextResponse.json(
           { error: "Message text is too short." },
           { status: 400 },
