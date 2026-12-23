@@ -35,6 +35,9 @@ const FATAL_META_ERROR_CODES = new Set<number>([
   132012, // Template parameter format mismatch
 ]);
 
+export const DEFAULT_FESTIVAL_WISH_TEXT =
+  "May this celebration bring brightness, positivity, and new beginnings to your life.";
+
 /**
  * Formats a stored customer/test phone string into digits-only E.164 (defaulting 10-digit numbers to India `91`).
  */
