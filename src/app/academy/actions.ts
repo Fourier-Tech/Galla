@@ -1800,24 +1800,54 @@ export async function getAcademyAnalyticsAction(params?: {
     let windowStart: Date | null = null;
     let windowEnd: Date | null = null;
 
+    const IST_OFFSET_MS = 330 * 60 * 1000;
+    const DAY_MS = 24 * 60 * 60 * 1000;
+
     if (range === "today") {
       windowStart = todayStart;
       windowEnd = todayEnd;
     } else if (range === "7d") {
-      windowStart = new Date(todayStart.getTime() - 6 * 24 * 60 * 60 * 1000);
+      windowStart = new Date(todayStart.getTime() - 6 * DAY_MS);
       windowEnd = todayEnd;
     } else if (range === "30d") {
-      windowStart = new Date(todayStart.getTime() - 29 * 24 * 60 * 60 * 1000);
+      windowStart = new Date(todayStart.getTime() - 29 * DAY_MS);
       windowEnd = todayEnd;
     } else if (range === "month") {
-      const istNow = new Date(Date.now() + 330 * 60 * 1000);
+      const istNow = new Date(Date.now() + IST_OFFSET_MS);
       const y = istNow.getUTCFullYear();
       const m = istNow.getUTCMonth();
-      windowStart = new Date(Date.UTC(y, m, 1) - 330 * 60 * 1000);
+      windowStart = new Date(Date.UTC(y, m, 1) - IST_OFFSET_MS);
+      windowEnd = todayEnd;
+    } else if (range === "all") {
+      // Match Salon's 2-year (24-month) historical retention cap
+      const istNow = new Date(Date.now() + IST_OFFSET_MS);
+      windowStart = new Date(
+        Date.UTC(
+          istNow.getUTCFullYear() - 2,
+          istNow.getUTCMonth(),
+          istNow.getUTCDate(),
+        ) - IST_OFFSET_MS,
+      );
       windowEnd = todayEnd;
     } else if (range === "custom" && params?.startDate && params?.endDate) {
-      windowStart = new Date(`${params.startDate}T00:00:00+05:30`);
-      windowEnd = new Date(`${params.endDate}T23:59:59+05:30`);
+      // Match Salon's strict last-60-days cap on Custom Range
+      const min60StartMs = todayStart.getTime() - 59 * DAY_MS;
+      const [fromStr, toStr] =
+        params.startDate <= params.endDate
+          ? [params.startDate, params.endDate]
+          : [params.endDate, params.startDate];
+      const rawStartMs = new Date(`${fromStr}T00:00:00+05:30`).getTime();
+      const rawEndMs = new Date(`${toStr}T23:59:59.999+05:30`).getTime();
+      const clampedEndMs = Math.max(
+        min60StartMs + DAY_MS - 1,
+        Math.min(todayEnd.getTime(), Number.isFinite(rawEndMs) ? rawEndMs : todayEnd.getTime()),
+      );
+      const clampedStartMs = Math.max(
+        min60StartMs,
+        Math.min(clampedEndMs, Number.isFinite(rawStartMs) ? rawStartMs : min60StartMs),
+      );
+      windowStart = new Date(clampedStartMs);
+      windowEnd = new Date(clampedEndMs);
     }
 
     const inWindow = (dt: Date) => {
@@ -1834,6 +1864,71 @@ export async function getAcademyAnalyticsAction(params?: {
       AcademyTutor.find({ tenantId: ctx.tenantId }).select("name").lean(),
     ]);
 
+    const spanDays =
+      windowStart && windowEnd
+        ? Math.max(1, Math.round((windowEnd.getTime() - windowStart.getTime() + 1) / DAY_MS))
+        : Infinity;
+    const trendMode: "daily" | "weekly" | "monthly" =
+      range === "all" || spanDays > 180
+        ? "monthly"
+        : spanDays <= 60
+          ? "daily"
+          : "weekly";
+
+    const getBucketMeta = (dt: Date): { key: string; label: string } => {
+      const ist = new Date(dt.getTime() + IST_OFFSET_MS);
+      if (trendMode === "monthly") {
+        const key = `${ist.getUTCFullYear()}-${String(ist.getUTCMonth() + 1).padStart(2, "0")}`;
+        const label = ist.toLocaleDateString("en-IN", {
+          month: "short",
+          year: "numeric",
+          timeZone: "UTC",
+        });
+        return { key, label };
+      }
+      if (trendMode === "weekly") {
+        const dayIdx = ist.getUTCDay(); // 0=Sun..6=Sat
+        const diffToMon = (dayIdx + 6) % 7;
+        const mon = new Date(
+          Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), ist.getUTCDate() - diffToMon),
+        );
+        const key = mon.toISOString().slice(0, 10);
+        const label = `Wk ${mon.toLocaleDateString("en-IN", {
+          day: "numeric",
+          month: "short",
+          timeZone: "UTC",
+        })}`;
+        return { key, label };
+      }
+      const key = `${ist.getUTCFullYear()}-${String(ist.getUTCMonth() + 1).padStart(2, "0")}-${String(ist.getUTCDate()).padStart(2, "0")}`;
+      const label = ist.toLocaleDateString("en-IN", {
+        day: "numeric",
+        month: "short",
+        timeZone: "UTC",
+      });
+      return { key, label };
+    };
+
+    const trendMap = new Map<string, { label: string; revenue: number; expenses: number }>();
+    if (range !== "all" && windowStart && windowEnd) {
+      const cursor = new Date(windowStart.getTime());
+      while (cursor.getTime() <= windowEnd.getTime()) {
+        const { key, label } = getBucketMeta(cursor);
+        if (!trendMap.has(key)) {
+          trendMap.set(key, { label, revenue: 0, expenses: 0 });
+        }
+        cursor.setTime(cursor.getTime() + DAY_MS);
+      }
+    }
+
+    const bumpTrend = (dt: Date, revDelta: number, expDelta: number) => {
+      const { key, label } = getBucketMeta(dt);
+      const prev = trendMap.get(key) || { label, revenue: 0, expenses: 0 };
+      prev.revenue += revDelta;
+      prev.expenses += expDelta;
+      trendMap.set(key, prev);
+    };
+
     let totalFeesCollected = 0;
     let pendingFeesTotal = 0;
     const activeStudentIds = new Set<string>();
@@ -1841,17 +1936,6 @@ export async function getAcademyAnalyticsAction(params?: {
       string,
       { courseId: string; courseName: string; enrollmentsCount: number; collectedInr: number; pendingInr: number }
     >();
-    const monthlyMap = new Map<string, { label: string; revenue: number; expenses: number }>();
-
-    const bumpMonth = (dt: Date, revDelta: number, expDelta: number) => {
-      const ist = new Date(dt.getTime() + 330 * 60 * 1000);
-      const key = `${ist.getUTCFullYear()}-${String(ist.getUTCMonth() + 1).padStart(2, "0")}`;
-      const label = ist.toLocaleDateString("en-IN", { month: "short", year: "2-digit" });
-      const prev = monthlyMap.get(key) || { label, revenue: 0, expenses: 0 };
-      prev.revenue += revDelta;
-      prev.expenses += expDelta;
-      monthlyMap.set(key, prev);
-    };
 
     let enrollmentsInPeriod = 0;
     for (const enr of enrollments) {
@@ -1878,12 +1962,11 @@ export async function getAcademyAnalyticsAction(params?: {
 
       for (const p of enr.payments || []) {
         const dt = new Date(p.recordedAt);
+        if (!inWindow(dt)) continue;
         const signed = p.type === "refund" ? -Math.abs(p.amount) : p.amount;
-        bumpMonth(dt, signed, 0);
-        if (inWindow(dt)) {
-          totalFeesCollected += signed;
-          cEntry.collectedInr += signed;
-        }
+        bumpTrend(dt, signed, 0);
+        totalFeesCollected += signed;
+        cEntry.collectedInr += signed;
       }
       courseMap.set(cid, cEntry);
     }
@@ -1894,8 +1977,8 @@ export async function getAcademyAnalyticsAction(params?: {
 
     for (const exp of expenses) {
       const dt = new Date(exp.expenseDate);
-      bumpMonth(dt, 0, exp.amount);
       if (!inWindow(dt)) continue;
+      bumpTrend(dt, 0, exp.amount);
 
       totalExpenses += exp.amount;
       const catEntry = catMap.get(exp.category) || { amount: 0, count: 0 };
@@ -1929,9 +2012,8 @@ export async function getAcademyAnalyticsAction(params?: {
     const marginPercent =
       totalFeesCollected > 0 ? Math.round((netProfit / totalFeesCollected) * 100) : 0;
 
-    const monthlyTrend = Array.from(monthlyMap.entries())
+    const sortedTrend = Array.from(trendMap.entries())
       .sort(([a], [b]) => a.localeCompare(b))
-      .slice(-6)
       .map(([monthKey, v]) => ({
         monthKey,
         label: v.label,
@@ -1939,6 +2021,10 @@ export async function getAcademyAnalyticsAction(params?: {
         expenses: v.expenses,
         profit: v.revenue - v.expenses,
       }));
+    const monthlyTrend =
+      range === "all" && sortedTrend.length > 24
+        ? sortedTrend.slice(-24)
+        : sortedTrend;
 
     return {
       success: true,
