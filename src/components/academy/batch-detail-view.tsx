@@ -324,6 +324,11 @@ export function BatchDetailView({
                       >
                         {enr.status}
                       </span>
+                      {enr.attendedClasses > 0 && (
+                        <div className="mt-1 text-[10px] text-galla-ink-soft">
+                          Attended: {enr.attendedClasses}
+                        </div>
+                      )}
                     </td>
                     <td className="px-4 py-3.5 whitespace-nowrap text-right font-semibold text-galla-ink">
                       {formatRupee(enr.netFee)}

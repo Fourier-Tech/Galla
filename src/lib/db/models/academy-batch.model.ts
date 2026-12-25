@@ -13,6 +13,12 @@ export interface IAcademyBatchDateOverride {
   updatedAt?: Date;
 }
 
+export interface IAcademyBatchAttendanceRecord {
+  dateYmd: string;
+  presentEnrollmentIds: Types.ObjectId[];
+  updatedAt?: Date;
+}
+
 export interface IAcademyBatchDaySchedule {
   day: string;
   startTime: string;
@@ -40,6 +46,7 @@ export interface IAcademyBatch extends Document {
   batchFee: number;
   status: AcademyBatchStatus;
   dateOverrides?: IAcademyBatchDateOverride[];
+  attendanceRecords?: IAcademyBatchAttendanceRecord[];
   notes?: string;
   createdAt: Date;
   updatedAt: Date;
@@ -164,6 +171,16 @@ const AcademyBatchSchema = new Schema<IAcademyBatch>(
       ],
       default: [],
     },
+    attendanceRecords: {
+      type: [
+        {
+          dateYmd: { type: String, required: true, trim: true },
+          presentEnrollmentIds: [{ type: Schema.Types.ObjectId, ref: "AcademyEnrollment" }],
+          updatedAt: { type: Date, default: Date.now },
+        },
+      ],
+      default: [],
+    },
     notes: {
       type: String,
       trim: true,
@@ -175,11 +192,12 @@ const AcademyBatchSchema = new Schema<IAcademyBatch>(
 AcademyBatchSchema.index({ tenantId: 1, status: 1, startDate: 1 });
 AcademyBatchSchema.index({ tenantId: 1, tutorId: 1, status: 1 });
 
-// Ensure hot-reloaded dev server picks up newly added subdocument paths (like dateOverrides / daySchedules)
+// Ensure hot-reloaded dev server picks up newly added subdocument paths
 if (
   mongoose.models.AcademyBatch &&
   (!mongoose.models.AcademyBatch.schema.path("dateOverrides") ||
-    !mongoose.models.AcademyBatch.schema.path("daySchedules"))
+    !mongoose.models.AcademyBatch.schema.path("daySchedules") ||
+    !mongoose.models.AcademyBatch.schema.path("attendanceRecords"))
 ) {
   delete mongoose.models.AcademyBatch;
 }

@@ -214,6 +214,11 @@ export const academyToggleBatchCancelSchema = z.object({
   cancel: z.boolean(),
 });
 
+export const academyBatchAttendanceSchema = z.object({
+  batchId: z.string().min(1, "Batch is required"),
+  presentEnrollmentIds: z.array(z.string().min(1)),
+});
+
 export const academyExpenseSchema = z
   .object({
     category: z.union([z.enum(ACADEMY_EXPENSE_CATEGORIES), z.string().trim().min(1).max(80)]),

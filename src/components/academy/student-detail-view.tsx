@@ -221,6 +221,11 @@ export function StudentDetailView({
                         >
                           {enr.status}
                         </span>
+                        {enr.attendedClasses > 0 && (
+                          <div className="mt-1 text-[10px] text-galla-ink-soft">
+                            Attended: {enr.attendedClasses}
+                          </div>
+                        )}
                       </td>
                       <td className="px-4 py-3.5 min-w-[200px]">
                         <div className="font-heading font-bold text-galla-ink">

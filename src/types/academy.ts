@@ -76,6 +76,8 @@ export interface AcademyBatchRow {
   batchFee: number;
   status: "upcoming" | "ongoing" | "completed" | "cancelled";
   dateOverrides?: AcademyBatchDateOverride[];
+  todayPresentEnrollmentIds?: string[];
+  attendanceSessionsCount?: number;
   notes: string;
   enrolledCount: number;
 }
@@ -120,6 +122,7 @@ export interface AcademyEnrollmentRow {
   payments: AcademyPaymentRow[];
   dueDate: string | null;
   status: "active" | "completed" | "dropped" | "transferred";
+  attendedClasses: number;
   notes: string;
   enrolledAt: string;
   completedAt: string | null;

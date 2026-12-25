@@ -31,6 +31,7 @@ import {
   Ban,
   ShieldAlert,
   ChevronRight,
+  ClipboardCheck,
   X,
 } from "lucide-react";
 import type { AcademyInitialData } from "@/lib/academy/get-academy-data";
@@ -45,6 +46,7 @@ import { EnrollModal } from "@/components/academy/modals/enroll-modal";
 import { EnrollmentActionsModal } from "@/components/academy/modals/enrollment-actions-modal";
 import { AcademyExpenseModal } from "@/components/academy/modals/academy-expense-modal";
 import { TodayScheduleModal } from "@/components/academy/modals/today-schedule-modal";
+import { TodayAttendanceModal } from "@/components/academy/modals/today-attendance-modal";
 import { StudentDetailView } from "@/components/academy/student-detail-view";
 import { BatchDetailView } from "@/components/academy/batch-detail-view";
 import { CourseDetailView } from "@/components/academy/course-detail-view";
@@ -322,6 +324,8 @@ export function AcademyClient({
     mode: "reschedule" | "holiday";
     batch: AcademyBatchRow | null;
   } | null>(null);
+  const [attendanceBatch, setAttendanceBatch] =
+    useState<AcademyBatchRow | null>(null);
   const [selectedStudentId, setSelectedStudentId] = useState<string | null>(
     null,
   );
@@ -458,6 +462,9 @@ export function AcademyClient({
       disabled: editStudentSaving,
     },
   );
+  useUiLayer(Boolean(selectedStudentId), () => setSelectedStudentId(null));
+  useUiLayer(Boolean(selectedBatchId), () => setSelectedBatchId(null));
+  useUiLayer(Boolean(selectedCourseId), () => setSelectedCourseId(null));
 
   const handleLockCounter = async () => {
     if (typeof window !== "undefined") {
@@ -1271,6 +1278,23 @@ export function AcademyClient({
                                         {isHoliday ? "Holiday Set" : "Holiday"}
                                       </button>
                                     </>
+                                  )}
+                                  {!isHoliday && b.enrolledCount > 0 && (
+                                    <button
+                                      type="button"
+                                      onClick={() => setAttendanceBatch(b)}
+                                      title="Optional: Mark Today's Attendance"
+                                      className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-xs font-semibold cursor-pointer ${
+                                        b.todayPresentEnrollmentIds
+                                          ? "border-emerald-600/30 bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/20"
+                                          : "border-galla-line bg-galla-surface text-galla-ink hover:border-galla-teal"
+                                      }`}
+                                    >
+                                      <ClipboardCheck className="h-3.5 w-3.5" />
+                                      {b.todayPresentEnrollmentIds
+                                        ? `Present (${b.todayPresentEnrollmentIds.length})`
+                                        : "Attendance"}
+                                    </button>
                                   )}
                                   {!isAcademyBatchFull(b) ? (
                                     <button
@@ -2444,7 +2468,12 @@ export function AcademyClient({
 
       <EnrollmentActionsModal
         isOpen={Boolean(activeEnrollment)}
-        enrollment={activeEnrollment}
+        enrollment={
+          activeEnrollment
+            ? initialData.enrollments.find((e) => e.id === activeEnrollment.id) ||
+              activeEnrollment
+            : null
+        }
         batches={initialData.batches}
         allEnrollments={initialData.enrollments}
         academyName={initialData.academyName}
@@ -2463,6 +2492,7 @@ export function AcademyClient({
         batches={initialData.batches}
         enrollments={initialData.enrollments}
         salonProducts={initialData.salonProducts}
+        existingCategories={expenseCategoryOptions}
         onClose={() => setExpenseModalOpen(false)}
         onSaved={() => {
           showToast("Academy expense saved.");
@@ -2481,6 +2511,23 @@ export function AcademyClient({
         onClose={() => setTodayScheduleModal(null)}
         onSaved={() => {
           showToast("Today's Academy schedule updated.");
+          refreshData();
+        }}
+      />
+
+      <TodayAttendanceModal
+        isOpen={Boolean(attendanceBatch)}
+        batch={
+          attendanceBatch
+            ? initialData.batches.find((b) => b.id === attendanceBatch.id) ||
+              attendanceBatch
+            : null
+        }
+        enrollments={initialData.enrollments}
+        todayLabel={todayLabel}
+        onClose={() => setAttendanceBatch(null)}
+        onSaved={(presentCount) => {
+          showToast(`Attendance saved (${presentCount} present).`);
           refreshData();
         }}
       />

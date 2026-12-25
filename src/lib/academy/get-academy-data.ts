@@ -248,6 +248,11 @@ export async function getAcademyInitialData(
         endMinutes: ov.endMinutes,
         reason: ov.reason || "",
       })),
+      todayPresentEnrollmentIds: (() => {
+        const rec = (b.attendanceRecords || []).find((r) => r.dateYmd === todayYmd);
+        return rec ? rec.presentEnrollmentIds.map((id) => id.toString()) : undefined;
+      })(),
+      attendanceSessionsCount: (b.attendanceRecords || []).length,
       notes: b.notes || "",
       enrolledCount: batchEnrolledMap.get(b._id.toString()) || 0,
     })),
@@ -288,6 +293,7 @@ export async function getAcademyInitialData(
       })),
       dueDate: e.dueDate ? new Date(e.dueDate).toISOString().slice(0, 10) : null,
       status: e.status,
+      attendedClasses: Number(e.attendedClasses) || 0,
       notes: e.notes || "",
       enrolledAt: new Date(e.enrolledAt).toISOString(),
       completedAt: e.completedAt ? new Date(e.completedAt).toISOString() : null,
