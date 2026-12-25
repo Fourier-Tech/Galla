@@ -1,0 +1,250 @@
+import crypto from "node:crypto";
+import { NextResponse, type NextRequest } from "next/server";
+import { connectToDatabase } from "@/lib/db/mongodb";
+import Tenant from "@/lib/db/models/tenant.model";
+import { transcribeVoiceWithGroq } from "@/lib/ai/client";
+import { answerOwnerQuestion } from "@/lib/ai/owner-assistant";
+import {
+  buildOwnerTelegramKeyboard,
+  downloadTelegramFile,
+  hashTelegramToken,
+  sendTelegramChatAction,
+  sendTelegramMessage,
+} from "@/lib/telegram/bot";
+
+interface TelegramUpdate {
+  message?: {
+    message_id?: number;
+    text?: string;
+    voice?: { file_id?: string; duration?: number };
+    chat?: { id?: number | string; type?: string };
+    from?: { username?: string; first_name?: string; last_name?: string };
+  };
+}
+
+function formatTelegramDisplayName(from?: {
+  username?: string;
+  first_name?: string;
+  last_name?: string;
+}): string {
+  const fullName = [from?.first_name, from?.last_name]
+    .map((s) => s?.trim())
+    .filter(Boolean)
+    .join(" ");
+  const handle = from?.username?.trim() ? `@${from.username.trim()}` : "";
+  if (fullName && handle) return `${fullName} (${handle})`;
+  if (fullName) return fullName;
+  if (handle) return handle;
+  return "Telegram Owner";
+}
+
+function isValidWebhookSecret(provided: string | null): boolean {
+  const expected = process.env.TELEGRAM_WEBHOOK_SECRET?.trim();
+  if (!expected || !provided) return false;
+  const a = Buffer.from(provided);
+  const b = Buffer.from(expected);
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+export async function POST(request: NextRequest) {
+  if (!isValidWebhookSecret(request.headers.get("x-telegram-bot-api-secret-token"))) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
+  let update: TelegramUpdate;
+  try {
+    update = (await request.json()) as TelegramUpdate;
+  } catch {
+    return NextResponse.json({ ok: true });
+  }
+
+  const msg = update.message;
+  const chatId = msg?.chat?.id !== undefined ? String(msg.chat.id) : null;
+  if (!msg || !chatId || msg.chat?.type !== "private") {
+    return NextResponse.json({ ok: true });
+  }
+
+  try {
+    await connectToDatabase();
+    const rawText = msg.text?.trim() || "";
+
+    // 1. Account linking flow: /start <one_time_token>
+    if (rawText.startsWith("/start")) {
+      const tokenPart = rawText.split(/\s+/)[1]?.trim();
+      if (!tokenPart) {
+        const existing = await Tenant.findOne({ "telegramBot.chatId": chatId })
+          .select("name enabledModules")
+          .lean();
+        if (existing) {
+          await sendTelegramMessage(
+            chatId,
+            `Connected to *${existing.name}*.\nAsk me anything about today's counter, low stock, advance orders, or dues.`,
+            buildOwnerTelegramKeyboard(existing.enabledModules),
+          );
+        } else {
+          await sendTelegramMessage(
+            chatId,
+            "Welcome to *Galla AI*.\nTo link your salon or academy safely:\n1. Open Galla on your computer/phone as *Owner*\n2. Go to *Salon/Academy Profile* -> *Telegram Owner Assistant*\n3. Tap *Connect Telegram*.",
+          );
+        }
+        return NextResponse.json({ ok: true });
+      }
+
+      const tokenHash = hashTelegramToken(tokenPart);
+      const now = new Date();
+      const matchedTenant = await Tenant.findOne({
+        "telegramBot.linkTokenHash": tokenHash,
+        "telegramBot.linkTokenExpiresAt": { $gt: now },
+      })
+        .select("_id name status enabledModules")
+        .lean();
+
+      if (!matchedTenant) {
+        await sendTelegramMessage(
+          chatId,
+          "This connect link expired or was already used. Please generate a fresh link from *Galla Owner Profile -> Connect Telegram*.",
+        );
+        return NextResponse.json({ ok: true });
+      }
+
+      const tgUsername = formatTelegramDisplayName(msg.from);
+
+      // Clear chatId from any previously linked tenant on the same chatId (unique constraint safety)
+      await Tenant.updateMany(
+        { "telegramBot.chatId": chatId, _id: { $ne: matchedTenant._id } },
+        {
+          $set: {
+            "telegramBot.chatId": null,
+            "telegramBot.username": null,
+            "telegramBot.linkedAt": null,
+          },
+        },
+      );
+
+      await Tenant.findByIdAndUpdate(matchedTenant._id, {
+        $set: {
+          "telegramBot.chatId": chatId,
+          "telegramBot.username": tgUsername,
+          "telegramBot.linkedAt": now,
+          "telegramBot.linkTokenHash": null,
+          "telegramBot.linkTokenExpiresAt": null,
+        },
+      });
+
+      await sendTelegramMessage(
+        chatId,
+        `Linked to *${matchedTenant.name}*!\nAsk anything naturally (e.g., *"Aaj ka galla kitna hua?"*, *"Low stock dikhao"*, *"Next 3 days advance bookings"*) or tap a shortcut below.`,
+        buildOwnerTelegramKeyboard(matchedTenant.enabledModules),
+      );
+      return NextResponse.json({ ok: true });
+    }
+
+    // 2. Lookup tenant by verified linked chatId
+    const tenant = await Tenant.findOne({ "telegramBot.chatId": chatId })
+      .select("_id name status enabledModules telegramBot.username")
+      .lean();
+
+    if (!tenant) {
+      await sendTelegramMessage(
+        chatId,
+        "This Telegram chat is not linked to any Galla account yet.\nOpen *Galla as Owner -> Profile -> Connect Telegram* to connect.",
+      );
+      return NextResponse.json({ ok: true });
+    }
+
+    const latestTgName = formatTelegramDisplayName(msg.from);
+    if (latestTgName !== tenant.telegramBot?.username) {
+      await Tenant.updateOne(
+        { _id: tenant._id },
+        { $set: { "telegramBot.username": latestTgName } },
+      ).catch(() => {});
+    }
+
+    if (tenant.status === "suspended") {
+      await sendTelegramMessage(
+        chatId,
+        `*${tenant.name}* is currently suspended. Please contact Galla Support.`,
+      );
+      return NextResponse.json({ ok: true });
+    }
+
+    if (rawText === "/unlink") {
+      await Tenant.findByIdAndUpdate(tenant._id, {
+        $set: {
+          "telegramBot.chatId": null,
+          "telegramBot.username": null,
+          "telegramBot.linkedAt": null,
+        },
+      });
+      await sendTelegramMessage(
+        chatId,
+        `Disconnected from *${tenant.name}*. You can reconnect anytime from Galla Owner Profile.`,
+        { remove_keyboard: true },
+      );
+      return NextResponse.json({ ok: true });
+    }
+
+    if (rawText === "/help") {
+      await sendTelegramMessage(
+        chatId,
+        [
+          `*Galla AI — ${tenant.name}*`,
+          `Ask anything about your account in English or Hinglish:`,
+          `• "What is the counter today?"`,
+          `• "Which products are low on stock?"`,
+          `• "Upcoming advance orders this week"`,
+          `• "Pending customer dues"`,
+          `• "This month's profit & top services"`,
+          ``,
+          `You can also send a voice note or tap /unlink to disconnect.`,
+        ].join("\n"),
+        buildOwnerTelegramKeyboard(tenant.enabledModules),
+      );
+      return NextResponse.json({ ok: true });
+    }
+
+    // 3. Support text messages and short Telegram voice notes
+    let questionText = rawText;
+    if (!questionText && msg.voice?.file_id) {
+      if ((msg.voice.duration ?? 0) > 60) {
+        await sendTelegramMessage(chatId, "Please keep voice questions under 60 seconds.");
+        return NextResponse.json({ ok: true });
+      }
+      await sendTelegramChatAction(chatId, "typing");
+      const audioBuf = await downloadTelegramFile(msg.voice.file_id);
+      if (audioBuf) {
+        const transcript = await transcribeVoiceWithGroq(audioBuf);
+        if (transcript) {
+          questionText = transcript;
+        }
+      }
+      if (!questionText) {
+        await sendTelegramMessage(
+          chatId,
+          "Could not transcribe that voice note. Please try speaking a bit closer or type your question.",
+        );
+        return NextResponse.json({ ok: true });
+      }
+    }
+
+    if (!questionText) {
+      return NextResponse.json({ ok: true });
+    }
+
+    await sendTelegramChatAction(chatId, "typing");
+
+    const { reply } = await answerOwnerQuestion({
+      tenantId: tenant._id.toString(),
+      tenantName: tenant.name,
+      enabledModules: tenant.enabledModules,
+      question: questionText,
+    });
+
+    await sendTelegramMessage(chatId, reply, buildOwnerTelegramKeyboard(tenant.enabledModules));
+  } catch (err) {
+    console.error("[telegram/webhook] Error handling update:", err);
+  }
+
+  return NextResponse.json({ ok: true });
+}

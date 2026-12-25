@@ -31,6 +31,10 @@ const FORGOT_PIN_WINDOW_MS = 15 * 60 * 1000;
 const DEMO_REQUEST_MAX_ATTEMPTS = 5;
 const DEMO_REQUEST_WINDOW_MS = 15 * 60 * 1000;
 
+// Owner Telegram AI: 40 questions per 24 hours per tenant (protects shared free-tier LLM quota)
+const TELEGRAM_AI_MAX_REQUESTS = 40;
+const TELEGRAM_AI_WINDOW_MS = 24 * 60 * 60 * 1000;
+
 interface RateLimitStoreSet {
   emailAttempts: Map<string, RateLimitRecord>;
   pinAttempts: Map<string, RateLimitRecord>;
@@ -40,6 +44,7 @@ interface RateLimitStoreSet {
   passwordResetSendAttempts: Map<string, RateLimitRecord>;
   forgotPinAttempts: Map<string, RateLimitRecord>;
   demoRequestAttempts: Map<string, RateLimitRecord>;
+  telegramAiAttempts: Map<string, RateLimitRecord>;
 }
 
 const globalForRateLimit = globalThis as unknown as {
@@ -57,6 +62,7 @@ const stores: RateLimitStoreSet =
     passwordResetSendAttempts: new Map<string, RateLimitRecord>(),
     forgotPinAttempts: new Map<string, RateLimitRecord>(),
     demoRequestAttempts: new Map<string, RateLimitRecord>(),
+    telegramAiAttempts: new Map<string, RateLimitRecord>(),
   });
 
 const {
@@ -68,6 +74,7 @@ const {
   passwordResetSendAttempts,
   forgotPinAttempts,
   demoRequestAttempts,
+  telegramAiAttempts,
 } = stores;
 
 function normalizeAccountKey(identifier: string): string {
@@ -419,6 +426,11 @@ export const recordDemoRequestAsync = (identifier: string) =>
     recordFailurePersistent("demo_req", demoRequestAttempts, identifier, DEMO_REQUEST_MAX_ATTEMPTS, DEMO_REQUEST_WINDOW_MS),
     () => recordFailInStore(demoRequestAttempts, identifier, DEMO_REQUEST_MAX_ATTEMPTS, DEMO_REQUEST_WINDOW_MS),
   );
+
+export const checkTelegramAiRateLimitAsync = (tenantId: string) =>
+  checkPersistent("tg_ai", telegramAiAttempts, tenantId, TELEGRAM_AI_MAX_REQUESTS);
+export const recordTelegramAiRequestAsync = (tenantId: string) =>
+  recordFailurePersistent("tg_ai", telegramAiAttempts, tenantId, TELEGRAM_AI_MAX_REQUESTS, TELEGRAM_AI_WINDOW_MS);
 
 /**
  * Clears all login and PIN rate-limit locks for a specific salon tenant (HQ support action).

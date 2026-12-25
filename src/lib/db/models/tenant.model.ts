@@ -51,6 +51,14 @@ export interface ITenantModuleAccess {
   academy: boolean;
 }
 
+export interface ITenantTelegramBot {
+  chatId?: string | null;
+  username?: string | null;
+  linkedAt?: Date | null;
+  linkTokenHash?: string | null;
+  linkTokenExpiresAt?: Date | null;
+}
+
 export function resolveTenantModules(
   tenant?: { enabledModules?: Partial<ITenantModuleAccess> | null } | null,
 ): ITenantModuleAccess {
@@ -91,6 +99,7 @@ export interface ITenant extends Document {
   referralRewardCount?: number;
   staffNames?: string[];
   whatsappConfig?: ITenantWhatsappConfig;
+  telegramBot?: ITenantTelegramBot;
   settings: ITenantSettings;
   createdAt: Date;
   updatedAt: Date;
@@ -354,6 +363,36 @@ const TenantSchema = new Schema<ITenant>(
       academy: {
         type: Boolean,
         default: false,
+      },
+    },
+    telegramBot: {
+      chatId: {
+        type: String,
+        trim: true,
+        default: null,
+        unique: true,
+        sparse: true,
+      },
+      username: {
+        type: String,
+        trim: true,
+        default: null,
+      },
+      linkedAt: {
+        type: Date,
+        default: null,
+      },
+      linkTokenHash: {
+        type: String,
+        default: null,
+        select: false,
+        index: true,
+        sparse: true,
+      },
+      linkTokenExpiresAt: {
+        type: Date,
+        default: null,
+        select: false,
       },
     },
   },
