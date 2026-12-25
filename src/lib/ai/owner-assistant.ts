@@ -3,12 +3,11 @@ import { checkTelegramAiRateLimitAsync, recordTelegramAiRequestAsync } from "@/l
 import { getISTDateKey } from "@/lib/utils";
 import { callFreeLlmWithFallback, type ChatMessage } from "./client";
 import {
-  getAcademySummaryTool,
-  getAdvanceBookingsTool,
   getAllowedAiTools,
-  getCounterSummaryTool,
-  getPendingDuesTool,
-  getStockSummaryTool,
+  queryAcademyTool,
+  queryBookingsAndDuesTool,
+  queryCounterAndOrdersTool,
+  queryInventoryAndSuppliersTool,
 } from "./tools";
 
 export type FastPresetKind = "counter" | "stock" | "advance" | "dues" | "academy";
@@ -23,6 +22,15 @@ export function matchFastPreset(rawText: string): FastPresetKind | null {
   return null;
 }
 
+export function sanitizeAssistantText(text?: string | null): string {
+  if (!text) return "";
+  return text
+    .replace(/<toolcall>[\s\S]*?<\/toolcall>/gi, "")
+    .replace(/<think>[\s\S]*?<\/think>/gi, "")
+    .replace(/<\/?(toolcall|function|parameter)[^>]*>/gi, "")
+    .trim();
+}
+
 function inr(n: number): string {
   return `₹${Math.round(n).toLocaleString("en-IN")}`;
 }
@@ -34,7 +42,8 @@ async function runFastPreset(
   modules: ITenantModuleAccess,
 ): Promise<string> {
   if (preset === "counter" && modules.shop) {
-    const c = await getCounterSummaryTool(tenantId, { range: "today" });
+    const c = await queryCounterAndOrdersTool(tenantId, { range: "today" });
+    if ("order" in c || "found" in c) return "No counter summary available.";
     return [
       `📊 *${salonName} — Today's Counter*`,
       `• Orders today: ${c.totalOrdersCreated} (${c.completedOrdersCreated} completed)`,
@@ -47,7 +56,8 @@ async function runFastPreset(
   }
 
   if (preset === "stock" && modules.shop) {
-    const s = await getStockSummaryTool(tenantId, { filter: "low" });
+    const s = await queryInventoryAndSuppliersTool(tenantId, { section: "low" });
+    if ("suppliers" in s || "purchaseOrders" in s) return "No stock data available.";
     const lines = [
       `📦 *${salonName} — Inventory Snapshot*`,
       `• Active SKUs: ${s.totalActiveProducts} | Open in-use units: ${s.totalOpenInUseUnits}`,
@@ -65,27 +75,40 @@ async function runFastPreset(
   }
 
   if (preset === "advance" && modules.shop) {
-    const b = await getAdvanceBookingsTool(tenantId, { daysAhead: 7 });
-    const lines = [`📅 *${salonName} — Advance Bookings (Next 7 Days)*`];
-    if (!b.bookings.length) {
-      lines.push("No upcoming advance bookings in the next 7 days.");
+    const b = await queryBookingsAndDuesTool(tenantId, { section: "all", daysAhead: 14 });
+    const overdue = b.overdueBookings || [];
+    const upcoming = b.upcomingBookings || [];
+    const lines = [`📅 *${salonName} — Advance Bookings*`];
+    if (!overdue.length && !upcoming.length) {
+      lines.push("No overdue or upcoming advance bookings in the next 14 days.");
       return lines.join("\n");
     }
-    for (const row of b.bookings.slice(0, 8)) {
-      lines.push(
-        `• *${row.dateIST}* (${row.time}) — ${row.client} (${row.orderNumber}) · Pending: ${inr(row.pendingInr)}`,
-      );
+    if (overdue.length) {
+      lines.push("", `*⚠️ Overdue (${overdue.length}):*`);
+      for (const row of overdue.slice(0, 6)) {
+        lines.push(
+          `• *${row.dateIST}* (${row.time}) — ${row.client} (${row.orderNumber}) · Pending: ${inr(row.pendingInr)}`,
+        );
+      }
+    }
+    if (upcoming.length) {
+      lines.push("", `*Upcoming Next 14 Days (${upcoming.length}):*`);
+      for (const row of upcoming.slice(0, 6)) {
+        lines.push(
+          `• *${row.dateIST}* (${row.time}) — ${row.client} (${row.orderNumber}) · Pending: ${inr(row.pendingInr)}`,
+        );
+      }
     }
     return lines.join("\n");
   }
 
   if (preset === "dues" && modules.shop) {
-    const d = await getPendingDuesTool(tenantId);
+    const d = await queryBookingsAndDuesTool(tenantId, { section: "dues" });
     const lines = [
       `💰 *${salonName} — Pending Customer Dues*`,
-      `• Total pending: *${inr(d.totalPendingInr)}* across ${d.pendingOrdersCount} orders`,
+      `• Total pending: *${inr(d.totalPendingDuesInr || 0)}* across ${d.pendingDuesCount || 0} orders`,
     ];
-    if (d.topDues.length) {
+    if (d.topDues?.length) {
       lines.push("");
       for (const row of d.topDues.slice(0, 8)) {
         lines.push(`• ${row.client} (${row.orderNumber}): *${inr(row.pendingInr)}*`);
@@ -95,17 +118,21 @@ async function runFastPreset(
   }
 
   if (preset === "academy" && modules.academy) {
-    const a = await getAcademySummaryTool(tenantId);
+    const a = await queryAcademyTool(tenantId, { section: "overview", range: "month" });
+    if (!("activeEnrollments" in a) || a.activeEnrollments === undefined) {
+      return "No academy overview available.";
+    }
+    const batches = a.activeBatches || [];
     const lines = [
       `🎓 *${salonName} — Academy Summary*`,
       `• Active enrollments: ${a.activeEnrollments}`,
-      `• Fees collected this month: *${inr(a.feesCollectedThisMonthInr)}*`,
-      `• Academy expenses this month: ${inr(a.academyExpensesThisMonthInr)}`,
-      `• Pending student tuition dues: *${inr(a.pendingTuitionDuesInr)}*`,
+      `• Fees collected this month: *${inr(a.feesCollectedInPeriodInr ?? 0)}*`,
+      `• Academy expenses this month: ${inr(a.academyExpensesInPeriodInr ?? 0)}`,
+      `• Pending student tuition dues: *${inr(a.pendingTuitionDuesInr ?? 0)}*`,
     ];
-    if (a.activeBatches.length) {
+    if (batches.length) {
       lines.push("", "*Active Batches:*");
-      for (const batch of a.activeBatches.slice(0, 5)) {
+      for (const batch of batches.slice(0, 5)) {
         const seatTxt =
           batch.seatsLeft !== null ? `${batch.enrolled}/${batch.maxSeats} seats` : `${batch.enrolled} enrolled`;
         lines.push(`• ${batch.batch} (${batch.course}): ${seatTxt}`);
@@ -122,6 +149,7 @@ export async function answerOwnerQuestion(params: {
   tenantName: string;
   enabledModules?: Partial<ITenantModuleAccess> | null;
   question: string;
+  history?: Array<{ role: "user" | "assistant"; content: string }>;
 }): Promise<{ reply: string; usedPreset?: FastPresetKind }> {
   const cleanQuestion = params.question.trim().slice(0, 600);
   if (!cleanQuestion) {
@@ -137,12 +165,12 @@ export async function answerOwnerQuestion(params: {
     return { reply, usedPreset: preset };
   }
 
-  // Enforce per-tenant daily quota before invoking external free-tier LLM APIs
+  // Enforce per-tenant daily quota before invoking free-tier cloud LLM APIs
   const rate = await checkTelegramAiRateLimitAsync(params.tenantId);
   if (!rate.allowed) {
     const mins = Math.max(1, Math.ceil(rate.retryAfterSeconds / 60));
     return {
-      reply: `Daily AI question limit reached for ${params.tenantName}. Try the quick buttons (📊 Today's Counter, 📦 Low Stock, 📅 Advance Orders, 💰 Pending Dues) anytime, or ask a custom question again in ~${mins} min.`,
+      reply: `Daily AI question limit reached for ${params.tenantName}. Try the quick buttons anytime, or ask a custom question again in ~${mins} min.`,
     };
   }
   await recordTelegramAiRequestAsync(params.tenantId);
@@ -151,22 +179,29 @@ export async function answerOwnerQuestion(params: {
   const { schemas, handlers } = getAllowedAiTools(modules);
 
   const systemPrompt = [
-    `You are Galla AI, the private business assistant for the owner of "${params.tenantName}".`,
+    `You are Galla AI, the read-only business assistant for the owner of "${params.tenantName}".`,
     `Today's IST date is ${todayIST}. Currency is INR (₹).`,
     `Enabled workspaces: Salon Shop=${modules.shop}, Galla Academy=${modules.academy}.`,
     `RULES:`,
-    `1. ALWAYS call the appropriate read-only tool(s) before stating any business numbers, stock levels, bookings, or dues.`,
-    `2. NEVER invent, guess, or estimate amounts, counts, or client names. State ONLY facts returned by tools.`,
-    `3. If asked to change, delete, or create orders/stock/settings, politely clarify you are read-only and tell the owner to do that inside the Galla app.`,
-    `4. Reply concisely in crisp bullet points formatted cleanly for Telegram (*bold* with single asterisks, never markdown tables). Match the owner's language (English or Hinglish).`,
+    `1. You can read, search, compare, and summarize ANY business data using your tools (orders, counter, overdue/upcoming advance bookings, staff billing, inventory, suppliers, POs, expenses, services, packages, customers, P&L, campaigns, plan details, and academy schedule/fees/students/tutors).`,
+    `2. NEVER refuse a read/check question without checking the relevant tool(s) first.`,
+    `3. ONLY say no if the owner asks you to ADD, UPDATE, EDIT, SETTLE, or DELETE data (or send WhatsApp broadcasts): clarify you are read-only and those actions happen inside the Galla app.`,
+    `4. When calling a tool, omit optional parameters you do not need (never pass null).`,
+    `5. NEVER invent numbers, counts, dates, or names. Report ONLY exact figures returned by tools, and always display full client/student names as returned (never shorten to first name only).`,
+    `6. Reply concisely in clean Telegram bullet points (*bold* with single asterisks, no markdown tables). Match the user's language (English or Hinglish).`,
   ].join("\n");
+
+  const recentHistory: ChatMessage[] = (params.history || [])
+    .slice(-6)
+    .map((h) => ({ role: h.role, content: h.content.slice(0, 600) }));
 
   const messages: ChatMessage[] = [
     { role: "system", content: systemPrompt },
+    ...recentHistory,
     { role: "user", content: cleanQuestion },
   ];
 
-  // Max 2 tool rounds so latency stays crisp inside Telegram webhook limits
+  // Max 2 tool rounds to fit cleanly inside free-tier limits & Telegram webhook latency
   for (let round = 0; round < 2; round++) {
     const res = await callFreeLlmWithFallback(messages, schemas);
     if (!res.ok) {
@@ -180,9 +215,9 @@ export async function answerOwnerQuestion(params: {
 
     const toolCalls = assistantMsg.tool_calls;
     if (!toolCalls || toolCalls.length === 0) {
-      const content = assistantMsg.content?.trim();
+      const content = sanitizeAssistantText(assistantMsg.content);
       return {
-        reply: content || "I couldn't generate an answer for that. Please try rephrasing your question.",
+        reply: content || "Please tap one of the quick buttons below or ask your question again.",
       };
     }
 
@@ -213,7 +248,6 @@ export async function answerOwnerQuestion(params: {
     }
   }
 
-  // Final synthesis pass without further tools
   const finalRes = await callFreeLlmWithFallback(messages, []);
   if (!finalRes.ok) {
     return {
@@ -223,7 +257,7 @@ export async function answerOwnerQuestion(params: {
 
   return {
     reply:
-      finalRes.message.content?.trim() ||
+      sanitizeAssistantText(finalRes.message.content) ||
       "Done checking your account, please try a more specific question.",
   };
 }
