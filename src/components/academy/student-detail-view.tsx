@@ -12,6 +12,8 @@ import {
   MessageCircle,
   CalendarClock,
   GraduationCap,
+  ClipboardCheck,
+  Check,
 } from "lucide-react";
 import { formatMinutesTo12h } from "@/lib/academy/schedule";
 import { formatDisplayDate, formatRupee } from "@/lib/utils";
@@ -43,6 +45,13 @@ export function StudentDetailView({
   onSendWhatsAppReminder,
 }: StudentDetailViewProps) {
   const batchMap = new Map(batches.map((b) => [b.id, b]));
+  const enrollmentsWithAttendance = enrollments
+    .map((enr) => {
+      const batch = batchMap.get(enr.batchId);
+      const records = batch?.attendanceRecords || [];
+      return { enr, batch, records };
+    })
+    .filter((item) => item.records.length > 0);
 
   const totalNet = enrollments.reduce(
     (sum, e) => (e.status !== "dropped" ? sum + e.netFee : sum),
@@ -204,6 +213,12 @@ export function StudentDetailView({
               <tbody className="divide-y divide-galla-line text-sm">
                 {enrollments.map((enr) => {
                   const batch = batchMap.get(enr.batchId);
+                  const records = batch?.attendanceRecords || [];
+                  const attendedCount = records.length > 0
+                    ? records.filter((rec) =>
+                        rec.presentEnrollmentIds.includes(enr.id),
+                      ).length
+                    : enr.attendedClasses;
                   return (
                     <tr key={enr.id} className="hover:bg-galla-paper/40 transition">
                       <td className="px-4 py-3.5 whitespace-nowrap">
@@ -221,6 +236,14 @@ export function StudentDetailView({
                         >
                           {enr.status}
                         </span>
+                        {attendedCount > 0 && (
+                          <div className="mt-1 text-[10px] font-semibold text-galla-ink-soft">
+                            Attended:{" "}
+                            {records.length > 0
+                              ? `${attendedCount} / ${records.length}`
+                              : attendedCount}
+                          </div>
+                        )}
                       </td>
                       <td className="px-4 py-3.5 min-w-[200px]">
                         <div className="font-heading font-bold text-galla-ink">
@@ -300,6 +323,73 @@ export function StudentDetailView({
           </div>
         )}
       </div>
+
+      {/* Dedicated Day-Wise Attendance History per Batch */}
+      {enrollmentsWithAttendance.length > 0 && (
+        <div className="rounded-2xl border border-galla-line bg-galla-surface overflow-hidden shadow-xs">
+          <div className="flex items-center justify-between border-b border-galla-line px-5 py-4">
+            <div className="flex items-center gap-2">
+              <ClipboardCheck className="h-4.5 w-4.5 text-galla-teal" />
+              <div>
+                <h3 className="font-heading text-base font-bold text-galla-ink">
+                  Attendance History
+                </h3>
+                <p className="text-xs text-galla-ink-soft">
+                  Class-by-class attendance recorded across enrolled batches
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div className="divide-y divide-galla-line">
+            {enrollmentsWithAttendance.map(({ enr, records }) => {
+              const presentCount = records.filter((rec) =>
+                rec.presentEnrollmentIds.includes(enr.id),
+              ).length;
+              return (
+                <div key={enr.id} className="p-5 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div className="font-heading text-sm font-bold text-galla-ink">
+                        {enr.courseName} — {enr.batchName}
+                      </div>
+                      <div className="font-mono text-[11px] text-galla-ink-soft">
+                        {enr.enrollmentNumber}
+                      </div>
+                    </div>
+                    <span className="rounded-lg border border-galla-line bg-galla-paper px-2.5 py-1 text-xs font-semibold text-galla-ink tabular-nums">
+                      Attended: {presentCount} / {records.length}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap gap-2">
+                    {records.map((rec) => {
+                      const present = rec.presentEnrollmentIds.includes(enr.id);
+                      return (
+                        <div
+                          key={`${enr.id}-${rec.dateYmd}`}
+                          className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium ${
+                            present
+                              ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                              : "border-galla-line bg-galla-paper/60 text-galla-ink-soft"
+                          }`}
+                        >
+                          {present ? (
+                            <Check className="h-3 w-3 text-emerald-600" />
+                          ) : (
+                            <span className="text-[11px] leading-none">—</span>
+                          )}
+                          <span>{formatDisplayDate(rec.dateYmd)}</span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

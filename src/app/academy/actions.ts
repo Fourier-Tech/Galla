@@ -38,6 +38,7 @@ import {
   schedulesOverlap,
 } from "@/lib/academy/schedule";
 import {
+  academyBatchAttendanceSchema,
   academyBatchSchema,
   academyCourseSchema,
   academyEnrollmentCreateSchema,
@@ -1519,6 +1520,109 @@ export async function updateEnrollmentStatusAction(rawInput: unknown) {
   }
 }
 
+export async function saveTodayBatchAttendanceAction(rawInput: unknown) {
+  try {
+    const ctx = await getAcademyContext(false);
+    const parsed = academyBatchAttendanceSchema.safeParse(rawInput);
+    if (!parsed.success) {
+      return { success: false, error: parsed.error.issues[0]?.message || "Invalid attendance payload." };
+    }
+    const { batchId, dateYmd, presentEnrollmentIds } = parsed.data;
+    if (!Types.ObjectId.isValid(batchId)) {
+      return { success: false, error: "Invalid batch ID." };
+    }
+
+    const batch = await AcademyBatch.findOne({
+      _id: new Types.ObjectId(batchId),
+      tenantId: ctx.tenantId,
+    });
+    if (!batch) {
+      return { success: false, error: "Batch not found." };
+    }
+
+    const { todayYmd } = getIstTodayContext();
+    const targetDateYmd = dateYmd || todayYmd;
+    if (targetDateYmd > todayYmd) {
+      return { success: false, error: "Cannot record attendance for a future date." };
+    }
+    const validEnrollments = await AcademyEnrollment.find({
+      tenantId: ctx.tenantId,
+      batchId: batch._id,
+      status: { $in: ["active", "completed"] },
+    })
+      .select("_id")
+      .lean();
+    const allowedSet = new Set(validEnrollments.map((e) => e._id.toString()));
+
+    const dedupedValidIds = Array.from(
+      new Set(presentEnrollmentIds.filter((id) => allowedSet.has(id))),
+    );
+    const nextObjectIds = dedupedValidIds.map((id) => new Types.ObjectId(id));
+
+    const existingRecords = [...(batch.attendanceRecords || [])];
+    const existingIdx = existingRecords.findIndex((r) => r.dateYmd === targetDateYmd);
+    const prevSet = new Set(
+      existingIdx >= 0
+        ? existingRecords[existingIdx].presentEnrollmentIds.map((id) => id.toString())
+        : [],
+    );
+    const nextSet = new Set(dedupedValidIds);
+
+    const addedIds = dedupedValidIds
+      .filter((id) => !prevSet.has(id))
+      .map((id) => new Types.ObjectId(id));
+    const removedIds = Array.from(prevSet)
+      .filter((id) => !nextSet.has(id))
+      .map((id) => new Types.ObjectId(id));
+
+    if (existingIdx >= 0) {
+      existingRecords[existingIdx] = {
+        dateYmd: targetDateYmd,
+        presentEnrollmentIds: nextObjectIds,
+        updatedAt: new Date(),
+      };
+    } else {
+      existingRecords.push({
+        dateYmd: targetDateYmd,
+        presentEnrollmentIds: nextObjectIds,
+        updatedAt: new Date(),
+      });
+    }
+    batch.attendanceRecords = existingRecords;
+
+    const dbSession = await mongoose.startSession();
+    try {
+      await dbSession.withTransaction(async () => {
+        await batch.save({ session: dbSession });
+        if (addedIds.length > 0) {
+          await AcademyEnrollment.updateMany(
+            { tenantId: ctx.tenantId, _id: { $in: addedIds } },
+            { $inc: { attendedClasses: 1 } },
+            { session: dbSession },
+          );
+        }
+        if (removedIds.length > 0) {
+          await AcademyEnrollment.updateMany(
+            { tenantId: ctx.tenantId, _id: { $in: removedIds }, attendedClasses: { $gt: 0 } },
+            { $inc: { attendedClasses: -1 } },
+            { session: dbSession },
+          );
+        }
+      });
+    } finally {
+      await dbSession.endSession();
+    }
+
+    revalidateAcademyPaths();
+    return { success: true, presentCount: dedupedValidIds.length };
+  } catch (err) {
+    return {
+      success: false,
+      error: err instanceof Error ? err.message : "Unable to save attendance.",
+    };
+  }
+}
+
 // ─── Expenses (Including Salon Product Usage Transfer @ Purchase Cost) ──────
 export async function createAcademyExpenseAction(rawInput: unknown) {
   try {
@@ -1981,10 +2085,12 @@ export async function getAcademyAnalyticsAction(params?: {
       bumpTrend(dt, 0, exp.amount);
 
       totalExpenses += exp.amount;
-      const catEntry = catMap.get(exp.category) || { amount: 0, count: 0 };
+      const analyticsCategory =
+        exp.category === "Tutor Commission" ? "Tutor Salary" : exp.category;
+      const catEntry = catMap.get(analyticsCategory) || { amount: 0, count: 0 };
       catEntry.amount += exp.amount;
       catEntry.count += 1;
-      catMap.set(exp.category, catEntry);
+      catMap.set(analyticsCategory, catEntry);
 
       if (exp.tutorId) {
         const tid = exp.tutorId.toString();

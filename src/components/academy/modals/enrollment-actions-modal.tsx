@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   X,
   Loader2,
@@ -64,8 +64,16 @@ export function EnrollmentActionsModal({
   const [refundMode, setRefundMode] = useState<"cash" | "upi" | "card">("upi");
   const [statusNotes, setStatusNotes] = useState("");
 
+  const [paidReceipt, setPaidReceipt] = useState<{
+    amount: number;
+    mode: string;
+    paidTotal: number;
+    pendingRemaining: number;
+  } | null>(null);
+
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const lastInitKeyRef = useRef<string | null>(null);
 
   useUiLayer(isOpen, onClose, { disabled: loading });
 
@@ -79,7 +87,14 @@ export function EnrollmentActionsModal({
   }, [batches, enrollment]);
 
   useEffect(() => {
-    if (!isOpen || !enrollment) return;
+    if (!isOpen || !enrollment) {
+      lastInitKeyRef.current = null;
+      return;
+    }
+    const initKey = `${enrollment.id}`;
+    if (lastInitKeyRef.current === initKey) return;
+    lastInitKeyRef.current = initKey;
+
     setSection(
       enrollment.status === "active" && enrollment.amountPending > 0
         ? "collect"
@@ -98,6 +113,7 @@ export function EnrollmentActionsModal({
     setRefundAmount("0");
     setRefundMode("upi");
     setStatusNotes("");
+    setPaidReceipt(null);
     setError(null);
   }, [isOpen, enrollment, eligibleTargetBatches]);
 
@@ -159,8 +175,17 @@ export function EnrollmentActionsModal({
       setError(res.error || "Failed to record fee payment");
       return;
     }
+    const paidTotal = enrollment.amountPaid + amount;
+    const pendingRemaining = Math.max(0, enrollment.amountPending - amount);
+    setPaidReceipt({
+      amount,
+      mode: payMode,
+      paidTotal,
+      pendingRemaining,
+    });
+    setPayAmount(pendingRemaining > 0 ? String(pendingRemaining) : "");
+    setPayNotes("");
     onSaved();
-    onClose();
   };
 
   const handleTransfer = async (e: React.FormEvent) => {
@@ -221,6 +246,36 @@ export function EnrollmentActionsModal({
     onClose();
   };
 
+  const openFeeReceiptWhatsApp = (receipt: {
+    amount: number;
+    mode: string;
+    paidTotal: number;
+    pendingRemaining: number;
+    dateStr?: string;
+  }) => {
+    const digits = getPhoneDigits(enrollment.studentPhone);
+    if (!digits) return;
+    const balanceLine =
+      receipt.pendingRemaining > 0
+        ? `• Balance Pending: *${formatRupee(receipt.pendingRemaining)}*`
+        : `• Status: *Settled in Full*`;
+    const dateLine = receipt.dateStr ? `\nDate: ${receipt.dateStr}` : "";
+    const msg =
+      `Hello ${enrollment.studentName},\n` +
+      `Thank you for your payment at *${academyName}*!\n\n` +
+      `Fee Payment Receipt (${enrollment.enrollmentNumber})${dateLine}\n` +
+      `• Course: ${enrollment.courseName} (${enrollment.batchName})\n` +
+      `• Amount Received: *${formatRupee(receipt.amount)}* (${receipt.mode.toUpperCase()})\n` +
+      `• Total Paid: ${formatRupee(receipt.paidTotal)} / ${formatRupee(enrollment.netFee)}\n` +
+      `${balanceLine}\n\n` +
+      `Thank you!`;
+    window.open(
+      `https://wa.me/${digits}?text=${encodeURIComponent(msg)}`,
+      "_blank",
+      "noopener,noreferrer",
+    );
+  };
+
   const openFeeReminderWhatsApp = () => {
     const digits = getPhoneDigits(enrollment.studentPhone);
     if (!digits) return;
@@ -259,6 +314,11 @@ export function EnrollmentActionsModal({
               <span className="rounded-md border border-galla-line px-2 py-0.5 text-[11px] font-semibold uppercase text-galla-ink-soft">
                 {enrollment.status}
               </span>
+              {enrollment.attendedClasses > 0 && (
+                <span className="rounded-md bg-galla-paper px-2 py-0.5 text-[11px] font-semibold text-galla-ink-soft border border-galla-line">
+                  Attended: {enrollment.attendedClasses}
+                </span>
+              )}
             </div>
             <h3 className="mt-1 font-heading text-lg font-bold text-galla-ink">
               {enrollment.studentName}
@@ -305,7 +365,8 @@ export function EnrollmentActionsModal({
 
         {/* Section Tabs */}
         <div className="flex flex-wrap gap-1.5 border-b border-galla-line px-6 py-2.5">
-          {enrollment.status === "active" && enrollment.amountPending > 0 && (
+          {((enrollment.status === "active" && enrollment.amountPending > 0) ||
+            Boolean(paidReceipt)) && (
             <button
               type="button"
               onClick={() => {
@@ -382,6 +443,52 @@ export function EnrollmentActionsModal({
           )}
 
           {section === "collect" && (
+            paidReceipt ? (
+              <div className="rounded-2xl border border-emerald-600/30 bg-emerald-500/10 p-5 space-y-4">
+                <div className="flex items-start gap-3">
+                  <CheckCircle2 className="h-5 w-5 text-emerald-700 shrink-0 mt-0.5" />
+                  <div>
+                    <h4 className="text-sm font-bold text-emerald-900">
+                      Payment Recorded — {formatRupee(paidReceipt.amount)} ({paidReceipt.mode.toUpperCase()})
+                    </h4>
+                    <p className="text-xs text-emerald-800 mt-1">
+                      Total Paid: {formatRupee(paidReceipt.paidTotal)} ·{" "}
+                      {paidReceipt.pendingRemaining > 0
+                        ? `Remaining Balance: ${formatRupee(paidReceipt.pendingRemaining)}`
+                        : "Fees settled in full!"}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-emerald-600/20">
+                  <button
+                    type="button"
+                    onClick={() => openFeeReceiptWhatsApp(paidReceipt)}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700 cursor-pointer"
+                  >
+                    <MessageCircle className="h-4 w-4" />
+                    Send Fee Receipt on WhatsApp
+                  </button>
+                  <div className="flex items-center gap-2">
+                    {paidReceipt.pendingRemaining > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setPaidReceipt(null)}
+                        className="rounded-xl border border-galla-line bg-galla-surface px-3.5 py-2 text-xs font-semibold text-galla-ink hover:bg-galla-paper cursor-pointer"
+                      >
+                        Record Another
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={onClose}
+                      className="rounded-xl bg-galla-teal px-4 py-2 text-xs font-semibold text-white hover:opacity-95 cursor-pointer"
+                    >
+                      Done
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ) : (
             <form onSubmit={handleCollectFee} className="space-y-4">
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div>
@@ -485,6 +592,7 @@ export function EnrollmentActionsModal({
                 </div>
               </div>
             </form>
+            )
           )}
 
           {section === "ledger" && (
@@ -498,7 +606,7 @@ export function EnrollmentActionsModal({
                   {enrollment.payments.map((p, idx) => (
                     <div
                       key={`${p.recordedAt}-${idx}`}
-                      className="flex items-center justify-between px-4 py-3 text-sm"
+                      className="flex items-center justify-between gap-2 px-4 py-3 text-sm"
                     >
                       <div>
                         <div className="font-semibold capitalize text-galla-ink">
@@ -510,16 +618,37 @@ export function EnrollmentActionsModal({
                           {p.notes ? ` · ${p.notes}` : ""}
                         </div>
                       </div>
-                      <span
-                        className={`font-bold ${
-                          p.type === "refund"
-                            ? "text-red-600"
-                            : "text-emerald-600"
-                        }`}
-                      >
-                        {p.type === "refund" ? "-" : "+"}
-                        {formatRupee(p.amount)}
-                      </span>
+                      <div className="flex items-center gap-2.5 shrink-0">
+                        {p.type !== "refund" && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              openFeeReceiptWhatsApp({
+                                amount: p.amount,
+                                mode: p.mode,
+                                paidTotal: enrollment.amountPaid,
+                                pendingRemaining: enrollment.amountPending,
+                                dateStr: formatDisplayDate(p.recordedAt.slice(0, 10)),
+                              })
+                            }
+                            title="Send WhatsApp Receipt"
+                            className="inline-flex items-center gap-1 rounded-lg border border-emerald-600/30 bg-emerald-500/10 px-2 py-1 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-500/20 cursor-pointer"
+                          >
+                            <MessageCircle className="h-3.5 w-3.5" />
+                            Receipt
+                          </button>
+                        )}
+                        <span
+                          className={`font-bold ${
+                            p.type === "refund"
+                              ? "text-red-600"
+                              : "text-emerald-600"
+                          }`}
+                        >
+                          {p.type === "refund" ? "-" : "+"}
+                          {formatRupee(p.amount)}
+                        </span>
+                      </div>
                     </div>
                   ))}
                 </div>
