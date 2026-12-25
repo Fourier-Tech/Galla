@@ -12,6 +12,9 @@ import {
   Users,
   BookOpen,
   UserCheck,
+  ClipboardCheck,
+  Check,
+  Plus,
 } from "lucide-react";
 import { formatMinutesTo12h, isAcademyBatchFull } from "@/lib/academy/schedule";
 import { formatDisplayDate, formatRupee } from "@/lib/utils";
@@ -35,6 +38,7 @@ interface BatchDetailViewProps {
   onManageEnrollment: (enrollment: AcademyEnrollmentRow) => void;
   onSendWhatsAppReminder: (enrollment: AcademyEnrollmentRow) => void;
   onOpenStudent: (studentId: string) => void;
+  onOpenAttendance: (batch: AcademyBatchRow, dateYmd?: string) => void;
 }
 
 export function BatchDetailView({
@@ -50,7 +54,12 @@ export function BatchDetailView({
   onManageEnrollment,
   onSendWhatsAppReminder,
   onOpenStudent,
+  onOpenAttendance,
 }: BatchDetailViewProps) {
+  const attendanceEnrollments = enrollments.filter(
+    (e) => e.status === "active" || e.status === "completed",
+  );
+  const attendanceRecords = batch.attendanceRecords || [];
   const activeCount = enrollments.filter((e) => e.status === "active").length;
   const isFull = isAcademyBatchFull({
     maxSeats: batch.maxSeats,
@@ -111,6 +120,17 @@ export function BatchDetailView({
             <Edit3 className="h-3.5 w-3.5 text-galla-teal" />
             Edit Batch
           </button>
+
+          {attendanceEnrollments.length > 0 && (
+            <button
+              type="button"
+              onClick={() => onOpenAttendance(batch)}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-galla-line bg-galla-surface px-3.5 py-2 text-xs font-semibold text-galla-ink hover:border-galla-teal cursor-pointer"
+            >
+              <ClipboardCheck className="h-3.5 w-3.5 text-galla-teal" />
+              Mark Attendance
+            </button>
+          )}
 
           {canEnroll && (
             <button
@@ -373,6 +393,143 @@ export function BatchDetailView({
           </div>
         )}
       </div>
+
+      {/* Day & Batch-Wise Attendance Sheet */}
+      {attendanceEnrollments.length > 0 && (
+        <div className="rounded-2xl border border-galla-line bg-galla-surface overflow-hidden shadow-xs">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-galla-line px-5 py-4">
+            <div className="flex items-center gap-2">
+              <ClipboardCheck className="h-4.5 w-4.5 text-galla-teal" />
+              <div>
+                <h3 className="font-heading text-base font-bold text-galla-ink">
+                  Day-Wise Attendance Sheet
+                </h3>
+                <p className="text-xs text-galla-ink-soft">
+                  {attendanceRecords.length > 0
+                    ? `${attendanceRecords.length} class session${attendanceRecords.length === 1 ? "" : "s"} recorded · click any date to edit`
+                    : "Optional tracking — record any class date when you want attendance logs"}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => onOpenAttendance(batch)}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-galla-line bg-galla-paper px-3 py-1.5 text-xs font-semibold text-galla-ink hover:border-galla-teal cursor-pointer"
+            >
+              <Plus className="h-3.5 w-3.5 text-galla-teal" />
+              Mark / Edit Date
+            </button>
+          </div>
+
+          {attendanceRecords.length > 0 && (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-galla-line bg-galla-paper/70 text-[11px] font-bold uppercase tracking-wider text-galla-ink-soft">
+                    <th className="sticky left-0 z-10 bg-galla-paper px-4 py-3 min-w-[170px]">
+                      Student
+                    </th>
+                    {attendanceRecords.map((rec) => (
+                      <th
+                        key={rec.dateYmd}
+                        className="px-3 py-3 text-center whitespace-nowrap"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => onOpenAttendance(batch, rec.dateYmd)}
+                          title={`Edit attendance for ${rec.dateYmd}`}
+                          className="inline-flex flex-col items-center rounded-md px-1.5 py-0.5 text-galla-ink hover:bg-galla-teal/10 hover:text-galla-teal cursor-pointer"
+                        >
+                          <span>{formatDisplayDate(rec.dateYmd)}</span>
+                        </button>
+                      </th>
+                    ))}
+                    <th className="px-4 py-3 text-right whitespace-nowrap">
+                      Total Attended
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-galla-line text-sm">
+                  {attendanceEnrollments.map((enr) => {
+                    const attendedCount = attendanceRecords.filter((rec) =>
+                      rec.presentEnrollmentIds.includes(enr.id),
+                    ).length;
+                    return (
+                      <tr
+                        key={enr.id}
+                        className="hover:bg-galla-paper/40 transition"
+                      >
+                        <td className="sticky left-0 z-10 bg-galla-surface px-4 py-3 whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={() => onOpenStudent(enr.studentId)}
+                            className="font-semibold text-galla-ink hover:text-galla-teal hover:underline text-left cursor-pointer"
+                          >
+                            {enr.studentName}
+                          </button>
+                        </td>
+                        {attendanceRecords.map((rec) => {
+                          const present = rec.presentEnrollmentIds.includes(
+                            enr.id,
+                          );
+                          return (
+                            <td
+                              key={`${enr.id}-${rec.dateYmd}`}
+                              className="px-3 py-3 text-center"
+                            >
+                              {present ? (
+                                <span
+                                  title={`Present on ${formatDisplayDate(rec.dateYmd)}`}
+                                  className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-emerald-100 text-emerald-700"
+                                >
+                                  <Check className="h-3.5 w-3.5" />
+                                </span>
+                              ) : (
+                                <span
+                                  title={`Absent on ${formatDisplayDate(rec.dateYmd)}`}
+                                  className="text-xs text-galla-ink-soft/60"
+                                >
+                                  —
+                                </span>
+                              )}
+                            </td>
+                          );
+                        })}
+                        <td className="px-4 py-3 text-right whitespace-nowrap font-semibold text-galla-ink tabular-nums">
+                          {attendedCount} / {attendanceRecords.length}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+                <tfoot>
+                  <tr className="border-t border-galla-line bg-galla-paper/60 text-xs font-bold text-galla-ink-soft">
+                    <td className="sticky left-0 z-10 bg-galla-paper px-4 py-2.5">
+                      Present Count
+                    </td>
+                    {attendanceRecords.map((rec) => {
+                      const count = attendanceEnrollments.filter((enr) =>
+                        rec.presentEnrollmentIds.includes(enr.id),
+                      ).length;
+                      return (
+                        <td
+                          key={`total-${rec.dateYmd}`}
+                          className="px-3 py-2.5 text-center tabular-nums text-galla-ink"
+                        >
+                          {count}/{attendanceEnrollments.length}
+                        </td>
+                      );
+                    })}
+                    <td className="px-4 py-2.5 text-right text-galla-ink-soft">
+                      —
+                    </td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }

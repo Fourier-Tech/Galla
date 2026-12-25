@@ -324,8 +324,10 @@ export function AcademyClient({
     mode: "reschedule" | "holiday";
     batch: AcademyBatchRow | null;
   } | null>(null);
-  const [attendanceBatch, setAttendanceBatch] =
-    useState<AcademyBatchRow | null>(null);
+  const [attendanceState, setAttendanceState] = useState<{
+    batch: AcademyBatchRow;
+    dateYmd?: string;
+  } | null>(null);
   const [selectedStudentId, setSelectedStudentId] = useState<string | null>(
     null,
   );
@@ -1282,7 +1284,12 @@ export function AcademyClient({
                                   {!isHoliday && b.enrolledCount > 0 && (
                                     <button
                                       type="button"
-                                      onClick={() => setAttendanceBatch(b)}
+                                      onClick={() =>
+                                        setAttendanceState({
+                                          batch: b,
+                                          dateYmd: todayYmd,
+                                        })
+                                      }
                                       title="Optional: Mark Today's Attendance"
                                       className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-xs font-semibold cursor-pointer ${
                                         b.todayPresentEnrollmentIds
@@ -1631,6 +1638,9 @@ export function AcademyClient({
                 onToggleCancel={handleToggleBatchCancel}
                 onManageEnrollment={(enr) => setActiveEnrollment(enr)}
                 onSendWhatsAppReminder={openWhatsAppFeeReminder}
+                onOpenAttendance={(b, dateYmd) =>
+                  setAttendanceState({ batch: b, dateYmd: dateYmd || todayYmd })
+                }
                 onOpenStudent={(sid) => {
                   setActiveTab("students");
                   setSelectedBatchId(null);
@@ -2516,18 +2526,22 @@ export function AcademyClient({
       />
 
       <TodayAttendanceModal
-        isOpen={Boolean(attendanceBatch)}
+        isOpen={Boolean(attendanceState)}
         batch={
-          attendanceBatch
-            ? initialData.batches.find((b) => b.id === attendanceBatch.id) ||
-              attendanceBatch
+          attendanceState
+            ? initialData.batches.find(
+                (b) => b.id === attendanceState.batch.id,
+              ) || attendanceState.batch
             : null
         }
         enrollments={initialData.enrollments}
-        todayLabel={todayLabel}
-        onClose={() => setAttendanceBatch(null)}
-        onSaved={(presentCount) => {
-          showToast(`Attendance saved (${presentCount} present).`);
+        todayYmd={todayYmd}
+        initialDateYmd={attendanceState?.dateYmd}
+        onClose={() => setAttendanceState(null)}
+        onSaved={(presentCount, savedDateYmd) => {
+          showToast(
+            `Attendance saved for ${formatDisplayDate(savedDateYmd)} (${presentCount} present).`,
+          );
           refreshData();
         }}
       />

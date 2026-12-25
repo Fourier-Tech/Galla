@@ -248,6 +248,12 @@ export async function getAcademyInitialData(
         endMinutes: ov.endMinutes,
         reason: ov.reason || "",
       })),
+      attendanceRecords: [...(b.attendanceRecords || [])]
+        .sort((a, c) => a.dateYmd.localeCompare(c.dateYmd))
+        .map((r) => ({
+          dateYmd: r.dateYmd,
+          presentEnrollmentIds: r.presentEnrollmentIds.map((id) => id.toString()),
+        })),
       todayPresentEnrollmentIds: (() => {
         const rec = (b.attendanceRecords || []).find((r) => r.dateYmd === todayYmd);
         return rec ? rec.presentEnrollmentIds.map((id) => id.toString()) : undefined;

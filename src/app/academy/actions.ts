@@ -1527,7 +1527,7 @@ export async function saveTodayBatchAttendanceAction(rawInput: unknown) {
     if (!parsed.success) {
       return { success: false, error: parsed.error.issues[0]?.message || "Invalid attendance payload." };
     }
-    const { batchId, presentEnrollmentIds } = parsed.data;
+    const { batchId, dateYmd, presentEnrollmentIds } = parsed.data;
     if (!Types.ObjectId.isValid(batchId)) {
       return { success: false, error: "Invalid batch ID." };
     }
@@ -1541,6 +1541,10 @@ export async function saveTodayBatchAttendanceAction(rawInput: unknown) {
     }
 
     const { todayYmd } = getIstTodayContext();
+    const targetDateYmd = dateYmd || todayYmd;
+    if (targetDateYmd > todayYmd) {
+      return { success: false, error: "Cannot record attendance for a future date." };
+    }
     const validEnrollments = await AcademyEnrollment.find({
       tenantId: ctx.tenantId,
       batchId: batch._id,
@@ -1556,7 +1560,7 @@ export async function saveTodayBatchAttendanceAction(rawInput: unknown) {
     const nextObjectIds = dedupedValidIds.map((id) => new Types.ObjectId(id));
 
     const existingRecords = [...(batch.attendanceRecords || [])];
-    const existingIdx = existingRecords.findIndex((r) => r.dateYmd === todayYmd);
+    const existingIdx = existingRecords.findIndex((r) => r.dateYmd === targetDateYmd);
     const prevSet = new Set(
       existingIdx >= 0
         ? existingRecords[existingIdx].presentEnrollmentIds.map((id) => id.toString())
@@ -1573,13 +1577,13 @@ export async function saveTodayBatchAttendanceAction(rawInput: unknown) {
 
     if (existingIdx >= 0) {
       existingRecords[existingIdx] = {
-        dateYmd: todayYmd,
+        dateYmd: targetDateYmd,
         presentEnrollmentIds: nextObjectIds,
         updatedAt: new Date(),
       };
     } else {
       existingRecords.push({
-        dateYmd: todayYmd,
+        dateYmd: targetDateYmd,
         presentEnrollmentIds: nextObjectIds,
         updatedAt: new Date(),
       });

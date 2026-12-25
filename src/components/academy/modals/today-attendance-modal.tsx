@@ -10,25 +10,29 @@ import {
 } from "lucide-react";
 import { useUiLayer } from "@/lib/ui/layer-stack";
 import { saveTodayBatchAttendanceAction } from "@/app/academy/actions";
+import { formatDisplayDate } from "@/lib/utils";
 import type { AcademyBatchRow, AcademyEnrollmentRow } from "@/types/academy";
 
 interface Props {
   isOpen: boolean;
   batch: AcademyBatchRow | null;
   enrollments: AcademyEnrollmentRow[];
-  todayLabel: string;
+  todayYmd: string;
+  initialDateYmd?: string;
   onClose: () => void;
-  onSaved: (presentCount: number) => void;
+  onSaved: (presentCount: number, dateYmd: string) => void;
 }
 
 export function TodayAttendanceModal({
   isOpen,
   batch,
   enrollments,
-  todayLabel,
+  todayYmd,
+  initialDateYmd,
   onClose,
   onSaved,
 }: Props) {
+  const [dateYmd, setDateYmd] = useState(todayYmd);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -46,13 +50,32 @@ export function TodayAttendanceModal({
 
   useEffect(() => {
     if (!isOpen || !batch) return;
-    setSelectedIds(batch.todayPresentEnrollmentIds || []);
+    const startDate = initialDateYmd || todayYmd;
+    setDateYmd(startDate);
+    const existing = (batch.attendanceRecords || []).find(
+      (r) => r.dateYmd === startDate,
+    );
+    setSelectedIds(existing ? existing.presentEnrollmentIds : []);
     setError(null);
-  }, [isOpen, batch]);
+  }, [isOpen, batch, initialDateYmd, todayYmd]);
 
   if (!isOpen || !batch) return null;
 
   const selectedSet = new Set(selectedIds);
+  const hasSavedRecordForDate = Boolean(
+    (batch.attendanceRecords || []).find((r) => r.dateYmd === dateYmd),
+  );
+
+  const handleDateChange = (nextDate: string) => {
+    if (!nextDate) return;
+    const clamped = nextDate > todayYmd ? todayYmd : nextDate;
+    setDateYmd(clamped);
+    const existing = (batch.attendanceRecords || []).find(
+      (r) => r.dateYmd === clamped,
+    );
+    setSelectedIds(existing ? existing.presentEnrollmentIds : []);
+    setError(null);
+  };
 
   const toggleStudent = (enrollmentId: string) => {
     setSelectedIds((prev) =>
@@ -68,6 +91,7 @@ export function TodayAttendanceModal({
     setError(null);
     const res = await saveTodayBatchAttendanceAction({
       batchId: batch.id,
+      dateYmd,
       presentEnrollmentIds: selectedIds,
     });
     setLoading(false);
@@ -75,7 +99,7 @@ export function TodayAttendanceModal({
       setError(res.error || "Unable to save attendance.");
       return;
     }
-    onSaved(res.presentCount ?? selectedIds.length);
+    onSaved(res.presentCount ?? selectedIds.length, dateYmd);
     onClose();
   };
 
@@ -89,7 +113,7 @@ export function TodayAttendanceModal({
             </div>
             <div>
               <h3 className="font-heading text-base font-bold text-galla-ink">
-                Today&apos;s Attendance ({todayLabel})
+                Class Attendance ({formatDisplayDate(dateYmd)})
               </h3>
               <p className="text-xs text-galla-ink-soft">
                 {batch.name} · {batch.courseName}
@@ -108,6 +132,31 @@ export function TodayAttendanceModal({
 
         <form onSubmit={handleSave} className="flex flex-col overflow-hidden">
           <div className="flex-1 space-y-3 overflow-y-auto px-6 py-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-galla-line bg-galla-paper/60 px-3.5 py-2.5">
+              <div className="flex items-center gap-2">
+                <label className="text-xs font-semibold text-galla-ink-soft">
+                  Class Date:
+                </label>
+                <input
+                  type="date"
+                  max={todayYmd}
+                  min={batch.startDate <= todayYmd ? batch.startDate : undefined}
+                  value={dateYmd}
+                  onChange={(e) => handleDateChange(e.target.value)}
+                  className="rounded-lg border border-galla-line bg-galla-surface px-2.5 py-1 text-xs font-semibold text-galla-ink outline-none focus:border-galla-teal"
+                />
+              </div>
+              <span
+                className={`rounded-md px-2 py-0.5 text-[10.5px] font-bold uppercase ${
+                  hasSavedRecordForDate
+                    ? "bg-emerald-100 text-emerald-800"
+                    : "bg-slate-100 text-slate-600"
+                }`}
+              >
+                {hasSavedRecordForDate ? "Saved" : "Not Recorded"}
+              </span>
+            </div>
+
             <div className="flex items-center justify-between text-xs text-galla-ink-soft">
               <span>
                 Optional check-in —{" "}
@@ -169,7 +218,7 @@ export function TodayAttendanceModal({
                         <div className="text-xs text-galla-ink-soft">
                           {enr.enrollmentNumber}
                           {enr.attendedClasses > 0
-                            ? ` · ${enr.attendedClasses} attended so far`
+                            ? ` · ${enr.attendedClasses} attended total`
                             : ""}
                         </div>
                       </div>

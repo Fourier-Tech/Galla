@@ -49,6 +49,11 @@ export interface AcademyBatchDateOverride {
   reason?: string;
 }
 
+export interface AcademyBatchAttendanceRow {
+  dateYmd: string;
+  presentEnrollmentIds: string[];
+}
+
 export interface AcademyBatchDaySchedule {
   day: AcademyWeekday;
   startTime: string;
@@ -76,6 +81,7 @@ export interface AcademyBatchRow {
   batchFee: number;
   status: "upcoming" | "ongoing" | "completed" | "cancelled";
   dateOverrides?: AcademyBatchDateOverride[];
+  attendanceRecords?: AcademyBatchAttendanceRow[];
   todayPresentEnrollmentIds?: string[];
   attendanceSessionsCount?: number;
   notes: string;
