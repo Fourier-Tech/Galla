@@ -31,6 +31,7 @@ import {
   updateSalonProfileAction,
   uploadSalonProfileImageAction,
 } from "@/app/dashboard/actions";
+import { TelegramAssistantCard } from "@/components/dashboard/telegram-assistant-card";
 import { useSalonMeta } from "@/lib/ui/salon-meta-context";
 
 interface ProfileTabProps {
@@ -553,6 +554,8 @@ export function ProfileTab({
           </button>
         </div>
       </form>
+
+      <TelegramAssistantCard />
     </div>
   );
 }
