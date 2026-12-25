@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
-import { escapeRegexLiteral, getAllowedAiTools, getISTBounds } from "@/lib/ai/tools";
-import { matchFastPreset } from "@/lib/ai/owner-assistant";
+import {
+  escapeRegexLiteral,
+  fullDisplayName,
+  getAllowedAiTools,
+  getISTBounds,
+  getTodayISTWeekday,
+} from "@/lib/ai/tools";
+import { matchFastPreset, sanitizeAssistantText } from "@/lib/ai/owner-assistant";
 import { buildOwnerTelegramKeyboard, hashTelegramToken } from "@/lib/telegram/bot";
 
 function runChecks() {
@@ -17,23 +23,47 @@ function runChecks() {
   const todayBounds = getISTBounds("today", rolloverUtc);
   assert.equal(todayBounds.start.toISOString(), "2026-12-25T18:30:00.000Z");
   assert.equal(todayBounds.end.getTime() - todayBounds.start.getTime(), 24 * 60 * 60 * 1000 - 1);
+  assert.equal(getTodayISTWeekday(rolloverUtc), "Sat");
 
-  // 3. Regex escaping prevents ReDoS/pattern injection on product search
+  const customBounds = getISTBounds("today", rolloverUtc, "2026-12-20", "2026-12-22");
+  assert.equal(customBounds.label, "2026-12-20 to 2026-12-22 (IST)");
+
+  // 3. Regex escaping prevents pattern injection on search
   assert.equal(escapeRegexLiteral("Hair.Spa+(Pro)"), "Hair\\.Spa\\+\\(Pro\\)");
+  assert.equal(fullDisplayName("Patel Keyan"), "Patel Keyan");
+  assert.equal(fullDisplayName("   "), "Client");
 
   // 4. Fast preset matching works for keyboard taps & commands
   assert.equal(matchFastPreset("📊 Today's Counter"), "counter");
   assert.equal(matchFastPreset("/stock"), "stock");
   assert.equal(matchFastPreset("What is today's cash total?"), null);
 
-  // 5. Module isolation on AI tools & Telegram keyboard
+  // 5. Module isolation on full grouped read-only AI tools
   const shopOnlyTools = getAllowedAiTools({ shop: true, academy: false });
-  assert.ok(!("get_academy_summary" in shopOnlyTools.handlers));
-  assert.ok("get_counter_summary" in shopOnlyTools.handlers);
+  assert.equal(shopOnlyTools.schemas.length, 6);
+  assert.ok(!("query_academy" in shopOnlyTools.handlers));
+  assert.ok("query_counter_and_orders" in shopOnlyTools.handlers);
+  assert.ok("query_bookings_and_dues" in shopOnlyTools.handlers);
+  assert.ok("query_inventory_and_suppliers" in shopOnlyTools.handlers);
+  assert.ok("query_expenses" in shopOnlyTools.handlers);
+  assert.ok("query_services_and_customers" in shopOnlyTools.handlers);
+  assert.ok("query_analytics_and_account" in shopOnlyTools.handlers);
 
   const academyOnlyTools = getAllowedAiTools({ shop: false, academy: true });
-  assert.ok("get_academy_summary" in academyOnlyTools.handlers);
-  assert.ok(!("get_counter_summary" in academyOnlyTools.handlers));
+  assert.equal(academyOnlyTools.schemas.length, 2);
+  assert.ok("query_academy" in academyOnlyTools.handlers);
+  assert.ok("query_analytics_and_account" in academyOnlyTools.handlers);
+  assert.ok(!("query_counter_and_orders" in academyOnlyTools.handlers));
+
+  const bothTools = getAllowedAiTools({ shop: true, academy: true });
+  assert.equal(bothTools.schemas.length, 7);
+
+  // 6. Sanitizer strips leaked XML toolcall/think markup
+  assert.equal(
+    sanitizeAssistantText("Hello <toolcall><function=foo></function></toolcall> world"),
+    "Hello  world",
+  );
+  assert.equal(sanitizeAssistantText("<toolcall><function=x></toolcall>"), "");
 
   const kbBoth = buildOwnerTelegramKeyboard({ shop: true, academy: true });
   assert.equal(kbBoth.keyboard.length, 3);

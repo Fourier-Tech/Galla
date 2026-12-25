@@ -31,18 +31,18 @@ function getProviderChain(): LlmProviderTarget[] {
       apiKey: groqKey,
       model: primaryGroqModel,
     });
-    if (primaryGroqModel !== "qwen/qwen3.8-27b") {
+    if (primaryGroqModel !== "openai/gpt-oss-20b") {
       targets.push({
-        name: "groq:qwen/qwen3.8-27b",
+        name: "groq:openai/gpt-oss-20b",
         url: "https://api.groq.com/openai/v1/chat/completions",
         apiKey: groqKey,
-        model: "qwen/qwen3.8-27b",
+        model: "openai/gpt-oss-20b",
       });
     }
   }
 
   if (geminiKey) {
-    const geminiModel = process.env.GEMINI_MODEL?.trim() || "gemini-2.5-flash";
+    const geminiModel = process.env.GEMINI_MODEL?.trim() || "gemini-3.5-flash-lite";
     targets.push({
       name: `gemini:${geminiModel}`,
       url: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
@@ -81,7 +81,7 @@ export async function callFreeLlmWithFallback(
         model: target.model,
         messages,
         temperature: 0.2,
-        max_tokens: 700,
+        max_tokens: 1200,
       };
       if (tools.length > 0) {
         payload.tools = tools;
@@ -100,7 +100,8 @@ export async function callFreeLlmWithFallback(
 
       if (!res.ok) {
         const errBody = await res.text().catch(() => "");
-        lastErr = `${target.name} HTTP ${res.status}: ${errBody.slice(0, 140)}`;
+        lastErr = `${target.name} HTTP ${res.status}: ${errBody.slice(0, 220)}`;
+        console.warn("[ai/client] provider failed:", lastErr);
         continue;
       }
 
@@ -110,12 +111,25 @@ export async function callFreeLlmWithFallback(
       const msg = data.choices?.[0]?.message;
       if (!msg) {
         lastErr = `${target.name}: empty completion`;
+        console.warn("[ai/client] provider failed:", lastErr);
+        continue;
+      }
+
+      // Reject models that hallucinate raw XML <toolcall> blocks inside plain text instead of structured tool_calls
+      if (
+        !msg.tool_calls?.length &&
+        msg.content &&
+        /<toolcall>|<function=|<\/parameter>/i.test(msg.content)
+      ) {
+        lastErr = `${target.name}: leaked raw XML toolcall text`;
+        console.warn("[ai/client] provider failed:", lastErr);
         continue;
       }
 
       return { ok: true, provider: target.name, message: msg };
     } catch (err) {
       lastErr = `${target.name}: ${err instanceof Error ? err.message : "network error"}`;
+      console.warn("[ai/client] provider error:", lastErr);
     }
   }
 

@@ -51,12 +51,19 @@ export interface ITenantModuleAccess {
   academy: boolean;
 }
 
+export interface ITenantTelegramTurn {
+  role: "user" | "assistant";
+  content: string;
+  at: Date;
+}
+
 export interface ITenantTelegramBot {
   chatId?: string | null;
   username?: string | null;
   linkedAt?: Date | null;
   linkTokenHash?: string | null;
   linkTokenExpiresAt?: Date | null;
+  recentTurns?: ITenantTelegramTurn[];
 }
 
 export function resolveTenantModules(
@@ -392,6 +399,20 @@ const TenantSchema = new Schema<ITenant>(
       linkTokenExpiresAt: {
         type: Date,
         default: null,
+        select: false,
+      },
+      recentTurns: {
+        type: [
+          new Schema<ITenantTelegramTurn>(
+            {
+              role: { type: String, enum: ["user", "assistant"], required: true },
+              content: { type: String, required: true },
+              at: { type: Date, required: true },
+            },
+            { _id: false },
+          ),
+        ],
+        default: [],
         select: false,
       },
     },

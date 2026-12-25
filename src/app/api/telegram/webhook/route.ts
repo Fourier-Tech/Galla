@@ -142,7 +142,7 @@ export async function POST(request: NextRequest) {
 
     // 2. Lookup tenant by verified linked chatId
     const tenant = await Tenant.findOne({ "telegramBot.chatId": chatId })
-      .select("_id name status enabledModules telegramBot.username")
+      .select("_id name status enabledModules telegramBot.username +telegramBot.recentTurns")
       .lean();
 
     if (!tenant) {
@@ -175,6 +175,7 @@ export async function POST(request: NextRequest) {
           "telegramBot.chatId": null,
           "telegramBot.username": null,
           "telegramBot.linkedAt": null,
+          "telegramBot.recentTurns": [],
         },
       });
       await sendTelegramMessage(
@@ -234,12 +235,31 @@ export async function POST(request: NextRequest) {
 
     await sendTelegramChatAction(chatId, "typing");
 
+    const nowMs = Date.now();
+    const recentHistory = (tenant.telegramBot?.recentTurns || [])
+      .filter((t) => t.at && nowMs - new Date(t.at).getTime() <= 30 * 60 * 1000)
+      .slice(-6)
+      .map((t) => ({ role: t.role, content: t.content }));
+
     const { reply } = await answerOwnerQuestion({
       tenantId: tenant._id.toString(),
       tenantName: tenant.name,
       enabledModules: tenant.enabledModules,
       question: questionText,
+      history: recentHistory,
     });
+
+    const nextAt = new Date();
+    const updatedTurns = [
+      ...recentHistory.map((h) => ({ role: h.role, content: h.content, at: nextAt })),
+      { role: "user" as const, content: questionText.slice(0, 600), at: nextAt },
+      { role: "assistant" as const, content: reply.slice(0, 1000), at: nextAt },
+    ].slice(-6);
+
+    await Tenant.updateOne(
+      { _id: tenant._id },
+      { $set: { "telegramBot.recentTurns": updatedTurns } },
+    ).catch(() => {});
 
     await sendTelegramMessage(chatId, reply, buildOwnerTelegramKeyboard(tenant.enabledModules));
   } catch (err) {
