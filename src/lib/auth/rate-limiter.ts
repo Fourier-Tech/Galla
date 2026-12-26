@@ -31,8 +31,10 @@ const FORGOT_PIN_WINDOW_MS = 15 * 60 * 1000;
 const DEMO_REQUEST_MAX_ATTEMPTS = 5;
 const DEMO_REQUEST_WINDOW_MS = 15 * 60 * 1000;
 
-// Owner Telegram AI: 40 questions per 24 hours per tenant (protects shared free-tier LLM quota)
-const TELEGRAM_AI_MAX_REQUESTS = 40;
+// Owner Telegram AI daily caps per 24 hours per tenant
+export const TELEGRAM_TRIAL_AI_DAILY_LIMIT = 10;
+export const TELEGRAM_BYOK_AI_DAILY_LIMIT = 200;
+const TELEGRAM_AI_MAX_REQUESTS = TELEGRAM_TRIAL_AI_DAILY_LIMIT;
 const TELEGRAM_AI_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 interface RateLimitStoreSet {
@@ -427,10 +429,23 @@ export const recordDemoRequestAsync = (identifier: string) =>
     () => recordFailInStore(demoRequestAttempts, identifier, DEMO_REQUEST_MAX_ATTEMPTS, DEMO_REQUEST_WINDOW_MS),
   );
 
-export const checkTelegramAiRateLimitAsync = (tenantId: string) =>
-  checkPersistent("tg_ai", telegramAiAttempts, tenantId, TELEGRAM_AI_MAX_REQUESTS);
-export const recordTelegramAiRequestAsync = (tenantId: string) =>
-  recordFailurePersistent("tg_ai", telegramAiAttempts, tenantId, TELEGRAM_AI_MAX_REQUESTS, TELEGRAM_AI_WINDOW_MS);
+export const checkTelegramAiRateLimitAsync = (
+  tenantId: string,
+  maxRequests: number = TELEGRAM_AI_MAX_REQUESTS,
+) => checkPersistent("tg_ai", telegramAiAttempts, tenantId, maxRequests);
+export const recordTelegramAiRequestAsync = (
+  tenantId: string,
+  maxRequests: number = TELEGRAM_AI_MAX_REQUESTS,
+) =>
+  recordFailurePersistent(
+    "tg_ai",
+    telegramAiAttempts,
+    tenantId,
+    maxRequests,
+    TELEGRAM_AI_WINDOW_MS,
+  );
+export const resetTelegramAiRateLimitAsync = (tenantId: string) =>
+  resetPersistent("tg_ai", telegramAiAttempts, tenantId);
 
 /**
  * Clears all login and PIN rate-limit locks for a specific salon tenant (HQ support action).

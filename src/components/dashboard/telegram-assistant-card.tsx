@@ -154,6 +154,12 @@ export function TelegramAssistantCard() {
         </p>
       )}
 
+      {status && status.entitled && status.aiSetupPending && !loading && (
+        <p className="text-[12px] text-amber-800 bg-amber-50 border border-amber-200 rounded-[5px] px-3 py-2">
+          Quick buttons work right away! To enable custom AI &amp; voice questions, contact Galla Support to link your AI key.
+        </p>
+      )}
+
       {status?.linked && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-[5px] border border-galla-line bg-galla-paper/50 px-3.5 py-2.5 text-[12.5px]">
           <span className="text-galla-ink-soft">

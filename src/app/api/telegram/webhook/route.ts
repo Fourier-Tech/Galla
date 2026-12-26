@@ -4,8 +4,13 @@ import { connectToDatabase } from "@/lib/db/mongodb";
 import Tenant from "@/lib/db/models/tenant.model";
 import { hasTenantFeature } from "@/lib/features/feature-gate";
 import { TELEGRAM_BOT_FEATURE_KEY } from "@/lib/features/feature-registry";
-import { transcribeVoiceWithGroq } from "@/lib/ai/client";
-import { answerOwnerQuestion } from "@/lib/ai/owner-assistant";
+import { transcribeVoiceWithFallback } from "@/lib/ai/client";
+import {
+  answerOwnerQuestion,
+  formatFriendlyAiFailureReply,
+  recordSlotHealthOutcomes,
+  resolveTenantAiExecution,
+} from "@/lib/ai/owner-assistant";
 import {
   buildOwnerTelegramKeyboard,
   downloadTelegramFile,
@@ -166,7 +171,9 @@ export async function POST(request: NextRequest) {
 
     // 2. Lookup tenant by verified linked chatId
     const tenant = await Tenant.findOne({ "telegramBot.chatId": chatId })
-      .select("_id name status enabledModules telegramBot.username +telegramBot.recentTurns")
+      .select(
+        "_id name status planType enabledModules telegramBot.username telegramBot.aiMode telegramBot.aiDailyLimit +telegramBot.apiSlots +telegramBot.recentTurns",
+      )
       .lean();
 
     if (!tenant) {
@@ -243,21 +250,62 @@ export async function POST(request: NextRequest) {
     let questionText = rawText;
     if (!questionText && msg.voice?.file_id) {
       if ((msg.voice.duration ?? 0) > 60) {
-        await sendTelegramMessage(chatId, "Please keep voice questions under 60 seconds.");
+        await sendTelegramMessage(
+          chatId,
+          "Please keep voice notes under 60 seconds so I can understand them clearly.",
+        );
         return NextResponse.json({ ok: true });
       }
       await sendTelegramChatAction(chatId, "typing");
       const audioBuf = await downloadTelegramFile(msg.voice.file_id);
-      if (audioBuf) {
-        const transcript = await transcribeVoiceWithGroq(audioBuf);
-        if (transcript) {
-          questionText = transcript;
-        }
-      }
-      if (!questionText) {
+      if (!audioBuf) {
         await sendTelegramMessage(
           chatId,
-          "Could not transcribe that voice note. Please try speaking a bit closer or type your question.",
+          "Could not load that voice note. Please try sending it again or type your question.",
+        );
+        return NextResponse.json({ ok: true });
+      }
+
+      const aiExec = resolveTenantAiExecution({
+        planType: tenant.planType,
+        telegramBot: tenant.telegramBot,
+      });
+
+      if (aiExec.effectiveMode === "missing_byok" || aiExec.credentials.length === 0) {
+        await sendTelegramMessage(
+          chatId,
+          formatFriendlyAiFailureReply({
+            reason: "no_keys",
+            mode: aiExec.effectiveMode,
+            salonName: tenant.name,
+            isVoice: true,
+          }),
+          buildOwnerTelegramKeyboard(tenant.enabledModules),
+        );
+        return NextResponse.json({ ok: true });
+      }
+
+      const voiceRes = await transcribeVoiceWithFallback(
+        audioBuf,
+        "voice.ogg",
+        aiExec.credentials,
+      );
+      if (voiceRes.slotOutcomes.length > 0 && aiExec.effectiveMode === "client_byok") {
+        await recordSlotHealthOutcomes(tenant._id.toString(), voiceRes.slotOutcomes);
+      }
+
+      if (voiceRes.transcript) {
+        questionText = voiceRes.transcript;
+      } else {
+        await sendTelegramMessage(
+          chatId,
+          formatFriendlyAiFailureReply({
+            reason: voiceRes.failureReason || "unknown",
+            mode: aiExec.effectiveMode,
+            salonName: tenant.name,
+            isVoice: true,
+          }),
+          buildOwnerTelegramKeyboard(tenant.enabledModules),
         );
         return NextResponse.json({ ok: true });
       }
@@ -278,6 +326,8 @@ export async function POST(request: NextRequest) {
     const { reply } = await answerOwnerQuestion({
       tenantId: tenant._id.toString(),
       tenantName: tenant.name,
+      planType: tenant.planType,
+      telegramBot: tenant.telegramBot,
       enabledModules: tenant.enabledModules,
       question: questionText,
       history: recentHistory,

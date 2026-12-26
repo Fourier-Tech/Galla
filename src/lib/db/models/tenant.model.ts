@@ -57,12 +57,42 @@ export interface ITenantTelegramTurn {
   at: Date;
 }
 
+export type TelegramAiProvider =
+  | "groq"
+  | "gemini"
+  | "cerebras"
+  | "mistral"
+  | "openrouter";
+
+export type TelegramAiMode = "trial_pool" | "client_byok";
+
+export type TelegramApiSlotStatus =
+  | "untested"
+  | "ok"
+  | "rate_limited"
+  | "invalid";
+
+export interface ITenantTelegramApiSlot {
+  slotId: string;
+  provider: TelegramAiProvider;
+  label?: string | null;
+  model?: string | null;
+  apiKeyEncrypted?: string | null;
+  keyPreview?: string | null;
+  lastStatus?: TelegramApiSlotStatus;
+  lastError?: string | null;
+  lastCheckedAt?: Date | null;
+}
+
 export interface ITenantTelegramBot {
   chatId?: string | null;
   username?: string | null;
   linkedAt?: Date | null;
   linkTokenHash?: string | null;
   linkTokenExpiresAt?: Date | null;
+  aiMode?: TelegramAiMode;
+  aiDailyLimit?: number | null;
+  apiSlots?: ITenantTelegramApiSlot[];
   recentTurns?: ITenantTelegramTurn[];
 }
 
@@ -399,6 +429,45 @@ const TenantSchema = new Schema<ITenant>(
       linkTokenExpiresAt: {
         type: Date,
         default: null,
+        select: false,
+      },
+      aiMode: {
+        type: String,
+        enum: ["trial_pool", "client_byok"],
+        default: "trial_pool",
+      },
+      aiDailyLimit: {
+        type: Number,
+        min: 1,
+        max: 500,
+        default: null,
+      },
+      apiSlots: {
+        type: [
+          new Schema<ITenantTelegramApiSlot>(
+            {
+              slotId: { type: String, required: true, trim: true },
+              provider: {
+                type: String,
+                enum: ["groq", "gemini", "cerebras", "mistral", "openrouter"],
+                required: true,
+              },
+              label: { type: String, trim: true, default: null },
+              model: { type: String, trim: true, default: null },
+              apiKeyEncrypted: { type: String, default: null },
+              keyPreview: { type: String, trim: true, default: null },
+              lastStatus: {
+                type: String,
+                enum: ["untested", "ok", "rate_limited", "invalid"],
+                default: "untested",
+              },
+              lastError: { type: String, trim: true, default: null },
+              lastCheckedAt: { type: Date, default: null },
+            },
+            { _id: false },
+          ),
+        ],
+        default: [],
         select: false,
       },
       recentTurns: {

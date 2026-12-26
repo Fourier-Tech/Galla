@@ -677,3 +677,36 @@ export const hqTestWhatsappConfigSchema = z.object({
   templateLanguage: z.string().trim().min(2).max(20).optional().default("en"),
   bodyParams: z.array(z.string().trim().min(1).max(950)).max(10).optional(),
 });
+
+export const telegramAiProviderEnum = z.enum([
+  "groq",
+  "gemini",
+  "cerebras",
+  "mistral",
+  "openrouter",
+]);
+
+export const hqSaveTelegramAiConfigSchema = z.object({
+  tenantId: z.string().trim().min(1, "Salon ID is required"),
+  aiMode: z.enum(["trial_pool", "client_byok"]),
+  aiDailyLimit: z.number().int().min(1).max(500).nullable().optional().default(null),
+  slots: z
+    .array(
+      z.object({
+        slotId: z.string().trim().min(1).max(60),
+        provider: telegramAiProviderEnum,
+        label: z.string().trim().max(60).optional().default(""),
+        model: z.string().trim().max(120).optional().default(""),
+        apiKey: z.string().trim().max(400).optional().default(""),
+      }),
+    )
+    .max(4, "Up to 4 fallback API slots are allowed"),
+});
+
+export const hqTestTelegramAiSlotSchema = z.object({
+  tenantId: z.string().trim().min(1, "Salon ID is required"),
+  slotId: z.string().trim().max(60).optional().default(""),
+  provider: telegramAiProviderEnum,
+  model: z.string().trim().max(120).optional().default(""),
+  apiKey: z.string().trim().max(400).optional().default(""),
+});

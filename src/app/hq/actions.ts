@@ -95,6 +95,7 @@ import {
   resetPasswordResetRateLimitAsync,
   checkPasswordResetSendRateLimitAsync,
   recordPasswordResetSendAsync,
+  resetTelegramAiRateLimitAsync,
   unlockTenantRateLimitsAsync,
 } from "@/lib/auth/rate-limiter";
 import {
@@ -117,9 +118,12 @@ import {
   hqSaveDocumentMetaSchema,
   hqSaveWhatsappConfigSchema,
   hqTestWhatsappConfigSchema,
+  hqSaveTelegramAiConfigSchema,
+  hqTestTelegramAiSlotSchema,
   hqHardDeleteTenantSchema,
   type ProvisionTenantValidatedInput,
 } from "@/lib/validations/auth";
+import { testSingleAiApiKey } from "@/lib/ai/client";
 import { encryptSecretToken, decryptSecretToken } from "@/lib/security/token-crypto";
 import { normalizeWhatsAppPhone, sendMetaTemplateMessage } from "@/lib/whatsapp/meta-cloud";
 import {
@@ -167,6 +171,14 @@ function serializePendingPlan(
     startsAt: displayStart.toISOString(),
     expiresAt: new Date(pending.expiresAt).toISOString(),
   };
+}
+
+function resolveEffectiveTenantStatus(
+  status?: string | null,
+  planType?: string | null,
+): "trial" | "active" | "suspended" {
+  if (status === "suspended") return "suspended";
+  return planType === "trial" ? "trial" : "active";
 }
 
 function formatPlanLabelForDisplay(
@@ -1463,7 +1475,7 @@ export async function getSalonsAction(params?: GetSalonsFilterParams) {
         lastRoleLoginAt: userDoc?.lastRoleLoginAt
           ? new Date(userDoc.lastRoleLoginAt).toISOString()
           : null,
-        status: salon.status,
+        status: resolveEffectiveTenantStatus(salon.status, salon.planType),
         suspendedReason: salon.suspendedReason || null,
         planType: salon.planType || "trial",
         planKey: effectivePlanKey,
@@ -1570,7 +1582,10 @@ export async function getSalonDetailsAction(tenantId: string) {
     await connectToDatabase();
     await ensureCatalogSeeded();
     const [initialTenant, plansCatalog] = await Promise.all([
-      findTenantByIdentifier(tenantId, "+whatsappConfig.encryptedAccessToken"),
+      findTenantByIdentifier(
+        tenantId,
+        "+whatsappConfig.encryptedAccessToken +telegramBot.apiSlots",
+      ),
       PlanCatalog.find().select("key name bundledFeatures").lean(),
     ]);
     if (!initialTenant) return { success: false, error: "Salon not found." };
@@ -1578,7 +1593,7 @@ export async function getSalonDetailsAction(tenantId: string) {
     if (isPendingPlanDue(tenant.pendingPlan, Date.now())) {
       await syncDuePendingPlansForIds([tenant._id], Date.now());
       const refreshed = await Tenant.findById(tenant._id)
-        .select("+whatsappConfig.encryptedAccessToken")
+        .select("+whatsappConfig.encryptedAccessToken +telegramBot.apiSlots")
         .lean();
       if (refreshed) tenant = refreshed;
     }
@@ -1655,7 +1670,7 @@ export async function getSalonDetailsAction(tenantId: string) {
           gstin: tenant.gstin || "",
           hasGstin: Boolean(tenant.gstin),
           googleReviewUrl: tenant.googleReviewUrl || "",
-          status: tenant.status,
+          status: resolveEffectiveTenantStatus(tenant.status, tenant.planType),
           suspendedReason: tenant.suspendedReason || null,
           planType: tenant.planType || "trial",
           planKey: effectivePlanKey,
@@ -1710,6 +1725,31 @@ export async function getSalonDetailsAction(tenantId: string) {
             connectedAt: tenant.whatsappConfig?.connectedAt
               ? new Date(tenant.whatsappConfig.connectedAt).toISOString()
               : null,
+          },
+          telegramAiConfig: {
+            linked: Boolean(tenant.telegramBot?.chatId),
+            username: tenant.telegramBot?.username || null,
+            linkedAt: tenant.telegramBot?.linkedAt
+              ? new Date(tenant.telegramBot.linkedAt).toISOString()
+              : null,
+            aiMode:
+              tenant.telegramBot?.aiMode === "client_byok"
+                ? ("client_byok" as const)
+                : ("trial_pool" as const),
+            aiDailyLimit: tenant.telegramBot?.aiDailyLimit ?? null,
+            apiSlots: (tenant.telegramBot?.apiSlots || []).map((s) => ({
+              slotId: s.slotId,
+              provider: s.provider,
+              label: s.label || "",
+              model: s.model || "",
+              keyPreview: s.keyPreview || "",
+              hasKey: Boolean(s.apiKeyEncrypted),
+              lastStatus: s.lastStatus || "untested",
+              lastError: s.lastError || "",
+              lastCheckedAt: s.lastCheckedAt
+                ? new Date(s.lastCheckedAt).toISOString()
+                : null,
+            })),
           },
           referralRewardCount: tenant.referralRewardCount || 0,
           referredBySalon: referredBySalon
@@ -1885,9 +1925,10 @@ export async function getHqDashboardDataAction() {
     const planMap = new Map(plansCatalog.map((p) => [p.key, p]));
     const planKeySet = new Set(planMap.keys());
     for (const s of allTenants) {
-      if (s.status === "active") activeSalons++;
-      else if (s.status === "trial") trialSalons++;
-      else if (s.status === "suspended") {
+      const effStatus = resolveEffectiveTenantStatus(s.status, s.planType);
+      if (effStatus === "active") activeSalons++;
+      else if (effStatus === "trial") trialSalons++;
+      else if (effStatus === "suspended") {
         suspendedSalons++;
         if (s.suspendedReason === "plan_expired") expiredSuspendedCount++;
       }
@@ -1924,7 +1965,7 @@ export async function getHqDashboardDataAction() {
         planKey: effectiveKey,
         planExpiresAt: s.planExpiresAt ? new Date(s.planExpiresAt).toISOString() : null,
         pendingPlan: serializePendingPlan(s.pendingPlan, planMap),
-        status: s.status as "trial" | "active" | "suspended",
+        status: effStatus,
         enabledModules: resolveTenantModules(s),
         enabledAddonKeys: quickSelectAddonKeys,
         allEnabledFeatureKeys: Object.values(resolved)
@@ -1969,7 +2010,7 @@ export async function getHqDashboardDataAction() {
           name: s.name,
           tenantCode: s.tenantCode || "",
           ownerEmail: userEmailMap.get(s._id.toString()) || "",
-          status: s.status,
+          status: effStatus,
           suspendedReason: s.suspendedReason || null,
           planType: s.planType,
           planKey: effectiveKey,
@@ -2276,7 +2317,7 @@ export async function updateTenantAction(
           : validated.planType === "active"
             ? "active"
             : fallbackTrialKey,
-      status: validated.status,
+      status: resolveEffectiveTenantStatus(validated.status, validated.planType),
     };
 
     if (validated.name?.trim()) setFields.name = validated.name.trim();
@@ -3311,7 +3352,7 @@ export async function getSubscriptionsHubDataAction() {
         planKey: pKey,
         planExpiresAt: t.planExpiresAt ? new Date(t.planExpiresAt).toISOString() : null,
         pendingPlan: serializePendingPlan(t.pendingPlan, planMap),
-        status: t.status as "trial" | "active" | "suspended",
+        status: resolveEffectiveTenantStatus(t.status, t.planType),
         enabledModules: resolveTenantModules(t),
         enabledAddonKeys,
         allEnabledFeatureKeys,
@@ -4579,6 +4620,230 @@ export async function saveTenantWhatsappConfigAction(rawInput: unknown) {
   } catch (err) {
     console.error("[saveTenantWhatsappConfigAction] Error:", err);
     return { success: false, error: "Failed to save WhatsApp configuration." };
+  }
+}
+
+function maskAiApiKey(rawKey: string): string {
+  const k = rawKey.trim();
+  if (k.length <= 8) return `••••${k.slice(-3)}`;
+  return `${k.slice(0, 4)}••••${k.slice(-4)}`;
+}
+
+export async function saveTenantTelegramAiConfigAction(rawInput: unknown) {
+  try {
+    const session = await getHqSession();
+    if (!session || session.role !== "superadmin") {
+      return { success: false, error: "Unauthorized." };
+    }
+
+    const parsed = hqSaveTelegramAiConfigSchema.safeParse(rawInput);
+    if (!parsed.success) {
+      return {
+        success: false,
+        error: parsed.error.issues[0]?.message || "Invalid Telegram AI configuration.",
+      };
+    }
+
+    const data = parsed.data;
+    await connectToDatabase();
+    const tenant = await Tenant.findById(data.tenantId)
+      .select("name tenantCode +telegramBot.apiSlots")
+      .lean();
+    if (!tenant) {
+      return { success: false, error: "Salon not found." };
+    }
+
+    const prevMap = new Map(
+      (tenant.telegramBot?.apiSlots || []).map((s) => [s.slotId, s]),
+    );
+
+    const pendingSlots: Array<{
+      slotId: string;
+      provider: (typeof data.slots)[number]["provider"];
+      label: string | null;
+      model: string | null;
+      apiKeyEncrypted: string;
+      keyPreview: string;
+      rawKeyToVerify: string | null;
+      prevStatus: "untested" | "ok" | "rate_limited" | "invalid";
+      prevError: string | null;
+      prevCheckedAt: Date | null;
+    }> = [];
+
+    for (const slot of data.slots) {
+      const prev = prevMap.get(slot.slotId);
+      const rawKey = slot.apiKey.trim();
+      const encryptedKey = rawKey
+        ? encryptSecretToken(rawKey)
+        : prev?.apiKeyEncrypted || null;
+
+      if (!encryptedKey) {
+        return {
+          success: false,
+          error: `Enter an API key for slot "${slot.label || slot.provider}" or remove it.`,
+        };
+      }
+
+      const keyChanged = Boolean(rawKey);
+      pendingSlots.push({
+        slotId: slot.slotId,
+        provider: slot.provider,
+        label: slot.label.trim() || null,
+        model: slot.model.trim() || null,
+        apiKeyEncrypted: encryptedKey,
+        keyPreview: rawKey ? maskAiApiKey(rawKey) : prev?.keyPreview || "Saved Key",
+        rawKeyToVerify: keyChanged ? rawKey : null,
+        prevStatus: prev?.lastStatus || "untested",
+        prevError: prev?.lastError || null,
+        prevCheckedAt: prev?.lastCheckedAt || null,
+      });
+    }
+
+    if (data.aiMode === "client_byok" && pendingSlots.length === 0) {
+      return {
+        success: false,
+        error: "Add at least one API key before enabling Client BYOK mode.",
+      };
+    }
+
+    // Auto-verify newly entered/rotated keys in parallel so status shows immediately after Save
+    const now = new Date();
+    const nextSlots = await Promise.all(
+      pendingSlots.map(async (s) => {
+        if (!s.rawKeyToVerify) {
+          return {
+            slotId: s.slotId,
+            provider: s.provider,
+            label: s.label,
+            model: s.model,
+            apiKeyEncrypted: s.apiKeyEncrypted,
+            keyPreview: s.keyPreview,
+            lastStatus: s.prevStatus,
+            lastError: s.prevError,
+            lastCheckedAt: s.prevCheckedAt,
+          };
+        }
+        const check = await testSingleAiApiKey({
+          provider: s.provider,
+          apiKey: s.rawKeyToVerify,
+          model: s.model,
+        });
+        return {
+          slotId: s.slotId,
+          provider: s.provider,
+          label: s.label,
+          model: s.model,
+          apiKeyEncrypted: s.apiKeyEncrypted,
+          keyPreview: s.keyPreview,
+          lastStatus: check.status,
+          lastError: check.ok ? null : check.message,
+          lastCheckedAt: now,
+        };
+      }),
+    );
+
+    await Tenant.updateOne(
+      { _id: tenant._id },
+      {
+        $set: {
+          "telegramBot.aiMode": data.aiMode,
+          "telegramBot.aiDailyLimit": data.aiDailyLimit ?? null,
+          "telegramBot.apiSlots": nextSlots,
+        },
+      },
+    );
+
+    await resetTelegramAiRateLimitAsync(tenant._id.toString());
+
+    await recordAdminAuditLog({
+      adminId: session.adminId,
+      adminEmail: session.email,
+      action: "update_telegram_ai_config",
+      tenantId: tenant._id.toString(),
+      tenantName: tenant.name,
+      tenantCode: tenant.tenantCode || null,
+      metadata: {
+        aiMode: data.aiMode,
+        aiDailyLimit: data.aiDailyLimit ?? null,
+        slotsCount: nextSlots.length,
+        providers: nextSlots.map((s) => s.provider),
+      },
+    });
+
+    revalidatePath("/hq/salons");
+    revalidatePath("/dashboard");
+    revalidatePath("/academy");
+    return { success: true };
+  } catch (err) {
+    console.error("[saveTenantTelegramAiConfigAction] Error:", err);
+    return { success: false, error: "Failed to save Telegram AI settings." };
+  }
+}
+
+export async function testTenantTelegramAiSlotAction(rawInput: unknown) {
+  try {
+    const session = await getHqSession();
+    if (!session || session.role !== "superadmin") {
+      return { success: false, error: "Unauthorized." };
+    }
+
+    const parsed = hqTestTelegramAiSlotSchema.safeParse(rawInput);
+    if (!parsed.success) {
+      return {
+        success: false,
+        error: parsed.error.issues[0]?.message || "Invalid AI key test payload.",
+      };
+    }
+
+    const data = parsed.data;
+    await connectToDatabase();
+    const tenant = await Tenant.findById(data.tenantId)
+      .select("+telegramBot.apiSlots")
+      .lean();
+    if (!tenant) {
+      return { success: false, error: "Salon not found." };
+    }
+
+    const existingSlot = data.slotId
+      ? (tenant.telegramBot?.apiSlots || []).find((s) => s.slotId === data.slotId)
+      : undefined;
+
+    let apiKey = data.apiKey.trim();
+    if (!apiKey && existingSlot?.apiKeyEncrypted) {
+      apiKey = decryptSecretToken(existingSlot.apiKeyEncrypted);
+    }
+    if (!apiKey) {
+      return { success: false, error: "Enter or save an API key first." };
+    }
+
+    const testRes = await testSingleAiApiKey({
+      provider: data.provider,
+      apiKey,
+      model: data.model.trim() || null,
+    });
+
+    if (existingSlot && !data.apiKey.trim()) {
+      await Tenant.updateOne(
+        { _id: tenant._id, "telegramBot.apiSlots.slotId": existingSlot.slotId },
+        {
+          $set: {
+            "telegramBot.apiSlots.$.lastStatus": testRes.status,
+            "telegramBot.apiSlots.$.lastError": testRes.ok ? null : testRes.message,
+            "telegramBot.apiSlots.$.lastCheckedAt": new Date(),
+          },
+        },
+      ).catch(() => {});
+    }
+
+    return {
+      success: testRes.ok,
+      status: testRes.status,
+      message: testRes.message,
+      error: testRes.ok ? undefined : testRes.message,
+    };
+  } catch (err) {
+    console.error("[testTenantTelegramAiSlotAction] Error:", err);
+    return { success: false, error: "Failed to test API key." };
   }
 }
 

@@ -12,6 +12,7 @@ import { hashTelegramToken } from "@/lib/telegram/bot";
 export interface TelegramLinkStatus {
   configured: boolean;
   entitled: boolean;
+  aiSetupPending: boolean;
   linked: boolean;
   username?: string | null;
   linkedAt?: string | null;
@@ -39,7 +40,9 @@ export async function getTelegramLinkStatusAction(): Promise<{
     await connectToDatabase();
     const [tenant, entitled] = await Promise.all([
       Tenant.findById(authRes.tenantObjectId)
-        .select("telegramBot.chatId telegramBot.username telegramBot.linkedAt")
+        .select(
+          "planType telegramBot.chatId telegramBot.username telegramBot.linkedAt telegramBot.aiMode +telegramBot.apiSlots",
+        )
         .lean(),
       hasTenantFeature(authRes.tenantId, TELEGRAM_BOT_FEATURE_KEY),
     ]);
@@ -48,11 +51,16 @@ export async function getTelegramLinkStatusAction(): Promise<{
       return { success: false, error: "Tenant not found" };
     }
 
+    const hasSlots = (tenant.telegramBot?.apiSlots?.length ?? 0) > 0;
+    const aiSetupPending =
+      entitled && tenant.planType !== "trial" && !hasSlots;
+
     return {
       success: true,
       status: {
         configured,
         entitled,
+        aiSetupPending,
         linked: Boolean(tenant.telegramBot?.chatId),
         username: tenant.telegramBot?.username || null,
         linkedAt: tenant.telegramBot?.linkedAt

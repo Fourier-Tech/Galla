@@ -6,9 +6,15 @@ import {
   getISTBounds,
   getTodayISTWeekday,
 } from "@/lib/ai/tools";
-import { matchFastPreset, sanitizeAssistantText } from "@/lib/ai/owner-assistant";
+import {
+  formatFriendlyAiFailureReply,
+  matchFastPreset,
+  resolveTenantAiExecution,
+  sanitizeAssistantText,
+} from "@/lib/ai/owner-assistant";
 import { isFeatureCompatibleWithModules } from "@/lib/features/feature-compatibility";
 import { TELEGRAM_BOT_FEATURE_KEY } from "@/lib/features/feature-registry";
+import { encryptSecretToken } from "@/lib/security/token-crypto";
 import { buildOwnerTelegramKeyboard, hashTelegramToken } from "@/lib/telegram/bot";
 
 function runChecks() {
@@ -80,6 +86,48 @@ function runChecks() {
   assert.equal(isFeatureCompatibleWithModules(tgFeature, { shop: true, academy: false }), true);
   assert.equal(isFeatureCompatibleWithModules(tgFeature, { shop: false, academy: true }), true);
   assert.equal(isFeatureCompatibleWithModules(tgFeature, { shop: true, academy: true }), true);
+
+  // 8. AI Mode resolution (Trial Pool vs Paid Client BYOK vs Missing BYOK) & friendly messages
+  const trialPoolExec = resolveTenantAiExecution({
+    planType: "trial",
+    telegramBot: { aiMode: "trial_pool", apiSlots: [] },
+  });
+  assert.equal(trialPoolExec.effectiveMode, "trial_pool");
+  assert.equal(trialPoolExec.dailyLimit, 10);
+
+  const paidNoKeysExec = resolveTenantAiExecution({
+    planType: "active",
+    telegramBot: { aiMode: "trial_pool", apiSlots: [] },
+  });
+  assert.equal(paidNoKeysExec.effectiveMode, "missing_byok");
+  assert.equal(paidNoKeysExec.credentials.length, 0);
+
+  const byokEncrypted = encryptSecretToken("gsk_test_secret_12345678");
+  const byokExec = resolveTenantAiExecution({
+    planType: "active",
+    telegramBot: {
+      aiMode: "client_byok",
+      apiSlots: [
+        {
+          slotId: "s1",
+          provider: "groq",
+          apiKeyEncrypted: byokEncrypted,
+          keyPreview: "gsk_••••5678",
+        },
+      ],
+    },
+  });
+  assert.equal(byokExec.effectiveMode, "client_byok");
+  assert.equal(byokExec.dailyLimit, 200);
+  assert.equal(byokExec.credentials.length, 1);
+  assert.equal(byokExec.credentials[0].apiKey, "gsk_test_secret_12345678");
+
+  const msgLimit = formatFriendlyAiFailureReply({
+    reason: "rate_limit",
+    mode: "client_byok",
+    salonName: "Test Salon",
+  });
+  assert.ok(!/\b(429|401|403|TPD|RPM)\b/i.test(msgLimit));
 
   console.log("All Telegram AI self-checks passed.");
 }

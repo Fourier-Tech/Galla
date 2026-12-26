@@ -31,7 +31,9 @@ import {
 import {
   getSalonDetailsAction,
   hardDeleteExpiredTenantAction,
+  saveTenantTelegramAiConfigAction,
   saveTenantWhatsappConfigAction,
+  testTenantTelegramAiSlotAction,
   testTenantWhatsappConfigAction,
   toggleTenantFeatureAction,
   toggleTenantStatusAction,
@@ -39,6 +41,7 @@ import {
   updateTenantAction,
   updateTenantModulesAction,
 } from "@/app/hq/actions";
+import type { TelegramAiMode, TelegramAiProvider, TelegramApiSlotStatus } from "@/lib/db/models/tenant.model";
 import {
   formatFeatureCompatibilityLabel,
   formatWorkspaceScopeLabel,
@@ -127,6 +130,24 @@ interface ClientDetailsPayload {
       academyHolidayTemplateName?: string;
       templateLanguage: string;
       hasToken: boolean;
+    };
+    telegramAiConfig?: {
+      linked: boolean;
+      username: string | null;
+      linkedAt: string | null;
+      aiMode: TelegramAiMode;
+      aiDailyLimit: number | null;
+      apiSlots: Array<{
+        slotId: string;
+        provider: TelegramAiProvider;
+        label: string;
+        model: string;
+        keyPreview: string;
+        hasKey: boolean;
+        lastStatus: TelegramApiSlotStatus;
+        lastError: string;
+        lastCheckedAt: string | null;
+      }>;
     };
     referralRewardCount?: number;
     referredBySalon?: { _id: string; name: string; tenantCode: string } | null;
@@ -247,6 +268,25 @@ export default function ClientWorkspacePage() {
   const [waSaving, setWaSaving] = useState(false);
   const [waTesting, setWaTesting] = useState(false);
 
+  // Telegram AI Pool / Multi-Key BYOK Settings
+  const [tgAiMode, setTgAiMode] = useState<TelegramAiMode>("trial_pool");
+  const [tgDailyLimit, setTgDailyLimit] = useState("");
+  const [tgSlots, setTgSlots] = useState<
+    Array<{
+      slotId: string;
+      provider: TelegramAiProvider;
+      label: string;
+      model: string;
+      apiKey: string;
+      keyPreview: string;
+      hasKey: boolean;
+      lastStatus: TelegramApiSlotStatus;
+      lastError: string;
+    }>
+  >([]);
+  const [tgSaving, setTgSaving] = useState(false);
+  const [tgTestingSlotId, setTgTestingSlotId] = useState<string | null>(null);
+
   // Security & PINs
   const [newPassword, setNewPassword] = useState("");
   const [newOwnerPin, setNewOwnerPin] = useState("");
@@ -337,6 +377,27 @@ export default function ClientWorkspacePage() {
         setWaHasSavedToken(Boolean(wc?.hasToken));
         setWaToken("");
         setWaTestPhone(loaded.salon.phone || "");
+
+        const tgCfg = loaded.salon.telegramAiConfig;
+        setTgAiMode(tgCfg?.aiMode === "client_byok" ? "client_byok" : "trial_pool");
+        setTgDailyLimit(
+          tgCfg?.aiDailyLimit !== null && tgCfg?.aiDailyLimit !== undefined
+            ? String(tgCfg.aiDailyLimit)
+            : "",
+        );
+        setTgSlots(
+          (tgCfg?.apiSlots || []).map((s) => ({
+            slotId: s.slotId,
+            provider: s.provider,
+            label: s.label || "",
+            model: s.model || "",
+            apiKey: "",
+            keyPreview: s.keyPreview || "",
+            hasKey: s.hasKey,
+            lastStatus: s.lastStatus || "untested",
+            lastError: s.lastError || "",
+          })),
+        );
 
         const canonicalKey = loaded.salon.slug || loaded.salon._id;
         if (
@@ -543,6 +604,102 @@ export default function ClientWorkspacePage() {
       }
     } finally {
       setWaTesting(false);
+    }
+  };
+
+  const handleAddTgSlot = () => {
+    if (tgSlots.length >= 4) return;
+    const defaultProvider: TelegramAiProvider =
+      tgSlots.some((s) => s.provider === "groq") ? "gemini" : "groq";
+    setTgSlots((prev) => [
+      ...prev,
+      {
+        slotId: `slot_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        provider: defaultProvider,
+        label: "",
+        model: "",
+        apiKey: "",
+        keyPreview: "",
+        hasKey: false,
+        lastStatus: "untested",
+        lastError: "",
+      },
+    ]);
+  };
+
+  const handleMoveTgSlot = (idx: number, dir: -1 | 1) => {
+    const nextIdx = idx + dir;
+    if (nextIdx < 0 || nextIdx >= tgSlots.length) return;
+    setTgSlots((prev) => {
+      const copy = [...prev];
+      const [item] = copy.splice(idx, 1);
+      copy.splice(nextIdx, 0, item);
+      return copy;
+    });
+  };
+
+  const handleSaveTelegramAiConfig = async () => {
+    if (!details) return;
+    const parsedLimit = tgDailyLimit.trim() ? Number(tgDailyLimit.trim()) : null;
+    if (parsedLimit !== null && (!Number.isInteger(parsedLimit) || parsedLimit < 1 || parsedLimit > 500)) {
+      showToast("Daily limit must be a whole number between 1 and 500.", "error");
+      return;
+    }
+    setTgSaving(true);
+    try {
+      const res = await saveTenantTelegramAiConfigAction({
+        tenantId: details.salon._id,
+        aiMode: tgAiMode,
+        aiDailyLimit: parsedLimit,
+        slots: tgSlots.map((s) => ({
+          slotId: s.slotId,
+          provider: s.provider,
+          label: s.label,
+          model: s.model,
+          apiKey: s.apiKey,
+        })),
+      });
+      if (res.success) {
+        showToast("Telegram AI settings saved.");
+        await loadDetails();
+      } else {
+        showToast(res.error || "Failed to save Telegram AI settings.", "error");
+      }
+    } finally {
+      setTgSaving(false);
+    }
+  };
+
+  const handleTestTgSlot = async (slot: (typeof tgSlots)[number]) => {
+    if (!details) return;
+    setTgTestingSlotId(slot.slotId);
+    try {
+      const res = await testTenantTelegramAiSlotAction({
+        tenantId: details.salon._id,
+        slotId: slot.hasKey ? slot.slotId : "",
+        provider: slot.provider,
+        model: slot.model,
+        apiKey: slot.apiKey,
+      });
+      const nextStatus: TelegramApiSlotStatus =
+        res.status === "ok" || res.status === "rate_limited" ? res.status : "invalid";
+      setTgSlots((prev) =>
+        prev.map((s) =>
+          s.slotId === slot.slotId
+            ? {
+                ...s,
+                lastStatus: nextStatus,
+                lastError: res.success ? "" : res.message || res.error || "Failed",
+              }
+            : s,
+        ),
+      );
+      showToast(
+        res.message || res.error || (res.success ? "API key verified." : "API key test failed."),
+        res.success ? "success" : "error",
+      );
+    } finally {
+      setTgTestingSlotId(null);
     }
   };
 
@@ -1325,8 +1482,9 @@ export default function ClientWorkspacePage() {
             })}
           </div>
 
-          {/* Right: Meta WhatsApp Cloud API (Progressive Disclosure) */}
-          <div className="lg:col-span-6 rounded-[10px] border border-galla-line bg-white p-5 space-y-4">
+          {/* Right: Meta WhatsApp Cloud API + Telegram AI Keys */}
+          <div className="lg:col-span-6 space-y-5">
+          <div className="rounded-[10px] border border-galla-line bg-white p-5 space-y-4">
             <div className="flex items-start justify-between gap-3">
               <div>
                 <div className="flex items-center gap-1.5">
@@ -1552,6 +1710,262 @@ export default function ClientWorkspacePage() {
                 {waSaving ? "Saving..." : "Save WABA"}
               </button>
             </div>
+          </div>
+
+          {/* Telegram Owner AI Pool & Multi-API BYOK Fallback */}
+          <div className="rounded-[10px] border border-galla-line bg-white p-5 space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <div className="flex items-center gap-1.5">
+                  <Send className="h-4 w-4 text-galla-teal" />
+                  <h2 className="text-[14px] font-bold text-galla-ink">
+                    Telegram Owner AI (Pool &amp; Client BYOK Fallback)
+                  </h2>
+                </div>
+                <p className="text-[11.5px] text-galla-ink-soft mt-0.5">
+                  {details.salon.telegramAiConfig?.linked
+                    ? `Linked to ${details.salon.telegramAiConfig.username || "Owner Chat"}`
+                    : "Owner has not linked Telegram in Profile yet."}
+                </p>
+              </div>
+              <span
+                className={`rounded-full px-2 py-0.5 text-[10.5px] font-semibold ${
+                  tgAiMode === "client_byok"
+                    ? "bg-galla-sage-soft text-galla-sage"
+                    : "bg-galla-brass-soft text-galla-brass"
+                }`}
+              >
+                {tgAiMode === "client_byok" ? "Client BYOK" : "Trial Pool"}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <div className="sm:col-span-2">
+                <label className="block text-[11px] font-semibold uppercase text-galla-ink-soft mb-1">
+                  AI Key Source
+                </label>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {[
+                    { id: "trial_pool" as const, label: "Trial Pool (10/d)" },
+                    { id: "client_byok" as const, label: "Client APIs (Up to 4)" },
+                  ].map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setTgAiMode(opt.id)}
+                      className={`rounded-[6px] border px-2.5 py-1.5 text-[11.5px] font-semibold cursor-pointer ${
+                        tgAiMode === opt.id
+                          ? "border-galla-teal bg-galla-teal-soft text-galla-teal"
+                          : "border-galla-line bg-galla-paper text-galla-ink-soft hover:text-galla-ink"
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold uppercase text-galla-ink-soft mb-1">
+                  Daily Cap
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={500}
+                  value={tgDailyLimit}
+                  onChange={(e) => setTgDailyLimit(e.target.value)}
+                  placeholder={tgAiMode === "trial_pool" ? "10" : "200"}
+                  className="w-full rounded-[6px] border border-galla-line bg-galla-paper px-2.5 py-1.5 font-mono text-[12px]"
+                />
+              </div>
+            </div>
+
+            {tgAiMode === "trial_pool" && details.salon.planType !== "trial" && (
+              <p className="rounded-[6px] border border-amber-200 bg-amber-50 px-3 py-2 text-[11.5px] text-amber-800">
+                Paid clients cannot use Galla&apos;s shared trial pool. Switch to <strong>Client BYOK</strong> and add the client&apos;s API key(s) below.
+              </p>
+            )}
+
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between">
+                <span className="text-[11.5px] font-semibold text-galla-ink">
+                  Fallback API Slots ({tgSlots.length}/4)
+                </span>
+                {tgSlots.length < 4 && (
+                  <button
+                    type="button"
+                    onClick={handleAddTgSlot}
+                    className="rounded-[5px] border border-galla-line bg-galla-paper hover:bg-white px-2.5 py-1 text-[11.5px] font-semibold text-galla-teal cursor-pointer"
+                  >
+                    + Add API Key
+                  </button>
+                )}
+              </div>
+
+              {tgSlots.length === 0 ? (
+                <p className="rounded-[6px] border border-dashed border-galla-line bg-galla-paper/50 p-3 text-[11.5px] text-galla-ink-soft">
+                  No client API keys added.{" "}
+                  {tgAiMode === "trial_pool"
+                    ? "Trial shops can test up to 10 AI questions/day using Galla's trial pool, or add a client key above for BYOK."
+                    : "Click '+ Add API Key' to add up to 4 fallback keys."}
+                </p>
+              ) : (
+                <div className="space-y-2.5">
+                  {tgSlots.map((slot, idx) => (
+                    <div
+                      key={slot.slotId}
+                      className="rounded-[8px] border border-galla-line bg-galla-paper/50 p-3 space-y-2"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5">
+                          <span className="rounded bg-white border border-galla-line px-1.5 py-0.5 font-mono text-[10.5px] font-bold text-galla-ink">
+                            #{idx + 1}
+                          </span>
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                              slot.lastStatus === "ok"
+                                ? "bg-emerald-50 text-emerald-700"
+                                : slot.lastStatus === "rate_limited"
+                                  ? "bg-amber-50 text-amber-700"
+                                  : slot.lastStatus === "invalid"
+                                    ? "bg-rose-50 text-rose-700"
+                                    : "bg-white text-galla-ink-soft border border-galla-line"
+                            }`}
+                          >
+                            {slot.lastStatus === "ok"
+                              ? "Verified"
+                              : slot.lastStatus === "rate_limited"
+                                ? "Rate Limited"
+                                : slot.lastStatus === "invalid"
+                                  ? "Invalid Key"
+                                  : "Untested"}
+                          </span>
+                        </div>
+
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            disabled={idx === 0}
+                            onClick={() => handleMoveTgSlot(idx, -1)}
+                            aria-label="Move slot up"
+                            className="rounded border border-galla-line bg-white p-1 text-galla-ink-soft hover:text-galla-ink disabled:opacity-40 cursor-pointer"
+                          >
+                            <ChevronUp className="h-3 w-3" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={idx === tgSlots.length - 1}
+                            onClick={() => handleMoveTgSlot(idx, 1)}
+                            aria-label="Move slot down"
+                            className="rounded border border-galla-line bg-white p-1 text-galla-ink-soft hover:text-galla-ink disabled:opacity-40 cursor-pointer"
+                          >
+                            <ChevronDown className="h-3 w-3" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setTgSlots((prev) =>
+                                prev.filter((s) => s.slotId !== slot.slotId),
+                              )
+                            }
+                            aria-label="Remove API slot"
+                            className="rounded border border-galla-line bg-white p-1 text-galla-brick hover:bg-rose-50 cursor-pointer"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <select
+                          value={slot.provider}
+                          onChange={(e) => {
+                            const nextProvider = e.target.value as TelegramAiProvider;
+                            setTgSlots((prev) =>
+                              prev.map((s) =>
+                                s.slotId === slot.slotId
+                                  ? { ...s, provider: nextProvider, lastStatus: "untested" }
+                                  : s,
+                              ),
+                            );
+                          }}
+                          className="rounded-[6px] border border-galla-line bg-white px-2.5 py-1.5 text-[12px] font-medium"
+                        >
+                          <option value="groq">Groq (Text + Voice)</option>
+                          <option value="gemini">Google Gemini (Text + Voice)</option>
+                          <option value="cerebras">Cerebras (Text)</option>
+                          <option value="mistral">Mistral (Text)</option>
+                          <option value="openrouter">OpenRouter (Text)</option>
+                        </select>
+
+                        <input
+                          type="text"
+                          value={slot.model}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setTgSlots((prev) =>
+                              prev.map((s) =>
+                                s.slotId === slot.slotId ? { ...s, model: val } : s,
+                              ),
+                            );
+                          }}
+                          placeholder="Default model (optional)"
+                          className="rounded-[6px] border border-galla-line bg-white px-2.5 py-1.5 font-mono text-[11.5px]"
+                        />
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="password"
+                          value={slot.apiKey}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setTgSlots((prev) =>
+                              prev.map((s) =>
+                                s.slotId === slot.slotId
+                                  ? { ...s, apiKey: val, lastStatus: "untested" }
+                                  : s,
+                              ),
+                            );
+                          }}
+                          placeholder={
+                            slot.hasKey && slot.keyPreview
+                              ? `Saved (${slot.keyPreview}) — leave blank to keep`
+                              : "Paste client API key..."
+                          }
+                          className="flex-1 rounded-[6px] border border-galla-line bg-white px-2.5 py-1.5 font-mono text-[11.5px]"
+                        />
+                        <button
+                          type="button"
+                          disabled={tgTestingSlotId === slot.slotId}
+                          onClick={() => handleTestTgSlot(slot)}
+                          className="rounded-[6px] border border-galla-line bg-white px-2.5 py-1.5 text-[11.5px] font-semibold text-galla-ink hover:bg-galla-paper cursor-pointer disabled:opacity-50 shrink-0"
+                        >
+                          {tgTestingSlotId === slot.slotId ? "Testing..." : "Test"}
+                        </button>
+                      </div>
+
+                      {slot.lastError && (
+                        <p className="text-[11px] text-rose-700">{slot.lastError}</p>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="flex justify-end pt-1">
+              <button
+                type="button"
+                disabled={tgSaving}
+                onClick={handleSaveTelegramAiConfig}
+                className="inline-flex items-center gap-1.5 rounded-[6px] bg-galla-teal px-3.5 py-1.5 text-[12px] font-semibold text-white hover:bg-galla-teal/90 cursor-pointer disabled:opacity-60"
+              >
+                {tgSaving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                <span>{tgSaving ? "Saving..." : "Save Telegram AI"}</span>
+              </button>
+            </div>
+          </div>
           </div>
         </div>
       )}
