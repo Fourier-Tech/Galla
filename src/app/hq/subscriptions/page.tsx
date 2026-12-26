@@ -15,10 +15,12 @@ import {
   RotateCcw,
   Search,
   Trash2,
+  UploadCloud,
 } from "lucide-react";
 import {
   deletePlanCatalogAction,
   getSubscriptionsHubDataAction,
+  syncCatalogToTargetDbAction,
 } from "@/app/hq/actions";
 import {
   getSignedEventRevenueInr,
@@ -143,9 +145,15 @@ function SubscriptionsHubContent() {
     null,
   );
   const [deletingKey, setDeletingKey] = useState<string | null>(null);
+  const [catalogSyncTarget, setCatalogSyncTarget] = useState<{ label: string } | null>(null);
+  const [syncConfirmOpen, setSyncConfirmOpen] = useState(false);
+  const [syncingTarget, setSyncingTarget] = useState(false);
 
   useUiLayer(Boolean(deleteConfirm), () => setDeleteConfirm(null), {
     disabled: Boolean(deletingKey),
+  });
+  useUiLayer(syncConfirmOpen, () => setSyncConfirmOpen(false), {
+    disabled: syncingTarget,
   });
 
   useEffect(() => {
@@ -186,6 +194,7 @@ function SubscriptionsHubContent() {
         setEvents((res.events || []) as SubEventRow[]);
         setPlans((res.plansCatalog || []) as PlanRow[]);
         setFeatures((res.featuresCatalog || []) as FeatureRow[]);
+        setCatalogSyncTarget(res.catalogSyncTarget ?? null);
       } else {
         showToast(res.error || "Failed to load billing data.", "error");
       }
@@ -268,6 +277,25 @@ function SubscriptionsHubContent() {
     }
   };
 
+  const handleConfirmSyncCatalog = async () => {
+    setSyncingTarget(true);
+    try {
+      const res = await syncCatalogToTargetDbAction();
+      if (res.success) {
+        setSyncConfirmOpen(false);
+        showToast(
+          `Synced ${res.plansSynced ?? plans.length} plans & ${res.featuresSynced ?? features.length} add-ons to ${res.targetDbName || catalogSyncTarget?.label || "Main DB"}.`,
+        );
+      } else {
+        showToast(res.error || "Failed to sync catalog.", "error");
+      }
+    } catch {
+      showToast("Network error syncing catalog.", "error");
+    } finally {
+      setSyncingTarget(false);
+    }
+  };
+
   return (
     <div className="p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto space-y-5">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -290,6 +318,17 @@ function SubscriptionsHubContent() {
           >
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
           </button>
+          {catalogSyncTarget && (activeTab === "plans" || activeTab === "features") && (
+            <button
+              type="button"
+              onClick={() => setSyncConfirmOpen(true)}
+              disabled={loading || syncingTarget}
+              className="inline-flex items-center gap-1.5 rounded-[6px] border border-galla-teal/30 bg-galla-teal-soft hover:bg-galla-teal/15 px-3 py-2 text-[12.5px] font-semibold text-galla-teal cursor-pointer disabled:opacity-50"
+            >
+              <UploadCloud className="h-3.5 w-3.5" />
+              <span>Sync to {catalogSyncTarget.label}</span>
+            </button>
+          )}
           {activeTab === "plans" && (
             <Link
               href="/subscriptions/plans/new"
@@ -751,6 +790,49 @@ function SubscriptionsHubContent() {
                 className="rounded-[6px] bg-galla-brick px-4 py-2 text-[12.5px] font-semibold text-white cursor-pointer disabled:opacity-60"
               >
                 {deletingKey ? "Deleting..." : "Confirm Delete"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {syncConfirmOpen && catalogSyncTarget && (
+        <div
+          onClick={() => !syncingTarget && setSyncConfirmOpen(false)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-galla-ink/50 p-4 backdrop-blur-xs"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-[10px] border border-galla-line bg-white p-6 space-y-4 shadow-xl"
+          >
+            <h2 className="text-[17px] font-bold text-galla-ink">
+              Sync Catalog to &ldquo;{catalogSyncTarget.label}&rdquo;?
+            </h2>
+            <p className="text-[12.5px] text-galla-ink-soft">
+              Copies and updates all <strong>{plans.length} Plan Tiers</strong> and{" "}
+              <strong>{features.length} Add-Ons</strong> (names, prices, modules &amp; bundles) into{" "}
+              <code className="rounded bg-galla-paper px-1 py-0.5 font-mono text-[11.5px]">
+                {catalogSyncTarget.label}
+              </code>
+              . Client accounts, active subscriptions, and payment bills are not touched.
+            </p>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={syncingTarget}
+                onClick={() => setSyncConfirmOpen(false)}
+                className="rounded-[6px] border border-galla-line px-4 py-2 text-[12.5px] cursor-pointer disabled:opacity-60"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={syncingTarget}
+                onClick={handleConfirmSyncCatalog}
+                className="inline-flex items-center gap-1.5 rounded-[6px] bg-galla-teal px-4 py-2 text-[12.5px] font-semibold text-white cursor-pointer disabled:opacity-60"
+              >
+                {syncingTarget && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                <span>{syncingTarget ? "Syncing..." : "Confirm Sync"}</span>
               </button>
             </div>
           </div>

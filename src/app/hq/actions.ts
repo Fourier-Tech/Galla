@@ -37,7 +37,10 @@ import { AdminAuditLog } from "@/lib/db/models/admin-audit-log.model";
 import { ImpersonationNonce } from "@/lib/db/models/impersonation-nonce.model";
 import { PlanCatalog } from "@/lib/db/models/plan-catalog.model";
 import { FeatureCatalog } from "@/lib/db/models/feature-catalog.model";
-import { ensureCatalogSeeded } from "@/lib/features/feature-registry";
+import {
+  CATALOG_SYNC_MIGRATION_ID,
+  ensureCatalogSeeded,
+} from "@/lib/features/feature-registry";
 import {
   formatFeatureCompatibilityLabel,
   isFeatureCompatibleWithModules,
@@ -3202,6 +3205,29 @@ export async function toggleTenantFeatureAction(rawInput: unknown) {
   }
 }
 
+function getCatalogSyncTargetConfig(): {
+  uri: string;
+  dbName?: string;
+  label: string;
+} | null {
+  const uri = process.env.CATALOG_SYNC_TARGET_MONGODB_URI?.trim();
+  if (!uri) return null;
+  const dbOverride = process.env.CATALOG_SYNC_TARGET_DB_NAME?.trim();
+  let parsedDb = dbOverride || "";
+  if (!parsedDb) {
+    try {
+      parsedDb = new URL(uri).pathname.replace(/^\/+/, "").trim();
+    } catch {
+      parsedDb = "";
+    }
+  }
+  return {
+    uri,
+    dbName: dbOverride || undefined,
+    label: parsedDb || "Main DB",
+  };
+}
+
 export async function getSubscriptionsHubDataAction() {
   try {
     const session = await getHqSession();
@@ -3354,6 +3380,13 @@ export async function getSubscriptionsHubDataAction() {
         enabledSalonsCount: activeFeatureCounts.get(f.key) || 0,
       })),
       salonsForQuickSelect: hubSalonsForQuickSelect,
+      catalogSyncTarget:
+        session.role === "superadmin"
+          ? (() => {
+              const target = getCatalogSyncTargetConfig();
+              return target ? { label: target.label } : null;
+            })()
+          : null,
     };
   } catch (err) {
     console.error("[getSubscriptionsHubDataAction] Error:", err);
@@ -3554,6 +3587,151 @@ export async function deletePlanCatalogAction(rawKey: string) {
   } catch (err) {
     console.error("[deletePlanCatalogAction] Error:", err);
     return { success: false, error: "Failed to delete plan." };
+  }
+}
+
+export async function syncCatalogToTargetDbAction() {
+  let targetConn: mongoose.Connection | null = null;
+  try {
+    const session = await getHqSession();
+    if (!session || session.role !== "superadmin") {
+      return { success: false, error: "Unauthorized." };
+    }
+
+    const target = getCatalogSyncTargetConfig();
+    if (!target) {
+      return {
+        success: false,
+        error:
+          "Target database not configured. Set CATALOG_SYNC_TARGET_MONGODB_URI in environment variables.",
+      };
+    }
+
+    await connectToDatabase();
+    await ensureCatalogSeeded();
+
+    const [plans, features] = await Promise.all([
+      PlanCatalog.find().sort({ sortOrder: 1 }).lean(),
+      FeatureCatalog.find().sort({ sortOrder: 1 }).lean(),
+    ]);
+
+    targetConn = await mongoose
+      .createConnection(target.uri, {
+        bufferCommands: false,
+        serverSelectionTimeoutMS: 5000,
+        socketTimeoutMS: 30000,
+        ...(target.dbName ? { dbName: target.dbName } : {}),
+      })
+      .asPromise();
+
+    if (
+      targetConn.name === mongoose.connection.name &&
+      targetConn.host === mongoose.connection.host
+    ) {
+      return {
+        success: false,
+        error: "Sync target points to the same database as the active environment.",
+      };
+    }
+
+    const targetDb = targetConn.db;
+    if (!targetDb) {
+      return { success: false, error: "Unable to open target database handle." };
+    }
+
+    const now = new Date();
+    const featCol = targetDb.collection("featurecatalogs");
+    for (const feat of features) {
+      await featCol.updateOne(
+        { key: feat.key },
+        {
+          $set: {
+            name: feat.name,
+            description: feat.description || "",
+            category: feat.category,
+            accessType: feat.accessType,
+            defaultAddonPriceInr: feat.defaultAddonPriceInr,
+            billingCycle: feat.billingCycle,
+            rolloutStage: feat.rolloutStage,
+            supportedModules: resolveFeatureSupportedModules(feat),
+            sortOrder: feat.sortOrder ?? 0,
+            updatedAt: now,
+          },
+          $setOnInsert: {
+            key: feat.key,
+            createdAt: now,
+          },
+        },
+        { upsert: true },
+      );
+    }
+
+    const planCol = targetDb.collection("plancatalogs");
+    for (const plan of plans) {
+      const existing =
+        (await planCol.findOne({ key: plan.key }, { projection: { _id: 1 } })) ||
+        (await planCol.findOne({ name: plan.name }, { projection: { _id: 1 } }));
+
+      const fields = {
+        name: plan.name,
+        description: plan.description || "",
+        tenantPlanType: plan.tenantPlanType,
+        durationDays: plan.durationDays ?? 365,
+        defaultPriceInr: plan.defaultPriceInr ?? 0,
+        bundledFeatures: plan.bundledFeatures || [],
+        enabledModules: resolveTenantModules({ enabledModules: plan.enabledModules }),
+        sortOrder: plan.sortOrder ?? 99,
+        isActive: Boolean(plan.isActive),
+        updatedAt: now,
+      };
+
+      if (existing) {
+        await planCol.updateOne({ _id: existing._id }, { $set: fields });
+      } else {
+        await planCol.insertOne({
+          key: plan.key,
+          ...fields,
+          createdAt: now,
+        });
+      }
+    }
+
+    await targetDb
+      .collection<{ _id: string; appliedAt: Date }>("_migrations")
+      .updateOne(
+        { _id: CATALOG_SYNC_MIGRATION_ID },
+        { $setOnInsert: { _id: CATALOG_SYNC_MIGRATION_ID, appliedAt: now } },
+        { upsert: true },
+      );
+
+    await recordAdminAuditLog({
+      adminId: session.adminId,
+      adminEmail: session.email,
+      action: "update_catalog",
+      metadata: {
+        type: "sync_to_target_db",
+        targetDb: targetConn.name || target.label,
+        plansCount: plans.length,
+        featuresCount: features.length,
+      },
+    });
+
+    return {
+      success: true,
+      plansSynced: plans.length,
+      featuresSynced: features.length,
+      targetDbName: targetConn.name || target.label,
+    };
+  } catch (err) {
+    console.error("[syncCatalogToTargetDbAction] Error:", err);
+    return {
+      success: false,
+      error: "Failed to sync catalog to target database.",
+    };
+  } finally {
+    if (targetConn) {
+      await targetConn.close().catch(() => {});
+    }
   }
 }
 

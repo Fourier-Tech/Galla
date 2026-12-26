@@ -7,7 +7,7 @@ export const TELEGRAM_BOT_FEATURE_KEY = "telegram_bot";
 export const ACADEMY_STANDALONE_PLAN_KEY = "academy_only";
 export const SHOP_ACADEMY_PLAN_KEY = "shop_academy";
 
-const CATALOG_SYNC_MIGRATION_ID = "catalog_sync_2026_12_26_v1";
+export const CATALOG_SYNC_MIGRATION_ID = "catalog_sync_2026_12_26_v1";
 
 interface CatalogFeatureSpec {
   key: string;
