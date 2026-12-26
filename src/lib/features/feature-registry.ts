@@ -3,6 +3,7 @@ import { FeatureCatalog } from "@/lib/db/models/feature-catalog.model";
 
 export const WHATSAPP_OFFERS_FEATURE_KEY = "whatsapp_offers";
 export const DIGITAL_BILLS_REVIEWS_FEATURE_KEY = "digital_bills_reviews";
+export const TELEGRAM_BOT_FEATURE_KEY = "telegram_bot";
 export const ACADEMY_STANDALONE_PLAN_KEY = "academy_only";
 export const SHOP_ACADEMY_PLAN_KEY = "shop_academy";
 
@@ -158,6 +159,25 @@ export async function ensureCatalogSeeded(): Promise<void> {
               "supportedModules.academy": { $ne: false },
             },
             { $set: { supportedModules: { shop: true, academy: false } } },
+          ).catch(() => {}),
+          FeatureCatalog.updateOne(
+            { key: TELEGRAM_BOT_FEATURE_KEY },
+            {
+              $setOnInsert: {
+                key: TELEGRAM_BOT_FEATURE_KEY,
+                name: "Telegram Owner Assistant",
+                description:
+                  "AI-powered Telegram assistant for Salon & Academy owners: live counter, inventory, advance orders, dues, customers, and voice-note queries.",
+                category: "automation",
+                accessType: "paid_addon",
+                defaultAddonPriceInr: 0,
+                billingCycle: "yearly",
+                rolloutStage: "live",
+                supportedModules: { shop: true, academy: true },
+                sortOrder: 30,
+              },
+            },
+            { upsert: true },
           ).catch(() => {}),
         ]);
         catalogChecked = true;

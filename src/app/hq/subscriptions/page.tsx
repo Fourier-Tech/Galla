@@ -36,6 +36,15 @@ import { useUiLayer } from "@/lib/ui/layer-stack";
 import { HqToast } from "@/components/hq/hq-toast";
 
 type HubTab = "ledger" | "plans" | "features";
+type PlanTierFilter = "all" | "trial" | "base" | "master";
+
+function classifyPlanTier(plan: {
+  tenantPlanType: "trial" | "active";
+  bundledFeatures?: string[] | null;
+}): Exclude<PlanTierFilter, "all"> {
+  if (plan.tenantPlanType === "trial") return "trial";
+  return (plan.bundledFeatures?.length ?? 0) > 0 ? "master" : "base";
+}
 
 interface SubEventRow {
   _id: string;
@@ -123,6 +132,7 @@ function SubscriptionsHubContent() {
   const [searchQuery, setSearchQuery] = useState("");
   const [modeFilter, setModeFilter] = useState("all");
   const [actionFilter, setActionFilter] = useState("all");
+  const [planTierFilter, setPlanTierFilter] = useState<PlanTierFilter>("all");
 
   const [toast, setToast] = useState<{
     message: string;
@@ -227,6 +237,19 @@ function SubscriptionsHubContent() {
       netCollected: grossCollected - totalRefunded,
     };
   }, [filteredEvents]);
+
+  const planCounts = useMemo(() => {
+    const counts = { trial: 0, base: 0, master: 0 };
+    for (const p of plans) {
+      counts[classifyPlanTier(p)] += 1;
+    }
+    return counts;
+  }, [plans]);
+
+  const filteredPlans = useMemo(() => {
+    if (planTierFilter === "all") return plans;
+    return plans.filter((p) => classifyPlanTier(p) === planTierFilter);
+  }, [plans, planTierFilter]);
 
   const handleConfirmDeletePlan = async () => {
     if (!deleteConfirm) return;
@@ -487,100 +510,140 @@ function SubscriptionsHubContent() {
           )}
         </div>
       ) : activeTab === "plans" ? (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {plans.map((plan) => {
-            const isCoreTier = ["trial", "active"].includes(plan.key);
-            return (
-              <div
-                key={plan.key}
-                className="rounded-[10px] border border-galla-line bg-white p-5 flex flex-col justify-between gap-4"
-              >
-                <div className="space-y-2.5">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <h3 className="text-[16px] font-bold text-galla-ink truncate">
-                        {plan.name}
-                      </h3>
-                      <div className="flex items-center gap-1.5 flex-wrap mt-1">
-                        <span
-                          className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase ${
-                            plan.tenantPlanType === "trial"
-                              ? "bg-galla-brass-soft text-galla-brass"
-                              : "bg-galla-sage-soft text-galla-sage"
-                          }`}
-                        >
-                          {plan.tenantPlanType === "trial" ? "Trial" : "Paid"}
+        <div className="space-y-4">
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+            {[
+              { id: "all" as const, label: `All (${plans.length})` },
+              { id: "trial" as const, label: `Trial Plans (${planCounts.trial})` },
+              { id: "base" as const, label: `Base Plans (${planCounts.base})` },
+              { id: "master" as const, label: `Master Plans (${planCounts.master})` },
+            ].map((pill) => {
+              const active = planTierFilter === pill.id;
+              return (
+                <button
+                  key={pill.id}
+                  type="button"
+                  onClick={() => setPlanTierFilter(pill.id)}
+                  className={`px-3 py-1.5 rounded-[6px] text-[12.5px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                    active
+                      ? "bg-galla-ink text-white font-semibold"
+                      : "bg-white text-galla-ink-soft hover:bg-galla-paper border border-galla-line"
+                  }`}
+                >
+                  {pill.label}
+                </button>
+              );
+            })}
+          </div>
+
+          {filteredPlans.length === 0 ? (
+            <div className="rounded-[10px] border border-dashed border-galla-line bg-white p-10 text-center text-[13px] text-galla-ink-soft">
+              No plan tiers match this filter.
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              {filteredPlans.map((plan) => {
+                const isCoreTier = ["trial", "active"].includes(plan.key);
+                const tier = classifyPlanTier(plan);
+                return (
+                  <div
+                    key={plan.key}
+                    className="rounded-[10px] border border-galla-line bg-white p-5 flex flex-col justify-between gap-4"
+                  >
+                    <div className="space-y-2.5">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <h3 className="text-[16px] font-bold text-galla-ink truncate">
+                            {plan.name}
+                          </h3>
+                          <div className="flex items-center gap-1.5 flex-wrap mt-1">
+                            <span
+                              className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase ${
+                                tier === "trial"
+                                  ? "bg-galla-brass-soft text-galla-brass"
+                                  : tier === "master"
+                                    ? "bg-purple-100 text-purple-800"
+                                    : "bg-galla-sage-soft text-galla-sage"
+                              }`}
+                            >
+                              {tier === "trial"
+                                ? "Trial"
+                                : tier === "master"
+                                  ? "Paid · Master"
+                                  : "Paid · Base"}
+                            </span>
+                            <span className="rounded-full bg-galla-teal-soft border border-galla-teal/20 px-2 py-0.5 text-[10px] font-semibold text-galla-teal">
+                              {formatWorkspaceScopeLabel(plan.enabledModules)}
+                            </span>
+                            {!plan.isActive && (
+                              <span className="rounded-full bg-galla-paper border border-galla-line px-2 py-0.5 text-[10px] text-galla-ink-soft">
+                                Hidden
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1">
+                          <Link
+                            href={`/subscriptions/plans/${encodeURIComponent(plan.key)}`}
+                            aria-label={`Edit ${plan.name}`}
+                            className="rounded-[6px] border border-galla-line p-1.5 text-galla-ink-soft hover:text-galla-ink hover:bg-galla-paper"
+                          >
+                            <Edit3 className="h-3.5 w-3.5" />
+                          </Link>
+                          {!isCoreTier && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setDeleteConfirm({ key: plan.key, name: plan.name })
+                              }
+                              aria-label={`Delete ${plan.name}`}
+                              className="rounded-[6px] border border-galla-line p-1.5 text-galla-brick hover:bg-galla-brick-soft cursor-pointer"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      {plan.description && (
+                        <p className="text-[12px] text-galla-ink-soft">{plan.description}</p>
+                      )}
+
+                      <div className="flex items-baseline gap-1 pt-1">
+                        <span className="font-mono text-[22px] font-bold text-galla-ink">
+                          ₹{plan.defaultPriceInr.toLocaleString("en-IN")}
                         </span>
-                        <span className="rounded-full bg-galla-teal-soft border border-galla-teal/20 px-2 py-0.5 text-[10px] font-semibold text-galla-teal">
-                          {formatWorkspaceScopeLabel(plan.enabledModules)}
+                        <span className="text-[12px] text-galla-ink-soft">
+                          / {plan.durationDays || 30} days
                         </span>
-                        {!plan.isActive && (
-                          <span className="rounded-full bg-galla-paper border border-galla-line px-2 py-0.5 text-[10px] text-galla-ink-soft">
-                            Hidden
-                          </span>
-                        )}
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-1">
-                      <Link
-                        href={`/subscriptions/plans/${encodeURIComponent(plan.key)}`}
-                        aria-label={`Edit ${plan.name}`}
-                        className="rounded-[6px] border border-galla-line p-1.5 text-galla-ink-soft hover:text-galla-ink hover:bg-galla-paper"
-                      >
-                        <Edit3 className="h-3.5 w-3.5" />
-                      </Link>
-                      {!isCoreTier && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setDeleteConfirm({ key: plan.key, name: plan.name })
-                          }
-                          aria-label={`Delete ${plan.name}`}
-                          className="rounded-[6px] border border-galla-line p-1.5 text-galla-brick hover:bg-galla-brick-soft cursor-pointer"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
+                    <div className="pt-3 border-t border-galla-line space-y-2">
+                      <p className="text-[11px] font-semibold uppercase tracking-wide text-galla-ink-soft">
+                        Bundled Add-Ons ({plan.bundledFeatures.length})
+                      </p>
+                      {plan.bundledFeatures.length === 0 ? (
+                        <p className="text-[11.5px] text-galla-ink-soft">Base features only</p>
+                      ) : (
+                        <div className="flex flex-wrap gap-1">
+                          {plan.bundledFeatures.map((fk) => (
+                            <span
+                              key={fk}
+                              className="rounded-full bg-galla-teal-soft px-2 py-0.5 text-[11px] font-medium text-galla-teal"
+                            >
+                              {featureNameMap.get(fk) || fk}
+                            </span>
+                          ))}
+                        </div>
                       )}
                     </div>
                   </div>
-
-                  {plan.description && (
-                    <p className="text-[12px] text-galla-ink-soft">{plan.description}</p>
-                  )}
-
-                  <div className="flex items-baseline gap-1 pt-1">
-                    <span className="font-mono text-[22px] font-bold text-galla-ink">
-                      ₹{plan.defaultPriceInr.toLocaleString("en-IN")}
-                    </span>
-                    <span className="text-[12px] text-galla-ink-soft">
-                      / {plan.durationDays || 30} days
-                    </span>
-                  </div>
-                </div>
-
-                <div className="pt-3 border-t border-galla-line space-y-2">
-                  <p className="text-[11px] font-semibold uppercase tracking-wide text-galla-ink-soft">
-                    Bundled Add-Ons ({plan.bundledFeatures.length})
-                  </p>
-                  {plan.bundledFeatures.length === 0 ? (
-                    <p className="text-[11.5px] text-galla-ink-soft">Base features only</p>
-                  ) : (
-                    <div className="flex flex-wrap gap-1">
-                      {plan.bundledFeatures.map((fk) => (
-                        <span
-                          key={fk}
-                          className="rounded-full bg-galla-teal-soft px-2 py-0.5 text-[11px] font-medium text-galla-teal"
-                        >
-                          {featureNameMap.get(fk) || fk}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              </div>
-            );
-          })}
+                );
+              })}
+            </div>
+          )}
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">

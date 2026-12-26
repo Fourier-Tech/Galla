@@ -94,6 +94,11 @@ export function TelegramAssistantCard() {
                 Connected
               </span>
             )}
+            {status && !status.entitled && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 border border-amber-200 px-2 py-0.5 text-[11px] font-medium text-amber-700">
+                Add-on Inactive
+              </span>
+            )}
           </div>
           <p className="text-[12.5px] font-sans text-galla-ink-soft">
             Ask your bot anytime on Telegram for today&apos;s counter, low stock, advance orders, pending dues, or voice-note queries.
@@ -126,8 +131,8 @@ export function TelegramAssistantCard() {
           <button
             type="button"
             onClick={handleConnect}
-            disabled={busy || status?.configured === false}
-            className="inline-flex items-center gap-1.5 rounded-[5px] bg-galla-teal px-4 py-2 text-[13px] font-medium text-white hover:opacity-95 cursor-pointer disabled:opacity-50"
+            disabled={busy || status?.configured === false || status?.entitled === false}
+            className="inline-flex items-center gap-1.5 rounded-[5px] bg-galla-teal px-4 py-2 text-[13px] font-medium text-white hover:opacity-95 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
           >
             {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
             <span>Connect Telegram</span>
@@ -138,6 +143,14 @@ export function TelegramAssistantCard() {
       {status?.configured === false && !loading && (
         <p className="text-[12px] text-amber-700 bg-amber-50 border border-amber-200 rounded-[5px] px-3 py-2">
           Server env vars missing: set TELEGRAM_BOT_TOKEN, TELEGRAM_BOT_USERNAME, and TELEGRAM_WEBHOOK_SECRET.
+        </p>
+      )}
+
+      {status && !status.entitled && !loading && (
+        <p className="text-[12px] text-amber-800 bg-amber-50 border border-amber-200 rounded-[5px] px-3 py-2">
+          {status.linked
+            ? "Your Telegram Owner Assistant add-on is currently inactive or expired. Enable or renew the add-on to resume bot replies."
+            : "Telegram Owner Assistant is a paid add-on and is not active on your current plan. Contact Galla Support to enable it."}
         </p>
       )}
 

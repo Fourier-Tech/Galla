@@ -2,6 +2,8 @@ import crypto from "node:crypto";
 import { NextResponse, type NextRequest } from "next/server";
 import { connectToDatabase } from "@/lib/db/mongodb";
 import Tenant from "@/lib/db/models/tenant.model";
+import { hasTenantFeature } from "@/lib/features/feature-gate";
+import { TELEGRAM_BOT_FEATURE_KEY } from "@/lib/features/feature-registry";
 import { transcribeVoiceWithGroq } from "@/lib/ai/client";
 import { answerOwnerQuestion } from "@/lib/ai/owner-assistant";
 import {
@@ -36,6 +38,10 @@ function formatTelegramDisplayName(from?: {
   if (fullName) return fullName;
   if (handle) return handle;
   return "Telegram Owner";
+}
+
+function formatAddonInactiveMessage(tenantName: string): string {
+  return `The *Telegram Owner Assistant* add-on is currently inactive for *${tenantName}*. Please enable or renew it in Galla HQ or contact Galla Support.`;
 }
 
 function isValidWebhookSecret(provided: string | null): boolean {
@@ -77,11 +83,20 @@ export async function POST(request: NextRequest) {
           .select("name enabledModules")
           .lean();
         if (existing) {
-          await sendTelegramMessage(
-            chatId,
-            `Connected to *${existing.name}*.\nAsk me anything about today's counter, low stock, advance orders, or dues.`,
-            buildOwnerTelegramKeyboard(existing.enabledModules),
-          );
+          const entitled = await hasTenantFeature(existing._id.toString(), TELEGRAM_BOT_FEATURE_KEY);
+          if (!entitled) {
+            await sendTelegramMessage(
+              chatId,
+              formatAddonInactiveMessage(existing.name),
+              { remove_keyboard: true },
+            );
+          } else {
+            await sendTelegramMessage(
+              chatId,
+              `Connected to *${existing.name}*.\nAsk me anything about today's counter, low stock, advance orders, or dues.`,
+              buildOwnerTelegramKeyboard(existing.enabledModules),
+            );
+          }
         } else {
           await sendTelegramMessage(
             chatId,
@@ -105,6 +120,15 @@ export async function POST(request: NextRequest) {
           chatId,
           "This connect link expired or was already used. Please generate a fresh link from *Galla Owner Profile -> Connect Telegram*.",
         );
+        return NextResponse.json({ ok: true });
+      }
+
+      const entitled = await hasTenantFeature(
+        matchedTenant._id.toString(),
+        TELEGRAM_BOT_FEATURE_KEY,
+      );
+      if (!entitled) {
+        await sendTelegramMessage(chatId, formatAddonInactiveMessage(matchedTenant.name));
         return NextResponse.json({ ok: true });
       }
 
@@ -181,6 +205,16 @@ export async function POST(request: NextRequest) {
       await sendTelegramMessage(
         chatId,
         `Disconnected from *${tenant.name}*. You can reconnect anytime from Galla Owner Profile.`,
+        { remove_keyboard: true },
+      );
+      return NextResponse.json({ ok: true });
+    }
+
+    const entitled = await hasTenantFeature(tenant._id.toString(), TELEGRAM_BOT_FEATURE_KEY);
+    if (!entitled) {
+      await sendTelegramMessage(
+        chatId,
+        formatAddonInactiveMessage(tenant.name),
         { remove_keyboard: true },
       );
       return NextResponse.json({ ok: true });

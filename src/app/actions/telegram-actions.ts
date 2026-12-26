@@ -5,10 +5,13 @@ import { revalidatePath } from "next/cache";
 import { requireRoleSession } from "@/lib/auth/role-session";
 import { connectToDatabase } from "@/lib/db/mongodb";
 import Tenant from "@/lib/db/models/tenant.model";
+import { hasTenantFeature } from "@/lib/features/feature-gate";
+import { TELEGRAM_BOT_FEATURE_KEY } from "@/lib/features/feature-registry";
 import { hashTelegramToken } from "@/lib/telegram/bot";
 
 export interface TelegramLinkStatus {
   configured: boolean;
+  entitled: boolean;
   linked: boolean;
   username?: string | null;
   linkedAt?: string | null;
@@ -34,9 +37,12 @@ export async function getTelegramLinkStatusAction(): Promise<{
     );
 
     await connectToDatabase();
-    const tenant = await Tenant.findById(authRes.tenantObjectId)
-      .select("telegramBot.chatId telegramBot.username telegramBot.linkedAt")
-      .lean();
+    const [tenant, entitled] = await Promise.all([
+      Tenant.findById(authRes.tenantObjectId)
+        .select("telegramBot.chatId telegramBot.username telegramBot.linkedAt")
+        .lean(),
+      hasTenantFeature(authRes.tenantId, TELEGRAM_BOT_FEATURE_KEY),
+    ]);
 
     if (!tenant) {
       return { success: false, error: "Tenant not found" };
@@ -46,6 +52,7 @@ export async function getTelegramLinkStatusAction(): Promise<{
       success: true,
       status: {
         configured,
+        entitled,
         linked: Boolean(tenant.telegramBot?.chatId),
         username: tenant.telegramBot?.username || null,
         linkedAt: tenant.telegramBot?.linkedAt
@@ -70,6 +77,14 @@ export async function createTelegramLinkAction(): Promise<{
     const authRes = await requireRoleSession({ allowedRoles: ["owner", "admin"] });
     if (!authRes.ok) {
       return { success: false, error: authRes.error };
+    }
+
+    const entitled = await hasTenantFeature(authRes.tenantId, TELEGRAM_BOT_FEATURE_KEY);
+    if (!entitled) {
+      return {
+        success: false,
+        error: "Telegram Owner Assistant add-on is not active on this plan.",
+      };
     }
 
     const botUsername = process.env.TELEGRAM_BOT_USERNAME?.trim().replace(/^@/, "");

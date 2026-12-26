@@ -7,6 +7,8 @@ import {
   getTodayISTWeekday,
 } from "@/lib/ai/tools";
 import { matchFastPreset, sanitizeAssistantText } from "@/lib/ai/owner-assistant";
+import { isFeatureCompatibleWithModules } from "@/lib/features/feature-compatibility";
+import { TELEGRAM_BOT_FEATURE_KEY } from "@/lib/features/feature-registry";
 import { buildOwnerTelegramKeyboard, hashTelegramToken } from "@/lib/telegram/bot";
 
 function runChecks() {
@@ -68,6 +70,16 @@ function runChecks() {
   const kbBoth = buildOwnerTelegramKeyboard({ shop: true, academy: true });
   assert.equal(kbBoth.keyboard.length, 3);
   assert.equal(kbBoth.keyboard[2][0].text, "🎓 Academy");
+
+  // 7. Add-on key & module compatibility across Shop, Academy, and Shop+Academy
+  assert.equal(TELEGRAM_BOT_FEATURE_KEY, "telegram_bot");
+  const tgFeature = {
+    key: TELEGRAM_BOT_FEATURE_KEY,
+    supportedModules: { shop: true, academy: true },
+  };
+  assert.equal(isFeatureCompatibleWithModules(tgFeature, { shop: true, academy: false }), true);
+  assert.equal(isFeatureCompatibleWithModules(tgFeature, { shop: false, academy: true }), true);
+  assert.equal(isFeatureCompatibleWithModules(tgFeature, { shop: true, academy: true }), true);
 
   console.log("All Telegram AI self-checks passed.");
 }
