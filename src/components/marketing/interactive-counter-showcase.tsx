@@ -2,18 +2,18 @@
 
 import React, { useState } from "react";
 import {
-  CalendarClock,
   ChevronDown,
+  GraduationCap,
   Lock,
-  MessageSquareText,
   PackageCheck,
   ReceiptIndianRupee,
+  Send,
   ShieldCheck,
   Sparkles,
   Unlock,
 } from "lucide-react";
 
-type ShowcaseTab = "counter" | "inventory" | "alerts";
+type ShowcaseTab = "counter" | "academy" | "inventory" | "telegram";
 
 export function InteractiveCounterShowcase() {
   const [tab, setTab] = useState<ShowcaseTab>("counter");
@@ -57,8 +57,9 @@ export function InteractiveCounterShowcase() {
         <div className="inline-flex items-center p-1 rounded-[8px] bg-galla-surface border border-galla-line gap-1">
           {[
             { id: "counter" as const, label: "Counter", icon: ReceiptIndianRupee },
-            { id: "inventory" as const, label: "Split Stock", icon: PackageCheck },
-            { id: "alerts" as const, label: "Reminders", icon: MessageSquareText },
+            { id: "academy" as const, label: "Academy", icon: GraduationCap },
+            { id: "inventory" as const, label: "Stock", icon: PackageCheck },
+            { id: "telegram" as const, label: "Telegram AI", icon: Send },
           ].map((item) => {
             const Icon = item.icon;
             const active = tab === item.id;
@@ -156,6 +157,47 @@ export function InteractiveCounterShowcase() {
           </div>
         )}
 
+        {tab === "academy" && (
+          <div key="academy" className="galla-panel-enter space-y-3.5">
+            <div className="rounded-[10px] border border-galla-line p-4 space-y-3 bg-galla-surface">
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-galla-teal">
+                  <GraduationCap className="h-3.5 w-3.5" />
+                  <span>Galla Academy · Active Batch</span>
+                </span>
+                <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-galla-sage-soft text-galla-sage">
+                  18 Students
+                </span>
+              </div>
+
+              <div>
+                <div className="text-[16px] font-bold text-galla-ink">
+                  Pro Bridal &amp; Hair Course
+                </div>
+                <div className="text-[12px] text-galla-ink-soft mt-0.5">
+                  Daily schedule: 10:30 AM Theory · 02:00 PM Live Practice
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5 pt-2 border-t border-galla-line/70 text-[12px]">
+                <div className="rounded-[8px] bg-galla-paper/60 border border-galla-line px-3 py-2">
+                  <span className="text-galla-ink-soft block">Fees Collected</span>
+                  <span className="font-bold text-galla-sage tabular-nums">₹1,62,000</span>
+                </div>
+                <div className="rounded-[8px] bg-galla-paper/60 border border-galla-line px-3 py-2">
+                  <span className="text-galla-ink-soft block">Pending Installments</span>
+                  <span className="font-bold text-galla-brass tabular-nums">₹18,000</span>
+                </div>
+              </div>
+            </div>
+
+            <div className="rounded-[8px] border border-galla-line bg-galla-paper/50 px-3.5 py-2.5 flex items-center justify-between text-[12px]">
+              <span className="text-galla-ink-soft">Shop + Academy Quick Switch</span>
+              <span className="font-semibold text-galla-teal">Separate P&amp;L &amp; Dues</span>
+            </div>
+          </div>
+        )}
+
         {tab === "inventory" && (
           <div key="inventory" className="galla-panel-enter space-y-4">
             <div className="flex items-center justify-between gap-3">
@@ -216,29 +258,38 @@ export function InteractiveCounterShowcase() {
           </div>
         )}
 
-        {tab === "alerts" && (
-          <div key="alerts" className="galla-panel-enter space-y-3.5">
-            <div className="rounded-[10px] border border-galla-teal/25 bg-galla-teal-soft/50 p-4 space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-galla-teal">
-                  <CalendarClock className="h-3.5 w-3.5" />
-                  <span>Scheduled Today · 11:30 AM</span>
-                </span>
-                <span className="text-[12px] font-semibold text-galla-ink tabular-nums">
-                  Due ₹850
-                </span>
+        {tab === "telegram" && (
+          <div key="telegram" className="galla-panel-enter space-y-3">
+            <div className="flex justify-end">
+              <div className="rounded-[10px] rounded-tr-xs bg-galla-teal text-white px-3.5 py-2 text-[12.5px] font-medium max-w-[85%]">
+                &ldquo;Aaj ka galla aur overdue booking dikhao&rdquo;
               </div>
-              <div className="text-[14px] font-semibold text-galla-ink">
-                Pre-filled WhatsApp Reminder
+            </div>
+
+            <div className="rounded-[10px] rounded-tl-xs border border-galla-line bg-galla-paper/70 p-3.5 space-y-1.5 text-[12px]">
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 font-semibold text-galla-ink">
+                  <Send className="h-3.5 w-3.5 text-galla-teal" />
+                  <span>Galla Owner Assistant</span>
+                </span>
+                <span className="text-[11px] font-medium text-galla-sage">Read-Only</span>
               </div>
-              <p className="text-[12px] leading-relaxed text-galla-ink-soft bg-galla-surface border border-galla-line rounded-[8px] p-3">
-                &ldquo;Hello Riya, friendly reminder for your appointment today at 11:30 AM. Pending balance ₹850 can be settled at the counter.&rdquo;
+              <p className="text-galla-ink-soft leading-relaxed">
+                <strong className="text-galla-ink">Today&apos;s Counter:</strong> ₹14,850 (Cash ₹5,200 · UPI ₹9,650)
+                <br />
+                <strong className="text-galla-ink">Overdue Booking:</strong> 1 pending (₹800 balance due)
               </p>
             </div>
 
-            <div className="rounded-[8px] border border-galla-line bg-galla-paper/50 px-3.5 py-2.5 flex items-center justify-between text-[12px]">
-              <span className="text-galla-ink-soft">Supplier Deliveries &amp; Dealer Dues</span>
-              <span className="font-semibold text-galla-teal">Synced Automatically</span>
+            <div className="flex flex-wrap gap-1.5 text-[11px] text-galla-ink-soft">
+              {["Today's Counter", "Low Stock", "Pending Dues", "Academy", "Voice Notes"].map((chip) => (
+                <span
+                  key={chip}
+                  className="rounded-full border border-galla-line bg-galla-surface px-2.5 py-0.5 font-medium"
+                >
+                  {chip}
+                </span>
+              ))}
             </div>
           </div>
         )}

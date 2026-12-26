@@ -1,19 +1,18 @@
 import Link from "next/link";
 import {
   ArrowRight,
-  BookOpen,
-  CalendarClock,
   Check,
+  GraduationCap,
   HelpCircle,
   Layers,
   MessageSquareText,
-  PackageCheck,
   ReceiptIndianRupee,
+  Send,
   ShieldCheck,
   SlidersHorizontal,
   Smartphone,
   Sparkles,
-  Truck,
+  Store,
 } from "lucide-react";
 import { ContactModalButton } from "@/components/marketing/contact-modal-button";
 import {
@@ -28,51 +27,71 @@ import {
   buildFaqJsonLd,
   buildSoftwareAppJsonLd,
   ORGANIZATION_JSONLD,
-  SALON_GUIDES,
-  SOLUTION_LINKS,
   WEBSITE_JSONLD,
 } from "@/lib/seo/marketing-data";
 
 const MARQUEE_ITEMS = [
-  "Counter Billing",
-  "Digital Client Bills",
-  "Advance Deposits",
-  "Customer Khata",
-  "Sealed vs In-Use Stock",
-  "GST Purchase Bills",
-  "WhatsApp Alerts & Reviews",
-  "Dual-PIN Privacy",
-  "Refund & Replacement Ledger",
+  "Counter Billing (Cash · UPI · Card)",
+  "Advance Bookings & Customer Dues",
+  "Retail vs In-Use Stock",
+  "Galla Academy & Batches",
+  "Telegram AI Owner Bot",
+  "Digital Client Bills & Reviews",
+  "WhatsApp Offer Broadcasts",
+  "Dual-PIN Owner Privacy",
 ];
 
-const SECONDARY_CAPABILITIES = [
+const CORE_WORKSPACES = [
+  {
+    icon: Store,
+    badge: "Workspace 01",
+    title: "Salon Shop",
+    subtitle: "Everything your reception desk & owner need daily.",
+    points: [
+      "Fast billing for services, retail products & packages (Cash, UPI, Card splits)",
+      "Advance bookings, overdue alerts & customer khata dues",
+      "Separate retail boxes from in-use salon stock + supplier GST bills",
+      "Dual-PIN privacy: staff bill freely while profits stay locked for the owner",
+    ],
+  },
+  {
+    icon: GraduationCap,
+    badge: "Workspace 02",
+    title: "Galla Academy",
+    subtitle: "Use Academy on its own, or alongside your Salon Shop.",
+    points: [
+      "Create courses, batches & daily class schedules cleanly",
+      "Manage student admissions across multiple batches",
+      "Track fee installments, collected totals & pending student dues",
+      "Separate tutors, academy expenses & batch P&L with 1-click Shop switch",
+    ],
+  },
+];
+
+const ADDONS = [
   {
     num: "01",
-    icon: MessageSquareText,
-    title: "WhatsApp, Digital Bills & Reviews",
+    badge: "New Feature",
+    icon: Send,
+    title: "Telegram Owner AI Bot",
     summary:
-      "One-tap booking & pickup alerts, shareable digital receipts with completed-order Google review links, plus optional WABA offer broadcasts.",
+      "Ask questions by text or voice note anytime on Telegram—get instant live numbers for today's counter, low stock, advance bookings, dues & academy. Strictly read-only.",
   },
   {
     num: "02",
-    icon: Truck,
-    title: "Supplier Bills & Replacements",
+    badge: "Marketing",
+    icon: MessageSquareText,
+    title: "WhatsApp Broadcasts",
     summary:
-      "Track wholesale POs with CGST/SGST/IGST, dealer credit balances, and defective stock replacement settlements.",
+      "Send festival greetings, posters & promotional offers to Favourites or Top Spenders using your own WhatsApp Business Account, plus 1-tap client reminders.",
   },
   {
     num: "03",
-    icon: ShieldCheck,
-    title: "Dual-PIN Access",
+    badge: "Customer Experience",
+    icon: ReceiptIndianRupee,
+    title: "Digital Bills & Google Reviews",
     summary:
-      "Staff run billing smoothly while margins and historical owner analytics stay behind a 6-digit Owner PIN.",
-  },
-  {
-    num: "04",
-    icon: Smartphone,
-    title: "Any Screen Size + PWA",
-    summary:
-      "Crafted views for phone, tablet, and counter desktop with instant home-screen app support.",
+      "Share clean digital receipts on WhatsApp for advances and completed orders—alongside a direct Google Review link to grow 5-star reviews.",
   },
 ];
 
@@ -80,66 +99,56 @@ const WORKFLOW_STEPS = [
   {
     step: "01",
     icon: SlidersHorizontal,
-    title: "Try Before Onboarding",
+    title: "Choose Your Setup",
     summary:
-      "Test services, combo packages, retail stock & PINs inside a guided trial workspace built for your shop.",
+      "Start with a guided trial for Salon Shop only, Academy only, or both together.",
   },
   {
     step: "02",
     icon: ReceiptIndianRupee,
-    title: "Run the Counter",
+    title: "Run Daily Operations",
     summary:
-      "Split Cash/UPI/Card bills, advance deposits, digital client receipts & one-tap WhatsApp nudges.",
+      "Manage counter bills, stock & student batches cleanly on phone, tablet, or desktop.",
   },
   {
     step: "03",
-    icon: MessageSquareText,
-    title: "Close With Clarity",
+    icon: Send,
+    title: "Stay Updated Anywhere",
     summary:
-      "Accurate daily cash tally, backbar product cost, dealer dues & repeat client insights.",
+      "Check closed accounts behind your Owner PIN or ask your Telegram Bot on the go.",
   },
 ];
 
 const FAQS = [
   {
-    question: "Why choose Galla as your salon management software?",
+    question: "Can we use Salon Shop only, Academy only, or both together?",
     answer:
-      "Built as the best salon management software workflow for busy Indian beauty parlours and unisex salons, Galla by FourierTech handles counter billing, advance bookings, customer khata dues, sealed vs. in-use inventory, digital client receipts, supplier GST bills, WhatsApp alerts, and Dual-PIN owner analytics in one place.",
+      "Yes. Galla offers Salon Shop, Galla Academy, or a combined Shop + Academy workspace with a single login and 1-click switch—so you only pay for what you use.",
   },
   {
-    question: "Can we test Galla on a trial before full onboarding?",
+    question: "How does the Telegram Owner AI Bot work?",
     answer:
-      "Yes. Request a guided walkthrough via Book Free Trial or email galla.contact@fouriertech.in. We provision an isolated trial workspace so you and your staff can test real counter bills before full onboarding.",
+      "Owners link their private Telegram account in 10 seconds from Galla Profile. You can send text or voice notes anytime for today's counter, stock, advance orders, customer dues, or academy batches. It is strictly read-only and never adds, edits, or deletes data.",
   },
   {
     question: "Can staff run billing without seeing owner profits?",
     answer:
-      "Yes. Dual-PIN access lets staff create bills, track customers, and manage stock while historical analytics, margins, and salon settings remain locked behind your 6-digit Owner PIN.",
+      "Yes. Staff can handle daily billing, bookings, stock, and customers smoothly while profit margins, historical analytics, and settings remain locked behind your 6-digit Owner PIN.",
   },
   {
-    question: "How does split retail and backbar stock work?",
+    question: "How does split retail and in-use stock work?",
     answer:
-      "Galla separates sealed retail units (for walk-in sales) from opened in-use backbar units consumed during salon treatments, automatically logging internal usage expenses at purchase cost.",
+      "Galla keeps sealed retail products (for customer sales) separate from opened bottles used inside treatments, preventing stock mix-ups and tracking real product costs.",
   },
   {
-    question: "Does Galla generate digital customer bills and Google review links?",
+    question: "How do Digital Client Bills, Google Reviews & WhatsApp Broadcasts work?",
     answer:
-      "Yes. Salons enabled with the Digital Bills & Reviews add-on can generate tokenized digital receipts for advances or completed orders and send WhatsApp review invites linked straight to Google Maps.",
+      "These optional add-ons let you share tokenized digital bill links on WhatsApp, collect Google reviews automatically after completed orders, and send festival or offer campaigns via your own WhatsApp Business Account.",
   },
   {
-    question: "How do WhatsApp reminders and Offer Broadcasts work?",
+    question: "Can we test Galla on a free trial before paying?",
     answer:
-      "Daily booking reminders, out-of-stock pickup reschedules, and due alerts open prewritten WhatsApp chats in one tap at zero extra API fee. Owner-only promotional broadcasts connect optionally via your salon's own Meta WhatsApp Business Account.",
-  },
-  {
-    question: "Does Galla track supplier GST purchase bills and expenses?",
-    answer:
-      "Yes. Record dealer stock-in invoices with CGST, SGST, or IGST breakdowns, manage supplier credit and pending bills, settle defective replacements, and track salon expenses alongside product margins.",
-  },
-  {
-    question: "Does Galla work on mobile phones and tablets?",
-    answer:
-      "Yes. Galla adapts cleanly to Android phones, iPhones, iPads, Macs, and Windows PCs with dedicated touch card layouts and PWA home-screen installation.",
+      "Yes. Book a free trial via the button above or email galla.contact@fouriertech.in and we will set up a trial workspace tailored to your salon or academy.",
   },
 ];
 
@@ -161,34 +170,34 @@ export function LandingPage() {
       <MarketingHeader activeHref="/" />
 
       <main id="top" className="flex-1">
-        {/* Breathable Editorial Hero */}
+        {/* Clean Editorial Hero */}
         <section className="relative overflow-hidden">
           <div
             aria-hidden="true"
             className="pointer-events-none absolute -top-28 right-[-8%] h-[300px] w-[300px] sm:h-[380px] sm:w-[380px] rounded-full bg-galla-teal/7 blur-3xl"
           />
 
-          <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-8 pb-10 sm:pt-16 sm:pb-20 lg:pt-20 lg:pb-24 grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-center">
+          <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-8 pb-10 sm:pt-14 sm:pb-16 lg:pt-20 lg:pb-20 grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-center">
             <div className="lg:col-span-6 space-y-4 sm:space-y-6">
               <div className="inline-flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3 py-1 rounded-full bg-galla-surface border border-galla-line text-galla-ink-soft text-[11px] sm:text-[12px] font-semibold shadow-2xs">
                 <Sparkles className="h-3 w-3 sm:h-3.5 sm:w-3.5 text-galla-teal" />
-                <span>Salon Operating System</span>
+                <span>Salon Shop · Academy · Telegram AI</span>
               </div>
 
-              <h1 className="text-[30px] sm:text-[48px] lg:text-[52px] font-bold tracking-[-0.03em] leading-[1.08] text-galla-ink">
-                Calm, complete control for your{" "}
+              <h1 className="text-[30px] sm:text-[46px] lg:text-[50px] font-bold tracking-[-0.03em] leading-[1.08] text-galla-ink">
+                Simple, complete software for your{" "}
                 <span className="font-display italic font-normal text-galla-teal">
-                  salon counter.
+                  salon &amp; academy.
                 </span>
               </h1>
 
-              <p className="text-[15px] sm:text-[18px] leading-relaxed text-galla-ink-soft max-w-md">
-                Salon &amp; beauty parlour management software for counter billing, advance bookings, customer khata dues, and split inventory.
+              <p className="text-[15px] sm:text-[17px] leading-relaxed text-galla-ink-soft max-w-md">
+                Manage counter billing, stock, academy batches, WhatsApp outreach, and instant Telegram AI reports—without any clutter.
               </p>
 
               <div className="flex flex-wrap items-center gap-2.5 sm:gap-3 pt-1">
                 <ContactModalButton
-                  subject="Start Free Trial Before Onboarding — Galla Salon Software"
+                  subject="Start Free Trial — Galla Salon & Academy Software"
                   className="group inline-flex items-center gap-2 bg-galla-teal hover:opacity-95 text-white text-[13px] sm:text-[14px] font-semibold px-5 py-2.5 sm:px-6 sm:py-3 rounded-full shadow-sm transition-all"
                 >
                   <span>Start Free Trial</span>
@@ -198,11 +207,11 @@ export function LandingPage() {
                   href="/free-trial"
                   className="inline-flex items-center gap-2 bg-galla-surface hover:bg-galla-paper border border-galla-line text-galla-ink text-[13px] sm:text-[14px] font-semibold px-4 py-2.5 sm:px-5 sm:py-3 rounded-full shadow-2xs transition-colors"
                 >
-                  <span>Try Before Onboarding</span>
+                  <span>How Trial Works</span>
                 </Link>
               </div>
 
-              <div className="pt-3 sm:pt-4 border-t border-galla-line/80 flex flex-wrap items-center gap-x-4 sm:gap-x-6 gap-y-1.5 text-[12px] sm:text-[14px] text-galla-ink-soft">
+              <div className="pt-3 sm:pt-4 border-t border-galla-line/80 flex flex-wrap items-center gap-x-4 sm:gap-x-6 gap-y-1.5 text-[12px] sm:text-[13.5px] text-galla-ink-soft">
                 <span className="inline-flex items-center gap-1.5">
                   <Smartphone className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-galla-sage" />
                   <span>Phone · Tablet · Desktop</span>
@@ -210,6 +219,10 @@ export function LandingPage() {
                 <span className="inline-flex items-center gap-1.5">
                   <ShieldCheck className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-galla-sage" />
                   <span>Dual-PIN Privacy</span>
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <Send className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-galla-sage" />
+                  <span>Telegram Owner AI</span>
                 </span>
               </div>
             </div>
@@ -236,200 +249,141 @@ export function LandingPage() {
           </div>
         </div>
 
-        {/* Focused Editorial Bento */}
-        <section id="features" className="scroll-mt-14 sm:scroll-mt-16 py-10 sm:py-20 lg:py-24">
-          <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6 sm:space-y-12">
-            <div className="flex flex-col md:flex-row md:items-end justify-between gap-2 sm:gap-4">
-              <div className="max-w-xl space-y-1 sm:space-y-2">
-                <span className="inline-flex items-center gap-1.5 text-[11px] sm:text-[12px] font-semibold uppercase tracking-wider text-galla-teal">
-                  <Sparkles className="h-3.5 w-3.5" />
-                  <span>Capabilities</span>
-                </span>
-                <h2 className="text-[22px] sm:text-[30px] font-bold tracking-tight text-galla-ink">
-                  Built around real parlour habits
-                </h2>
-              </div>
-              <p className="text-[13px] sm:text-[14px] text-galla-ink-soft max-w-xs">
-                Clutter-free tools that match how reception and owners work every day.
+        {/* Section 1: Core Workspaces (Salon + Academy) */}
+        <section id="features" className="scroll-mt-14 sm:scroll-mt-16 py-10 sm:py-16 lg:py-20">
+          <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6 sm:space-y-10">
+            <div className="max-w-xl space-y-1.5">
+              <span className="inline-flex items-center gap-1.5 text-[11px] sm:text-[12px] font-semibold uppercase tracking-wider text-galla-teal">
+                <Sparkles className="h-3.5 w-3.5" />
+                <span>What Galla Provides</span>
+              </span>
+              <h2 className="text-[22px] sm:text-[30px] font-bold tracking-tight text-galla-ink">
+                Two dedicated workspaces, one simple app
+              </h2>
+              <p className="text-[13.5px] sm:text-[15px] text-galla-ink-soft">
+                Choose Salon Shop only, Galla Academy only, or run both together seamlessly.
               </p>
             </div>
 
-            {/* Row 1: Two Visual Spotlights */}
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5">
-              <article className="lg:col-span-7 bg-galla-surface border border-galla-line rounded-[12px] sm:rounded-[14px] p-4 sm:p-8 flex flex-col justify-between gap-4 sm:gap-6 hover:border-galla-teal/35 transition-colors shadow-2xs">
-                <div className="space-y-1.5 sm:space-y-2 max-w-md">
-                  <div className="inline-flex items-center gap-1.5 sm:gap-2 text-[11px] sm:text-[12px] font-semibold text-galla-teal">
-                    <ReceiptIndianRupee className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
-                    <span>Counter &amp; Khata</span>
-                  </div>
-                  <h3 className="text-[16px] sm:text-[18px] font-bold text-galla-ink">
-                    Billing, Deposits &amp; Customer Dues
-                  </h3>
-                  <p className="text-[13px] sm:text-[14px] leading-relaxed text-galla-ink-soft">
-                    Services, retail, and packages in one bill—with Cash, UPI &amp; Card splits and clear due dates.
-                  </p>
-                </div>
-
-                <div className="grid grid-cols-3 gap-2 sm:gap-3">
-                  {[
-                    { icon: ReceiptIndianRupee, title: "Split Pay", sub: "Cash · UPI · Card" },
-                    { icon: CalendarClock, title: "Bookings", sub: "Due alerts" },
-                    { icon: Check, title: "Fast Settle", sub: "Clears dues" },
-                  ].map((chip) => {
-                    const Icon = chip.icon;
-                    return (
-                      <div
-                        key={chip.title}
-                        className="rounded-[8px] sm:rounded-[10px] border border-galla-line bg-galla-paper/60 p-2.5 sm:p-3.5 space-y-0.5 sm:space-y-1 min-w-0"
-                      >
-                        <Icon className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-galla-teal" />
-                        <div className="text-[12px] sm:text-[14px] font-semibold text-galla-ink leading-tight">
-                          {chip.title}
-                        </div>
-                        <div className="text-[11px] sm:text-[12px] text-galla-ink-soft leading-snug">
-                          {chip.sub}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </article>
-
-              <article className="lg:col-span-5 bg-galla-surface border border-galla-line rounded-[12px] sm:rounded-[14px] p-4 sm:p-8 flex flex-col justify-between gap-4 sm:gap-6 hover:border-galla-teal/35 transition-colors shadow-2xs">
-                <div className="space-y-1.5 sm:space-y-2">
-                  <div className="inline-flex items-center gap-1.5 sm:gap-2 text-[11px] sm:text-[12px] font-semibold text-galla-teal">
-                    <PackageCheck className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
-                    <span>Split Inventory</span>
-                  </div>
-                  <h3 className="text-[16px] sm:text-[18px] font-bold text-galla-ink">
-                    Retail Boxes vs Backbar In-Use
-                  </h3>
-                  <p className="text-[13px] sm:text-[14px] leading-relaxed text-galla-ink-soft">
-                    Keep sellable retail stock separate from opened units consumed in treatments.
-                  </p>
-                </div>
-
-                <div className="rounded-[8px] sm:rounded-[10px] border border-galla-line bg-galla-paper/60 p-3 sm:p-4 space-y-2.5 sm:space-y-3">
-                  <div className="flex items-center justify-between text-[11px] sm:text-[12px]">
-                    <span className="font-medium text-galla-ink-soft">Retail Sealed</span>
-                    <span className="font-semibold text-galla-ink">Batch Tracked</span>
-                  </div>
-                  <div className="h-1.5 sm:h-2 rounded-full bg-galla-line overflow-hidden">
-                    <div className="h-full w-3/4 rounded-full bg-galla-teal" />
-                  </div>
-                  <div className="flex items-center justify-between text-[11px] sm:text-[12px]">
-                    <span className="font-medium text-galla-ink-soft">In-Use Units</span>
-                    <span className="font-semibold text-galla-sage">Auto Deducted</span>
-                  </div>
-                  <div className="h-1.5 sm:h-2 rounded-full bg-galla-line overflow-hidden">
-                    <div className="h-full w-2/5 rounded-full bg-galla-sage" />
-                  </div>
-                </div>
-              </article>
-            </div>
-
-            {/* Row 2: Clean 1px Architectural Grid */}
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-px bg-galla-line border border-galla-line rounded-[12px] sm:rounded-[14px] overflow-hidden shadow-2xs">
-              {SECONDARY_CAPABILITIES.map((item) => {
-                const Icon = item.icon;
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6">
+              {CORE_WORKSPACES.map((ws) => {
+                const Icon = ws.icon;
                 return (
                   <article
-                    key={item.title}
-                    className="bg-galla-surface p-3.5 sm:p-6 space-y-2.5 sm:space-y-4"
+                    key={ws.title}
+                    className="bg-galla-surface border border-galla-line rounded-[12px] sm:rounded-[14px] p-5 sm:p-7 space-y-4 shadow-2xs hover:border-galla-teal/35 transition-colors"
                   >
-                    <div className="flex items-center justify-between">
-                      <span className="font-display italic text-[22px] sm:text-[30px] leading-none text-galla-teal/85">
-                        {item.num}
-                      </span>
-                      <span className="h-7 w-7 sm:h-9 sm:w-9 rounded-[6px] sm:rounded-[8px] bg-galla-teal-soft border border-galla-teal/15 text-galla-teal flex items-center justify-center">
-                        <Icon className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="space-y-1">
+                        <span className="text-[11px] font-semibold uppercase tracking-wider text-galla-teal">
+                          {ws.badge}
+                        </span>
+                        <h3 className="text-[19px] sm:text-[22px] font-bold text-galla-ink">
+                          {ws.title}
+                        </h3>
+                        <p className="text-[13px] sm:text-[14px] text-galla-ink-soft">
+                          {ws.subtitle}
+                        </p>
+                      </div>
+                      <span className="h-10 w-10 rounded-[8px] bg-galla-teal-soft border border-galla-teal/15 text-galla-teal flex items-center justify-center shrink-0">
+                        <Icon className="h-5 w-5" />
                       </span>
                     </div>
-                    <div className="space-y-1">
-                      <h3 className="text-[14px] sm:text-[16px] font-bold text-galla-ink leading-snug">
-                        {item.title}
-                      </h3>
-                      <p className="text-[12px] sm:text-[14px] leading-snug sm:leading-relaxed text-galla-ink-soft">
-                        {item.summary}
-                      </p>
-                    </div>
+
+                    <ul className="space-y-2.5 pt-3 border-t border-galla-line/80">
+                      {ws.points.map((point) => (
+                        <li
+                          key={point}
+                          className="flex items-start gap-2.5 text-[13px] sm:text-[14px] text-galla-ink-soft leading-snug"
+                        >
+                          <Check className="h-4 w-4 text-galla-sage shrink-0 mt-0.5" />
+                          <span>{point}</span>
+                        </li>
+                      ))}
+                    </ul>
                   </article>
                 );
               })}
             </div>
 
-            {/* Dedicated Solution Deep Dives */}
-            <div className="pt-2 space-y-4">
-              <div className="flex items-center justify-between gap-2 flex-wrap">
-                <h3 className="text-[16px] sm:text-[18px] font-bold text-galla-ink">
-                  Explore Galla by workflow
+            {/* Section 2: Clear Smart Add-Ons */}
+            <div className="pt-4 sm:pt-6 space-y-4 sm:space-y-5">
+              <div className="space-y-1">
+                <span className="text-[11px] sm:text-[12px] font-semibold uppercase tracking-wider text-galla-teal">
+                  Smart Add-Ons
+                </span>
+                <h3 className="text-[20px] sm:text-[24px] font-bold tracking-tight text-galla-ink">
+                  Powerful extras when you want them
                 </h3>
-                <Link
-                  href="/free-trial"
-                  className="text-[13px] font-semibold text-galla-teal hover:underline inline-flex items-center gap-1"
-                >
-                  <span>Test in a Free Trial</span>
-                  <ArrowRight className="h-3.5 w-3.5" />
-                </Link>
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                {SOLUTION_LINKS.map((sol) => (
-                  <Link
-                    key={sol.href}
-                    href={sol.href}
-                    className="group rounded-[10px] border border-galla-line bg-galla-surface p-4 space-y-1.5 hover:border-galla-teal/40 transition-colors shadow-2xs"
-                  >
-                    <div className="flex items-center justify-between gap-2 text-[14px] font-bold text-galla-ink group-hover:text-galla-teal">
-                      <span>{sol.label}</span>
-                      <ArrowRight className="h-3.5 w-3.5 shrink-0 transition-transform group-hover:translate-x-0.5" />
-                    </div>
-                    <p className="text-[12.5px] text-galla-ink-soft leading-relaxed">
-                      {sol.shortDesc}
-                    </p>
-                  </Link>
-                ))}
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4 sm:gap-5">
+                {ADDONS.map((addon) => {
+                  const Icon = addon.icon;
+                  return (
+                    <article
+                      key={addon.title}
+                      className="bg-galla-surface border border-galla-line rounded-[12px] sm:rounded-[14px] p-5 sm:p-6 space-y-3 shadow-2xs hover:border-galla-teal/35 transition-colors"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5 rounded-full bg-galla-teal-soft border border-galla-teal/15 px-2.5 py-0.5 text-[11px] font-semibold text-galla-teal">
+                          {addon.badge}
+                        </span>
+                        <span className="h-8 w-8 rounded-[8px] bg-galla-paper border border-galla-line text-galla-teal flex items-center justify-center">
+                          <Icon className="h-4 w-4" />
+                        </span>
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <h4 className="text-[16px] sm:text-[17px] font-bold text-galla-ink">
+                          {addon.title}
+                        </h4>
+                        <p className="text-[13px] sm:text-[13.5px] leading-relaxed text-galla-ink-soft">
+                          {addon.summary}
+                        </p>
+                      </div>
+                    </article>
+                  );
+                })}
               </div>
             </div>
           </div>
         </section>
 
-        {/* Minimal 3-Step Workflow */}
-        <section id="workflow" className="scroll-mt-14 sm:scroll-mt-16 border-t border-galla-line bg-galla-surface py-10 sm:py-20 lg:py-24">
-          <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6 sm:space-y-10">
-            <div className="max-w-xl space-y-1 sm:space-y-2">
+        {/* Simple 3-Step Workflow */}
+        <section id="workflow" className="scroll-mt-14 sm:scroll-mt-16 border-t border-galla-line bg-galla-surface py-10 sm:py-16 lg:py-20">
+          <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6 sm:space-y-8">
+            <div className="max-w-xl space-y-1">
               <span className="inline-flex items-center gap-1.5 text-[11px] sm:text-[12px] font-semibold uppercase tracking-wider text-galla-teal">
                 <Layers className="h-3.5 w-3.5" />
-                <span>Workflow</span>
+                <span>How It Works</span>
               </span>
-              <h2 className="text-[22px] sm:text-[30px] font-bold tracking-tight text-galla-ink">
-                Morning setup to{" "}
-                <span className="font-display italic font-normal text-galla-teal">
-                  clean closing
-                </span>
+              <h2 className="text-[22px] sm:text-[28px] font-bold tracking-tight text-galla-ink">
+                Start fast, stay organized every day
               </h2>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3 sm:gap-6">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3 sm:gap-5">
               {WORKFLOW_STEPS.map((item) => {
                 const Icon = item.icon;
                 return (
                   <div
                     key={item.step}
-                    className="group bg-galla-paper/50 border border-galla-line rounded-[12px] sm:rounded-[14px] p-4 sm:p-6 flex md:flex-col items-start md:items-stretch gap-3.5 md:gap-4 hover:border-galla-teal/35 transition-all"
+                    className="bg-galla-paper/50 border border-galla-line rounded-[12px] p-4 sm:p-6 flex md:flex-col items-start md:items-stretch gap-3.5 md:gap-4"
                   >
                     <div className="flex items-center md:justify-between gap-2.5 shrink-0">
-                      <span className="font-display italic text-[24px] sm:text-[30px] leading-none text-galla-teal">
+                      <span className="font-display italic text-[24px] sm:text-[28px] leading-none text-galla-teal">
                         {item.step}
                       </span>
-                      <span className="h-8 w-8 sm:h-10 sm:w-10 rounded-[7px] sm:rounded-[8px] bg-galla-surface border border-galla-line text-galla-ink flex items-center justify-center group-hover:border-galla-teal/30 group-hover:text-galla-teal transition-colors">
-                        <Icon className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
+                      <span className="h-8 w-8 sm:h-9 sm:w-9 rounded-[8px] bg-galla-surface border border-galla-line text-galla-ink flex items-center justify-center">
+                        <Icon className="h-4 w-4" />
                       </span>
                     </div>
-                    <div className="space-y-0.5 sm:space-y-1 min-w-0">
+                    <div className="space-y-1 min-w-0">
                       <h3 className="text-[15px] sm:text-[16px] font-bold text-galla-ink leading-snug">
                         {item.title}
                       </h3>
-                      <p className="text-[13px] sm:text-[14px] leading-snug sm:leading-relaxed text-galla-ink-soft">
+                      <p className="text-[13px] sm:text-[13.5px] leading-snug sm:leading-relaxed text-galla-ink-soft">
                         {item.summary}
                       </p>
                     </div>
@@ -441,69 +395,22 @@ export function LandingPage() {
         </section>
 
         {/* Quiet Accordion FAQ */}
-        <section id="faq" className="scroll-mt-14 sm:scroll-mt-16 border-t border-galla-line py-10 sm:py-20 lg:py-24">
+        <section id="faq" className="scroll-mt-14 sm:scroll-mt-16 border-t border-galla-line py-10 sm:py-16 lg:py-20">
           <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 grid grid-cols-1 lg:grid-cols-[0.75fr_1.25fr] gap-6 lg:gap-10 items-start">
-            <div className="lg:sticky lg:top-24 space-y-1.5 sm:space-y-3">
+            <div className="lg:sticky lg:top-24 space-y-1.5 sm:space-y-2.5">
               <span className="inline-flex items-center gap-1.5 text-[11px] sm:text-[12px] font-semibold uppercase tracking-wider text-galla-teal">
                 <HelpCircle className="h-3.5 w-3.5" />
                 <span>FAQ</span>
               </span>
-              <h2 className="text-[22px] sm:text-[30px] font-bold tracking-tight text-galla-ink">
+              <h2 className="text-[22px] sm:text-[28px] font-bold tracking-tight text-galla-ink">
                 Quick answers
               </h2>
               <p className="text-[13px] sm:text-[14px] leading-relaxed text-galla-ink-soft max-w-xs">
-                Dual-PIN privacy, split stock, and device compatibility.
+                Salon Shop, Galla Academy, Telegram AI Bot &amp; add-ons explained simply.
               </p>
             </div>
 
             <FaqAccordion items={FAQS} />
-          </div>
-        </section>
-
-        {/* Salon Owner Guides */}
-        <section className="border-t border-galla-line bg-galla-surface py-10 sm:py-16">
-          <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6">
-            <div className="flex items-end justify-between gap-3 flex-wrap">
-              <div className="space-y-1">
-                <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-galla-teal">
-                  <BookOpen className="h-3.5 w-3.5" />
-                  <span>Playbooks</span>
-                </span>
-                <h2 className="text-[22px] sm:text-[26px] font-bold tracking-tight text-galla-ink">
-                  Guides for Indian salon &amp; parlour owners
-                </h2>
-              </div>
-              <Link
-                href="/guides"
-                className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-galla-teal hover:underline"
-              >
-                <span>All Guides</span>
-                <ArrowRight className="h-3.5 w-3.5" />
-              </Link>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              {SALON_GUIDES.map((g) => (
-                <Link
-                  key={g.slug}
-                  href={`/guides/${g.slug}`}
-                  className="group rounded-[10px] border border-galla-line bg-galla-paper/50 p-5 flex flex-col justify-between gap-3 hover:border-galla-teal/40 transition-colors"
-                >
-                  <div className="space-y-1.5">
-                    <span className="text-[11px] font-semibold uppercase tracking-wide text-galla-teal">
-                      {g.category}
-                    </span>
-                    <h3 className="text-[15.5px] font-bold text-galla-ink leading-snug group-hover:text-galla-teal transition-colors">
-                      {g.title}
-                    </h3>
-                  </div>
-                  <span className="inline-flex items-center gap-1 text-[12.5px] font-semibold text-galla-ink-soft group-hover:text-galla-teal">
-                    <span>Read {g.readTime}</span>
-                    <ArrowRight className="h-3.5 w-3.5" />
-                  </span>
-                </Link>
-              ))}
-            </div>
           </div>
         </section>
       </main>
