@@ -553,7 +553,7 @@ function SubscriptionsHubContent() {
                     <div className="space-y-2.5">
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
-                          <h3 className="text-[16px] font-bold text-galla-ink truncate">
+                          <h3 className="text-[16px] font-bold text-galla-ink leading-snug">
                             {plan.name}
                           </h3>
                           <div className="flex items-center gap-1.5 flex-wrap mt-1">
