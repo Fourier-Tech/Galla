@@ -7,6 +7,7 @@ import {
   getTodayISTWeekday,
 } from "@/lib/ai/tools";
 import {
+  calculateAutoTrialPoolDailyCap,
   formatFriendlyAiFailureReply,
   matchFastPreset,
   resolveTenantAiExecution,
@@ -128,6 +129,16 @@ function runChecks() {
     salonName: "Test Salon",
   });
   assert.ok(!/\b(429|401|403|TPD|RPM)\b/i.test(msgLimit));
+
+  // 9. Auto Trial Pool daily cap scales inversely across active trial-bot shops
+  assert.equal(calculateAutoTrialPoolDailyCap(0), 10);
+  assert.equal(calculateAutoTrialPoolDailyCap(1), 10);
+  assert.equal(calculateAutoTrialPoolDailyCap(6), 10);
+  assert.equal(calculateAutoTrialPoolDailyCap(7), 8);
+  assert.equal(calculateAutoTrialPoolDailyCap(10), 6);
+  assert.equal(calculateAutoTrialPoolDailyCap(15), 4);
+  assert.equal(calculateAutoTrialPoolDailyCap(20), 3);
+  assert.equal(calculateAutoTrialPoolDailyCap(50), 2);
 
   console.log("All Telegram AI self-checks passed.");
 }

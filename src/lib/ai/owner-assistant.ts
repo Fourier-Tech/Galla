@@ -3,6 +3,10 @@ import Tenant, {
   type ITenantModuleAccess,
   type ITenantTelegramBot,
 } from "@/lib/db/models/tenant.model";
+import { PlanCatalog } from "@/lib/db/models/plan-catalog.model";
+import { FeatureCatalog } from "@/lib/db/models/feature-catalog.model";
+import { ensureCatalogSeeded, TELEGRAM_BOT_FEATURE_KEY } from "@/lib/features/feature-registry";
+import { resolveEffectivePlanKey, resolveTenantFeatures } from "@/lib/features/feature-gate";
 import {
   TELEGRAM_BYOK_AI_DAILY_LIMIT,
   TELEGRAM_TRIAL_AI_DAILY_LIMIT,
@@ -159,6 +163,74 @@ async function runFastPreset(
   }
 
   return "That module is not enabled on this account.";
+}
+
+export const SHARED_TRIAL_POOL_DAILY_BUDGET = 60;
+export const MIN_AUTO_TRIAL_DAILY_CAP = 2;
+
+export function calculateAutoTrialPoolDailyCap(activeTrialBotPoolCount: number): number {
+  const count = Math.max(1, Math.floor(activeTrialBotPoolCount));
+  const perTenant = Math.floor(SHARED_TRIAL_POOL_DAILY_BUDGET / count);
+  return Math.max(
+    MIN_AUTO_TRIAL_DAILY_CAP,
+    Math.min(TELEGRAM_TRIAL_AI_DAILY_LIMIT, perTenant),
+  );
+}
+
+/**
+ * Counts active Trial accounts that currently have the Telegram Bot add-on enabled
+ * and do NOT have client BYOK keys (so they draw from the shared Trial Pool),
+ * then computes each shop's dynamic daily AI question cap.
+ */
+export async function getAutoTrialPoolQuotaContext(): Promise<{
+  activeTrialBotPoolCount: number;
+  autoDailyCap: number;
+}> {
+  await ensureCatalogSeeded();
+  const now = new Date();
+  const [plansCatalog, featuresCatalog, trialTenants] = await Promise.all([
+    PlanCatalog.find().select("key bundledFeatures").lean(),
+    FeatureCatalog.find({ key: TELEGRAM_BOT_FEATURE_KEY })
+      .select("key accessType rolloutStage supportedModules")
+      .lean(),
+    Tenant.find({ planType: "trial", status: { $ne: "suspended" } })
+      .select("planType planKey planExpiresAt features enabledModules telegramBot.aiMode +telegramBot.apiSlots")
+      .lean(),
+  ]);
+
+  const planMap = new Map(plansCatalog.map((p) => [p.key, p]));
+  const planKeys = Array.from(planMap.keys());
+  let eligibleCount = 0;
+
+  for (const t of trialTenants) {
+    if (t.planExpiresAt && new Date(t.planExpiresAt).getTime() <= now.getTime()) {
+      continue;
+    }
+    const usesByok =
+      t.telegramBot?.aiMode === "client_byok" ||
+      (t.telegramBot?.apiSlots?.length ?? 0) > 0;
+    if (usesByok) continue;
+
+    const effectiveKey = resolveEffectivePlanKey({
+      planType: t.planType,
+      planKey: t.planKey,
+      availablePlanKeys: planKeys,
+    });
+    const resolved = resolveTenantFeatures({
+      tenant: t,
+      catalogFeatures: featuresCatalog,
+      planBundledKeys: planMap.get(effectiveKey)?.bundledFeatures ?? [],
+      now,
+    });
+    if (resolved[TELEGRAM_BOT_FEATURE_KEY]?.enabled) {
+      eligibleCount += 1;
+    }
+  }
+
+  return {
+    activeTrialBotPoolCount: eligibleCount,
+    autoDailyCap: calculateAutoTrialPoolDailyCap(eligibleCount),
+  };
 }
 
 export interface ResolvedTenantAiExecution {
@@ -330,8 +402,13 @@ export async function answerOwnerQuestion(params: {
     };
   }
 
-  // Enforce per-tenant daily quota (tight cap on shared trial pool, high ceiling on BYOK)
-  const rate = await checkTelegramAiRateLimitAsync(params.tenantId, aiExec.dailyLimit);
+  const effectiveDailyLimit =
+    aiExec.effectiveMode === "trial_pool" && !params.telegramBot?.aiDailyLimit
+      ? (await getAutoTrialPoolQuotaContext()).autoDailyCap
+      : aiExec.dailyLimit;
+
+  // Enforce per-tenant daily quota (auto-scaled cap on shared trial pool, high ceiling on BYOK)
+  const rate = await checkTelegramAiRateLimitAsync(params.tenantId, effectiveDailyLimit);
   if (!rate.allowed) {
     return {
       reply: formatFriendlyAiFailureReply({
@@ -341,7 +418,7 @@ export async function answerOwnerQuestion(params: {
       }),
     };
   }
-  await recordTelegramAiRequestAsync(params.tenantId, aiExec.dailyLimit);
+  await recordTelegramAiRequestAsync(params.tenantId, effectiveDailyLimit);
 
   const todayIST = getISTDateKey(new Date()) || "today";
   const { schemas, handlers } = getAllowedAiTools(modules);

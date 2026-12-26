@@ -137,6 +137,8 @@ interface ClientDetailsPayload {
       linkedAt: string | null;
       aiMode: TelegramAiMode;
       aiDailyLimit: number | null;
+      autoTrialDailyCap?: number;
+      activeTrialBotPoolCount?: number;
       apiSlots: Array<{
         slotId: string;
         provider: TelegramAiProvider;
@@ -1746,7 +1748,10 @@ export default function ClientWorkspacePage() {
                 </label>
                 <div className="grid grid-cols-2 gap-1.5">
                   {[
-                    { id: "trial_pool" as const, label: "Trial Pool (10/d)" },
+                    {
+                      id: "trial_pool" as const,
+                      label: `Trial Pool (${details.salon.telegramAiConfig?.autoTrialDailyCap ?? 10}/d auto)`,
+                    },
                     { id: "client_byok" as const, label: "Client APIs (Up to 4)" },
                   ].map((opt) => (
                     <button
@@ -1774,11 +1779,23 @@ export default function ClientWorkspacePage() {
                   max={500}
                   value={tgDailyLimit}
                   onChange={(e) => setTgDailyLimit(e.target.value)}
-                  placeholder={tgAiMode === "trial_pool" ? "10" : "200"}
+                  placeholder={
+                    tgAiMode === "trial_pool"
+                      ? `${details.salon.telegramAiConfig?.autoTrialDailyCap ?? 10} (Auto)`
+                      : "200"
+                  }
                   className="w-full rounded-[6px] border border-galla-line bg-galla-paper px-2.5 py-1.5 font-mono text-[12px]"
                 />
               </div>
             </div>
+
+            {tgAiMode === "trial_pool" && (
+              <p className="text-[11px] text-galla-ink-soft">
+                {tgDailyLimit.trim()
+                  ? `Manual override (${tgDailyLimit}/day). Clear Daily Cap & save to use Auto (${details.salon.telegramAiConfig?.autoTrialDailyCap ?? 10}/day across ${details.salon.telegramAiConfig?.activeTrialBotPoolCount ?? 0} trial bot shop${(details.salon.telegramAiConfig?.activeTrialBotPoolCount ?? 0) === 1 ? "" : "s"}).`
+                  : `Auto Daily Cap: ${details.salon.telegramAiConfig?.autoTrialDailyCap ?? 10}/day (calculated across ${details.salon.telegramAiConfig?.activeTrialBotPoolCount ?? 0} active trial shop${(details.salon.telegramAiConfig?.activeTrialBotPoolCount ?? 0) === 1 ? "" : "s"} with Telegram Bot add-on & no custom key).`}
+              </p>
+            )}
 
             {tgAiMode === "trial_pool" && details.salon.planType !== "trial" && (
               <p className="rounded-[6px] border border-amber-200 bg-amber-50 px-3 py-2 text-[11.5px] text-amber-800">
@@ -1806,7 +1823,7 @@ export default function ClientWorkspacePage() {
                 <p className="rounded-[6px] border border-dashed border-galla-line bg-galla-paper/50 p-3 text-[11.5px] text-galla-ink-soft">
                   No client API keys added.{" "}
                   {tgAiMode === "trial_pool"
-                    ? "Trial shops can test up to 10 AI questions/day using Galla's trial pool, or add a client key above for BYOK."
+                    ? `Trial shops share the auto-calculated daily cap (${details.salon.telegramAiConfig?.autoTrialDailyCap ?? 10}/day currently), or add a client key above for BYOK.`
                     : "Click '+ Add API Key' to add up to 4 fallback keys."}
                 </p>
               ) : (

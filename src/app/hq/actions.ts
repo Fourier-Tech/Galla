@@ -124,6 +124,7 @@ import {
   type ProvisionTenantValidatedInput,
 } from "@/lib/validations/auth";
 import { testSingleAiApiKey } from "@/lib/ai/client";
+import { getAutoTrialPoolQuotaContext } from "@/lib/ai/owner-assistant";
 import { encryptSecretToken, decryptSecretToken } from "@/lib/security/token-crypto";
 import { normalizeWhatsAppPhone, sendMetaTemplateMessage } from "@/lib/whatsapp/meta-cloud";
 import {
@@ -1581,12 +1582,13 @@ export async function getSalonDetailsAction(tenantId: string) {
 
     await connectToDatabase();
     await ensureCatalogSeeded();
-    const [initialTenant, plansCatalog] = await Promise.all([
+    const [initialTenant, plansCatalog, trialPoolQuota] = await Promise.all([
       findTenantByIdentifier(
         tenantId,
         "+whatsappConfig.encryptedAccessToken +telegramBot.apiSlots",
       ),
       PlanCatalog.find().select("key name bundledFeatures").lean(),
+      getAutoTrialPoolQuotaContext(),
     ]);
     if (!initialTenant) return { success: false, error: "Salon not found." };
     let tenant = initialTenant;
@@ -1737,6 +1739,8 @@ export async function getSalonDetailsAction(tenantId: string) {
                 ? ("client_byok" as const)
                 : ("trial_pool" as const),
             aiDailyLimit: tenant.telegramBot?.aiDailyLimit ?? null,
+            autoTrialDailyCap: trialPoolQuota.autoDailyCap,
+            activeTrialBotPoolCount: trialPoolQuota.activeTrialBotPoolCount,
             apiSlots: (tenant.telegramBot?.apiSlots || []).map((s) => ({
               slotId: s.slotId,
               provider: s.provider,
