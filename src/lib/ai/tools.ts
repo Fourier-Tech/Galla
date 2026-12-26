@@ -184,7 +184,9 @@ export async function queryCounterAndOrdersTool(
         { createdAt: { $gte: start, $lte: end } },
       ],
     })
-      .select("orderNumber status totalAmount amountPending payments refundDetails lineItems createdAt")
+      .select(
+        "orderNumber status customerSnapshot totalAmount amountPending payments refundDetails lineItems createdAt",
+      )
       .sort({ createdAt: -1 })
       .lean(),
     Expense.find({
@@ -269,6 +271,18 @@ export async function queryCounterAndOrdersTool(
     .slice(0, 10)
     .map(([staff, s]) => ({ staff, servicesDone: s.items, billedInr: Math.round(s.revenueInr) }));
 
+  const recentOrders = orders
+    .filter((o) => o.createdAt >= start && o.createdAt <= end)
+    .slice(0, 10)
+    .map((o) => ({
+      orderNumber: o.orderNumber,
+      client: fullDisplayName(o.customerSnapshot?.name),
+      status: o.status,
+      totalInr: o.totalAmount,
+      pendingInr: o.amountPending ?? 0,
+      dateIST: getISTDateKey(o.createdAt),
+    }));
+
   return {
     period: label,
     totalOrdersCreated: createdOrdersCount,
@@ -288,6 +302,7 @@ export async function queryCounterAndOrdersTool(
     netCounterCashInr: cashCollected - cashRefunds - cashExpense,
     netCollectionsAfterExpensesInr: grossCollected - refundsTotal - totalExpenses,
     ...(staffFilter || staffBilling.length > 0 ? { staffBilling } : {}),
+    ...(recentOrders.length > 0 ? { recentOrders } : {}),
   };
 }
 
@@ -421,14 +436,14 @@ export async function queryBookingsAndDuesTool(
 export async function queryInventoryAndSuppliersTool(
   tenantId: string,
   args: {
-    section?: "overview" | "low" | "in_use" | "expiring" | "suppliers" | "purchase_orders";
+    section?: "overview" | "list" | "low" | "in_use" | "expiring" | "suppliers" | "purchase_orders";
     search?: string;
   } = {},
 ) {
   const tid = toObjectId(tenantId);
   const section =
     args.section &&
-    ["overview", "low", "in_use", "expiring", "suppliers", "purchase_orders"].includes(
+    ["overview", "list", "low", "in_use", "expiring", "suppliers", "purchase_orders"].includes(
       args.section,
     )
       ? args.section
@@ -525,6 +540,16 @@ export async function queryInventoryAndSuppliersTool(
       alreadyExpired: new Date(p.expiryDate!) < now,
     }));
 
+  const productList = !search && (section === "overview" || section === "list")
+    ? products.slice(0, 25).map((p) => ({
+        name: p.name,
+        category: p.category,
+        sealedStock: p.stock ?? 0,
+        inUseUnits: p.inUseUnitsCount ?? 0,
+        sellPriceInr: p.expectedSellPrice ?? 0,
+      }))
+    : undefined;
+
   return {
     section,
     totalActiveProducts: products.length,
@@ -532,6 +557,7 @@ export async function queryInventoryAndSuppliersTool(
     lowStockCount: products.filter((p) => (p.stock ?? 0) <= (p.lowStockThreshold ?? 5)).length,
     totalOpenInUseUnits: openUnits,
     expiringSoonCount: expiringProducts.length,
+    ...(productList ? { productsShowing: productList.length, products: productList } : {}),
     ...(search
       ? {
           searchResults: products.slice(0, 10).map((p) => ({
@@ -1091,13 +1117,13 @@ export function getAllowedAiTools(modules: ITenantModuleAccess): {
         function: {
           name: "query_inventory_and_suppliers",
           description:
-            "Check inventory (low stock, in-use units, expiring items, product search), supplier dues, or purchase orders.",
+            "Check inventory (list products with stock quantities, low stock, in-use units, expiring items, product search), supplier dues, or purchase orders.",
           parameters: {
             type: "object",
             properties: {
               section: {
                 type: "string",
-                enum: ["overview", "low", "in_use", "expiring", "suppliers", "purchase_orders"],
+                enum: ["overview", "list", "low", "in_use", "expiring", "suppliers", "purchase_orders"],
               },
               search: { type: "string" },
             },
@@ -1154,7 +1180,7 @@ export function getAllowedAiTools(modules: ITenantModuleAccess): {
       queryInventoryAndSuppliersTool(
         tid,
         a as {
-          section?: "overview" | "low" | "in_use" | "expiring" | "suppliers" | "purchase_orders";
+          section?: "overview" | "list" | "low" | "in_use" | "expiring" | "suppliers" | "purchase_orders";
           search?: string;
         },
       );
